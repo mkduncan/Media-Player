@@ -1,0 +1,129 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace MediaPlayer
+{
+	internal sealed class PlaylistColumnLayout
+	{
+		private readonly List<int> _displayOrder = new();
+		private readonly HashSet<string> _hiddenKeys = new(StringComparer.OrdinalIgnoreCase);
+
+		public void Reset(bool extended)
+		{
+			_displayOrder.Clear();
+			_hiddenKeys.Clear();
+			var specs = PlaylistColumns.GetSpecs(extended);
+			for (int i = 0; i < specs.Count; i++)
+			{
+				_displayOrder.Add(i);
+			}
+		}
+
+		public void Load(bool extended, IReadOnlyList<string>? orderKeys, IReadOnlyList<string>? hiddenKeys)
+		{
+			Reset(extended);
+			if (hiddenKeys != null)
+			{
+				foreach (var key in hiddenKeys)
+				{
+					if (!string.IsNullOrWhiteSpace(key))
+					{
+						_hiddenKeys.Add(key);
+					}
+				}
+			}
+
+			if (orderKeys == null || orderKeys.Count == 0) return;
+
+			var specs = PlaylistColumns.GetSpecs(extended);
+			var keyToIndex = specs.Select((s, i) => (s.Key, i)).ToDictionary(x => x.Key, x => x.i, StringComparer.OrdinalIgnoreCase);
+			var newOrder = new List<int>();
+			foreach (var key in orderKeys)
+			{
+				if (keyToIndex.TryGetValue(key, out var idx) && !newOrder.Contains(idx))
+				{
+					newOrder.Add(idx);
+				}
+			}
+
+			foreach (var idx in _displayOrder)
+			{
+				if (!newOrder.Contains(idx))
+				{
+					newOrder.Add(idx);
+				}
+			}
+
+			_displayOrder.Clear();
+			_displayOrder.AddRange(newOrder);
+		}
+
+		public IReadOnlyList<string> GetOrderedVisibleKeys(bool extended)
+		{
+			var specs = PlaylistColumns.GetSpecs(extended);
+			return _displayOrder
+				.Where(i => i >= 0 && i < specs.Count && !_hiddenKeys.Contains(specs[i].Key))
+				.Select(i => specs[i].Key)
+				.ToList();
+		}
+
+		public IReadOnlyList<string> GetColumnOrderKeysForSave(bool extended)
+		{
+			var specs = PlaylistColumns.GetSpecs(extended);
+			return _displayOrder
+				.Where(i => i >= 0 && i < specs.Count)
+				.Select(i => specs[i].Key)
+				.ToList();
+		}
+
+		public IReadOnlyList<string> HiddenKeys => _hiddenKeys.ToList();
+
+		public int SpecIndexFromDisplay(int displayIndex, bool extended)
+		{
+			var visible = GetVisibleSpecIndices(extended);
+			if (displayIndex < 0 || displayIndex >= visible.Count) return -1;
+			return visible[displayIndex];
+		}
+
+		public int DisplayIndexFromSpec(int specIndex, bool extended)
+		{
+			var visible = GetVisibleSpecIndices(extended);
+			return visible.IndexOf(specIndex);
+		}
+
+		public void MoveDisplayIndex(int oldDisplayIndex, int newDisplayIndex, bool extended)
+		{
+			var visible = GetVisibleSpecIndices(extended);
+			if (oldDisplayIndex < 0 || oldDisplayIndex >= visible.Count) return;
+			if (newDisplayIndex < 0 || newDisplayIndex >= visible.Count) return;
+			var specIndex = visible[oldDisplayIndex];
+			_displayOrder.Remove(specIndex);
+			var targetSpec = visible[newDisplayIndex];
+			var insertAt = _displayOrder.IndexOf(targetSpec);
+			if (insertAt < 0) insertAt = _displayOrder.Count;
+			if (newDisplayIndex > oldDisplayIndex) insertAt++;
+			_displayOrder.Insert(Math.Min(insertAt, _displayOrder.Count), specIndex);
+		}
+
+		public void HideColumn(string key) => _hiddenKeys.Add(key);
+
+		public void ShowColumn(string key) => _hiddenKeys.Remove(key);
+
+		public bool IsHidden(string key) => _hiddenKeys.Contains(key);
+
+		public IReadOnlyList<PlaylistColumnSpec> GetVisibleSpecs(bool extended)
+		{
+			var specs = PlaylistColumns.GetSpecs(extended);
+			return GetVisibleSpecIndices(extended).Select(i => specs[i]).ToList();
+		}
+
+		private List<int> GetVisibleSpecIndices(bool extended)
+		{
+			var specs = PlaylistColumns.GetSpecs(extended);
+			return _displayOrder
+				.Where(i => i >= 0 && i < specs.Count && !_hiddenKeys.Contains(specs[i].Key))
+				.ToList();
+		}
+	}
+}

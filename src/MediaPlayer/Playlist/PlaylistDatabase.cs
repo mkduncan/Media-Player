@@ -1,0 +1,256 @@
+using System;
+using System.Collections.Generic;
+using Microsoft.Data.Sqlite;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace MediaPlayer
+{
+	public sealed class PlaylistDatabase : IDisposable
+	{
+		private readonly string _dbPath;
+		private SqliteConnection? _connection;
+		private readonly SemaphoreSlim _semaphore = new(1, 1);
+		private readonly CancellationTokenSource _disposeCts = new();
+		private bool _disposed;
+
+		public PlaylistDatabase(string dbPath)
+		{
+			_dbPath = dbPath;
+			InitializeDatabase();
+		}
+
+		private void InitializeDatabase()
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
+			var csb = new SqliteConnectionStringBuilder($"Data Source={_dbPath}")
+			{
+				Mode = SqliteOpenMode.ReadWriteCreate
+			};
+			_connection = new SqliteConnection(csb.ConnectionString);
+			_connection.Open();
+			using (var initCmd = new SqliteCommand($"PRAGMA journal_mode=WAL; PRAGMA busy_timeout={Constants.DatabaseCommandTimeoutSeconds * 1000};", _connection))
+			{
+				initCmd.ExecuteNonQuery();
+			}
+			using var txn = _connection.BeginTransaction();
+			try
+			{
+				string createTable = @"
+					CREATE TABLE IF NOT EXISTS MediaFiles (
+						FilePath TEXT PRIMARY KEY,
+						Filename TEXT,
+						Directory TEXT,
+						DurationMs INTEGER,
+						LastPlayed TEXT
+					);";
+				using var cmd = new SqliteCommand(createTable, _connection, txn);
+				cmd.ExecuteNonQuery();
+				new SqliteCommand("CREATE INDEX IF NOT EXISTS idx_media_filename ON MediaFiles(Filename)", _connection, txn).ExecuteNonQuery();
+				txn.Commit();
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Error, $"Playlist database schema init failed: {ex.Message}");
+				try { txn.Rollback(); }
+				catch (Exception rollbackEx)
+				{
+					Logger.Log(Logger.Level.Warning, $"Failed to rollback transaction: {rollbackEx.Message}");
+				}
+
+				throw;
+			}
+		}
+
+		public async Task<bool> UpsertFileAsync(VideoFileInfo info)
+		{
+			var (succeeded, failed) = await UpsertFilesAsync(new[] { info }).ConfigureAwait(false);
+			return succeeded == 1 && failed == 0;
+		}
+
+		public async Task<(int succeeded, int failed)> UpsertFilesAsync(IReadOnlyList<VideoFileInfo> files)
+		{
+			if (_disposed) return (0, files.Count);
+			if (files.Count == 0) return (0, 0);
+			bool acquired = false;
+			int succeeded = 0;
+			int failed = 0;
+			try
+			{
+				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
+				acquired = true;
+				using var txn = _connection!.BeginTransaction();
+				const string sql = @"
+					INSERT OR REPLACE INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed)
+					VALUES (@FilePath, @Filename, @Directory, @DurationMs, @LastPlayed);";
+				using var cmd = new SqliteCommand(sql, _connection, txn);
+				var filePathParam = cmd.Parameters.Add("@FilePath", SqliteType.Text);
+				var filenameParam = cmd.Parameters.Add("@Filename", SqliteType.Text);
+				var directoryParam = cmd.Parameters.Add("@Directory", SqliteType.Text);
+				var durationParam = cmd.Parameters.Add("@DurationMs", SqliteType.Integer);
+				var lastPlayedParam = cmd.Parameters.Add("@LastPlayed", SqliteType.Text);
+				var lastPlayed = DateTime.UtcNow.ToString("O");
+				foreach (var info in files)
+				{
+					try
+					{
+						filePathParam.Value = info.FilePath;
+						filenameParam.Value = info.Filename;
+						directoryParam.Value = info.Directory;
+						durationParam.Value = info.DurationMs;
+						lastPlayedParam.Value = lastPlayed;
+						cmd.ExecuteNonQuery();
+						succeeded++;
+					}
+					catch (Exception ex)
+					{
+						Logger.Log(Logger.Level.Warning, $"UpsertFile failed for {info.FilePath}: {ex.Message}");
+						failed++;
+					}
+				}
+				if (failed == files.Count)
+				{
+					txn.Rollback();
+				}
+				else
+				{
+					txn.Commit();
+				}
+				return (succeeded, failed);
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Warning, $"UpsertFiles batch failed: {ex.Message}");
+				return (succeeded, files.Count - succeeded);
+			}
+			finally
+			{
+				if (acquired) _semaphore.Release();
+			}
+		}
+
+		public async Task<VideoFileInfo?> GetFileAsync(string filePath)
+		{
+			if (_disposed) return null;
+			bool acquired = false;
+			try
+			{
+				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
+				acquired = true;
+				const string sql = "SELECT FilePath, Filename, Directory, DurationMs FROM MediaFiles WHERE FilePath = @FilePath";
+				using var cmd = new SqliteCommand(sql, _connection);
+
+				cmd.Parameters.AddWithValue("@FilePath", filePath);
+				using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
+				if (await reader.ReadAsync().ConfigureAwait(false))
+				{
+					return new VideoFileInfo
+					{
+						FilePath = reader["FilePath"].ToString() ?? string.Empty,
+						Filename = reader["Filename"].ToString() ?? string.Empty,
+						Directory = reader["Directory"].ToString() ?? string.Empty,
+						DurationMs = Convert.ToInt64(reader["DurationMs"])
+					};
+				}
+			}
+			catch
+			{
+				return null;
+			}
+			finally
+			{
+				if (acquired) _semaphore.Release();
+			}
+			return null;
+		}
+
+		public async Task<List<VideoFileInfo>> SearchFilesAsync(string searchTerm, int maxResults = 1000)
+		{
+			var results = new List<VideoFileInfo>();
+			if (_disposed) return results;
+			if (string.IsNullOrWhiteSpace(searchTerm)) return results;
+			bool acquired = false;
+			try
+			{
+				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
+				acquired = true;
+				const string sql = "SELECT FilePath, Filename, Directory, DurationMs FROM MediaFiles WHERE Filename LIKE @search LIMIT @limit";
+				using var cmd = new SqliteCommand(sql, _connection);
+
+				cmd.Parameters.AddWithValue("@search", "%" + searchTerm + "%");
+				cmd.Parameters.AddWithValue("@limit", maxResults);
+				using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
+				while (await reader.ReadAsync().ConfigureAwait(false))
+				{
+					results.Add(new VideoFileInfo
+					{
+						FilePath = reader["FilePath"].ToString() ?? string.Empty,
+						Filename = reader["Filename"].ToString() ?? string.Empty,
+						Directory = reader["Directory"].ToString() ?? string.Empty,
+						DurationMs = Convert.ToInt64(reader["DurationMs"])
+					});
+				}
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Warning, $"SearchFiles failed: {ex.Message}");
+			}
+			finally
+			{
+				if (acquired) _semaphore.Release();
+			}
+			return results;
+		}
+
+		/// <summary>
+		/// Deletes a file from the playlist database by its file path.
+		/// </summary>
+		/// <param name="filePath">Path to the file to delete</param>
+		/// <returns>True if a record was deleted, false if the file was not found or an error occurred.</returns>
+		public async Task<bool> DeleteFileAsync(string filePath)
+		{
+			if (_disposed) return false;
+			if (string.IsNullOrWhiteSpace(filePath)) return false;
+			bool acquired = false;
+			try
+			{
+				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
+				acquired = true;
+				const string sql = "DELETE FROM MediaFiles WHERE FilePath = @FilePath";
+				using var cmd = new SqliteCommand(sql, _connection);
+				cmd.Parameters.AddWithValue("@FilePath", filePath);
+				var rowsAffected = await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
+				return rowsAffected > 0;
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Warning, $"DeleteFile failed: {ex.Message}");
+				return false;
+			}
+			finally
+			{
+				if (acquired) _semaphore.Release();
+			}
+		}
+
+		public void Dispose()
+		{
+			Dispose(true);
+			GC.SuppressFinalize(this);
+		}
+
+		private void Dispose(bool disposing)
+		{
+			if (_disposed) return;
+			_disposed = true;
+			if (!disposing) return;
+			try { _disposeCts.Cancel(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to cancel dispose token: {ex.Message}"); }
+			try { _connection?.Close(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to close database connection: {ex.Message}"); }
+			try { _connection?.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose database connection: {ex.Message}"); }
+			_connection = null;
+			try { _disposeCts.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose token source: {ex.Message}"); }
+			try { _semaphore.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose semaphore: {ex.Message}"); }
+		}
+	}
+}

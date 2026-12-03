@@ -1,0 +1,247 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace MediaPlayer.FaceAnalysis
+{
+	/// <summary>
+	/// Downloads, verifies, and caches the ONNX models used by face analysis.
+	///
+	/// buffalo_l models are only distributed as a single ZIP archive
+	/// (github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip);
+	/// <see cref="EnsureBuffaloModelsPresentAsync"/> downloads it once and extracts det_10g.onnx and
+	/// genderage.onnx. The FairFace ethnicity model is a standalone file.
+	///
+	/// Every model is pinned to a SHA-256 digest. Files are written to a temporary path, verified, and
+	/// only then moved into place, so a truncated or substituted download is never cached.
+	/// </summary>
+	public sealed class FaceOnnxModelManager : IDisposable
+	{
+		public const string BuffaloDetFileName = "det_10g.onnx";
+		public const string BuffaloGenderAgeFileName = "genderage.onnx";
+		public const string FairFaceEthnicityFileName = "fairface_ethnicity.onnx";
+
+		private const string BuffaloZipUrl =
+			"https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip";
+
+		public static readonly string FairFaceDownloadUrl =
+			"https://github.com/yakhyo/fairface-onnx/releases/download/weights/fairface.onnx";
+
+		/// <summary>Expected SHA-256 digests (lowercase hex). Update these when model versions change.</summary>
+		internal static readonly IReadOnlyDictionary<string, string> ExpectedSha256 =
+			new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+			{
+				[BuffaloDetFileName] = "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
+				[BuffaloGenderAgeFileName] = "4fde69b1c810857b88c64a335084f1c3fe8f01246c9a191b48c7bb756d6652fb",
+				[FairFaceEthnicityFileName] = "9c8c47d437cd310538d233f2465f9ed0524cb7fb51882a37f74e8bc22437fdbf",
+			};
+
+		// Verified (path, length, last-write) tuples so large models are hashed once per process.
+		private static readonly ConcurrentDictionary<string, (long Length, DateTime WriteUtc)> VerifiedFiles =
+			new(StringComparer.OrdinalIgnoreCase);
+
+		public static string GetModelsRootDirectory() => AppPaths.ModelsDirectory;
+
+		public static string GetModelPath(string fileName) =>
+			Path.Combine(GetModelsRootDirectory(), fileName);
+
+		/// <summary>
+		/// Cheap structural check: the file exists, is larger than 4 KB, and is not a Git-LFS pointer.
+		/// </summary>
+		public static bool IsValidOnnxFile(string? path)
+		{
+			try
+			{
+				if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
+				if (new FileInfo(path).Length < 4096) return false;
+				using var fs = File.OpenRead(path);
+				Span<byte> head = stackalloc byte[16];
+				if (fs.Read(head) < 6) return false;
+				return !(head[0] == 'v' && head[1] == 'e' && head[2] == 'r' && head[3] == 's');
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				return false;
+			}
+		}
+
+		/// <summary>True when <paramref name="path"/> holds the pinned model <paramref name="modelFileName"/>.</summary>
+		public static bool IsVerifiedModel(string path, string modelFileName)
+		{
+			if (!IsValidOnnxFile(path)) return false;
+			if (!ExpectedSha256.TryGetValue(modelFileName, out var expected)) return true;
+			try
+			{
+				var info = new FileInfo(path);
+				var stamp = (info.Length, info.LastWriteTimeUtc);
+				if (VerifiedFiles.TryGetValue(path, out var known) && known == stamp) return true;
+
+				using var stream = File.OpenRead(path);
+				var actual = Convert.ToHexStringLower(SHA256.HashData(stream));
+				if (!string.Equals(actual, expected, StringComparison.Ordinal))
+				{
+					Logger.Log(Logger.Level.Warning, $"Model {modelFileName} failed SHA-256 verification (got {actual}).");
+					return false;
+				}
+				VerifiedFiles[path] = stamp;
+				return true;
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				return false;
+			}
+		}
+
+		private readonly HttpClient _httpClient;
+		private readonly bool _ownsHttpClient;
+
+		public FaceOnnxModelManager(HttpClient? httpClient = null)
+		{
+			_httpClient = httpClient ?? new HttpClient { Timeout = TimeSpan.FromMinutes(60) };
+			_ownsHttpClient = httpClient == null;
+		}
+
+		/// <summary>
+		/// Ensures det_10g.onnx and genderage.onnx are present and verified, downloading the buffalo_l ZIP
+		/// (~288 MB) and extracting them when either is missing or corrupt.
+		/// </summary>
+		public async Task EnsureBuffaloModelsPresentAsync(Action<string>? progressCallback, CancellationToken cancellationToken)
+		{
+			Directory.CreateDirectory(GetModelsRootDirectory());
+
+			bool detReady = IsVerifiedModel(GetModelPath(BuffaloDetFileName), BuffaloDetFileName);
+			bool gaReady = IsVerifiedModel(GetModelPath(BuffaloGenderAgeFileName), BuffaloGenderAgeFileName);
+			if (detReady && gaReady) return;
+
+			var zipTemp = Path.Combine(GetModelsRootDirectory(), $"buffalo_l.{Guid.NewGuid():N}.zip.tmp");
+			try
+			{
+				progressCallback?.Invoke("Face analysis: downloading models (about 288 MB)…");
+				Logger.Log(Logger.Level.Info, $"Downloading buffalo_l.zip from {BuffaloZipUrl}");
+				await DownloadToFileAsync(BuffaloZipUrl, zipTemp, pct =>
+					progressCallback?.Invoke($"Face analysis: downloading models… {pct}%"), cancellationToken).ConfigureAwait(false);
+
+				progressCallback?.Invoke("Face analysis: extracting models…");
+				using (var archive = ZipFile.OpenRead(zipTemp))
+				{
+					foreach (var entry in archive.Entries)
+					{
+						cancellationToken.ThrowIfCancellationRequested();
+						string? modelName = null;
+						if (!detReady && entry.Name.Equals(BuffaloDetFileName, StringComparison.OrdinalIgnoreCase))
+							modelName = BuffaloDetFileName;
+						else if (!gaReady && entry.Name.Equals(BuffaloGenderAgeFileName, StringComparison.OrdinalIgnoreCase))
+							modelName = BuffaloGenderAgeFileName;
+						if (modelName == null) continue;
+
+						var dest = GetModelPath(modelName);
+						var temp = dest + ".extract.tmp";
+						try
+						{
+							entry.ExtractToFile(temp, overwrite: true);
+							CommitVerifiedFile(temp, dest, modelName);
+						}
+						finally
+						{
+							TryDelete(temp);
+						}
+					}
+				}
+
+				foreach (var name in new[] { BuffaloDetFileName, BuffaloGenderAgeFileName })
+				{
+					if (!IsVerifiedModel(GetModelPath(name), name))
+					{
+						throw new InvalidOperationException($"'{name}' was not found in the buffalo_l archive.");
+					}
+				}
+			}
+			finally
+			{
+				TryDelete(zipTemp);
+			}
+		}
+
+		/// <summary>Ensures a standalone model is present and verified, downloading it when needed.</summary>
+		public async Task EnsureModelPresentAsync(string fileName, string downloadUrl, CancellationToken cancellationToken)
+		{
+			Directory.CreateDirectory(GetModelsRootDirectory());
+			var path = GetModelPath(fileName);
+			if (IsVerifiedModel(path, fileName)) return;
+
+			Logger.Log(Logger.Level.Info, $"Downloading model: {fileName} from {downloadUrl}");
+			var temp = $"{path}.{Guid.NewGuid():N}.download";
+			try
+			{
+				await DownloadToFileAsync(downloadUrl, temp, null, cancellationToken).ConfigureAwait(false);
+				CommitVerifiedFile(temp, path, fileName);
+			}
+			finally
+			{
+				TryDelete(temp);
+			}
+		}
+
+		private async Task DownloadToFileAsync(string url, string destination, Action<int>? percentCallback, CancellationToken cancellationToken)
+		{
+			using var response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+			response.EnsureSuccessStatusCode();
+			long? total = response.Content.Headers.ContentLength;
+
+			await using var netStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+			await using var fs = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+			var buffer = new byte[81920];
+			long copied = 0;
+			int lastPct = -1;
+			int read;
+			while ((read = await netStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+			{
+				await fs.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+				copied += read;
+				if (percentCallback != null && total is > 0)
+				{
+					int pct = (int)(copied * 100L / total.Value);
+					if (pct != lastPct && pct % 5 == 0)
+					{
+						lastPct = pct;
+						percentCallback(pct);
+					}
+				}
+			}
+		}
+
+		private static void CommitVerifiedFile(string tempPath, string destination, string modelName)
+		{
+			if (!IsVerifiedModel(tempPath, modelName))
+			{
+				throw new InvalidDataException($"Downloaded model '{modelName}' failed integrity verification.");
+			}
+			File.Move(tempPath, destination, overwrite: true);
+			VerifiedFiles.TryRemove(tempPath, out _);
+			Logger.Log(Logger.Level.Info, $"Model ready: {modelName}");
+		}
+
+		private static void TryDelete(string path)
+		{
+			try
+			{
+				if (File.Exists(path)) File.Delete(path);
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				Logger.Log(Logger.Level.Debug, $"Could not delete temporary file {path}: {ex.Message}");
+			}
+		}
+
+		public void Dispose()
+		{
+			if (_ownsHttpClient) _httpClient.Dispose();
+		}
+	}
+}

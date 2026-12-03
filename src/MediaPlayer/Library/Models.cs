@@ -1,0 +1,115 @@
+using System;
+using System.Collections.Generic;
+
+namespace MediaPlayer
+{
+	public enum PlayerState { Closed, Opening, Playing, Paused, Stopped, Seeking, Error, Buffering }
+	public enum VideoDisplayMode { Native, FitFrame, Stretch, Fullscreen }
+	public enum VideoRotation { Rotate0, Rotate90, Rotate180, Rotate270 }
+	public enum PlaylistViewMode { Hidden, Details, Thumbnails }
+	public enum AudioNormalizationMode { None, Peak, Loudness }
+	public enum LoopMode { None, One, All }
+	public enum ShuffleMode { None, All, Random }
+	public enum UITheme { ModernDark, LightMinimal, Cyberpunk, Retro, GlassMorphism }
+	public enum ScanStatus { Discovered, LoadingFromDiskCache, Probing, Completed, Error }
+
+	/// <summary>
+	/// Represents metadata for a scanned video file.
+	/// Properties marked as 'init' (FilePath, Filename, Extension, Directory, LastModified, LastAccessed, CreationDate, Metadata, ThumbnailPath) are identity fields immutable after construction.
+	/// Properties marked as 'set' (Width, Height, DurationMs, FileSize, etc.) are mutable scan-derived metadata.
+	/// </summary>
+	public sealed class VideoFileInfo
+	{
+		private static readonly string[] SizeUnits = { "B", "KB", "MB", "GB", "TB" };
+		private long _durationMs;
+		private long _fileSize;
+		private string _durationFormatted = "00:00";
+		private string _fileSizeFormatted = "0 B";
+
+		public string FilePath { get; init; } = string.Empty;
+		public string Filename { get; init; } = string.Empty;
+		public string Extension { get; init; } = string.Empty;
+		public string Directory { get; init; } = string.Empty;
+		public long FileSize
+		{
+			get => _fileSize;
+			set
+			{
+				_fileSize = value;
+				_fileSizeFormatted = FormatFileSize(value);
+			}
+		}
+		public DateTime LastModified { get; init; }
+		public DateTime LastAccessed { get; init; }
+		public DateTime CreationDate { get; init; }
+		public long DurationMs
+		{
+			get => _durationMs;
+			set
+			{
+				_durationMs = value;
+				_durationFormatted = FormatTime(value);
+			}
+		}
+		public int Width { get; set; }
+		public int Height { get; set; }
+		public double FrameRate { get; set; }
+		public long VideoBitrate { get; set; }
+		public string VideoCodec { get; set; } = string.Empty;
+		public string FormatName { get; set; } = string.Empty;
+		public string PixelFormat { get; set; } = string.Empty;
+		public string AspectRatio { get; set; } = string.Empty;
+		public bool HasAudio { get; set; }
+		public int AudioChannels { get; set; }
+		public int AudioSampleRate { get; set; }
+		public long AudioBitrate { get; set; }
+		public string AudioCodec { get; set; } = string.Empty;
+		public string Title { get; set; } = string.Empty;
+		public string Artist { get; set; } = string.Empty;
+		public string Album { get; set; } = string.Empty;
+		public string Genre { get; set; } = string.Empty;
+		public string Comment { get; set; } = string.Empty;
+		public Dictionary<string, string> Metadata { get; init; } = new();
+		public string ThumbnailPath { get; init; } = string.Empty;
+		public bool ProbingError { get; set; }
+		public string ProbeErrorMessage { get; set; } = string.Empty;
+		public string FileHash { get; set; } = string.Empty;
+		public DateTime LastScanned { get; set; }
+		public int ScanCount { get; set; }
+
+		public string DurationFormatted => _durationFormatted;
+		public string FileSizeFormatted => _fileSizeFormatted;
+		public string Resolution => Width > 0 && Height > 0 ? $"{Width}x{Height}" : string.Empty;
+		public bool HasVideo => Width > 0 && Height > 0;
+
+		public static string FormatTime(long ms)
+		{
+			ms = Math.Max(0, ms);
+			var ts = TimeSpan.FromMilliseconds(ms);
+			return ts.TotalHours >= 1
+				? $"{(int)ts.TotalHours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}"
+				: $"{ts.Minutes:D2}:{ts.Seconds:D2}";
+		}
+
+		public static string FormatFileSize(long bytes)
+		{
+			bytes = Math.Max(0, bytes);
+			int unit = 0;
+			double size = bytes;
+			while (size >= 1024 && unit < SizeUnits.Length - 1)
+			{
+				size /= 1024;
+				unit++;
+			}
+			return $"{size:F2} {SizeUnits[unit]}";
+		}
+	}
+
+	public sealed record ScanProgress(
+		ScanStatus Status,
+		int Current,
+		int Total,
+		int DiscoveredCount,
+		string Message,
+		string? FilePath = null);
+}

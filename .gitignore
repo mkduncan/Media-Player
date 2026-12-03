@@ -1,0 +1,33 @@
+# Build output
+bin/
+obj/
+artifacts/
+publish/
+TestResults/
+*.binlog
+
+# IDE / user state
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Runtime data (created next to the executable or under %LocalAppData%)
+*.log
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+**/onnx_models/
+
+# Local archives
+*.7z
+*.zip

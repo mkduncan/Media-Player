@@ -1,0 +1,230 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace MediaPlayer
+{
+	internal enum PlaylistFilterField
+	{
+		All,
+		DisplayName,
+		Title,
+		Artist,
+		Album,
+		Genre,
+		Comment,
+		Filename,
+		Directory,
+		FilePath,
+		Extension,
+		Format,
+		VideoCodec,
+		AudioCodec,
+		Resolution,
+		Metadata
+	}
+
+	internal readonly record struct PlaylistColumnSpec(
+		string Key,
+		string Header,
+		int Width,
+		Func<VideoFileInfo, string> GetValue,
+		Func<VideoFileInfo, VideoFileInfo, int>? Compare = null);
+
+	internal static class PlaylistColumns
+	{
+		public static IReadOnlyList<PlaylistColumnSpec> GetSpecs(bool extended) =>
+			extended ? ExtendedSpecs : DefaultSpecs;
+
+		public static int IndexOfKey(string key, bool extended)
+		{
+			var specs = GetSpecs(extended);
+			for (int i = 0; i < specs.Count; i++)
+			{
+				if (string.Equals(specs[i].Key, key, StringComparison.OrdinalIgnoreCase))
+				{
+					return i;
+				}
+			}
+			return -1;
+		}
+
+		public static IReadOnlyList<string> BuildRow(VideoFileInfo file, bool extended) =>
+			GetSpecs(extended).Select(spec => spec.GetValue(file)).ToList();
+
+		public static IReadOnlyList<string> BuildRowForSpecs(VideoFileInfo file, IReadOnlyList<PlaylistColumnSpec> visibleSpecs) =>
+			visibleSpecs.Select(spec => spec.GetValue(file)).ToList();
+
+		public static int Compare(VideoFileInfo a, VideoFileInfo b, int columnIndex, bool extended, SortOrder order)
+		{
+			var specs = GetSpecs(extended);
+			if (columnIndex < 0 || columnIndex >= specs.Count) return 0;
+			var spec = specs[columnIndex];
+			int result = spec.Compare != null
+				? spec.Compare(a, b)
+				: string.Compare(spec.GetValue(a), spec.GetValue(b), StringComparison.OrdinalIgnoreCase);
+			return order == SortOrder.Descending ? -result : result;
+		}
+
+		public static bool MatchesFilter(VideoFileInfo file, string? filterText, PlaylistFilterField field)
+		{
+			if (string.IsNullOrWhiteSpace(filterText)) return true;
+			var text = filterText.Trim();
+
+			if (text.Contains(':'))
+			{
+				var colon = text.IndexOf(':');
+				var tag = text[..colon].Trim();
+				var value = text[(colon + 1)..].Trim();
+				if (!string.IsNullOrEmpty(tag) && !string.IsNullOrEmpty(value))
+				{
+					return MatchesField(file, MapTagToField(tag), value);
+				}
+			}
+
+			return field switch
+			{
+				PlaylistFilterField.All => MatchesAllFields(file, text),
+				_ => MatchesField(file, field, text)
+			};
+		}
+
+		private static PlaylistFilterField MapTagToField(string tag) => tag.ToLowerInvariant() switch
+		{
+			"name" or "display" or "displayname" => PlaylistFilterField.DisplayName,
+			"title" => PlaylistFilterField.Title,
+			"artist" => PlaylistFilterField.Artist,
+			"album" => PlaylistFilterField.Album,
+			"genre" => PlaylistFilterField.Genre,
+			"comment" => PlaylistFilterField.Comment,
+			"file" or "filename" => PlaylistFilterField.Filename,
+			"dir" or "directory" or "folder" => PlaylistFilterField.Directory,
+			"path" => PlaylistFilterField.FilePath,
+			"ext" or "extension" => PlaylistFilterField.Extension,
+			"format" or "container" => PlaylistFilterField.Format,
+			"codec" or "vcodec" or "video" => PlaylistFilterField.VideoCodec,
+			"acodec" or "audio" => PlaylistFilterField.AudioCodec,
+			"res" or "resolution" => PlaylistFilterField.Resolution,
+			"meta" or "metadata" or "tag" => PlaylistFilterField.Metadata,
+			_ => PlaylistFilterField.All
+		};
+
+		private static bool MatchesAllFields(VideoFileInfo file, string term)
+		{
+			foreach (PlaylistFilterField f in Enum.GetValues(typeof(PlaylistFilterField)))
+			{
+				if (f == PlaylistFilterField.All) continue;
+				if (MatchesField(file, f, term)) return true;
+			}
+			return false;
+		}
+
+		private static bool MatchesField(VideoFileInfo file, PlaylistFilterField field, string term)
+		{
+			if (field == PlaylistFilterField.All) return MatchesAllFields(file, term);
+
+			var haystack = field switch
+			{
+				PlaylistFilterField.DisplayName => GetDisplayName(file),
+				PlaylistFilterField.Title => file.Title,
+				PlaylistFilterField.Artist => file.Artist,
+				PlaylistFilterField.Album => file.Album,
+				PlaylistFilterField.Genre => file.Genre,
+				PlaylistFilterField.Comment => file.Comment,
+				PlaylistFilterField.Filename => file.Filename,
+				PlaylistFilterField.Directory => file.Directory,
+				PlaylistFilterField.FilePath => file.FilePath,
+				PlaylistFilterField.Extension => file.Extension,
+				PlaylistFilterField.Format => file.FormatName,
+				PlaylistFilterField.VideoCodec => file.VideoCodec,
+				PlaylistFilterField.AudioCodec => file.AudioCodec,
+				PlaylistFilterField.Resolution => file.Resolution,
+				PlaylistFilterField.Metadata => FormatMetadata(file),
+				_ => string.Empty
+			};
+
+			if (haystack.Contains(term, StringComparison.OrdinalIgnoreCase)) return true;
+
+			if (field is PlaylistFilterField.VideoCodec or PlaylistFilterField.AudioCodec or PlaylistFilterField.All)
+			{
+				if (file.VideoCodec.Contains(term, StringComparison.OrdinalIgnoreCase)) return true;
+				if (file.AudioCodec.Contains(term, StringComparison.OrdinalIgnoreCase)) return true;
+			}
+
+			return false;
+		}
+
+		private static string GetDisplayName(VideoFileInfo file) =>
+			string.IsNullOrWhiteSpace(file.Title) ? file.Filename : file.Title;
+
+		private static string FormatMetadata(VideoFileInfo file) => file.Metadata.Count == 0
+			? string.Empty
+			: string.Join("; ", file.Metadata.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase).Select(kvp => $"{kvp.Key}={kvp.Value}"));
+
+		private static readonly IReadOnlyList<PlaylistColumnSpec> DefaultSpecs = new List<PlaylistColumnSpec>
+		{
+			new("displayName", "Display Name", 145, f => GetDisplayName(f)),
+			new("duration", "Duration", 72, f => f.DurationFormatted, (a, b) => a.DurationMs.CompareTo(b.DurationMs)),
+			new("resolution", "Resolution", 90, f => f.Resolution, (a, b) => a.Width != b.Width ? a.Width.CompareTo(b.Width) : a.Height.CompareTo(b.Height)),
+			new("hasAudio", "Has Audio", 72, f => f.HasAudio ? "Yes" : "No"),
+			new("videoCodec", "Video Codec", 95, f => f.VideoCodec),
+			new("audioCodec", "Audio Codec", 95, f => f.AudioCodec),
+			new("fileSize", "File Size", 90, f => f.FileSizeFormatted, (a, b) => a.FileSize.CompareTo(b.FileSize)),
+			new("title", "Title", 110, f => f.Title),
+			new("artist", "Artist", 95, f => f.Artist),
+			new("album", "Album", 110, f => f.Album),
+			new("genre", "Genre", 90, f => f.Genre),
+			new("comment", "Comment", 140, f => f.Comment),
+			new("frameRate", "Frame Rate", 80, f => f.FrameRate > 0 ? f.FrameRate.ToString("0.###") : string.Empty, (a, b) => a.FrameRate.CompareTo(b.FrameRate)),
+			new("format", "Format", 90, f => f.FormatName),
+			new("filename", "Filename", 160, f => f.Filename),
+			new("extension", "Extension", 70, f => f.Extension),
+			new("directory", "Directory", 200, f => f.Directory),
+			new("probeError", "Probe Error", 80, f => f.ProbingError ? "Yes" : "No")
+		};
+
+		private static readonly IReadOnlyList<PlaylistColumnSpec> ExtendedSpecs = new List<PlaylistColumnSpec>
+		{
+			new("displayName", "Display Name", 220, f => GetDisplayName(f)),
+			new("title", "Title", 160, f => f.Title),
+			new("artist", "Artist", 120, f => f.Artist),
+			new("album", "Album", 120, f => f.Album),
+			new("genre", "Genre", 100, f => f.Genre),
+			new("comment", "Comment", 160, f => f.Comment),
+			new("duration", "Duration", 90, f => f.DurationFormatted, (a, b) => a.DurationMs.CompareTo(b.DurationMs)),
+			new("durationMs", "Duration (ms)", 100, f => f.DurationMs.ToString(), (a, b) => a.DurationMs.CompareTo(b.DurationMs)),
+			new("resolution", "Resolution", 100, f => f.Resolution, (a, b) => a.Width != b.Width ? a.Width.CompareTo(b.Width) : a.Height.CompareTo(b.Height)),
+			new("width", "Width", 70, f => f.Width.ToString(), (a, b) => a.Width.CompareTo(b.Width)),
+			new("height", "Height", 70, f => f.Height.ToString(), (a, b) => a.Height.CompareTo(b.Height)),
+			new("frameRate", "Frame Rate", 90, f => f.FrameRate > 0 ? f.FrameRate.ToString("0.###") : string.Empty, (a, b) => a.FrameRate.CompareTo(b.FrameRate)),
+			new("aspectRatio", "Aspect Ratio", 90, f => f.AspectRatio),
+			new("pixelFormat", "Pixel Format", 100, f => f.PixelFormat),
+			new("format", "Format", 100, f => f.FormatName),
+			new("videoCodec", "Video Codec", 110, f => f.VideoCodec),
+			new("videoBitrate", "Video Bitrate", 110, f => f.VideoBitrate > 0 ? f.VideoBitrate.ToString() : string.Empty, (a, b) => a.VideoBitrate.CompareTo(b.VideoBitrate)),
+			new("hasVideo", "Has Video", 80, f => f.HasVideo ? "Yes" : "No"),
+			new("hasAudio", "Has Audio", 80, f => f.HasAudio ? "Yes" : "No"),
+			new("audioCodec", "Audio Codec", 110, f => f.AudioCodec),
+			new("audioChannels", "Audio Channels", 100, f => f.AudioChannels > 0 ? f.AudioChannels.ToString() : string.Empty, (a, b) => a.AudioChannels.CompareTo(b.AudioChannels)),
+			new("audioSampleRate", "Audio Sample Rate", 120, f => f.AudioSampleRate > 0 ? f.AudioSampleRate.ToString() : string.Empty, (a, b) => a.AudioSampleRate.CompareTo(b.AudioSampleRate)),
+			new("audioBitrate", "Audio Bitrate", 110, f => f.AudioBitrate > 0 ? f.AudioBitrate.ToString() : string.Empty, (a, b) => a.AudioBitrate.CompareTo(b.AudioBitrate)),
+			new("filename", "Filename", 180, f => f.Filename),
+			new("extension", "Extension", 90, f => f.Extension),
+			new("directory", "Directory", 260, f => f.Directory),
+			new("filePath", "File Path", 360, f => f.FilePath),
+			new("fileSize", "File Size", 100, f => f.FileSizeFormatted, (a, b) => a.FileSize.CompareTo(b.FileSize)),
+			new("fileSizeBytes", "File Size (bytes)", 120, f => f.FileSize.ToString(), (a, b) => a.FileSize.CompareTo(b.FileSize)),
+			new("createdUtc", "Created (UTC)", 140, f => f.CreationDate == DateTime.MinValue ? string.Empty : f.CreationDate.ToString("u"), (a, b) => a.CreationDate.CompareTo(b.CreationDate)),
+			new("modifiedUtc", "Modified (UTC)", 140, f => f.LastModified == DateTime.MinValue ? string.Empty : f.LastModified.ToString("u"), (a, b) => a.LastModified.CompareTo(b.LastModified)),
+			new("accessedUtc", "Accessed (UTC)", 140, f => f.LastAccessed == DateTime.MinValue ? string.Empty : f.LastAccessed.ToString("u"), (a, b) => a.LastAccessed.CompareTo(b.LastAccessed)),
+			new("fileHash", "File Hash", 220, f => f.FileHash),
+			new("thumbnailPath", "Thumbnail Path", 180, f => f.ThumbnailPath),
+			new("lastScannedUtc", "Last Scanned (UTC)", 150, f => f.LastScanned == DateTime.MinValue ? string.Empty : f.LastScanned.ToString("u"), (a, b) => a.LastScanned.CompareTo(b.LastScanned)),
+			new("scanCount", "Scan Count", 90, f => f.ScanCount.ToString(), (a, b) => a.ScanCount.CompareTo(b.ScanCount)),
+			new("probeError", "Probe Error", 90, f => f.ProbingError ? "Yes" : "No"),
+			new("probeErrorMessage", "Probe Error Message", 220, f => f.ProbeErrorMessage),
+			new("metadata", "Metadata", 300, FormatMetadata)
+		};
+	}
+}

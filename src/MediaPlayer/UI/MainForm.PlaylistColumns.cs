@@ -1,0 +1,172 @@
+using System;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace MediaPlayer
+{
+	public sealed partial class MainForm
+	{
+		private void OnPlaylistColumnHeaderRightClicked(int displayColumn, Point location)
+		{
+			if (_playlistView.View != View.Details) return;
+			var specIndex = _columnLayout.SpecIndexFromDisplay(displayColumn, _showExtendedPlaylistColumns);
+			if (specIndex < 0) return;
+			var specs = PlaylistColumns.GetSpecs(_showExtendedPlaylistColumns);
+			var spec = specs[specIndex];
+
+			var menu = BuildThemedContextMenu();
+			menu.Items.Add(new ToolStripMenuItem("Sort Ascending", null, (_, __) =>
+			{
+				SortPlaylist(displayColumn, SortOrder.Ascending);
+				menu.Close();
+			}));
+			menu.Items.Add(new ToolStripMenuItem("Sort Descending", null, (_, __) =>
+			{
+				SortPlaylist(displayColumn, SortOrder.Descending);
+				menu.Close();
+			}));
+			menu.Items.Add(new ToolStripSeparator());
+			menu.Items.Add(new ToolStripMenuItem("Hide This Column", null, (_, __) =>
+			{
+				HidePlaylistColumn(spec.Key);
+				menu.Close();
+			})
+			{
+				Enabled = _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns).Count > 1
+			});
+			menu.Items.Add(new ToolStripSeparator());
+
+			var sortByMenu = new ToolStripMenuItem("Sort By");
+			for (int level = 1; level <= PlaylistSortStack.MaxLevels; level++)
+			{
+				int capturedLevel = level;
+				sortByMenu.DropDownItems.Add(new ToolStripMenuItem($"Set as Sort #{level} (Ascending)", null, (_, __) =>
+				{
+					SetSortLevel(capturedLevel, spec.Key, SortOrder.Ascending);
+					menu.Close();
+				}));
+				sortByMenu.DropDownItems.Add(new ToolStripMenuItem($"Set as Sort #{level} (Descending)", null, (_, __) =>
+				{
+					SetSortLevel(capturedLevel, spec.Key, SortOrder.Descending);
+					menu.Close();
+				}));
+			}
+			sortByMenu.DropDownItems.Add(new ToolStripSeparator());
+			sortByMenu.DropDownItems.Add(new ToolStripMenuItem("Clear All Sort Levels", null, (_, __) =>
+			{
+				ChangeSortStack(stack => stack.Clear());
+				menu.Close();
+			}));
+			menu.Items.Add(sortByMenu);
+			menu.Closed += (_, __) => BeginInvoke(new Action(() => menu.Dispose()));
+			menu.Show(_playlistView, location);
+		}
+
+		private void HidePlaylistColumn(string key)
+		{
+			// Hiding the last visible column would leave an empty, unusable header.
+			if (_columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns).Count <= 1) return;
+			_columnLayout.HideColumn(key);
+			ConfigurePlaylistColumns();
+			_ = RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true);
+			RequestSaveUserSettings();
+		}
+
+		private void ShowPlaylistColumn(string key)
+		{
+			_columnLayout.ShowColumn(key);
+			ConfigurePlaylistColumns();
+			_ = RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true);
+			RequestSaveUserSettings();
+		}
+
+		private void BuildPlaylistColumnsContextMenu(ContextMenuStrip menu)
+		{
+			var columnsMenu = new ToolStripMenuItem("Columns");
+			// Built on every open: the column set changes with Extended Columns and the check state changes
+			// from the header menu, so a menu built once at startup would go stale.
+			columnsMenu.DropDownItems.Add(new ToolStripMenuItem("(placeholder)"));
+			columnsMenu.DropDownOpening += (_, __) => PopulateColumnsSubmenu(columnsMenu);
+			menu.Items.Add(new ToolStripSeparator());
+			menu.Items.Add(columnsMenu);
+		}
+
+		private void PopulateColumnsSubmenu(ToolStripMenuItem columnsMenu)
+		{
+			columnsMenu.DropDownItems.Clear();
+			var visibleCount = _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns).Count;
+			foreach (var spec in PlaylistColumns.GetSpecs(_showExtendedPlaylistColumns))
+			{
+				var capturedKey = spec.Key;
+				var isVisible = !_columnLayout.IsHidden(capturedKey);
+				columnsMenu.DropDownItems.Add(new ToolStripMenuItem(spec.Header, null, (_, __) =>
+				{
+					if (isVisible) HidePlaylistColumn(capturedKey);
+					else ShowPlaylistColumn(capturedKey);
+				})
+				{
+					Checked = isVisible,
+					Enabled = !isVisible || visibleCount > 1
+				});
+			}
+			columnsMenu.DropDownItems.Add(new ToolStripSeparator());
+			columnsMenu.DropDownItems.Add(new ToolStripMenuItem("Reset Columns to Default", null, (_, __) =>
+			{
+				_columnLayout.Reset(_showExtendedPlaylistColumns);
+				ConfigurePlaylistColumns();
+				_ = RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true);
+				RequestSaveUserSettings();
+			}));
+		}
+
+		private void SetSortLevel(int level, string columnKey, SortOrder order) =>
+			ChangeSortStack(stack => stack.SetLevel(level, columnKey, order));
+
+		/// <summary>Applies <paramref name="change"/> to the sort stack, reorders the playlist, and persists it.</summary>
+		private void ChangeSortStack(Action<PlaylistSortStack> change)
+		{
+			lock (_stateLock)
+			{
+				change(_sortStack);
+			}
+			ApplyPlaylistSortStack();
+			RequestSaveUserSettings();
+		}
+
+		private void ApplyPlaylistSortStack()
+		{
+			bool sorted;
+			lock (_stateLock)
+			{
+				sorted = SortPlaylistLocked();
+			}
+			UpdateSortIndicator();
+			if (sorted)
+			{
+				UpdatePlaylistView();
+			}
+		}
+
+		/// <summary>Shows the header arrow for the primary sort level.</summary>
+		private void UpdateSortIndicator()
+		{
+			PlaylistSortEntry? primary = null;
+			lock (_stateLock)
+			{
+				if (_sortStack.Entries.Count > 0)
+				{
+					primary = _sortStack.Entries[0];
+				}
+			}
+			if (primary == null)
+			{
+				_playlistView.SetSortIndicator(-1, SortOrder.None);
+				return;
+			}
+			var specIndex = PlaylistColumns.IndexOfKey(primary.Value.ColumnKey, _showExtendedPlaylistColumns);
+			var column = specIndex < 0 ? -1 : _columnLayout.DisplayIndexFromSpec(specIndex, _showExtendedPlaylistColumns);
+			_playlistView.SetSortIndicator(column, primary.Value.Order);
+		}
+	}
+}

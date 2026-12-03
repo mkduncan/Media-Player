@@ -1,0 +1,12 @@
+# Normalise text to LF in the repository and check out CRLF (Windows-only project).
+* text=auto eol=crlf
+
+*.sh  text eol=lf
+
+*.ico binary
+*.png binary
+*.jpg binary
+*.onnx binary
+*.7z  binary
+*.dll binary
+*.exe binary

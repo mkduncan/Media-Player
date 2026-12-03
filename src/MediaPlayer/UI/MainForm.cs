@@ -1,0 +1,1280 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using LibVLCSharp.Shared;
+using LibVLCSharp.WinForms;
+using MediaPlayer.FaceAnalysis;
+using VlcMediaPlayer = LibVLCSharp.Shared.MediaPlayer;
+
+namespace MediaPlayer
+{
+	public sealed partial class MainForm : Form
+	{
+		private readonly object _stateLock = new();
+		private readonly object _thumbnailLock = new();
+		private readonly SemaphoreSlim _playbackSemaphore = new(1, 1);
+		private readonly List<VideoFileInfo> _playlist = new();
+		private readonly ConcurrentDictionary<string, Image> _loadedThumbnails = new(StringComparer.OrdinalIgnoreCase);
+		private readonly LinkedList<string> _thumbnailLruOrder = new();
+		private readonly Dictionary<string, ListViewItem> _filePathToListViewItem = new(StringComparer.OrdinalIgnoreCase);
+		private readonly Dictionary<string, int> _playlistPathIndex = new(StringComparer.OrdinalIgnoreCase);
+		private readonly HashSet<string> _scanPendingRowPaths = new(StringComparer.OrdinalIgnoreCase);
+		private readonly object _scanPendingRowLock = new();
+		private Task? _scanRowUpdateTask;
+		private readonly Dictionary<Control, Rectangle> _originalBounds = new();
+		private readonly Dictionary<Control, float> _originalFontSizes = new();
+		private readonly Dictionary<Control, Font> _scaledFonts = new();
+		private bool _hasCustomSplitterDistance;
+		private readonly CancellationTokenSource _formCts = new();
+		private readonly SemaphoreSlim _scanGate = new(1, 1);
+
+		private LibVLC? _libVLC;
+		private VlcMediaPlayer? _mediaPlayer;
+		private Media? _currentMedia;
+		private MediaScanner? _scanner;
+		private ThumbnailCache? _thumbnailCache;
+		private PlaylistDatabase? _playlistDatabase;
+
+		private int _currentIndex = -1;
+		private ShuffleMode _shuffleMode = ShuffleMode.None;
+		private LoopMode _loopMode = LoopMode.None;
+		private List<int> _shuffledIndices = new();
+		private int _shuffledPosition = -1;
+		private bool _isFullscreen;
+		private bool _panel1CollapsedBeforeFullscreen;
+		private PlaylistViewMode _playlistViewModeBeforeFullscreen;
+		private bool _showExtendedPlaylistColumns;
+		private bool _faceAnalysisEnabled;
+		private bool _faceAnalysisShowBoxes = true;
+		private Rectangle _previousBounds;
+		private FormWindowState _windowStateBeforeFullscreen = FormWindowState.Normal;
+		private PlaylistViewMode _playlistViewMode = PlaylistViewMode.Details;
+		private VideoDisplayMode _displayMode = VideoDisplayMode.FitFrame;
+		private AudioNormalizationMode _audioNormalization = AudioNormalizationMode.None;
+		private VideoRotation _videoRotation = VideoRotation.Rotate0;
+		private float _playbackRate = 1.0f;
+		private bool _isMuted;
+		private bool _playOnAdd = true;
+		private bool _isClosing;
+		private int _volumeBeforeMute = Constants.DefaultVolumePercent;
+		private float _scaleFactor = 1.0f;
+		private PlayerState _playerState = PlayerState.Stopped;
+		private UITheme _currentTheme = UITheme.ModernDark;
+		private ThemeColors _themeColors;
+		private IconType _currentPlayIcon = IconType.Play;
+		private IconType _currentMuteIcon = IconType.VolumeHigh;
+		private string? _lastScannedDirectory;
+		private string? _currentlyPlayingVideoName;
+
+		private MenuStrip _menuStrip = null!;
+		private StatusStrip _statusStrip = null!;
+		private ToolStripStatusLabel _statusLabel = null!;
+		private ToolStripMenuItem _openFileMenuItem = null!;
+		private ToolStripMenuItem _openDirMenuItem = null!;
+		private ToolStripMenuItem _loadPlaylistMenuItem = null!;
+		private ToolStripMenuItem _savePlaylistMenuItem = null!;
+		private ToolStripMenuItem _rescanMenuItem = null!;
+		private SplitContainer _splitContainer = null!;
+		private Panel _controlPanel = null!;
+		private Panel _videoHostPanel = null!;
+		private VideoView _videoView = null!;
+		private FaceOverlayForm? _faceOverlayForm;
+		private Panel _faceAnalysisSummaryBar = null!;
+		private Label _faceAnalysisSummaryLabel = null!;
+		private PlaylistListView _playlistView = null!;
+		private ImageList _thumbnailImageList = null!;
+		private TrackBar _seekBar = null!;
+		private TrackBar _volumeBar = null!;
+		private Label _timeLabel = null!;
+		private Label _durationLabel = null!;
+		private TransportButton _playPauseButton = null!;
+		private TransportButton _stopButton = null!;
+		private TransportButton _nextButton = null!;
+		private TransportButton _prevButton = null!;
+		private TransportButton _muteButton = null!;
+		private TransportButton _shuffleButton = null!;
+		private TransportButton _loopButton = null!;
+		private ToolStripComboBox _filterFieldStrip = null!;
+		private ToolStripTextBox _filterSearchStrip = null!;
+		private ToolStripButton _filterClearStrip = null!;
+		private TableLayoutPanel _playlistLayout = null!;
+		private PlaylistFilterField _playlistFilterField = PlaylistFilterField.All;
+		private ProgressBar _progressBar = null!;
+		private System.Windows.Forms.Timer _uiTimer = null!;
+		private CancellationTokenSource? _searchDebounceCts;
+		private readonly PlaylistColumnLayout _columnLayout = new();
+		private readonly PlaylistSortStack _sortStack = new();
+		private ContextMenuStrip? _playlistContextMenuStrip;
+		private ToolStripMenuItem _playOnAddMenuItem = null!;
+		private long _lastUiTimeMs = -1;
+		private long _lastUiLengthMs = -1;
+		private int _lastSeekBarValue = -1;
+		private string _lastTimeLabelText = string.Empty;
+		private string _lastDurationLabelText = string.Empty;
+		private ToolTip _toolTip = null!;
+		private ToolTip _seekDragToolTip = null!;
+		private ToolTip _volumeDragToolTip = null!;
+		private ToolStripMenuItem _faceAnalysisEnableMenuItem = null!;
+		private ToolStripMenuItem _faceAnalysisShowBoxesMenuItem = null!;
+		private ToolStripMenuItem _playlistViewDetailsItem = null!;
+		private ToolStripMenuItem _playlistViewThumbnailsItem = null!;
+		private ToolStripMenuItem _playlistViewHiddenItem = null!;
+		private ToolStripMenuItem _showExtendedColumnsMenuItem = null!;
+		private ToolStripMenuItem _displayFitItem = null!;
+		private ToolStripMenuItem _displayStretchItem = null!;
+		private ToolStripMenuItem _displayNativeItem = null!;
+		private ToolStripMenuItem _displayFullscreenItem = null!;
+		private ToolStripMenuItem _audioNormNoneItem = null!;
+		private ToolStripMenuItem _audioNormPeakItem = null!;
+		private ToolStripMenuItem _audioNormLoudnessItem = null!;
+		private ToolStripMenuItem _rotation0Item = null!;
+		private ToolStripMenuItem _rotation90Item = null!;
+		private ToolStripMenuItem _rotation180Item = null!;
+		private ToolStripMenuItem _rotation270Item = null!;
+		private readonly Dictionary<UITheme, ToolStripMenuItem> _themeMenuItems = new();
+		private readonly Dictionary<float, ToolStripMenuItem> _speedMenuItems = new();
+		private static readonly float[] PlaybackSpeedPresets = { 0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f };
+
+		public MainForm(IReadOnlyList<string>? startupPaths = null)
+		{
+			if (startupPaths != null) _pendingExternalPaths.AddRange(startupPaths);
+			Text = Constants.AppName;
+			Icon = AppIcon.Get();
+			Size = new Size(1200, 800);
+			StartPosition = FormStartPosition.CenterScreen;
+			MinimumSize = new Size(900, 600);
+			KeyPreview = true;
+			_themeColors = ThemeManager.GetThemeColors(_currentTheme);
+			// Paint in theme colors from the first frame instead of flashing a white window during startup.
+			BackColor = _themeColors.Background;
+			HandleCreated += (_, __) => WindowTheming.ApplyTitleBar(this, _themeColors);
+
+			Shown += async (_, __) => await InitializeAsync();
+			FormClosing += OnFormClosing;
+			ResizeEnd += (_, __) => SyncFaceOverlayLayout();
+			Move += (_, __) => SyncFaceOverlayLayout();
+			KeyDown += OnMainFormKeyDown;
+			DpiChanged += (_, __) => { UpdateDpiScale(); ScaleControls(); ApplyMenuIcons(); };
+			Disposed += (_, __) => _nowPlayingFont?.Dispose();
+		}
+
+		private async Task InitializeAsync()
+		{
+			try
+			{
+				await InitializeCoreAsync();
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Critical, $"Initialization failed: {ex}");
+				MessageBox.Show(this, $"{Constants.AppName} couldn't start.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
+					Constants.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+				Close();
+			}
+		}
+
+		private async Task InitializeCoreAsync()
+		{
+			SetStatus("Initializing...");
+			var settings = await Task.Run(UserSettings.Load).ConfigureAwait(true);
+			_audioNormalization = settings.AudioNormalization;
+
+			SetStatus("Initializing VLC...");
+			var vlcInitialized = await InitializeVlcAsync(settings.AudioNormalization);
+			if (!vlcInitialized)
+			{
+				MessageBox.Show(this, "The video engine (LibVLC) could not be started, so the player has to close. Details were written to the log.",
+					Constants.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+				Close();
+				return;
+			}
+
+			SetupUI();
+			ApplyUserSettings(settings);
+			_uiReady = true;
+			_videoView.MediaPlayer = _mediaPlayer;
+			UpdateDpiScale();
+			BeginInvoke((Action)StoreOriginalBounds);
+
+			await InitializeDatabaseAsync();
+			SetStatus("Ready");
+			IsReady = true;
+			OpenPendingExternalPaths();
+		}
+
+		/// <summary>True once VLC, the UI, and the playlist database have finished initializing.</summary>
+		internal bool IsReady { get; private set; }
+
+		/// <summary>True once the controls exist and saved settings have been applied to them.</summary>
+		private bool _uiReady;
+
+		private async Task<bool> InitializeVlcAsync(AudioNormalizationMode normalizationMode)
+		{
+			try
+			{
+				var vlcPath = FindVlcPath();
+				if (!string.IsNullOrWhiteSpace(vlcPath))
+				{
+					Core.Initialize(vlcPath);
+				}
+				else
+				{
+					try
+					{
+						Core.Initialize();
+					}
+					catch (Exception ex)
+					{
+						Logger.Log(Logger.Level.Warning, $"Automatic VLC runtime discovery failed: {ex.Message}");
+						var userSelectedPath = PromptForVlcPath();
+						if (string.IsNullOrWhiteSpace(userSelectedPath))
+						{
+							return false;
+						}
+
+						Core.Initialize(userSelectedPath);
+					}
+				}
+
+				return await Task.Run(() => CreateLibVlcEngine(normalizationMode)).ConfigureAwait(true);
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Error, $"VLC init failed: {ex.Message}");
+				return false;
+			}
+		}
+
+		private string? PromptForVlcPath()
+		{
+			var result = MessageBox.Show(
+				"VLC libraries were not found automatically. Would you like to locate them manually?",
+				"VLC Not Found",
+				MessageBoxButtons.YesNo,
+				MessageBoxIcon.Question);
+			if (result != DialogResult.Yes)
+			{
+				return null;
+			}
+
+			using var dialog = new FolderBrowserDialog { Description = "Select folder containing libvlc.dll" };
+			if (dialog.ShowDialog(this) != DialogResult.OK)
+			{
+				return null;
+			}
+
+			var direct = dialog.SelectedPath;
+			if (ContainsLibVlcBinary(direct))
+			{
+				return direct;
+			}
+
+			var knownChildren = new[]
+			{
+				Path.Combine(direct, "libvlc"),
+				Path.Combine(direct, "x64"),
+				Path.Combine(direct, "win-x64"),
+				Path.Combine(direct, "runtimes", "win-x64", "native"),
+				Path.Combine(direct, "runtimes", "win-x64", "native", "libvlc")
+			};
+			foreach (var child in knownChildren)
+			{
+				if (Directory.Exists(child) && ContainsLibVlcBinary(child))
+				{
+					return child;
+				}
+			}
+
+			MessageBox.Show(
+				"The selected folder does not contain libvlc.dll.",
+				"Invalid VLC Folder",
+				MessageBoxButtons.OK,
+				MessageBoxIcon.Warning);
+			return null;
+		}
+
+		private async Task InitializeDatabaseAsync()
+		{
+			try
+			{
+				var (playlistDb, thumbCache, scanner) = await Task.Run(() =>
+				{
+					Directory.CreateDirectory(AppPaths.DataDirectory);
+					return (
+						new PlaylistDatabase(AppPaths.PlaylistDatabasePath),
+						new ThumbnailCache(AppPaths.ThumbnailsDirectory),
+						new MediaScanner());
+				}).ConfigureAwait(true);
+				_playlistDatabase = playlistDb;
+				_thumbnailCache = thumbCache;
+				_scanner = scanner;
+				SetScanningEnabled(true);
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Error, $"Database init failed: {ex.Message}");
+				SetStatus("Database unavailable");
+				SetScanningEnabled(false);
+			}
+		}
+
+		private void SetupUI()
+		{
+			SuspendLayout();
+			InitializeBackgroundWork();
+			_columnLayout.Reset(false);
+			SetupMenu();
+			SetupSplitContainer();
+			SetupControlPanel();
+			SetupStatusStrip();
+			SetupContextMenus();
+			SetupEventHandlers();
+			ApplyMenuIcons();
+			// Dock order: Fill first, bottom chrome, top menu last — avoids client area overlapping the menu.
+			Controls.Add(_splitContainer);
+			Controls.Add(_faceAnalysisSummaryBar);
+			Controls.Add(_statusStrip);
+			_menuStrip.Dock = DockStyle.Top;
+			Controls.Add(_menuStrip);
+			MainMenuStrip = _menuStrip;
+			ResumeLayout(true);
+		}
+
+		private static readonly string[] PlaylistFilterFieldLabels =
+		{
+			"All fields", "Display name", "Title", "Artist", "Album", "Genre", "Comment",
+			"Filename", "Directory", "File path", "Extension", "Format", "Video codec",
+			"Audio codec", "Resolution", "Embedded metadata"
+		};
+
+		private void SetupMenu()
+		{
+			_menuStrip = new MenuStrip();
+			var fileMenu = new ToolStripMenuItem("&File");
+			_openFileMenuItem = new ToolStripMenuItem("Add Files...", null, async (_, __) => await OpenFileAsync())
+			{
+				ShortcutKeys = Keys.Control | Keys.O,
+			};
+			_openDirMenuItem = new ToolStripMenuItem("Add Folder...", null, async (_, __) => await OpenDirectoryAsync())
+			{
+				ShortcutKeys = Keys.Control | Keys.Shift | Keys.O,
+			};
+			fileMenu.DropDownItems.Add(WithIcon(_openFileMenuItem, IconType.AddFiles));
+			fileMenu.DropDownItems.Add(WithIcon(_openDirMenuItem, IconType.AddFolder));
+			fileMenu.DropDownItems.Add(new ToolStripSeparator());
+			_loadPlaylistMenuItem = new ToolStripMenuItem("Open Playlist...", null, async (_, __) => await LoadPlaylistAsync())
+			{
+				ShortcutKeys = Keys.Control | Keys.L,
+			};
+			_savePlaylistMenuItem = new ToolStripMenuItem("Save Playlist...", null, async (_, __) => await SavePlaylistAsync())
+			{
+				ShortcutKeys = Keys.Control | Keys.S,
+			};
+			fileMenu.DropDownItems.Add(WithIcon(_loadPlaylistMenuItem, IconType.OpenPlaylist));
+			fileMenu.DropDownItems.Add(WithIcon(_savePlaylistMenuItem, IconType.SavePlaylist));
+			fileMenu.DropDownItems.Add(new ToolStripSeparator());
+			fileMenu.DropDownItems.Add(new ToolStripMenuItem("Exit", null, (_, __) => Close())
+			{
+				ShortcutKeys = Keys.Alt | Keys.F4,
+			});
+
+			var playbackMenu = new ToolStripMenuItem("&Playback");
+			playbackMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Play/Pause", null, async (_, __) => await TogglePlayPauseAsync())
+			{
+				ShortcutKeys = Keys.Control | Keys.P,
+			}, IconType.Play));
+			playbackMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Stop", null, async (_, __) => await StopPlaybackAsync())
+			{
+				ShortcutKeys = Keys.Control | Keys.Shift | Keys.S,
+			}, IconType.Stop));
+			playbackMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Next", null, async (_, __) => await PlayNextAsync())
+			{
+				ShortcutKeys = Keys.Control | Keys.N,
+			}, IconType.Next));
+			playbackMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Previous", null, async (_, __) => await PlayPreviousAsync())
+			{
+				ShortcutKeys = Keys.Control | Keys.B,
+			}, IconType.Previous));
+			var audioMenu = WithIcon(new ToolStripMenuItem("Audio Normalization"), IconType.AudioLevels);
+			_audioNormNoneItem = new ToolStripMenuItem("None", null, async (_, __) => await ApplyAudioNormalizationAsync(AudioNormalizationMode.None));
+			_audioNormPeakItem = new ToolStripMenuItem("Peak", null, async (_, __) => await ApplyAudioNormalizationAsync(AudioNormalizationMode.Peak));
+			_audioNormLoudnessItem = new ToolStripMenuItem("Loudness", null, async (_, __) => await ApplyAudioNormalizationAsync(AudioNormalizationMode.Loudness));
+			audioMenu.DropDownItems.AddRange(new ToolStripItem[] { _audioNormNoneItem, _audioNormPeakItem, _audioNormLoudnessItem });
+			var rotationMenu = WithIcon(new ToolStripMenuItem("Rotation"), IconType.Rotate);
+			_rotation0Item = new ToolStripMenuItem("0°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate0));
+			_rotation90Item = new ToolStripMenuItem("90°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate90));
+			_rotation180Item = new ToolStripMenuItem("180°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate180));
+			_rotation270Item = new ToolStripMenuItem("270°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate270));
+			rotationMenu.DropDownItems.AddRange(new ToolStripItem[] { _rotation0Item, _rotation90Item, _rotation180Item, _rotation270Item });
+			playbackMenu.DropDownItems.Add(new ToolStripSeparator());
+			playbackMenu.DropDownItems.Add(audioMenu);
+			playbackMenu.DropDownItems.Add(rotationMenu);
+			playbackMenu.DropDownItems.Add(new ToolStripSeparator());
+			var speedMenu = WithIcon(new ToolStripMenuItem("Speed"), IconType.Speed);
+			foreach (var (label, rate) in new (string, float)[]
+			{
+				("0.25×", 0.25f), ("0.5×", 0.5f), ("0.75×", 0.75f),
+				("Normal", 1.0f), ("1.25×", 1.25f), ("1.5×", 1.5f),
+				("2×", 2.0f), ("3×", 3.0f), ("4×", 4.0f)
+			})
+			{
+				var item = new ToolStripMenuItem(label, null, (_, __) => SetPlaybackRate(rate));
+				_speedMenuItems[rate] = item;
+				speedMenu.DropDownItems.Add(item);
+			}
+			playbackMenu.DropDownItems.Add(speedMenu);
+			_playOnAddMenuItem = new ToolStripMenuItem("Play When Adding Files", null, (_, __) =>
+			{
+				_playOnAdd = _playOnAddMenuItem.Checked;
+				RequestSaveUserSettings();
+			})
+			{
+				CheckOnClick = true,
+				Checked = true
+			};
+			playbackMenu.DropDownItems.Add(new ToolStripSeparator());
+			playbackMenu.DropDownItems.Add(_playOnAddMenuItem);
+
+			var viewMenu = new ToolStripMenuItem("&View");
+			var playlistViewMenu = WithIcon(new ToolStripMenuItem("Playlist View"), IconType.PlaylistView);
+			_playlistViewDetailsItem = new ToolStripMenuItem("Details", null, (_, __) => SetPlaylistViewMode(PlaylistViewMode.Details));
+			_playlistViewThumbnailsItem = new ToolStripMenuItem("Thumbnails", null, (_, __) => SetPlaylistViewMode(PlaylistViewMode.Thumbnails));
+			_playlistViewHiddenItem = new ToolStripMenuItem("Hidden", null, (_, __) => SetPlaylistViewMode(PlaylistViewMode.Hidden));
+			playlistViewMenu.DropDownItems.AddRange(new ToolStripItem[] { _playlistViewDetailsItem, _playlistViewThumbnailsItem, _playlistViewHiddenItem });
+			_showExtendedColumnsMenuItem = new ToolStripMenuItem("Show All Metadata Columns", null, (_, __) => ToggleExtendedPlaylistColumns())
+			{
+				CheckOnClick = true
+			};
+			var displayMenu = WithIcon(new ToolStripMenuItem("Display Mode"), IconType.DisplayMode);
+			_displayFitItem = new ToolStripMenuItem(DescribeDisplayMode(VideoDisplayMode.FitFrame), null, (_, __) => SetDisplayMode(VideoDisplayMode.FitFrame));
+			_displayStretchItem = new ToolStripMenuItem(DescribeDisplayMode(VideoDisplayMode.Stretch), null, (_, __) => SetDisplayMode(VideoDisplayMode.Stretch));
+			_displayNativeItem = new ToolStripMenuItem(DescribeDisplayMode(VideoDisplayMode.Native), null, (_, __) => SetDisplayMode(VideoDisplayMode.Native));
+			_displayFullscreenItem = new ToolStripMenuItem(DescribeDisplayMode(VideoDisplayMode.Fullscreen), null, (_, __) => ToggleFullscreen())
+			{
+				ShortcutKeys = Keys.F11
+			};
+			displayMenu.DropDownItems.AddRange(new ToolStripItem[] { _displayFitItem, _displayStretchItem, _displayNativeItem, _displayFullscreenItem });
+			var themeMenu = WithIcon(new ToolStripMenuItem("Theme"), IconType.Theme);
+			foreach (UITheme theme in Enum.GetValues(typeof(UITheme)))
+			{
+				var item = new ToolStripMenuItem(ThemeManager.DisplayName(theme), null, (_, __) => SetTheme(theme));
+				_themeMenuItems[theme] = item;
+				themeMenu.DropDownItems.Add(item);
+			}
+			_faceAnalysisEnableMenuItem = new ToolStripMenuItem("Enable Face Analysis", null, (_, __) => ToggleFaceAnalysisEnabled())
+			{
+				CheckOnClick = true
+			};
+			_faceAnalysisShowBoxesMenuItem = new ToolStripMenuItem("Show Face Bounding Boxes", null, (_, __) => ToggleFaceAnalysisShowBoxes())
+			{
+				CheckOnClick = true,
+				Checked = true
+			};
+			viewMenu.DropDownItems.AddRange(new ToolStripItem[] { playlistViewMenu, _showExtendedColumnsMenuItem, displayMenu });
+			viewMenu.DropDownItems.Add(new ToolStripSeparator());
+			viewMenu.DropDownItems.Add(_faceAnalysisEnableMenuItem);
+			viewMenu.DropDownItems.Add(_faceAnalysisShowBoxesMenuItem);
+			viewMenu.DropDownItems.Add(new ToolStripSeparator());
+			viewMenu.DropDownItems.Add(themeMenu);
+
+			var toolsMenu = new ToolStripMenuItem("&Tools");
+			_rescanMenuItem = WithIcon(new ToolStripMenuItem("Rescan Last Folder", null, async (_, __) => await RescanLastDirectoryAsync()), IconType.Refresh);
+			toolsMenu.DropDownItems.Add(_rescanMenuItem);
+			toolsMenu.DropDownItems.Add(new ToolStripSeparator());
+			toolsMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Database Viewer...", null, (_, __) => ShowDatabaseViewer()), IconType.Database));
+			toolsMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Clean Cache...", null, async (_, __) => await CleanupCacheAsync()), IconType.Broom));
+			toolsMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Cache Statistics...", null, async (_, __) => await ShowCacheStatisticsAsync()), IconType.BarChart));
+			_cancelBackgroundWorkMenuItem = WithIcon(new ToolStripMenuItem("Cancel Background Task", null, (_, __) => CancelBackgroundWork())
+			{
+				Enabled = false
+			}, IconType.Cancel);
+			toolsMenu.DropDownItems.Add(new ToolStripSeparator());
+			toolsMenu.DropDownItems.Add(_cancelBackgroundWorkMenuItem);
+
+			_menuStrip.Items.AddRange(new ToolStripItem[] { fileMenu, playbackMenu, viewMenu, toolsMenu, BuildHelpMenu() });
+			SetupPlaylistFilterMenuItems();
+		}
+
+		private void SetupPlaylistFilterMenuItems()
+		{
+			_menuStrip.CanOverflow = true;
+			var filterInLabel = new ToolStripLabel("In") { Alignment = ToolStripItemAlignment.Right };
+			_filterFieldStrip = new ToolStripComboBox
+			{
+				Alignment = ToolStripItemAlignment.Right,
+				DropDownStyle = ComboBoxStyle.DropDownList,
+				FlatStyle = FlatStyle.Flat,
+				AutoSize = false,
+				Width = 140,
+				AccessibleName = "Metadata filter field"
+			};
+			_filterFieldStrip.Items.AddRange(PlaylistFilterFieldLabels);
+			_filterFieldStrip.SelectedIndex = 0;
+			_filterFieldStrip.SelectedIndexChanged += async (_, __) =>
+			{
+				ApplyPlaylistFilterFieldFromIndex(_filterFieldStrip.SelectedIndex);
+				RequestSaveUserSettings();
+				await SearchPlaylistAsync(_filterSearchStrip.Text);
+			};
+
+			_filterSearchStrip = new ToolStripTextBox
+			{
+				Alignment = ToolStripItemAlignment.Right,
+				AutoSize = false,
+				Width = 200,
+				AccessibleName = "Playlist metadata filter"
+			};
+			_filterSearchStrip.TextBox.PlaceholderText = "Filter (e.g. codec:h264 or ext:mkv)";
+			_filterSearchStrip.TextChanged += async (_, __) =>
+			{
+				RequestSaveUserSettings();
+				await SearchPlaylistAsync(_filterSearchStrip.Text);
+			};
+
+			_filterClearStrip = new ToolStripButton("Clear")
+			{
+				Alignment = ToolStripItemAlignment.Right,
+				DisplayStyle = ToolStripItemDisplayStyle.Text,
+				AccessibleName = "Clear playlist filter"
+			};
+			_filterClearStrip.Click += async (_, __) =>
+			{
+				_filterSearchStrip.Clear();
+				await SearchPlaylistAsync(string.Empty);
+			};
+
+			_menuStrip.Items.Add(_filterClearStrip);
+			_menuStrip.Items.Add(_filterSearchStrip);
+			_menuStrip.Items.Add(_filterFieldStrip);
+			_menuStrip.Items.Add(filterInLabel);
+		}
+
+		private void ApplyPlaylistFilterFieldFromIndex(int selectedIndex)
+		{
+			_playlistFilterField = selectedIndex switch
+			{
+				1 => PlaylistFilterField.DisplayName,
+				2 => PlaylistFilterField.Title,
+				3 => PlaylistFilterField.Artist,
+				4 => PlaylistFilterField.Album,
+				5 => PlaylistFilterField.Genre,
+				6 => PlaylistFilterField.Comment,
+				7 => PlaylistFilterField.Filename,
+				8 => PlaylistFilterField.Directory,
+				9 => PlaylistFilterField.FilePath,
+				10 => PlaylistFilterField.Extension,
+				11 => PlaylistFilterField.Format,
+				12 => PlaylistFilterField.VideoCodec,
+				13 => PlaylistFilterField.AudioCodec,
+				14 => PlaylistFilterField.Resolution,
+				15 => PlaylistFilterField.Metadata,
+				_ => PlaylistFilterField.All
+			};
+		}
+
+		private void SetupSplitContainer()
+		{
+			_splitContainer = new SplitContainer
+			{
+				Dock = DockStyle.Fill,
+				Orientation = Orientation.Vertical
+			};
+			_splitContainer.Resize += (_, __) => ApplySplitContainerConstraints();
+			_splitContainer.SplitterMoved += (_, __) =>
+			{
+				SyncFaceOverlayLayout();
+				if (_uiReady && !_isFullscreen)
+				{
+					_hasCustomSplitterDistance = true;
+					RequestSaveUserSettings();
+				}
+			};
+
+			var playlistPanel = new Panel { Dock = DockStyle.Fill };
+			_playlistLayout = new TableLayoutPanel
+			{
+				Dock = DockStyle.Fill,
+				ColumnCount = 1,
+				RowCount = 2,
+				Padding = Padding.Empty,
+				Margin = Padding.Empty
+			};
+			_playlistLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+			_playlistLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
+
+			_progressBar = new ProgressBar { Dock = DockStyle.Fill, Height = 14, Visible = false, Margin = Padding.Empty };
+
+			_playlistView = new PlaylistListView
+			{
+				Dock = DockStyle.Fill,
+				Margin = Padding.Empty,
+				View = View.Details,
+				HeaderStyle = ColumnHeaderStyle.Clickable,
+				FullRowSelect = true,
+				MultiSelect = false,
+				HideSelection = false,
+				AllowColumnReorder = true,
+				AccessibleName = "Playlist",
+				EmptyText = $"Your playlist is empty{Environment.NewLine}{Environment.NewLine}Drop videos, folders, or playlists here,{Environment.NewLine}or press Ctrl+O to add files."
+			};
+			ConfigurePlaylistColumns();
+			_playlistView.DoubleClick += async (_, __) =>
+			{
+				try
+				{
+					await PlaySelectedAsync();
+				}
+				catch (Exception ex)
+				{
+					Logger.Log(Logger.Level.Error, $"Double-click play error: {ex.Message}");
+					SetStatus("Error: Could not play selected video");
+				}
+			};
+			_playlistView.ColumnClick += (_, e) => SortPlaylist(e.Column);
+			_playlistView.ColumnReordered += OnPlaylistColumnReordered;
+			_playlistView.ColumnHeaderRightClicked += OnPlaylistColumnHeaderRightClicked;
+
+			_thumbnailImageList = new ImageList { ImageSize = new Size(Constants.ThumbnailWidth, Constants.ThumbnailHeight), ColorDepth = ColorDepth.Depth32Bit };
+			_playlistView.LargeImageList = _thumbnailImageList;
+
+			_playlistLayout.Controls.Add(_playlistView, 0, 0);
+			_playlistLayout.Controls.Add(_progressBar, 0, 1);
+			playlistPanel.Controls.Add(_playlistLayout);
+			_splitContainer.Panel1.Controls.Add(playlistPanel);
+
+			_videoHostPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black };
+			_videoView = new VideoView { Dock = DockStyle.Fill, BackColor = Color.Black, AccessibleName = "Video" };
+			_videoView.SizeChanged += (_, __) =>
+			{
+				if (_displayMode == VideoDisplayMode.Stretch) ApplyVideoScaling();
+			};
+			_videoHostPanel.Controls.Add(_videoView);
+			_videoHostPanel.Resize += (_, __) => SyncFaceOverlayLayout();
+			_videoView.Resize += (_, __) => SyncFaceOverlayLayout();
+			_splitContainer.Panel2.Controls.Add(_videoHostPanel);
+
+			ApplySplitContainerConstraints();
+			BeginInvoke((Action)(() => ApplySplitContainerConstraints()));
+		}
+
+		private void ApplySplitContainerConstraints(int? requestedDistance = null)
+		{
+			if (_splitContainer.IsDisposed)
+			{
+				return;
+			}
+
+			var width = _splitContainer.ClientSize.Width;
+			var available = Math.Max(0, width - _splitContainer.SplitterWidth);
+			if (available <= 0)
+			{
+				return;
+			}
+
+			const int desiredPanel1Min = 280;
+			const int desiredPanel2Min = 400;
+
+			var panel1Min = desiredPanel1Min;
+			var panel2Min = desiredPanel2Min;
+			if (panel1Min + panel2Min > available)
+			{
+				panel1Min = Math.Max(80, available / 3);
+				panel2Min = Math.Max(80, available - panel1Min);
+				if (panel1Min + panel2Min > available)
+				{
+					panel2Min = Math.Max(0, available - panel1Min);
+				}
+			}
+
+			// Reset mins first to avoid transient invalid state inside WinForms ApplyPanel*MinSize.
+			if (_splitContainer.Panel1MinSize != 0) _splitContainer.Panel1MinSize = 0;
+			if (_splitContainer.Panel2MinSize != 0) _splitContainer.Panel2MinSize = 0;
+			_splitContainer.Panel1MinSize = panel1Min;
+			_splitContainer.Panel2MinSize = panel2Min;
+
+			var min = _splitContainer.Panel1MinSize;
+			var max = width - _splitContainer.Panel2MinSize;
+			if (max < min)
+			{
+				return;
+			}
+
+			var preferred = requestedDistance is > 0
+				? requestedDistance.Value
+				: _hasCustomSplitterDistance
+					? _splitContainer.SplitterDistance
+					: (int)(width * 0.22f);
+			var clamped = Math.Clamp(preferred, min, max);
+			if (_splitContainer.SplitterDistance == clamped)
+			{
+				return;
+			}
+
+			_splitContainer.SplitterDistance = clamped;
+		}
+
+		private void SetupControlPanel()
+		{
+			_controlPanel = new Panel { Dock = DockStyle.Bottom, Height = 70 };
+			var layout = new TableLayoutPanel
+			{
+				Dock = DockStyle.Fill,
+				ColumnCount = 11,
+				RowCount = 1
+			};
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
+
+			_toolTip = new ToolTip { AutoPopDelay = 8000 };
+			_seekDragToolTip = new ToolTip { AutoPopDelay = 60000, ShowAlways = true };
+			_volumeDragToolTip = new ToolTip { AutoPopDelay = 60000, ShowAlways = true };
+
+			_prevButton = CreateIconButton(IconType.Previous, async (_, __) => await PlayPreviousAsync(), "Previous", "Previous (P)");
+			_playPauseButton = CreateIconButton(IconType.Play, async (_, __) => await TogglePlayPauseAsync(), "Play", "Play (Space)", primary: true);
+			_stopButton = CreateIconButton(IconType.Stop, async (_, __) => await StopPlaybackAsync(), "Stop", "Stop (Ctrl+Shift+S)");
+			_nextButton = CreateIconButton(IconType.Next, async (_, __) => await PlayNextAsync(), "Next", "Next (N)");
+			_shuffleButton = CreateIconButton(IconType.Shuffle, (_, __) => CycleShuffleMode(), "Shuffle", "Shuffle: Off");
+			_loopButton = CreateIconButton(IconType.Repeat, (_, __) => CycleLoopMode(), "Repeat", "Repeat: Off");
+			_muteButton = CreateIconButton(IconType.VolumeHigh, (_, __) => ToggleMute(), "Mute", "Mute (M)");
+			_muteButton.MouseUp += MuteButton_MouseUp;
+			_shuffleButton.MouseUp += ShuffleButton_MouseUp;
+			_loopButton.MouseUp += LoopButton_MouseUp;
+
+			_seekBar = new TrackBar
+			{
+				Minimum = 0,
+				Maximum = Constants.SeekBarMaxValue,
+				TickStyle = TickStyle.None,
+				Dock = DockStyle.Fill,
+				AccessibleName = "Seek"
+			};
+			_seekBar.MouseDown += SeekBar_MouseDown;
+			_seekBar.MouseUp += SeekBar_MouseUp;
+			_seekBar.MouseMove += SeekBar_MouseMove;
+			_seekBar.Scroll += SeekBar_Scroll;
+
+			_timeLabel = new Label
+			{
+				Text = "00:00",
+				Dock = DockStyle.Fill,
+				TextAlign = ContentAlignment.MiddleCenter,
+				AccessibleName = "Elapsed time"
+			};
+			_durationLabel = new Label
+			{
+				Text = "00:00",
+				Dock = DockStyle.Fill,
+				TextAlign = ContentAlignment.MiddleCenter,
+				AccessibleName = "Total duration"
+			};
+
+			_volumeBar = new TrackBar
+			{
+				Minimum = 0,
+				Maximum = 100,
+				Value = Constants.DefaultVolumePercent,
+				TickStyle = TickStyle.None,
+				Dock = DockStyle.Fill,
+				AccessibleName = "Volume"
+			};
+			_volumeBar.ValueChanged += VolumeBar_ValueChanged;
+			_volumeBar.MouseClick += (_, e) => VolumeBar_MouseClick(e);
+			_volumeBar.MouseDown += VolumeBar_MouseDown;
+			_volumeBar.MouseMove += VolumeBar_MouseMove;
+			_volumeBar.MouseUp += VolumeBar_MouseUp;
+			_volumeBar.Scroll += VolumeBar_Scroll;
+			if (_mediaPlayer != null)
+			{
+				_mediaPlayer.Volume = _volumeBar.Value;
+			}
+
+			layout.Controls.Add(_prevButton, 0, 0);
+			layout.Controls.Add(_playPauseButton, 1, 0);
+			layout.Controls.Add(_stopButton, 2, 0);
+			layout.Controls.Add(_nextButton, 3, 0);
+			layout.Controls.Add(_timeLabel, 4, 0);
+			layout.Controls.Add(_seekBar, 5, 0);
+			layout.Controls.Add(_durationLabel, 6, 0);
+			layout.Controls.Add(_volumeBar, 7, 0);
+			layout.Controls.Add(_muteButton, 8, 0);
+			layout.Controls.Add(_shuffleButton, 9, 0);
+			layout.Controls.Add(_loopButton, 10, 0);
+
+			_controlPanel.Controls.Add(layout);
+			_splitContainer.Panel2.Controls.Add(_controlPanel);
+
+			_uiTimer = new System.Windows.Forms.Timer { Interval = Constants.UIUpdateIntervalMs };
+			_uiTimer.Tick += (_, __) => UpdatePlaybackUi();
+		}
+
+		private void SetupStatusStrip()
+		{
+			_faceAnalysisSummaryBar = new Panel
+			{
+				Dock = DockStyle.Bottom,
+				Height = 26,
+				Visible = false
+			};
+			_faceAnalysisSummaryLabel = new Label
+			{
+				Dock = DockStyle.Fill,
+				TextAlign = ContentAlignment.MiddleLeft,
+				Padding = new Padding(8, 4, 8, 4),
+				AutoEllipsis = true,
+				Text = "No faces detected"
+			};
+			_faceAnalysisSummaryBar.Controls.Add(_faceAnalysisSummaryLabel);
+
+			_statusStrip = new StatusStrip();
+			_statusLabel = new ToolStripStatusLabel("Ready");
+			_statusStrip.Items.Add(_statusLabel);
+		}
+
+		private void SetScanProgressVisible(bool visible)
+		{
+			_progressBar.Visible = visible;
+			_playlistLayout.RowStyles[1] = new RowStyle(SizeType.Absolute, visible ? 14f : 0f);
+			if (!visible)
+			{
+				_progressBar.Value = 0;
+			}
+		}
+
+	private void SetupContextMenus()
+	{
+		// Context menu for playlist
+		_playlistContextMenuStrip = new ContextMenuStrip();
+		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem("Play", null, async (_, __) => await PlaySelectedAsync()), IconType.Play));
+		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem("Remove from Playlist", null, async (_, __) => await RemoveSelectedFromPlaylistAsync()), IconType.RemoveFromList));
+		_playlistContextMenuStrip.Items.Add(new ToolStripSeparator());
+		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem("Clear Playlist", null, async (_, __) =>
+		{
+			if (MessageBox.Show("Clear the entire playlist?", "Clear Playlist", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+				await ClearPlaylistAsync();
+		}), IconType.Trash));
+		_playlistContextMenuStrip.Items.Add(new ToolStripSeparator());
+			_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem("Open File Location", null, (_, __) => OpenPlaylistItemFileLocation()), IconType.Folder));
+			BuildPlaylistColumnsContextMenu(_playlistContextMenuStrip);
+		
+		// Attach context menu to playlist view
+		if (_playlistView != null)
+		{
+			_playlistView.ContextMenuStrip = _playlistContextMenuStrip;
+		}
+	}
+
+	private void OpenPlaylistItemFileLocation()
+	{
+		if (_playlistView.SelectedItems.Count == 0)
+		{
+			MessageBox.Show("Please select a video first.", "No Selection", MessageBoxButtons.OK, MessageBoxIcon.Information);
+			return;
+		}
+
+		try
+		{
+			var selectedItem = _playlistView.SelectedItems[0];
+				if (selectedItem?.Tag is not VideoFileInfo videoFile) return;
+
+			if (videoFile != null && File.Exists(videoFile.FilePath))
+			{
+				// Open Windows Explorer and select the file
+				System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+				{
+					FileName = "explorer.exe",
+					Arguments = $"/select,\"{videoFile.FilePath}\"",
+					UseShellExecute = true
+				});
+			}
+			else
+			{
+				MessageBox.Show("File not found or invalid path.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+			}
+		}
+		catch (Exception ex)
+		{
+			Logger.Log(Logger.Level.Error, $"Open file location failed: {ex.Message}");
+			MessageBox.Show($"Error opening file location: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+		}
+	}
+
+	private void SetupEventHandlers()
+	{
+		AllowDrop = true;
+		DragEnter += MainForm_DragEnter;
+		DragDrop += async (_, e) => await MainForm_DragDropAsync(e);
+	}
+
+		private TransportButton CreateIconButton(IconType icon, EventHandler handler, string accessibleName, string toolTip, bool primary = false)
+		{
+			var btn = new TransportButton
+			{
+				Width = 48,
+				Height = 36,
+				IsPrimary = primary,
+				AllowDrop = false,
+				AccessibleName = accessibleName,
+				AccessibleRole = AccessibleRole.PushButton
+			};
+			btn.ApplyTheme(_themeColors);
+			btn.Click += handler;
+			_toolTip.SetToolTip(btn, toolTip);
+			ApplyButtonIcon(btn, icon);
+			return btn;
+		}
+
+		private IEnumerable<TransportButton> TransportButtons =>
+			new[] { _prevButton, _playPauseButton, _stopButton, _nextButton, _muteButton, _shuffleButton, _loopButton };
+
+		/// <summary>Renders <paramref name="icon"/> at the button's size: on the accent circle for the primary
+		/// button, otherwise in <paramref name="colorOverride"/> or the theme's button color.</summary>
+		private void ApplyButtonIcon(TransportButton button, IconType icon, Color? colorOverride = null)
+		{
+			var color = colorOverride ?? (button.IsPrimary ? ThemeManager.ReadableOn(_themeColors.Accent) : _themeColors.ButtonForeground);
+			button.Image = IconRenderer.GetIcon(icon, button.IconPixelSize, color);
+		}
+
+		private void RefreshTransportButtonIcons()
+		{
+			ApplyButtonIcon(_playPauseButton, _currentPlayIcon);
+			ApplyButtonIcon(_stopButton, IconType.Stop);
+			ApplyButtonIcon(_nextButton, IconType.Next);
+			ApplyButtonIcon(_prevButton, IconType.Previous);
+			UpdateShuffleButtonImage();
+			SyncLoopButtonImage();
+			SyncMuteButtonImage();
+		}
+
+		/// <summary>Records the player state. LibVLC raises this from its own threads, so the UI work
+		/// (including the WinForms timer, which belongs to the UI thread) is posted to the UI thread.</summary>
+		private void UpdatePlayerState(PlayerState state)
+		{
+			state = TransportButtonState.ReconcileIncomingState(state, _mediaPlayer?.IsPlaying == true);
+
+			lock (_stateLock)
+			{
+				_playerState = state;
+			}
+
+			UiHelpers.SafeInvoke(this, () =>
+			{
+				SyncPlaybackUiTimer();
+				SyncPlayPauseButtonIcon();
+				UpdatePlaybackUi();
+			}, "UpdatePlayerState");
+		}
+
+		private void SyncPlaybackUiTimer()
+		{
+			if (_uiTimer == null || _isClosing) return;
+
+			PlayerState state;
+			lock (_stateLock) { state = _playerState; }
+
+			if (TransportButtonState.ShouldRunPlaybackUiTimer(state, _mediaPlayer?.IsPlaying == true))
+			{
+				if (!_uiTimer.Enabled) _uiTimer.Start();
+			}
+			else if (_uiTimer.Enabled)
+			{
+				_uiTimer.Stop();
+			}
+		}
+
+		private void UpdateDpiScale()
+		{
+			_scaleFactor = DeviceDpi / 96.0f;
+		}
+
+		private void StoreOriginalBounds()
+		{
+			_originalBounds.Clear();
+			_originalFontSizes.Clear();
+			StoreOriginalBoundsRecursive(this);
+		}
+
+		private void StoreOriginalBoundsRecursive(Control control)
+		{
+			foreach (Control child in control.Controls)
+			{
+				if (ShouldTrackBoundsForScaling(child) && !_originalBounds.ContainsKey(child))
+				{
+					_originalBounds[child] = child.Bounds;
+					_originalFontSizes[child] = child.Font.Size;
+				}
+				if (child.HasChildren)
+				{
+					StoreOriginalBoundsRecursive(child);
+				}
+			}
+		}
+
+		private static bool ShouldTrackBoundsForScaling(Control control)
+		{
+			if (control.Dock != DockStyle.None)
+			{
+				return false;
+			}
+
+			for (Control? parent = control.Parent; parent != null; parent = parent.Parent)
+			{
+				if (parent is TableLayoutPanel or SplitContainer or ListView)
+				{
+					return false;
+				}
+			}
+
+			return true;
+		}
+
+		private void ScaleControls()
+		{
+			foreach (var pair in _originalBounds)
+			{
+				var control = pair.Key;
+				var original = pair.Value;
+				if (control.IsDisposed || !ShouldTrackBoundsForScaling(control)) continue;
+				var newBounds = new Rectangle(
+					(int)(original.X * _scaleFactor),
+					(int)(original.Y * _scaleFactor),
+					(int)(original.Width * _scaleFactor),
+					(int)(original.Height * _scaleFactor));
+				if (control.Bounds != newBounds)
+				{
+					control.Bounds = newBounds;
+				}
+				if (_originalFontSizes.TryGetValue(control, out var originalSize))
+				{
+					var targetSize = Math.Max(6, originalSize * _scaleFactor);
+					if (Math.Abs(control.Font.Size - targetSize) > 0.01f)
+					{
+						var nextFont = new Font(control.Font.FontFamily, targetSize, control.Font.Style);
+						control.Font = nextFont;
+						if (_scaledFonts.TryGetValue(control, out var previousFont))
+						{
+							previousFont.Dispose();
+						}
+						_scaledFonts[control] = nextFont;
+					}
+				}
+			}
+
+			RefreshTransportButtonIcons();
+		}
+
+		private void ApplyTheme()
+		{
+			IconRenderer.ClearCache();
+			_themeColors = ThemeManager.GetThemeColors(_currentTheme);
+			ToolStripManager.Renderer = new ThemedToolStripRenderer(_themeColors);
+			WindowTheming.ApplyTitleBar(this, _themeColors);
+			BackColor = _themeColors.Background;
+			ForeColor = _themeColors.Foreground;
+			_menuStrip.BackColor = _themeColors.MenuBackground;
+			_menuStrip.ForeColor = _themeColors.Foreground;
+			ApplyMenuStripFilterTheme();
+			_controlPanel.BackColor = _themeColors.ControlBackground;
+			_playlistView.ApplyTheme(_themeColors);
+			RefreshDefaultThumbnail();
+			HighlightCurrentPlayingItem();
+			_videoView.BackColor = _themeColors.VideoBackground;
+			_videoHostPanel.BackColor = _themeColors.VideoBackground;
+			_faceAnalysisSummaryBar.BackColor = _themeColors.ControlBackground;
+			_faceAnalysisSummaryLabel.ForeColor = _themeColors.Foreground;
+			_faceAnalysisSummaryLabel.BackColor = _themeColors.ControlBackground;
+			_statusStrip.BackColor = _themeColors.MenuBackground;
+			_statusLabel.ForeColor = _themeColors.Foreground;
+			_progressBar.ForeColor = _themeColors.ProgressBar;
+			_seekBar.BackColor = _themeColors.ControlBackground;
+			_volumeBar.BackColor = _themeColors.ControlBackground;
+			_timeLabel.ForeColor = _themeColors.Foreground;
+			_durationLabel.ForeColor = _themeColors.Foreground;
+			foreach (var button in TransportButtons)
+			{
+				button.BackColor = _themeColors.ControlBackground;
+				button.ForeColor = _themeColors.ButtonForeground;
+				button.ApplyTheme(_themeColors);
+			}
+			RefreshTransportButtonIcons();
+			ApplyMenuIcons();
+			SyncPlayPauseButtonIcon();
+			UpdatePlaybackUi();
+		}
+
+		private void ApplyMenuStripFilterTheme()
+		{
+			_filterFieldStrip.BackColor = _themeColors.InputBackground;
+			_filterFieldStrip.ForeColor = _themeColors.Foreground;
+			_filterFieldStrip.ComboBox.BackColor = _themeColors.InputBackground;
+			_filterFieldStrip.ComboBox.ForeColor = _themeColors.Foreground;
+			_filterSearchStrip.BackColor = _themeColors.InputBackground;
+			_filterSearchStrip.ForeColor = _themeColors.Foreground;
+			_filterSearchStrip.TextBox.BackColor = _themeColors.InputBackground;
+			_filterSearchStrip.TextBox.ForeColor = _themeColors.Foreground;
+			_filterClearStrip.BackColor = _themeColors.MenuBackground;
+			_filterClearStrip.ForeColor = _themeColors.Foreground;
+		}
+
+		private void ConfigurePlaylistColumns()
+		{
+			_playlistView.Columns.Clear();
+			foreach (var spec in _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns))
+			{
+				_playlistView.Columns.Add(spec.Header, LogicalToDeviceUnits(spec.Width));
+			}
+			UpdateSortIndicator();
+		}
+
+		private void OnPlaylistColumnReordered(object? sender, ColumnReorderedEventArgs e)
+		{
+			if (e.OldDisplayIndex < 0 || e.NewDisplayIndex < 0 || e.OldDisplayIndex == e.NewDisplayIndex) return;
+			// The layout model owns column order. Cancel the native header move and rebuild the columns from
+			// the model, so column indices, display order, and row data can never drift apart.
+			e.Cancel = true;
+			_columnLayout.MoveDisplayIndex(e.OldDisplayIndex, e.NewDisplayIndex, _showExtendedPlaylistColumns);
+			BeginInvoke(() =>
+			{
+				ConfigurePlaylistColumns();
+				_ = RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true);
+			});
+			RequestSaveUserSettings();
+		}
+
+		private void ToggleExtendedPlaylistColumns()
+		{
+			_showExtendedPlaylistColumns = _showExtendedColumnsMenuItem.Checked;
+			_columnLayout.Reset(_showExtendedPlaylistColumns);
+			ConfigurePlaylistColumns();
+			_ = RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true);
+			RequestSaveUserSettings();
+		}
+
+		private void SyncMenuCheckedStates()
+		{
+			foreach (var pair in _themeMenuItems)
+				pair.Value.Checked = pair.Key == _currentTheme;
+			_playlistViewDetailsItem.Checked = _playlistViewMode == PlaylistViewMode.Details;
+			_playlistViewThumbnailsItem.Checked = _playlistViewMode == PlaylistViewMode.Thumbnails;
+			_playlistViewHiddenItem.Checked = _playlistViewMode == PlaylistViewMode.Hidden;
+			_showExtendedColumnsMenuItem.Checked = _showExtendedPlaylistColumns;
+			_displayFitItem.Checked = _displayMode == VideoDisplayMode.FitFrame;
+			_displayStretchItem.Checked = _displayMode == VideoDisplayMode.Stretch;
+			_displayNativeItem.Checked = _displayMode == VideoDisplayMode.Native;
+			_displayFullscreenItem.Checked = _isFullscreen;
+			_audioNormNoneItem.Checked = _audioNormalization == AudioNormalizationMode.None;
+			_audioNormPeakItem.Checked = _audioNormalization == AudioNormalizationMode.Peak;
+			_audioNormLoudnessItem.Checked = _audioNormalization == AudioNormalizationMode.Loudness;
+			_rotation0Item.Checked = _videoRotation == VideoRotation.Rotate0;
+			_rotation90Item.Checked = _videoRotation == VideoRotation.Rotate90;
+			_rotation180Item.Checked = _videoRotation == VideoRotation.Rotate180;
+			_rotation270Item.Checked = _videoRotation == VideoRotation.Rotate270;
+		}
+
+		private void SetTheme(UITheme theme)
+		{
+			_currentTheme = theme;
+			ApplyTheme();
+			SyncMenuCheckedStates();
+			RequestSaveUserSettings();
+		}
+
+		private void SetStatus(string message)
+		{
+			if (_statusLabel == null) return;
+			UiHelpers.SafeInvoke(this, () => _statusLabel.Text = message, "SetStatus");
+		}
+
+		private void OnFormClosing(object? sender, FormClosingEventArgs e)
+		{
+			_isClosing = true;
+			SaveUserSettings();
+			_formCts.Cancel();
+			_backgroundWork?.CancelAll();
+			// The face-analysis worker snapshots the player, so it has to stop before the player is disposed.
+			DisposeFaceAnalysisResources();
+			_backgroundWork?.WaitForIdle(TimeSpan.FromSeconds(2));
+
+			Media? mediaToDispose;
+			lock (_stateLock)
+			{
+				mediaToDispose = _currentMedia;
+				_currentMedia = null;
+			}
+
+			try { _scanGate.Dispose(); } catch { }
+			_searchDebounceCts?.Cancel();
+			_searchDebounceCts?.Dispose();
+			_uiTimer?.Stop();
+			_uiTimer?.Dispose();
+
+			var playerToStop = _mediaPlayer;
+			var playerToDispose = _mediaPlayer;
+			var libToDispose = _libVLC;
+			_mediaPlayer = null!;
+			_libVLC = null!;
+			if (_videoView != null)
+			{
+				_videoView.MediaPlayer = null;
+			}
+
+			// Tear LibVLC down off the UI thread (Stop can block on the decoder), but wait for it, bounded:
+			// a fire-and-forget teardown races process exit and can crash inside libvlc on the way out.
+			var vlcTeardown = Task.Run(() =>
+			{
+				try { playerToStop?.Stop(); } catch (Exception ex) { Logger.Log(Logger.Level.Debug, $"Form close stop: {ex.Message}"); }
+				try { mediaToDispose?.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose current media: {ex.Message}"); }
+				try { playerToDispose?.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose media player: {ex.Message}"); }
+				try { libToDispose?.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose LibVLC: {ex.Message}"); }
+			});
+			if (!vlcTeardown.Wait(TimeSpan.FromSeconds(3)))
+			{
+				Logger.Log(Logger.Level.Warning, "LibVLC teardown did not finish within 3 s; exiting anyway.");
+			}
+
+			_thumbnailCache?.Dispose();
+			_scanner?.Dispose();
+			_playlistDatabase?.Dispose();
+			var thumbnails = new List<Image>(_loadedThumbnails.Values);
+			_loadedThumbnails.Clear();
+			_ = Task.Run(() =>
+			{
+				foreach (var image in thumbnails)
+				{
+					try { image.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose thumbnail image: {ex.Message}"); }
+				}
+			});
+			try { _thumbnailImageList?.Images.Clear(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to clear thumbnail images: {ex.Message}"); }
+			try { _thumbnailImageList?.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose thumbnail image list: {ex.Message}"); }
+			try { _playbackSemaphore.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose playback semaphore: {ex.Message}"); }
+			_backgroundWork?.Dispose();
+			_settingsSaveDebounceTimer?.Stop();
+			_settingsSaveDebounceTimer?.Dispose();
+			_toolTip?.Dispose();
+			_seekDragToolTip?.Dispose();
+			_volumeDragToolTip?.Dispose();
+			_playlistContextMenuStrip?.Dispose();
+			foreach (var font in _scaledFonts.Values)
+			{
+				try { font.Dispose(); } catch { }
+			}
+			_scaledFonts.Clear();
+			_formCts.Dispose();
+			IconRenderer.ClearCache();
+		}
+	}
+}

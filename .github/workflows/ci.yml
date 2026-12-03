@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  build-test:
+    name: Build and test
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Restore
+        run: dotnet restore MediaPlayer.sln
+
+      - name: Vulnerable package gate
+        shell: pwsh
+        run: |
+          $report = dotnet list MediaPlayer.sln package --vulnerable --include-transitive --format json | ConvertFrom-Json
+          $hits = @($report.projects.frameworks.topLevelPackages.vulnerabilities) + @($report.projects.frameworks.transitivePackages.vulnerabilities) | Where-Object { $_ }
+          if ($hits.Count -gt 0) {
+            dotnet list MediaPlayer.sln package --vulnerable --include-transitive
+            throw "Vulnerable packages found ($($hits.Count) advisories)."
+          }
+          Write-Host 'No known vulnerable packages.'
+
+      - name: Build (warnings are errors)
+        run: dotnet build MediaPlayer.sln -c Release --no-restore
+
+      - name: Test
+        run: >
+          dotnet test MediaPlayer.sln -c Release --no-build
+          --logger "trx;LogFileName=results.trx"
+          --results-directory TestResults
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults
+          retention-days: 14
+
+  publish:
+    name: Publish win-x64
+    needs: build-test
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Publish self-contained single file
+        run: dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MediaPlayer-win-x64
+          path: artifacts/publish/win-x64
+          retention-days: 30

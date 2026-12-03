@@ -1,0 +1,1036 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using System.Globalization;
+using LibVLCSharp.Shared;
+
+namespace MediaPlayer
+{
+	public sealed partial class MainForm
+	{
+		private void ReleaseScanGateIfOpen()
+		{
+			if (_isClosing) return;
+			try { _scanGate.Release(); }
+			catch (ObjectDisposedException) { }
+			catch (SemaphoreFullException) { }
+		}
+
+		private void RebuildPlaylistPathIndexLocked()
+		{
+			PlaylistPathIndex.Rebuild(_playlist, _playlistPathIndex);
+		}
+
+		private bool TryGetPlaylistIndexLocked(string path, out int index)
+		{
+			return PlaylistPathIndex.TryGetIndex(_playlistPathIndex, path, out index);
+		}
+
+		private void ScheduleScanRowUpdate()
+		{
+			if (_scanRowUpdateTask is { IsCompleted: false }) return;
+			_scanRowUpdateTask = RunScanRowUpdateLoopAsync();
+		}
+
+		private async Task RunScanRowUpdateLoopAsync()
+		{
+			while (!_formCts.IsCancellationRequested)
+			{
+				string[] batch;
+				lock (_scanPendingRowLock)
+				{
+					if (_scanPendingRowPaths.Count == 0) return;
+					batch = _scanPendingRowPaths.ToArray();
+					_scanPendingRowPaths.Clear();
+				}
+
+				await UpdatePlaylistRowsForPathsAsync(batch).ConfigureAwait(false);
+
+				lock (_scanPendingRowLock)
+				{
+					if (_scanPendingRowPaths.Count == 0) return;
+				}
+			}
+		}
+
+		private async Task FlushScanRowUpdatesAsync()
+		{
+			while (true)
+			{
+				string[] batch;
+				lock (_scanPendingRowLock)
+				{
+					if (_scanPendingRowPaths.Count == 0) break;
+					batch = _scanPendingRowPaths.ToArray();
+					_scanPendingRowPaths.Clear();
+				}
+
+				await UpdatePlaylistRowsForPathsAsync(batch).ConfigureAwait(false);
+			}
+
+			var inFlight = _scanRowUpdateTask;
+			if (inFlight is { IsCompleted: false })
+			{
+				await inFlight.ConfigureAwait(false);
+			}
+		}
+
+
+		private async Task OpenFileAsync()
+		{
+			using var dialog = new OpenFileDialog
+			{
+				Title = "Add Files",
+				Filter = PathValidator.VideoOpenDialogFilter,
+				Multiselect = true
+			};
+			if (dialog.ShowDialog(this) != DialogResult.OK) return;
+			await ProcessFilesAsync(dialog.FileNames);
+		}
+
+		private async Task OpenDirectoryAsync()
+		{
+			using var dialog = new FolderBrowserDialog
+			{
+				Description = "Choose a folder to add (subfolders are included)",
+				UseDescriptionForTitle = true,
+				InitialDirectory = !string.IsNullOrWhiteSpace(_lastScannedDirectory) && Directory.Exists(_lastScannedDirectory)
+					? _lastScannedDirectory
+					: string.Empty
+			};
+			if (dialog.ShowDialog(this) != DialogResult.OK) return;
+			await ScanDirectoryAsync(dialog.SelectedPath);
+		}
+
+		private async Task ProcessFilesAsync(IEnumerable<string> filePaths)
+		{
+			var entries = filePaths.Select(path => new PlaylistEntry { FilePath = path }).ToList();
+			await ProcessPlaylistEntriesAsync(entries, replace: false);
+		}
+
+		private async Task ProcessPlaylistEntriesAsync(IEnumerable<PlaylistEntry> entries, bool replace)
+		{
+			if (_scanner == null)
+			{
+				SetStatus("Scanner unavailable");
+				return;
+			}
+
+			if (_backgroundWork.IsBusy(BackgroundWorkKind.MediaScan) || !await _scanGate.WaitAsync(0, _formCts.Token).ConfigureAwait(true))
+			{
+				SetStatus("A scan or import is already in progress");
+				return;
+			}
+
+			List<VideoFileInfo> results = new();
+			int upsertFailures = 0;
+			int skipped = 0;
+			int addedCount = 0;
+			var rowFlush = new ThrottledProgress<int>(_ =>
+			{
+				ScheduleScanRowUpdate();
+			}, TimeSpan.FromMilliseconds(200));
+
+			try
+			{
+				var normalizeResult = await Task.Run(() =>
+				{
+					var n = NormalizeEntries(entries, out var s);
+					return (Files: n, Skipped: s);
+				}, _formCts.Token).ConfigureAwait(true);
+				var normalized = normalizeResult.Files;
+				skipped = normalizeResult.Skipped;
+
+				if (normalized.Count == 0)
+				{
+					SetStatus("No valid media files selected");
+					ReleaseScanGateIfOpen();
+					return;
+				}
+
+				if (replace)
+				{
+					await ClearPlaylistAsync().ConfigureAwait(true);
+				}
+
+				AddOrUpdatePlaylistEntries(normalized, replace, refreshView: false);
+
+				if (replace)
+				{
+					await RefreshPlaylistViewAsync(FilterForActiveSearch(normalized), clearFirst: true).ConfigureAwait(true);
+				}
+				else
+				{
+					UpdatePlaylistViewAppend(FilterForActiveSearch(normalized));
+				}
+
+				var replaceLocal = replace;
+				_backgroundWork.Enqueue(BackgroundWorkKind.MediaScan, async (progress, ct) =>
+				{
+					try
+					{
+						progress.Report(new BackgroundWorkProgress(0, normalized.Count, "Scanning files..."));
+
+						var scanProgress = new ThrottledProgress<ScanProgress>(p =>
+						{
+							progress.Report(new BackgroundWorkProgress(
+								p.Current,
+								Math.Max(1, p.Total),
+								$"{p.Message} ({p.DiscoveredCount}/{p.Total})"));
+						}, TimeSpan.FromMilliseconds(80));
+
+						void OnFileScanned(VideoFileInfo info)
+						{
+							MergeSingleScanResult(info);
+							lock (_scanPendingRowLock)
+							{
+								_scanPendingRowPaths.Add(info.FilePath);
+							}
+							rowFlush.Report(0);
+						}
+
+						results = await _scanner.ScanFilesAsync(
+							normalized.Select(n => n.FilePath),
+							scanProgress,
+							ct,
+							OnFileScanned).ConfigureAwait(false);
+
+						Logger.Log(Logger.Level.Debug, $"Scan completed: {results.Count} files with metadata");
+						MergeScanResults(results);
+						if (_playlistDatabase != null)
+						{
+							var (ok, fail) = await _playlistDatabase.UpsertFilesAsync(results).ConfigureAwait(false);
+							upsertFailures = fail;
+						}
+
+						addedCount = results.Count > 0 ? results.Count : normalized.Count;
+
+						// Every scanned row was queued by OnFileScanned; draining the queue is the single
+						// authoritative end-of-scan refresh (rows were appended before the scan started).
+						await FlushScanRowUpdatesAsync().ConfigureAwait(false);
+
+						bool resorted;
+						lock (_stateLock)
+						{
+							resorted = SortPlaylistLocked();
+						}
+						if (replaceLocal || resorted)
+						{
+							await RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true).ConfigureAwait(false);
+						}
+					}
+					catch (Exception ex)
+					{
+						Logger.Log(Logger.Level.Warning, $"Scan failed: {ex.Message}");
+						results = new List<VideoFileInfo>();
+					}
+					finally
+					{
+						var skippedText = skipped > 0 ? $" ({skipped} skipped)" : string.Empty;
+						if (addedCount == 0)
+						{
+							addedCount = results.Count;
+						}
+
+						UiHelpers.SafeInvoke(this, () =>
+						{
+							if (_playlistView.View == View.LargeIcon)
+							{
+								ScheduleThumbnailUpdate();
+							}
+
+							if (upsertFailures > 0)
+							{
+								SetStatus($"Added {addedCount} files{skippedText}; {upsertFailures} failed to save to playlist DB — see logs");
+							}
+							else if (addedCount > 0 || skipped > 0)
+							{
+								SetStatus($"Added {addedCount} files{skippedText}");
+							}
+						}, "ScanCompleteUi");
+
+						if (_playOnAdd)
+						{
+							// Playback must start on the UI thread, not on this scan worker.
+							var addedPaths = normalized.Select(n => n.FilePath).ToList();
+							UiHelpers.SafeInvoke(this, () => _ = StartPlaybackIfIdleAsync(addedPaths), "PlayOnAdd");
+						}
+						// The scan gate is released by OnBackgroundWorkCompleted, which also fires when the
+						// job is cancelled before it starts.
+					}
+				});
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Warning, $"Import failed: {ex.Message}");
+				ReleaseScanGateIfOpen();
+			}
+		}
+
+		private async Task ScanDirectoryAsync(string directory)
+		{
+			if (!PathValidator.IsDirectorySafeToScan(directory))
+			{
+				SetStatus("Directory not safe to scan");
+				return;
+			}
+			_lastScannedDirectory = directory;
+			RequestSaveUserSettings();
+			if (_scanner == null)
+			{
+				SetStatus("Scanner unavailable");
+				return;
+			}
+			SetStatus("Scanning directory...");
+			var files = await GetVideoFilesRecursiveAsync(directory, _formCts.Token);
+			await ProcessFilesAsync(files);
+		}
+
+		private Task<List<string>> GetVideoFilesRecursiveAsync(string rootDirectory, CancellationToken cancellationToken) =>
+			Task.Run(() => CollectVideoFilesRecursiveAsync(rootDirectory, cancellationToken), cancellationToken);
+
+		private static async Task<List<string>> CollectVideoFilesRecursiveAsync(string rootDirectory, CancellationToken cancellationToken)
+		{
+			var results = new List<string>();
+			var pending = new Stack<(string path, int depth)>();
+			pending.Push((rootDirectory, 0));
+			while (pending.Count > 0)
+			{
+				cancellationToken.ThrowIfCancellationRequested();
+				var (current, depth) = pending.Pop();
+				if (depth > Constants.MaxRecursionDepth) continue;
+				try
+				{
+					if (!PathValidator.IsDirectorySafeToScan(current)) continue;
+					var subdirs = Directory.EnumerateDirectories(current)
+						.Where(PathValidator.IsDirectorySafeToScan)
+						.ToList();
+					foreach (var dir in subdirs)
+						pending.Push((dir, depth + 1));
+
+					var diskDb = PersistentDiskDatabase.GetForDisk(current);
+					var cached = await diskDb.GetCachedDirectoryScanAsync(current, cancellationToken).ConfigureAwait(false);
+					if (cached.HasValue && cached.Value.isComplete)
+					{
+						results.AddRange(cached.Value.files.Where(f => PathValidator.IsVideoFile(Path.GetExtension(f))));
+					}
+					else
+					{
+						var files = Directory.EnumerateFiles(current).Where(f => PathValidator.IsVideoFile(Path.GetExtension(f))).ToList();
+						results.AddRange(files);
+						long totalBytes = 0;
+						foreach (var f in files)
+						{
+							try { totalBytes += new FileInfo(f).Length; }
+							catch (IOException) { }
+						}
+						await diskDb.CacheDirectoryScanAsync(current, files, subdirs.Count, totalBytes, isComplete: true).ConfigureAwait(false);
+					}
+				}
+				catch (OperationCanceledException)
+				{
+					throw;
+				}
+				catch (Exception ex)
+				{
+					Logger.Log(Logger.Level.Warning, $"Directory scan error: {ex.Message}");
+				}
+			}
+			return results;
+		}
+
+		private static List<VideoFileInfo> NormalizeEntries(IEnumerable<PlaylistEntry> entries, out int skipped)
+		{
+			skipped = 0;
+			var results = new List<VideoFileInfo>();
+			var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			foreach (var entry in entries)
+			{
+				try
+				{
+					if (!PathValidator.TryNormalizePath(entry.FilePath, out var fullPath))
+					{
+						skipped++;
+						continue;
+					}
+					if (!File.Exists(fullPath))
+					{
+						skipped++;
+						continue;
+					}
+					if (!PathValidator.IsVideoFile(Path.GetExtension(fullPath)))
+					{
+						skipped++;
+						continue;
+					}
+					if (!seen.Add(fullPath)) continue;
+					results.Add(CreateVideoInfoFromEntry(fullPath, entry));
+				}
+				catch (Exception ex)
+				{
+					skipped++;
+					Logger.Log(Logger.Level.Debug, $"Normalize entry failed: {ex.Message}");
+				}
+			}
+			return results;
+		}
+
+		private static VideoFileInfo CreateVideoInfoFromEntry(string fullPath, PlaylistEntry entry)
+		{
+			var info = new FileInfo(fullPath);
+			return new VideoFileInfo
+			{
+				FilePath = fullPath,
+				Filename = info.Name,
+				Extension = info.Extension,
+				Directory = info.DirectoryName ?? string.Empty,
+				FileSize = info.Exists ? info.Length : 0,
+				LastModified = info.Exists ? info.LastWriteTimeUtc : DateTime.MinValue,
+				LastAccessed = info.Exists ? info.LastAccessTimeUtc : DateTime.MinValue,
+				CreationDate = info.Exists ? info.CreationTimeUtc : DateTime.MinValue,
+				DurationMs = entry.DurationMs > 0 ? entry.DurationMs : 0,
+				Title = entry.Title ?? string.Empty,
+				Artist = entry.Artist ?? string.Empty,
+				Album = entry.Album ?? string.Empty,
+				Genre = entry.Genre ?? string.Empty,
+				Comment = entry.Comment ?? string.Empty
+			};
+		}
+
+		private async Task ClearPlaylistAsync()
+		{
+			_backgroundWork.Cancel(BackgroundWorkKind.ThumbnailGeneration);
+			await RunPlaybackActionAsync(async () => await StopAndDisposeCurrentMediaAsync());
+			lock (_stateLock)
+			{
+				_playlist.Clear();
+				_playlistPathIndex.Clear();
+				_currentIndex = -1;
+				_shuffledIndices.Clear();
+				_shuffledPosition = -1;
+			}
+			UiHelpers.SafeInvoke(this, () =>
+			{
+				ClearThumbnailCache();
+				_filePathToListViewItem.Clear();
+				UpdatePlaylistView();
+				HighlightCurrentPlayingItem();
+			}, "ClearPlaylist");
+		}
+
+		private void AddOrUpdatePlaylistEntries(List<VideoFileInfo> files, bool replace, bool refreshView)
+		{
+			lock (_stateLock)
+			{
+				if (replace)
+				{
+					_playlist.Clear();
+					_playlist.AddRange(files);
+					_currentIndex = -1;
+					_shuffledIndices.Clear();
+					_shuffledPosition = -1;
+					RebuildPlaylistPathIndexLocked();
+				}
+				else
+				{
+					foreach (var file in files)
+					{
+						if (TryGetPlaylistIndexLocked(file.FilePath, out var index))
+						{
+							_playlist[index] = MergeMetadata(_playlist[index], file);
+						}
+						else
+						{
+							PlaylistPathIndex.SetIndex(_playlistPathIndex, file.FilePath, _playlist.Count);
+							_playlist.Add(file);
+						}
+					}
+				}
+
+				RebuildPlaylistPathIndexLocked();
+				if (!SortPlaylistLocked() && _shuffleMode == ShuffleMode.All)
+					BuildShuffledPlaylistLocked();
+			}
+			if (refreshView)
+			{
+				UpdatePlaylistView();
+				if (_playlistView.View == View.LargeIcon)
+				{
+					ScheduleThumbnailUpdate();
+				}
+			}
+		}
+
+		private static VideoFileInfo MergeMetadata(VideoFileInfo existing, VideoFileInfo incoming)
+		{
+			return new VideoFileInfo
+			{
+				FilePath = existing.FilePath,
+				Filename = existing.Filename,
+				Extension = existing.Extension,
+				Directory = existing.Directory,
+				FileSize = existing.FileSize,
+				LastModified = existing.LastModified,
+				LastAccessed = existing.LastAccessed,
+				CreationDate = existing.CreationDate,
+				DurationMs = incoming.DurationMs > 0 ? incoming.DurationMs : existing.DurationMs,
+				Width = existing.Width,
+				Height = existing.Height,
+				FrameRate = existing.FrameRate,
+				VideoBitrate = existing.VideoBitrate,
+				VideoCodec = existing.VideoCodec,
+				FormatName = existing.FormatName,
+				PixelFormat = existing.PixelFormat,
+				AspectRatio = existing.AspectRatio,
+				HasAudio = existing.HasAudio,
+				AudioChannels = existing.AudioChannels,
+				AudioSampleRate = existing.AudioSampleRate,
+				AudioBitrate = existing.AudioBitrate,
+				AudioCodec = existing.AudioCodec,
+				Title = string.IsNullOrWhiteSpace(incoming.Title) ? existing.Title : incoming.Title,
+				Artist = string.IsNullOrWhiteSpace(incoming.Artist) ? existing.Artist : incoming.Artist,
+				Album = string.IsNullOrWhiteSpace(incoming.Album) ? existing.Album : incoming.Album,
+				Genre = string.IsNullOrWhiteSpace(incoming.Genre) ? existing.Genre : incoming.Genre,
+				Comment = string.IsNullOrWhiteSpace(incoming.Comment) ? existing.Comment : incoming.Comment,
+				Metadata = existing.Metadata.Count > 0 ? new Dictionary<string, string>(existing.Metadata) : new Dictionary<string, string>(incoming.Metadata),
+				ThumbnailPath = string.IsNullOrWhiteSpace(existing.ThumbnailPath) ? incoming.ThumbnailPath : existing.ThumbnailPath,
+				ProbingError = existing.ProbingError,
+				ProbeErrorMessage = existing.ProbeErrorMessage,
+				FileHash = string.IsNullOrWhiteSpace(existing.FileHash) ? incoming.FileHash : existing.FileHash,
+				LastScanned = existing.LastScanned,
+				ScanCount = existing.ScanCount
+			};
+		}
+
+		private void MergeScanResults(List<VideoFileInfo> results)
+		{
+			var map = results.ToDictionary(r => r.FilePath, StringComparer.OrdinalIgnoreCase);
+			lock (_stateLock)
+			{
+				for (int i = 0; i < _playlist.Count; i++)
+				{
+					var existing = _playlist[i];
+					if (!map.TryGetValue(existing.FilePath, out var scanned)) continue;
+					_playlist[i] = MergeScanIntoEntry(existing, scanned);
+				}
+			}
+		}
+
+		private static VideoFileInfo MergeScanIntoEntry(VideoFileInfo existing, VideoFileInfo scanned)
+		{
+			return new VideoFileInfo
+			{
+				FilePath = scanned.FilePath,
+				Filename = scanned.Filename,
+				Extension = scanned.Extension,
+				Directory = scanned.Directory,
+				FileSize = scanned.FileSize,
+				LastModified = scanned.LastModified,
+				LastAccessed = scanned.LastAccessed,
+				CreationDate = scanned.CreationDate,
+				DurationMs = scanned.DurationMs > 0 ? scanned.DurationMs : existing.DurationMs,
+				Width = scanned.Width,
+				Height = scanned.Height,
+				FrameRate = scanned.FrameRate,
+				VideoBitrate = scanned.VideoBitrate,
+				VideoCodec = scanned.VideoCodec,
+				FormatName = scanned.FormatName,
+				PixelFormat = scanned.PixelFormat,
+				AspectRatio = scanned.AspectRatio,
+				HasAudio = scanned.HasAudio,
+				AudioChannels = scanned.AudioChannels,
+				AudioSampleRate = scanned.AudioSampleRate,
+				AudioBitrate = scanned.AudioBitrate,
+				AudioCodec = scanned.AudioCodec,
+				Title = string.IsNullOrWhiteSpace(existing.Title) ? scanned.Title : existing.Title,
+				Artist = string.IsNullOrWhiteSpace(existing.Artist) ? scanned.Artist : existing.Artist,
+				Album = string.IsNullOrWhiteSpace(existing.Album) ? scanned.Album : existing.Album,
+				Genre = string.IsNullOrWhiteSpace(existing.Genre) ? scanned.Genre : existing.Genre,
+				Comment = string.IsNullOrWhiteSpace(existing.Comment) ? scanned.Comment : existing.Comment,
+				Metadata = existing.Metadata.Count > 0 ? new Dictionary<string, string>(existing.Metadata) : new Dictionary<string, string>(scanned.Metadata),
+				ThumbnailPath = string.IsNullOrWhiteSpace(existing.ThumbnailPath) ? scanned.ThumbnailPath : existing.ThumbnailPath,
+				ProbingError = scanned.ProbingError,
+				ProbeErrorMessage = scanned.ProbeErrorMessage,
+				FileHash = string.IsNullOrWhiteSpace(scanned.FileHash) ? existing.FileHash : scanned.FileHash,
+				LastScanned = scanned.LastScanned == DateTime.MinValue ? existing.LastScanned : scanned.LastScanned,
+				ScanCount = scanned.ScanCount > 0 ? scanned.ScanCount : existing.ScanCount
+			};
+		}
+
+		private string? _lastPlaylistSearchKey;
+		private bool _playlistSearchFilterActive;
+		private volatile string? _activePlaylistSearchTerm;
+
+		private void MergeSingleScanResult(VideoFileInfo scanned)
+		{
+			lock (_stateLock)
+			{
+				if (TryGetPlaylistIndexLocked(scanned.FilePath, out var index))
+				{
+					_playlist[index] = MergeScanIntoEntry(_playlist[index], scanned);
+				}
+			}
+		}
+
+		private async Task RefreshPlaylistViewAsync(IReadOnlyList<VideoFileInfo> snapshot, bool clearFirst)
+		{
+			if (snapshot.Count == 0)
+			{
+				if (clearFirst)
+				{
+					await UiHelpers.RunOnUiThreadAsync(this, () =>
+					{
+						_playlistView.BeginUpdate();
+						try
+						{
+							_playlistView.Items.Clear();
+							_filePathToListViewItem.Clear();
+						}
+						finally
+						{
+							_playlistView.EndUpdate();
+						}
+					}, "RefreshPlaylistViewEmpty").ConfigureAwait(true);
+				}
+				return;
+			}
+
+			var generation = Interlocked.Increment(ref _playlistViewGeneration);
+			var rowData = await Task.Run(() =>
+				snapshot.Select(f => (file: f, columns: BuildPlaylistRow(f))).ToList()).ConfigureAwait(true);
+
+			var batchSize = Constants.PlaylistUiBatchSize;
+			for (int index = 0; index < rowData.Count; index += batchSize)
+			{
+				if (generation != Volatile.Read(ref _playlistViewGeneration)) return;
+				var batch = rowData.Skip(index).Take(batchSize).ToList();
+				var isFirstBatch = index == 0;
+				var isLastBatch = index + batch.Count >= rowData.Count;
+				await UiHelpers.RunOnUiThreadAsync(this, () =>
+				{
+					// A newer refresh started while this batch was queued; it owns the view now.
+					if (generation != Volatile.Read(ref _playlistViewGeneration)) return;
+					_playlistView.BeginUpdate();
+					try
+					{
+						if (clearFirst && isFirstBatch)
+						{
+							if (_playlistView.View == View.LargeIcon)
+							{
+								EnsureDefaultThumbnail();
+							}
+							_playlistView.Items.Clear();
+							_filePathToListViewItem.Clear();
+						}
+						var items = new List<ListViewItem>(batch.Count);
+						foreach (var (file, columns) in batch)
+						{
+							if (_filePathToListViewItem.ContainsKey(file.FilePath)) continue;
+							var item = CreatePlaylistItem(file, columns);
+							_filePathToListViewItem[file.FilePath] = item;
+							items.Add(item);
+						}
+						_playlistView.Items.AddRange(items.ToArray());
+					}
+					finally
+					{
+						_playlistView.EndUpdate();
+						if (isLastBatch)
+						{
+							HighlightCurrentPlayingItem();
+						}
+					}
+				}, "RefreshPlaylistViewBatch").ConfigureAwait(true);
+
+				if (!isLastBatch)
+				{
+					await Task.Delay(1, _formCts.Token).ConfigureAwait(true);
+				}
+			}
+		}
+
+		private int _playlistViewGeneration;
+
+		private ListViewItem CreatePlaylistItem(VideoFileInfo file, IReadOnlyList<string> columns)
+		{
+			var item = new ListViewItem(columns[0])
+			{
+				Tag = file
+			};
+			for (int i = 1; i < columns.Count; i++)
+			{
+				item.SubItems.Add(columns[i]);
+			}
+			if (_playlistView.View == View.LargeIcon)
+			{
+				item.ImageKey = _thumbnailImageList.Images.ContainsKey(file.FilePath) ? file.FilePath : "default";
+			}
+			return item;
+		}
+
+		private void UpdatePlaylistView(IEnumerable<VideoFileInfo>? files = null)
+		{
+			var snapshot = files?.ToList() ?? GetVisiblePlaylistSnapshot();
+			_ = RefreshPlaylistViewAsync(snapshot, clearFirst: true);
+		}
+
+		private void UpdatePlaylistViewAppend(IReadOnlyList<VideoFileInfo> added)
+		{
+			if (added.Count == 0) return;
+			bool hasSort;
+			lock (_stateLock) { hasSort = _sortStack.Entries.Count > 0; }
+			if (hasSort)
+			{
+				// Sorted: new entries land throughout the list, not at the end.
+				UpdatePlaylistView();
+				return;
+			}
+			UiHelpers.SafeInvoke(this, () =>
+			{
+				_playlistView.BeginUpdate();
+				try
+				{
+					if (_playlistView.View == View.LargeIcon)
+					{
+						EnsureDefaultThumbnail();
+					}
+					var items = new List<ListViewItem>(added.Count);
+					foreach (var file in added)
+					{
+						if (_filePathToListViewItem.ContainsKey(file.FilePath)) continue;
+						var item = CreatePlaylistItem(file, BuildPlaylistRow(file));
+						_filePathToListViewItem[file.FilePath] = item;
+						items.Add(item);
+					}
+					_playlistView.Items.AddRange(items.ToArray());
+				}
+				finally
+				{
+					_playlistView.EndUpdate();
+					HighlightCurrentPlayingItem();
+				}
+			}, "UpdatePlaylistViewAppend");
+		}
+
+		private async Task UpdatePlaylistRowsForPathsAsync(IEnumerable<string> filePaths)
+		{
+			var pathSet = new HashSet<string>(filePaths, StringComparer.OrdinalIgnoreCase);
+			List<VideoFileInfo> snapshot;
+			lock (_stateLock)
+			{
+				snapshot = _playlist.Where(f => pathSet.Contains(f.FilePath)).ToList();
+			}
+			if (snapshot.Count == 0) return;
+
+			var rowData = await Task.Run(() =>
+				snapshot.Select(f => (file: f, columns: BuildPlaylistRow(f))).ToList()).ConfigureAwait(true);
+
+			await UiHelpers.RunOnUiThreadAsync(this, () =>
+			{
+				_playlistView.BeginUpdate();
+				try
+				{
+					foreach (var (file, columns) in rowData)
+					{
+						if (!_filePathToListViewItem.TryGetValue(file.FilePath, out var item)) continue;
+						item.Tag = file;
+						while (item.SubItems.Count < columns.Count)
+						{
+							item.SubItems.Add(string.Empty);
+						}
+						for (int i = 0; i < columns.Count; i++)
+						{
+							if (i == 0)
+							{
+								item.Text = columns[i];
+							}
+							else
+							{
+								item.SubItems[i].Text = columns[i];
+							}
+						}
+					}
+				}
+				finally
+				{
+					_playlistView.EndUpdate();
+				}
+			}, "UpdatePlaylistRowsForPaths").ConfigureAwait(true);
+		}
+
+		private void UpdatePlaylistRowsForPaths(IEnumerable<string> filePaths) =>
+			_ = UpdatePlaylistRowsForPathsAsync(filePaths);
+
+		private List<VideoFileInfo> GetPlaylistSnapshot()
+		{
+			lock (_stateLock)
+			{
+				return _playlist.ToList();
+			}
+		}
+
+		private async Task PlaySelectedAsync()
+		{
+			if (_playlistView.SelectedItems.Count == 0)
+			{
+				Logger.Log(Logger.Level.Debug, "PlaySelected: No items selected");
+				return;
+			}
+			var item = _playlistView.SelectedItems[0];
+			if (item.Tag is not VideoFileInfo file)
+			{
+				Logger.Log(Logger.Level.Warning, "PlaySelected: Selected item has no VideoFileInfo tag");
+				return;
+			}
+			int foundIndex = -1;
+			lock (_stateLock)
+			{
+				if (!TryGetPlaylistIndexLocked(file.FilePath, out foundIndex))
+				{
+					Logger.Log(Logger.Level.Warning, $"PlaySelected: File not found in playlist: {file.FilePath}");
+					return;
+				}
+
+				_currentIndex = foundIndex;
+			}
+			await RunPlaybackActionAsync(async () => await PlayCurrentInternalAsync(foundIndex));
+		}
+
+		private void SortPlaylist(int column, SortOrder? forceOrder = null)
+		{
+			var specIndex = _columnLayout.SpecIndexFromDisplay(column, _showExtendedPlaylistColumns);
+			if (specIndex < 0) return;
+			var key = PlaylistColumns.GetSpecs(_showExtendedPlaylistColumns)[specIndex].Key;
+
+			// Clicking the primary sort column again flips its direction; any other column sorts ascending.
+			PlaylistSortEntry primary;
+			lock (_stateLock)
+			{
+				primary = _sortStack.Entries.Count > 0 ? _sortStack.Entries[0] : default;
+			}
+			var order = forceOrder ?? (string.Equals(primary.ColumnKey, key, StringComparison.OrdinalIgnoreCase) && primary.Order == SortOrder.Ascending
+				? SortOrder.Descending
+				: SortOrder.Ascending);
+			ChangeSortStack(stack => stack.SetLevel(1, key, order));
+		}
+
+		/// <summary>Orders the playlist itself by the sort stack, so the visible order is also the play order
+		/// for Next/Previous. The sort is stable, so ties keep their previous relative order.</summary>
+		/// <returns>False when no sort is active.</returns>
+		private bool SortPlaylistLocked()
+		{
+			if (_sortStack.Entries.Count == 0) return false;
+			if (_playlist.Count < 2) return true;
+
+			var current = _currentIndex >= 0 && _currentIndex < _playlist.Count ? _playlist[_currentIndex] : null;
+			var sorted = _sortStack.Apply(_playlist, _showExtendedPlaylistColumns);
+			_playlist.Clear();
+			_playlist.AddRange(sorted);
+			RebuildPlaylistPathIndexLocked();
+			if (current != null && TryGetPlaylistIndexLocked(current.FilePath, out var newIndex))
+			{
+				_currentIndex = newIndex;
+			}
+			if (_shuffleMode == ShuffleMode.All)
+			{
+				BuildShuffledPlaylistLocked();
+			}
+			return true;
+		}
+
+		private List<string> BuildPlaylistRow(VideoFileInfo file) =>
+			PlaylistColumns.BuildRowForSpecs(file, _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns)).ToList();
+
+		private IReadOnlyList<VideoFileInfo> GetVisiblePlaylistSnapshot() => FilterForActiveSearch(GetPlaylistSnapshot());
+
+		/// <summary>Returns the entries that the playlist view should show under the active search filter.</summary>
+		private IReadOnlyList<VideoFileInfo> FilterForActiveSearch(IReadOnlyList<VideoFileInfo> files)
+		{
+			var term = _activePlaylistSearchTerm;
+			if (string.IsNullOrEmpty(term)) return files;
+			var field = _playlistFilterField;
+			return files.Where(f => PlaylistColumns.MatchesFilter(f, term, field)).ToList();
+		}
+
+		private async Task SearchPlaylistAsync(string? searchTerm)
+		{
+			_searchDebounceCts?.Cancel();
+			_searchDebounceCts?.Dispose();
+			_searchDebounceCts = new CancellationTokenSource();
+			var token = _searchDebounceCts.Token;
+			try
+			{
+				await Task.Delay(300, token);
+				if (token.IsCancellationRequested) return;
+				var term = searchTerm?.Trim() ?? string.Empty;
+				var filterKey = $"{(int)_playlistFilterField}:{term}";
+				if (string.Equals(filterKey, _lastPlaylistSearchKey, StringComparison.Ordinal))
+				{
+					return;
+				}
+				_lastPlaylistSearchKey = filterKey;
+				if (string.IsNullOrWhiteSpace(term))
+				{
+					_activePlaylistSearchTerm = null;
+					if (_playlistSearchFilterActive)
+					{
+						_playlistSearchFilterActive = false;
+						await RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true).ConfigureAwait(true);
+					}
+					return;
+				}
+				_playlistSearchFilterActive = true;
+				_activePlaylistSearchTerm = term;
+				var termCopy = term;
+				var field = _playlistFilterField;
+				var snapshot = await Task.Run(() => GetPlaylistSnapshot()
+					.Where(f => PlaylistColumns.MatchesFilter(f, termCopy, field))
+					.ToList()).ConfigureAwait(true);
+				await RefreshPlaylistViewAsync(snapshot, clearFirst: true).ConfigureAwait(true);
+			}
+			catch (OperationCanceledException)
+			{
+				// ignore
+			}
+		}
+
+		/// <summary>Starts the topmost of the newly added files (in playlist order, so an active sort is
+		/// respected), unless something is already playing or paused; pausing is a deliberate choice that
+		/// adding files should not override.</summary>
+		private async Task StartPlaybackIfIdleAsync(IReadOnlyList<string> addedPaths)
+		{
+			var state = _mediaPlayer?.State;
+			if (state is VLCState.Playing or VLCState.Paused or VLCState.Opening or VLCState.Buffering) return;
+
+			var index = int.MaxValue;
+			lock (_stateLock)
+			{
+				foreach (var path in addedPaths)
+				{
+					if (TryGetPlaylistIndexLocked(path, out var i) && i < index) index = i;
+				}
+			}
+			if (index == int.MaxValue) index = 0;
+			await RunPlaybackActionAsync(async () => await PlayCurrentInternalAsync(index));
+		}
+
+		private async Task LoadPlaylistAsync()
+		{
+			using var dialog = new OpenFileDialog
+			{
+				Title = "Open Playlist",
+				Filter = PlaylistFiles.OpenDialogFilter
+			};
+			if (dialog.ShowDialog(this) != DialogResult.OK) return;
+			var filePath = dialog.FileName;
+			try
+			{
+				var entries = await Task.Run(() => PlaylistFiles.Load(filePath)).ConfigureAwait(true);
+				if (entries.Count == 0)
+				{
+					MessageBox.Show(this, $"\"{Path.GetFileName(filePath)}\" does not contain any local media files.",
+						"Open Playlist", MessageBoxButtons.OK, MessageBoxIcon.Information);
+					return;
+				}
+				await ProcessPlaylistEntriesAsync(entries, replace: true);
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException
+				or InvalidDataException or System.Xml.XmlException or Newtonsoft.Json.JsonException)
+			{
+				Logger.Log(Logger.Level.Warning, $"Load playlist failed: {ex.Message}");
+				MessageBox.Show(this, $"Couldn't open \"{Path.GetFileName(filePath)}\".{Environment.NewLine}{Environment.NewLine}{ex.Message}",
+					"Open Playlist", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+			}
+		}
+
+		private async Task SavePlaylistAsync()
+		{
+			var snapshot = GetPlaylistSnapshot();
+			if (snapshot.Count == 0)
+			{
+				SetStatus("The playlist is empty; nothing to save.");
+				return;
+			}
+			using var dialog = new SaveFileDialog
+			{
+				Title = "Save Playlist",
+				Filter = PlaylistFiles.SaveDialogFilter,
+				FileName = "Playlist",
+				AddExtension = true
+			};
+			if (dialog.ShowDialog(this) != DialogResult.OK) return;
+			var filePath = dialog.FileName;
+			try
+			{
+				await Task.Run(() => PlaylistFiles.Save(filePath, snapshot)).ConfigureAwait(true);
+				Logger.Log(Logger.Level.Info, $"Playlist saved: {filePath} ({snapshot.Count} items)");
+				SetStatus($"Saved {snapshot.Count:N0} items to {Path.GetFileName(filePath)}");
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				Logger.Log(Logger.Level.Warning, $"Save playlist failed: {ex.Message}");
+				MessageBox.Show(this, $"Couldn't save the playlist.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
+					"Save Playlist", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+			}
+		}
+
+		private void SetPlaylistViewMode(PlaylistViewMode mode)
+		{
+			_playlistViewMode = mode;
+			switch (mode)
+			{
+				case PlaylistViewMode.Hidden:
+					_splitContainer.Panel1Collapsed = true;
+					break;
+				case PlaylistViewMode.Thumbnails:
+					_splitContainer.Panel1Collapsed = false;
+					_playlistView.View = View.LargeIcon;
+					ScheduleThumbnailUpdate();
+					break;
+				default:
+					_splitContainer.Panel1Collapsed = false;
+					_playlistView.View = View.Details;
+					_ = RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true);
+					break;
+			}
+			SyncMenuCheckedStates();
+			RequestSaveUserSettings();
+		}
+
+		private async Task RemoveSelectedFromPlaylistAsync()
+		{
+			if (_playlistView.SelectedItems.Count == 0) return;
+			var item = _playlistView.SelectedItems[0];
+			if (item.Tag is not VideoFileInfo file) return;
+
+			int removedIndex;
+			lock (_stateLock)
+			{
+				if (!TryGetPlaylistIndexLocked(file.FilePath, out removedIndex)) return;
+
+				_playlist.RemoveAt(removedIndex);
+				RebuildPlaylistPathIndexLocked();
+				if (_currentIndex == removedIndex)
+					_currentIndex = -1;
+				else if (_currentIndex > removedIndex)
+					_currentIndex--;
+
+				if (_shuffleMode == ShuffleMode.All)
+					BuildShuffledPlaylistLocked();
+			}
+
+			UiHelpers.SafeInvoke(this, () =>
+			{
+				_filePathToListViewItem.Remove(file.FilePath);
+				_playlistView.Items.Remove(item);
+				HighlightCurrentPlayingItem();
+			}, "RemoveSelectedFromPlaylist");
+			SetStatus("Removed from playlist");
+			await Task.CompletedTask;
+		}
+	}
+}
