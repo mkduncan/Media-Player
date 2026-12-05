@@ -6,7 +6,7 @@
     <StartupObject>MediaPlayer.Program</StartupObject>
     <AssemblyName>MediaPlayer</AssemblyName>
     <AssemblyTitle>Media Player</AssemblyTitle>
-    <Description>Fast, keyboard-friendly Windows desktop media player and library browser built on LibVLC and .NET 10.</Description>
+    <Description>Keyboard-friendly Windows desktop media player and library browser built on LibVLC and .NET 10.</Description>
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
@@ -22,6 +22,11 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\AppIcon.ico" LogicalName="MediaPlayer.AppIcon.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.txt" Link="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 
   <ItemGroup>

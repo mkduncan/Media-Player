@@ -131,9 +131,9 @@ namespace MediaPlayer
 				Caption = $"About {Constants.AppName}",
 				Heading = $"{Constants.AppName} {version}",
 				Text = $"A keyboard-friendly video player and library browser.{Environment.NewLine}{Environment.NewLine}" +
-					$"LibVLC {_libVLC?.Version ?? "not loaded"}{Environment.NewLine}" +
+					$"LibVLC {_libVLC?.Version ?? "not loaded"} (LGPL-2.1-or-later){Environment.NewLine}" +
 					$".NET {Environment.Version}",
-				Footnote = new TaskDialogFootnote(copyright),
+				Footnote = new TaskDialogFootnote($"{copyright} | MIT License (see LICENSE and THIRD-PARTY-NOTICES.txt)"),
 				Buttons = { TaskDialogButton.OK }
 			};
 			TaskDialog.ShowDialog(this, page);

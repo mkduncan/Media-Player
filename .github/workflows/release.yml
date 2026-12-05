@@ -21,21 +21,59 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Restore
+        run: dotnet restore MediaPlayer.sln
+
+      - name: Vulnerable package gate
+        shell: pwsh
+        run: |
+          $report = dotnet list MediaPlayer.sln package --vulnerable --include-transitive --format json | ConvertFrom-Json
+          $hits = @($report.projects.frameworks.topLevelPackages.vulnerabilities) + @($report.projects.frameworks.transitivePackages.vulnerabilities) | Where-Object { $_ }
+          if ($hits.Count -gt 0) {
+            dotnet list MediaPlayer.sln package --vulnerable --include-transitive
+            throw "Vulnerable packages found ($($hits.Count) advisories)."
+          }
+          Write-Host 'No known vulnerable packages.'
+
+      - name: Build (warnings are errors)
+        run: dotnet build MediaPlayer.sln -c Release --no-restore
 
       - name: Test
-        run: dotnet test MediaPlayer.sln -c Release
+        run: dotnet test MediaPlayer.sln -c Release --no-build
 
       - name: Publish
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $version = '${{ github.ref_name }}'.TrimStart('v')
           dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64 -p:Version=$version
-          Compress-Archive -Path artifacts/publish/win-x64/* -DestinationPath "MediaPlayer-$version-win-x64.zip"
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE." }
+
+          $publishDir = 'artifacts/publish/win-x64'
+          foreach ($required in @('MediaPlayer.exe', 'LICENSE', 'THIRD-PARTY-NOTICES.txt')) {
+            $requiredPath = Join-Path $publishDir $required
+            if (-not (Test-Path $requiredPath)) {
+              throw "Expected release asset missing from publish output: $requiredPath"
+            }
+          }
+
+          $zipName = "MediaPlayer-$version-win-x64.zip"
+          if (Test-Path $zipName) { Remove-Item $zipName -Force }
+          Compress-Archive -Path "$publishDir/*" -DestinationPath $zipName
+
+          $hash = (Get-FileHash -Path $zipName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText((Join-Path $PWD 'SHA256SUMS.txt'), "$hash  $zipName`n", $utf8NoBom)
+          Get-Content 'SHA256SUMS.txt'
 
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $version = '${{ github.ref_name }}'.TrimStart('v')
-          gh release create '${{ github.ref_name }}' "MediaPlayer-$version-win-x64.zip" --title "Media Player $version" --generate-notes
+          gh release create '${{ github.ref_name }}' "MediaPlayer-$version-win-x64.zip" 'SHA256SUMS.txt' --title "Media Player $version" --generate-notes
