@@ -24,19 +24,15 @@ namespace MediaPlayer
 		public const int DirectoryScanTimeoutSeconds = 30;
 		public const int MaxRecursionDepth = 20;
 		public const int MaxPlaybackRetries = 10;
-		public const int MediaLoadTimeoutMs = 5000;
 		public const int FaceAnalysisLoopIntervalMs = 350;
 		public const float FaceTrackMatchIoU = 0.28f;
 		public const int FaceTrackMaxMissedFrames = 10;
 		public const int FaceStaticIgnoreAfterSeconds = 10;
 		public const float FaceStaticMovementTolerancePx = 4f;
 		public const int DatabaseCommandTimeoutSeconds = 30;
-		public const string PersistentDatabaseName = "Videos.db";
 		public const int PlaylistUiBatchSize = 75;
-		
+
 		// UI Font Configuration
 		public const string DefaultFontFamily = "Segoe UI";
-		public const int DefaultFontSizePoints = 10;
-		public const int IconLoopOneFontSizeMin = 8;
 	}
 }

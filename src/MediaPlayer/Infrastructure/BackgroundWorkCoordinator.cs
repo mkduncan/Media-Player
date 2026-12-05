@@ -185,11 +185,6 @@ namespace MediaPlayer
 			}
 		}
 
-		public void ReportProgress(BackgroundWorkHandle handle, BackgroundWorkProgress progress)
-		{
-			RaiseProgress(handle, progress);
-		}
-
 		public void WaitForIdle(TimeSpan timeout)
 		{
 			var deadline = Environment.TickCount64 + (long)timeout.TotalMilliseconds;

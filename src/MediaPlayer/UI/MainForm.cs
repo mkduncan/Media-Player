@@ -113,8 +113,6 @@ namespace MediaPlayer
 		private readonly PlaylistSortStack _sortStack = new();
 		private ContextMenuStrip? _playlistContextMenuStrip;
 		private ToolStripMenuItem _playOnAddMenuItem = null!;
-		private long _lastUiTimeMs = -1;
-		private long _lastUiLengthMs = -1;
 		private int _lastSeekBarValue = -1;
 		private string _lastTimeLabelText = string.Empty;
 		private string _lastDurationLabelText = string.Empty;

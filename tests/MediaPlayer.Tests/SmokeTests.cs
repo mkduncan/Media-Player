@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using MediaPlayer;
 using Xunit;
@@ -56,39 +57,99 @@ namespace MediaPlayer.Tests
 
 		[Fact]
 		[Trait("Category", "Smoke")]
-		public void BuiltExecutable_StartsWithoutImmediateCrash()
+		public async Task BuiltExecutable_StartsWithoutImmediateCrash()
 		{
 			var exePath = ResolveBuiltExecutablePath();
 			Assert.True(File.Exists(exePath), $"Expected built executable at {exePath}");
 
-			using var process = Process.Start(new ProcessStartInfo
+			var isolatedProfile = Path.Combine(Path.GetTempPath(), $"MediaPlayerSmoke_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(isolatedProfile);
+
+			var startInfo = new ProcessStartInfo
 			{
 				FileName = exePath,
-				UseShellExecute = true,
+				UseShellExecute = false,
+				RedirectStandardError = true,
+				RedirectStandardOutput = true,
 				WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory
-			});
+			};
+			startInfo.Environment["LOCALAPPDATA"] = isolatedProfile;
+
+			using var process = Process.Start(startInfo);
 			Assert.NotNull(process);
+
+			// Drain redirected streams asynchronously so the child can never block on a full pipe buffer.
+			var stderrTask = process.StandardError.ReadToEndAsync();
+			_ = process.StandardOutput.ReadToEndAsync();
 
 			try
 			{
-				Thread.Sleep(4_000);
-				if (process.HasExited)
+				var deadline = Environment.TickCount64 + 20_000;
+				var windowSeen = false;
+				while (Environment.TickCount64 < deadline)
 				{
-					Assert.True(process.ExitCode == 0,
-						$"Application exited immediately with code {process.ExitCode}.");
+					process.Refresh();
+					if (process.HasExited)
+					{
+						var completed = await Task.WhenAny(stderrTask, Task.Delay(1_000));
+						var stderr = completed == stderrTask ? (await stderrTask).Trim() : string.Empty;
+						Assert.True(process.ExitCode == 0,
+							$"Application exited immediately with code {process.ExitCode}. Stderr: {stderr}");
+						return;
+					}
+
+					if (process.MainWindowHandle != IntPtr.Zero)
+					{
+						windowSeen = true;
+						if (process.Responding)
+						{
+							break;
+						}
+					}
+
+					await Task.Delay(250);
 				}
-				else
-				{
-					Assert.True(process.Responding, "Application process is not responding.");
-				}
+
+				process.Refresh();
+				Assert.False(process.HasExited, $"Application exited unexpectedly with code {(process.HasExited ? process.ExitCode : -1)}.");
+				Assert.True(windowSeen || process.Responding, "Application process did not become responsive within 20 seconds.");
 			}
 			finally
 			{
+				EnsureProcessTerminated(process);
+				try { Directory.Delete(isolatedProfile, recursive: true); } catch { }
+			}
+		}
+
+		private static void EnsureProcessTerminated(Process process)
+		{
+			try
+			{
+				process.Refresh();
+				if (process.HasExited) return;
+
+				if (process.CloseMainWindow() && process.WaitForExit(3_000))
+				{
+					return;
+				}
+			}
+			catch (InvalidOperationException)
+			{
+				return;
+			}
+
+			try
+			{
+				process.Refresh();
 				if (!process.HasExited)
 				{
-					try { process.Kill(entireProcessTree: true); } catch { }
+					process.Kill(entireProcessTree: true);
 					process.WaitForExit(10_000);
 				}
+			}
+			catch (InvalidOperationException)
+			{
+				// Process exited before Kill.
 			}
 		}
 

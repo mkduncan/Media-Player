@@ -468,8 +468,6 @@ namespace MediaPlayer
 
 		private void ResetPlaybackUiCache()
 		{
-			_lastUiTimeMs = -1;
-			_lastUiLengthMs = -1;
 			_lastSeekBarValue = -1;
 			_lastTimeLabelText = string.Empty;
 			_lastDurationLabelText = string.Empty;
@@ -500,8 +498,6 @@ namespace MediaPlayer
 
 				SetElapsedTimeLabel(time);
 				SetDurationLabel(length);
-				_lastUiTimeMs = time;
-				_lastUiLengthMs = length;
 				var desiredPlayIcon = IsTransportPlaying() ? IconType.Pause : IconType.Play;
 				if (_currentPlayIcon != desiredPlayIcon)
 				{

@@ -767,9 +767,6 @@ namespace MediaPlayer
 			}, "UpdatePlaylistRowsForPaths").ConfigureAwait(true);
 		}
 
-		private void UpdatePlaylistRowsForPaths(IEnumerable<string> filePaths) =>
-			_ = UpdatePlaylistRowsForPathsAsync(filePaths);
-
 		private List<VideoFileInfo> GetPlaylistSnapshot()
 		{
 			lock (_stateLock)
