@@ -11,34 +11,23 @@ using Microsoft.ML.OnnxRuntime.Tensors;
 namespace MediaPlayer.FaceAnalysis
 {
 	/// <summary>
-	/// Orchestrates the full face-analysis pipeline using buffalo_l models:
-	///   • Detection  — det_10g.onnx  (ScfrdFaceDetector)
-	///   • Age+Gender — genderage.onnx (single model, float32 RGB 96×96)
-	///   • Ethnicity  — fairface.onnx  (float32 RGB 224×224, kept for completeness)
-	/// All models use float32 tensors and RGB channel order.
+	/// Orchestrates local face detection and tracking using InsightFace <c>buffalo_l</c> ONNX models:
+	///   • Detection        — <c>det_10g.onnx</c> (<see cref="ScfrdFaceDetector"/>)
+	///   • Age &amp; Gender — <c>genderage.onnx</c> (optional, off by default; float32 RGB 96×96)
 	/// </summary>
 	public sealed class FacialAnalyzer : IDisposable
 	{
-		// ── buffalo genderage labels ─────────────────────────────────────────
 		// Output [0,0]=female score, [0,1]=male score, [0,2]=normalised age (×100).
 		private static readonly string[] GenderLabels = { "Female", "Male" };
-
-		// ── FairFace race labels ─────────────────────────────────────────────
-		private static readonly string[] FairFaceRaceLabels =
-		{
-			"White", "Black", "Latino/Hispanic",
-			"East Asian", "SE Asian", "Indian", "Middle Eastern"
-		};
 
 		private ScfrdFaceDetector? _detector;
 		private InferenceSession? _genderAgeSession;
 		private string? _genderAgeInput;
-		private InferenceSession? _fairFaceSession;
-		private string? _fairFaceInput;
+		private bool _genderAgeLogged;
+		private int _attributeFrameCounter;
 
 		public bool HasWorkingDetector => _detector != null;
-
-		// ── model loaders ────────────────────────────────────────────────────
+		public bool HasGenderAgeModel => _genderAgeSession != null;
 
 		public void LoadDetector(string? path)
 		{
@@ -57,16 +46,14 @@ namespace MediaPlayer.FaceAnalysis
 
 		public void LoadGenderAgeModel(string? path)
 		{
-			_genderAgeSession?.Dispose();
-			_genderAgeSession = null;
-			_genderAgeInput   = null;
+			UnloadGenderAgeModel();
 			if (!IsUsable(path)) return;
 			try
 			{
 				using var so = new SessionOptions();
 				so.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
 				_genderAgeSession = new InferenceSession(path!, so);
-				_genderAgeInput   = _genderAgeSession.InputMetadata.Keys.First();
+				_genderAgeInput = _genderAgeSession.InputMetadata.Keys.First();
 
 				var inputMeta = _genderAgeSession.InputMetadata[_genderAgeInput];
 				var output = _genderAgeSession.OutputMetadata.FirstOrDefault();
@@ -92,39 +79,23 @@ namespace MediaPlayer.FaceAnalysis
 			}
 			catch (Exception ex)
 			{
+				UnloadGenderAgeModel();
 				Logger.Log(Logger.Level.Error, $"Failed to load genderage model: {ex.Message}");
 			}
 		}
 
-		public void LoadEthnicityModel(string? path)
+		public void UnloadGenderAgeModel()
 		{
-			_fairFaceSession?.Dispose();
-			_fairFaceSession = null;
-			_fairFaceInput   = null;
-			if (!IsUsable(path)) return;
-			try
-			{
-				using var so = new SessionOptions();
-				so.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
-				_fairFaceSession = new InferenceSession(path!, so);
-				_fairFaceInput   = _fairFaceSession.InputMetadata.Keys.First();
-			}
-			catch (Exception ex)
-			{
-				Logger.Log(Logger.Level.Error, $"Failed to load ethnicity (FairFace) model: {ex.Message}");
-			}
+			_genderAgeSession?.Dispose();
+			_genderAgeSession = null;
+			_genderAgeInput = null;
 		}
 
-		// ── main analysis entry point ────────────────────────────────────────
-
-		private bool _genderAgeLogged;
-		private int _attributeFrameCounter;
-
-		public FaceAnalysisFrameResult Analyze(Bitmap snapshot, FaceTrackAssigner tracker)
+		public FaceAnalysisFrameResult Analyze(Bitmap snapshot, FaceTrackAssigner tracker, bool estimateAttributes = false)
 		{
 			if (_detector == null)
 			{
-				return Empty();
+				return Empty(estimateAttributes);
 			}
 
 			List<FaceBox> detections;
@@ -135,22 +106,21 @@ namespace MediaPlayer.FaceAnalysis
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Warning, $"Face detection error: {ex.Message}");
-				return Empty();
+				return Empty(estimateAttributes);
 			}
 
 			var tracks = tracker.Update(detections);
-			_attributeFrameCounter++;
-
-			foreach (var track in tracks)
+			if (estimateAttributes && _genderAgeSession != null)
 			{
-				if (_attributeFrameCounter - track.LastAttributeFrame < 2)
+				_attributeFrameCounter++;
+				foreach (var track in tracks)
 				{
-					continue;
-				}
-				track.LastAttributeFrame = _attributeFrameCounter;
+					if (_attributeFrameCounter - track.LastAttributeFrame < 2)
+					{
+						continue;
+					}
+					track.LastAttributeFrame = _attributeFrameCounter;
 
-				if (_genderAgeSession != null)
-				{
 					try
 					{
 						RunGenderAge(snapshot, track);
@@ -161,41 +131,16 @@ namespace MediaPlayer.FaceAnalysis
 							$"Gender/age inference failed for face {track.Id}: {ex.Message}");
 					}
 				}
-
-				if (_fairFaceSession != null)
-				{
-					if (!TryCrop(snapshot, track.Box, marginFraction: 0.20f, out var crop))
-					{
-						continue;
-					}
-
-					using (crop)
-					{
-						try
-						{
-							track.EthnicityLabel = RunFairFaceRace(crop);
-						}
-						catch (Exception ex)
-						{
-							Logger.Log(Logger.Level.Debug,
-								$"Ethnicity inference failed for face {track.Id}: {ex.Message}");
-						}
-					}
-				}
 			}
 
 			return new FaceAnalysisFrameResult
 			{
-				Faces       = tracks.ToArray(),
-				SummaryLine = BuildSummaryLine(tracks)
+				Faces = tracks.ToArray(),
+				SummaryLine = BuildSummaryLine(tracks, estimateAttributes)
 			};
 		}
 
-		// ── buffalo genderage inference ──────────────────────────────────────
-		// InsightFace Attribute.get() uses a centered bbox crop, NOT landmark
-		// alignment.  The crop centres the face bbox in a 96×96 output with
-		// 1.5× padding (matching the Python: scale = 96 / (max(w,h) * 1.5)).
-
+		// InsightFace Attribute.get() uses a centered bbox crop (scale = 96 / (max(w,h) * 1.5)).
 		private void RunGenderAge(Bitmap snapshot, TrackedFace track)
 		{
 			if (_genderAgeSession == null || _genderAgeInput == null) return;
@@ -215,8 +160,6 @@ namespace MediaPlayer.FaceAnalysis
 			using (var g = Graphics.FromImage(cropped))
 			{
 				g.Clear(Color.Black);
-				// Match insightface.utils.face_align.transform(..., rotation=0):
-				// draw full snapshot into 96x96 with a scale+translation affine map.
 				g.CompositingMode = CompositingMode.SourceCopy;
 				g.InterpolationMode = InterpolationMode.Bilinear;
 				g.PixelOffsetMode = PixelOffsetMode.Half;
@@ -258,13 +201,11 @@ namespace MediaPlayer.FaceAnalysis
 			track.AgeLabel = age.ToString();
 		}
 
-		// ── buffalo tensor normalisation (shared format) ─────────────────────
-
-		private static DenseTensor<float> BuffaloNormalise(Bitmap rgbBitmap, float mean, float scale, bool isBgr = false)
+		private static DenseTensor<float> BuffaloNormalise(Bitmap rgbBitmap, float mean, float scale)
 		{
 			int w = rgbBitmap.Width;
 			int h = rgbBitmap.Height;
-			var t    = new DenseTensor<float>(new[] { 1, 3, h, w });
+			var t = new DenseTensor<float>(new[] { 1, 3, h, w });
 			var rect = new Rectangle(0, 0, w, h);
 			var data = rgbBitmap.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
 			try
@@ -276,24 +217,13 @@ namespace MediaPlayer.FaceAnalysis
 					{
 						for (int x = 0; x < w; x++)
 						{
-							// WinForms ARGB: byte[0]=B, byte[1]=G, byte[2]=R
 							byte* px = basePtr + y * data.Stride + x * 4;
 							float b = px[0];
 							float g = px[1];
 							float r = px[2];
-							
-							if (isBgr)
-							{
-								t[0, 0, y, x] = (b - mean) / scale;
-								t[0, 1, y, x] = (g - mean) / scale;
-								t[0, 2, y, x] = (r - mean) / scale;
-							}
-							else
-							{
-								t[0, 0, y, x] = (r - mean) / scale;
-								t[0, 1, y, x] = (g - mean) / scale;
-								t[0, 2, y, x] = (b - mean) / scale;
-							}
+							t[0, 0, y, x] = (r - mean) / scale;
+							t[0, 1, y, x] = (g - mean) / scale;
+							t[0, 2, y, x] = (b - mean) / scale;
 						}
 					}
 				}
@@ -304,91 +234,6 @@ namespace MediaPlayer.FaceAnalysis
 			}
 
 			return t;
-		}
-
-		// ── FairFace ethnicity ────────────────────────────────────────────────
-		// FairFace: 224×224 RGB, ImageNet normalisation (mean/std per channel).
-
-		private string RunFairFaceRace(Bitmap crop)
-		{
-			if (_fairFaceSession == null || _fairFaceInput == null) return "—";
-
-			using var resized = ResizeRgb(crop, 224, 224);
-			var tensor = FairFacePreprocess(resized);
-			var inputs = new List<NamedOnnxValue>
-			{
-				NamedOnnxValue.CreateFromTensor(_fairFaceInput, tensor)
-			};
-
-			using var outputs = _fairFaceSession.Run(inputs);
-			Tensor<float>? raceTensor = null;
-
-			foreach (var o in outputs)
-			{
-				var t = o.AsTensor<float>();
-				if (t == null) continue;
-				if (t.Length == FairFaceRaceLabels.Length ||
-				    t.Dimensions[^1] == FairFaceRaceLabels.Length)
-				{
-					raceTensor = t;
-					break;
-				}
-			}
-
-			if (raceTensor == null) return "—";
-			int idx = ArgMax(raceTensor.ToArray());
-			return idx >= 0 && idx < FairFaceRaceLabels.Length ? FairFaceRaceLabels[idx] : "—";
-		}
-
-		private static DenseTensor<float> FairFacePreprocess(Bitmap rgbBitmap)
-		{
-			// ImageNet normalisation for FairFace (PyTorch torchvision defaults,
-			// RGB channel order matching how the model was trained).
-			ReadOnlySpan<float> mean = stackalloc float[] { 0.485f, 0.456f, 0.406f };
-			ReadOnlySpan<float> std  = stackalloc float[] { 0.229f, 0.224f, 0.225f };
-
-			var t    = new DenseTensor<float>(new[] { 1, 3, 224, 224 });
-			var rect = new Rectangle(0, 0, 224, 224);
-			var data = rgbBitmap.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-			try
-			{
-				unsafe
-				{
-					byte* basePtr = (byte*)data.Scan0;
-					for (int y = 0; y < 224; y++)
-					{
-						for (int x = 0; x < 224; x++)
-						{
-							byte* px = basePtr + y * data.Stride + x * 4;
-							float b = px[0] / 255f;
-							float g = px[1] / 255f;
-							float r = px[2] / 255f;
-							// channel 0=R, 1=G, 2=B — matches PyTorch RGB convention
-							t[0, 0, y, x] = (r - mean[0]) / std[0];
-							t[0, 1, y, x] = (g - mean[1]) / std[1];
-							t[0, 2, y, x] = (b - mean[2]) / std[2];
-						}
-					}
-				}
-			}
-			finally
-			{
-				rgbBitmap.UnlockBits(data);
-			}
-
-			return t;
-		}
-
-		// ── helpers ───────────────────────────────────────────────────────────
-
-		private static Bitmap ResizeRgb(Bitmap src, int w, int h)
-		{
-			var dst = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-			using var g = Graphics.FromImage(dst);
-			g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-			g.PixelOffsetMode   = PixelOffsetMode.HighQuality;
-			g.DrawImage(src, 0, 0, w, h);
-			return dst;
 		}
 
 		private static string FormatDims(IReadOnlyList<int> dims) =>
@@ -445,56 +290,26 @@ namespace MediaPlayer.FaceAnalysis
 			return $"mean=({meanR:F1},{meanG:F1},{meanB:F1}) std=({stdR:F1},{stdG:F1},{stdB:F1}) nonBlack={nonBlackPct:F1}%";
 		}
 
-		/// <summary>
-		/// Crops the face bounding box from <paramref name="src"/>, expanding by
-		/// <paramref name="marginFraction"/> on each side for better attribute accuracy.
-		/// Returns false if the resulting region is smaller than 4×4 px.
-		/// </summary>
-		private static bool TryCrop(Bitmap src, FaceBox box,
-			float marginFraction, out Bitmap crop)
-		{
-			crop = null!;
-			float mw = box.Width  * marginFraction;
-			float mh = box.Height * marginFraction;
-			int x = (int)Math.Floor(box.X - mw);
-			int y = (int)Math.Floor(box.Y - mh);
-			int w = (int)Math.Ceiling(box.Width  + mw * 2);
-			int h = (int)Math.Ceiling(box.Height + mh * 2);
-
-			var region = new Rectangle(x, y, w, h);
-			region.Intersect(new Rectangle(0, 0, src.Width, src.Height));
-			if (region.Width < 4 || region.Height < 4) return false;
-
-			crop = src.Clone(region, PixelFormat.Format32bppArgb);
-			return true;
-		}
-
-		private static int ArgMax(ReadOnlySpan<float> v)
-		{
-			if (v.Length == 0) return -1;
-			int bi = 0;
-			for (int i = 1; i < v.Length; i++)
-			{
-				if (v[i] > v[bi]) bi = i;
-			}
-
-			return bi;
-		}
-
-		private static string BuildSummaryLine(IReadOnlyList<TrackedFace> tracks)
+		internal static string BuildSummaryLine(IReadOnlyList<TrackedFace> tracks, bool includeAttributes = false)
 		{
 			if (tracks.Count == 0)
 			{
 				return "No faces detected";
 			}
 
-			return $"Ages: {{ {string.Join(", ", tracks.Select(t => t.AgeLabel))} }}; " +
-			       $"Sexes: {{ {string.Join(", ", tracks.Select(t => t.GenderLabel))} }}; " +
-			       $"Races: {{ {string.Join(", ", tracks.Select(t => t.EthnicityLabel))} }}";
+			if (!includeAttributes)
+			{
+				return tracks.Count == 1 ? "1 face tracked" : $"{tracks.Count} faces tracked";
+			}
+
+			var details = tracks.Select(t => $"#{t.Id}: {t.AgeLabel}, {t.GenderLabel}");
+			return tracks.Count == 1
+				? $"1 face tracked ({string.Join("; ", details)})"
+				: $"{tracks.Count} faces tracked ({string.Join("; ", details)})";
 		}
 
-		private static FaceAnalysisFrameResult Empty() =>
-			new() { Faces = [], SummaryLine = BuildSummaryLine(Array.Empty<TrackedFace>()) };
+		private static FaceAnalysisFrameResult Empty(bool includeAttributes) =>
+			new() { Faces = [], SummaryLine = BuildSummaryLine(Array.Empty<TrackedFace>(), includeAttributes) };
 
 		private static bool IsUsable(string? path) =>
 			!string.IsNullOrWhiteSpace(path) && FaceOnnxModelManager.IsValidOnnxFile(path);
@@ -503,10 +318,7 @@ namespace MediaPlayer.FaceAnalysis
 		{
 			_detector?.Dispose();
 			_detector = null;
-			_genderAgeSession?.Dispose();
-			_genderAgeSession = null;
-			_fairFaceSession?.Dispose();
-			_fairFaceSession = null;
+			UnloadGenderAgeModel();
 		}
 	}
 }

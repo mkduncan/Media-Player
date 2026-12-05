@@ -123,5 +123,18 @@ namespace MediaPlayer.Tests
 				if (File.Exists(path)) File.Delete(path);
 			}
 		}
+
+		[Fact]
+		public void FaceAnalysisEstimateAttributes_DefaultsToFalseAndRoundTrips()
+		{
+			var defaults = new UserSettings();
+			Assert.False(defaults.FaceAnalysisEnabled);
+			Assert.False(defaults.FaceAnalysisEstimateAttributes);
+
+			var enabled = new UserSettings { FaceAnalysisEstimateAttributes = true };
+			var restored = JsonSerializer.Deserialize<UserSettings>(JsonSerializer.Serialize(enabled));
+			Assert.NotNull(restored);
+			Assert.True(restored.FaceAnalysisEstimateAttributes);
+		}
 	}
 }

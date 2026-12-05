@@ -137,9 +137,14 @@ namespace MediaPlayer.FaceAnalysis
 			base.Dispose(disposing);
 		}
 
-		/// <summary>Builds the short overlay label ("#3 25-32F") for a tracked face.</summary>
-		public static string BuildLabel(TrackedFace face)
+		/// <summary>Builds the short overlay label (<c>#3</c> for detection-only, or <c>#3 25-32F</c> when age/gender estimation is enabled).</summary>
+		public static string BuildLabel(TrackedFace face, bool includeAttributes = false)
 		{
+			if (!includeAttributes)
+			{
+				return $"#{face.Id}";
+			}
+
 			var gender = face.GenderLabel;
 			char genderChar = ' ';
 			if (!string.IsNullOrEmpty(gender) && gender != "—")
@@ -148,6 +153,12 @@ namespace MediaPlayer.FaceAnalysis
 					: gender.StartsWith("Female", StringComparison.OrdinalIgnoreCase) ? 'F'
 					: gender[0];
 			}
+
+			if (string.IsNullOrEmpty(face.AgeLabel) || face.AgeLabel == "—")
+			{
+				return genderChar == ' ' ? $"#{face.Id}" : $"#{face.Id} {genderChar}";
+			}
+
 			return genderChar == ' ' ? $"#{face.Id} {face.AgeLabel}" : $"#{face.Id} {face.AgeLabel}{genderChar}";
 		}
 	}

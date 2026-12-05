@@ -56,24 +56,53 @@ namespace MediaPlayer.Tests
 			Assert.Single(faces);
 		}
 
+		[Fact]
+		public void BuildLabel_DetectionOnly_ShowsTrackIdOnly()
+		{
+			var face = new TrackedFace { Id = 3, AgeLabel = "25", GenderLabel = "Male" };
+			Assert.Equal("#3", FaceOverlayForm.BuildLabel(face));
+			Assert.Equal("#3", FaceOverlayForm.BuildLabel(face, includeAttributes: false));
+		}
+
 		[Theory]
 		[InlineData("Male", "#3 25-32M")]
 		[InlineData("Female", "#3 25-32F")]
 		[InlineData("—", "#3 25-32")]
-		public void BuildLabel_AbbreviatesGender(string gender, string expected)
+		public void BuildLabel_WithAttributes_AbbreviatesGender(string gender, string expected)
 		{
 			var face = new TrackedFace { Id = 3, AgeLabel = "25-32", GenderLabel = gender };
-			Assert.Equal(expected, FaceOverlayForm.BuildLabel(face));
+			Assert.Equal(expected, FaceOverlayForm.BuildLabel(face, includeAttributes: true));
+		}
+
+		[Fact]
+		public void BuildSummaryLine_DetectionOnly_ReportsFaceCountWithoutAttributes()
+		{
+			Assert.Equal("No faces detected", FacialAnalyzer.BuildSummaryLine(System.Array.Empty<TrackedFace>(), includeAttributes: false));
+			Assert.Equal("1 face tracked", FacialAnalyzer.BuildSummaryLine(new[] { new TrackedFace { Id = 1 } }, includeAttributes: false));
+			Assert.Equal("2 faces tracked", FacialAnalyzer.BuildSummaryLine(new[] { new TrackedFace { Id = 1 }, new TrackedFace { Id = 2 } }, includeAttributes: false));
+		}
+
+		[Fact]
+		public void BuildSummaryLine_WithAttributes_IncludesAgeAndGenderOnly()
+		{
+			var summary = FacialAnalyzer.BuildSummaryLine(
+				new[] { new TrackedFace { Id = 1, AgeLabel = "30", GenderLabel = "Female" } },
+				includeAttributes: true);
+
+			Assert.Contains("1 face tracked", summary);
+			Assert.Contains("#1: 30, Female", summary);
+			Assert.DoesNotContain("Race", summary, System.StringComparison.OrdinalIgnoreCase);
+			Assert.DoesNotContain("Ethnic", summary, System.StringComparison.OrdinalIgnoreCase);
 		}
 
 		[Fact]
 		public void ModelManager_PinsEveryModel()
 		{
+			Assert.Equal(2, FaceOnnxModelManager.ExpectedSha256.Count);
 			foreach (var name in new[]
 			{
 				FaceOnnxModelManager.BuffaloDetFileName,
-				FaceOnnxModelManager.BuffaloGenderAgeFileName,
-				FaceOnnxModelManager.FairFaceEthnicityFileName
+				FaceOnnxModelManager.BuffaloGenderAgeFileName
 			})
 			{
 				Assert.Matches("^[0-9a-f]{64}$", FaceOnnxModelManager.ExpectedSha256[name]);

@@ -33,6 +33,7 @@ namespace MediaPlayer
 		public LoopMode LoopMode { get; set; } = LoopMode.None;
 		public bool FaceAnalysisEnabled { get; set; }
 		public bool FaceAnalysisShowBoxes { get; set; } = true;
+		public bool FaceAnalysisEstimateAttributes { get; set; }
 		public string? LastScannedDirectory { get; set; }
 		public float PlaybackRate { get; set; } = 1.0f;
 		public bool PlayOnAdd { get; set; } = true;

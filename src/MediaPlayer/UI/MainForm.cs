@@ -52,6 +52,7 @@ namespace MediaPlayer
 		private bool _showExtendedPlaylistColumns;
 		private bool _faceAnalysisEnabled;
 		private bool _faceAnalysisShowBoxes = true;
+		private bool _faceAnalysisEstimateAttributes;
 		private Rectangle _previousBounds;
 		private FormWindowState _windowStateBeforeFullscreen = FormWindowState.Normal;
 		private PlaylistViewMode _playlistViewMode = PlaylistViewMode.Details;
@@ -122,6 +123,7 @@ namespace MediaPlayer
 		private ToolTip _volumeDragToolTip = null!;
 		private ToolStripMenuItem _faceAnalysisEnableMenuItem = null!;
 		private ToolStripMenuItem _faceAnalysisShowBoxesMenuItem = null!;
+		private ToolStripMenuItem _faceAnalysisAttributesMenuItem = null!;
 		private ToolStripMenuItem _playlistViewDetailsItem = null!;
 		private ToolStripMenuItem _playlistViewThumbnailsItem = null!;
 		private ToolStripMenuItem _playlistViewHiddenItem = null!;
@@ -467,19 +469,17 @@ namespace MediaPlayer
 				_themeMenuItems[theme] = item;
 				themeMenu.DropDownItems.Add(item);
 			}
-			_faceAnalysisEnableMenuItem = new ToolStripMenuItem("Enable Face Analysis", null, (_, __) => ToggleFaceAnalysisEnabled())
-			{
-				CheckOnClick = true
-			};
+			_faceAnalysisEnableMenuItem = new ToolStripMenuItem("Enable Face Detection", null, (_, __) => ToggleFaceAnalysisEnabled());
 			_faceAnalysisShowBoxesMenuItem = new ToolStripMenuItem("Show Face Bounding Boxes", null, (_, __) => ToggleFaceAnalysisShowBoxes())
 			{
-				CheckOnClick = true,
 				Checked = true
 			};
+			_faceAnalysisAttributesMenuItem = new ToolStripMenuItem("Estimate Age and Gender", null, (_, __) => ToggleFaceAnalysisEstimateAttributes());
 			viewMenu.DropDownItems.AddRange(new ToolStripItem[] { playlistViewMenu, _showExtendedColumnsMenuItem, displayMenu });
 			viewMenu.DropDownItems.Add(new ToolStripSeparator());
 			viewMenu.DropDownItems.Add(_faceAnalysisEnableMenuItem);
 			viewMenu.DropDownItems.Add(_faceAnalysisShowBoxesMenuItem);
+			viewMenu.DropDownItems.Add(_faceAnalysisAttributesMenuItem);
 			viewMenu.DropDownItems.Add(new ToolStripSeparator());
 			viewMenu.DropDownItems.Add(themeMenu);
 

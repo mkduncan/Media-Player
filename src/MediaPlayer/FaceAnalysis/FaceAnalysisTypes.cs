@@ -33,7 +33,6 @@ namespace MediaPlayer.FaceAnalysis
 		public int MissedFrames { get; set; }
 		public string AgeLabel { get; set; } = "—";
 		public string GenderLabel { get; set; } = "—";
-		public string EthnicityLabel { get; set; } = "—";
 		internal RectangleF LastMotionRectangle { get; set; }
 		internal DateTimeOffset StaticSinceUtc { get; set; }
 		internal bool IsIgnoredAsStatic { get; set; }

@@ -89,13 +89,34 @@ namespace MediaPlayer
 
 					_faceAnalysisSummaryBar.Visible = false;
 				}, "FaceAnalysisDisable");
-				SetStatus("Face analysis disabled");
+				SetStatus("Face detection disabled");
 				return;
 			}
 
 			_faceAnalysisSummaryBar.Visible = true;
-			SetStatus("Face analysis enabled; preparing models…");
+			SetStatus("Face detection enabled; preparing models…");
 			EnsureFaceModelsAndStartLoop();
+		}
+
+		private void ToggleFaceAnalysisEstimateAttributes()
+		{
+			_faceAnalysisEstimateAttributes = !_faceAnalysisEstimateAttributes;
+			_faceAnalysisAttributesMenuItem.Checked = _faceAnalysisEstimateAttributes;
+			RequestSaveUserSettings();
+
+			if (!_faceAnalysisEstimateAttributes)
+			{
+				_facialAnalyzer?.UnloadGenderAgeModel();
+				_faceTrackAssigner?.Reset();
+				SetStatus("Age and gender estimation disabled");
+				return;
+			}
+
+			SetStatus("Age and gender estimation enabled");
+			if (_faceAnalysisEnabled && (_facialAnalyzer == null || !_facialAnalyzer.HasGenderAgeModel))
+			{
+				EnsureFaceModelsAndStartLoop();
+			}
 		}
 
 		private void ToggleFaceAnalysisShowBoxes()
@@ -181,20 +202,20 @@ namespace MediaPlayer
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Error, $"Face model preparation failed: {ex.Message}");
-				UiHelpers.SafeInvoke(this, () => RevertFaceAnalysisEnabled("Face analysis: model download or load failed (see log)"), "FaceModels");
+				UiHelpers.SafeInvoke(this, () => RevertFaceAnalysisEnabled("Face detection: model download or load failed (see log)"), "FaceModels");
 				return;
 			}
 
 			if (_facialAnalyzer == null || !_facialAnalyzer.HasWorkingDetector)
 			{
-				UiHelpers.SafeInvoke(this, () => RevertFaceAnalysisEnabled("Face analysis: detector unavailable"), "FaceModels");
+				UiHelpers.SafeInvoke(this, () => RevertFaceAnalysisEnabled("Face detection: detector unavailable"), "FaceModels");
 				return;
 			}
 
 			UiHelpers.SafeInvoke(this, () =>
 			{
 				if (!_faceAnalysisEnabled || cancellationToken.IsCancellationRequested) return;
-				SetStatus("Face analysis ready");
+				SetStatus("Face detection ready");
 				EnsureOverlayFormCreated();
 				bool show = _faceAnalysisEnabled && _faceAnalysisShowBoxes;
 				_faceOverlayForm!.DrawBoxes = show;
@@ -209,45 +230,35 @@ namespace MediaPlayer
 
 		private async Task EnsureFaceModelsLoadedInternalAsync(CancellationToken cancellationToken)
 		{
-			if (_facialAnalyzer != null && _facialAnalyzer.HasWorkingDetector)
+			var needAttributes = _faceAnalysisEstimateAttributes;
+			var detectorReady = _facialAnalyzer != null && _facialAnalyzer.HasWorkingDetector;
+			var attributesReady = !needAttributes || (_facialAnalyzer != null && _facialAnalyzer.HasGenderAgeModel);
+			if (detectorReady && attributesReady)
 			{
 				return;
 			}
 
 			_faceModelManager ??= new FaceOnnxModelManager();
 
-			// buffalo_l comes as a single ZIP; extract det_10g + genderage from it.
+			// buffalo_l comes as a single ZIP; extract det_10g (and genderage only when explicitly enabled).
 			void Progress(string msg) =>
 				UiHelpers.SafeInvoke(this, () => SetStatus(msg), "FaceModelProgress");
 
-			await _faceModelManager.EnsureBuffaloModelsPresentAsync(Progress, cancellationToken)
+			await _faceModelManager.EnsureBuffaloModelsPresentAsync(needAttributes, Progress, cancellationToken)
 				.ConfigureAwait(false);
 
-			// FairFace ethnicity is a standalone file (optional).
-			try
+			if (!detectorReady)
 			{
-				await _faceModelManager.EnsureModelPresentAsync(
-					FaceOnnxModelManager.FairFaceEthnicityFileName,
-					FaceOnnxModelManager.FairFaceDownloadUrl,
-					cancellationToken).ConfigureAwait(false);
-			}
-			catch (Exception ex)
-			{
-				Logger.Log(Logger.Level.Warning,
-					$"Ethnicity model download failed (analysis continues without it): {ex.Message}");
+				_facialAnalyzer?.Dispose();
+				_facialAnalyzer = new FacialAnalyzer();
+				_facialAnalyzer.LoadDetector(
+					FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloDetFileName));
 			}
 
-			_facialAnalyzer?.Dispose();
-			_facialAnalyzer = new FacialAnalyzer();
-			_facialAnalyzer.LoadDetector(
-				FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloDetFileName));
-			_facialAnalyzer.LoadGenderAgeModel(
-				FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloGenderAgeFileName));
-
-			var fairPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.FairFaceEthnicityFileName);
-			if (FaceOnnxModelManager.IsVerifiedModel(fairPath, FaceOnnxModelManager.FairFaceEthnicityFileName))
+			if (needAttributes && !_facialAnalyzer!.HasGenderAgeModel)
 			{
-				_facialAnalyzer.LoadEthnicityModel(fairPath);
+				_facialAnalyzer.LoadGenderAgeModel(
+					FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloGenderAgeFileName));
 			}
 
 			_faceTrackAssigner ??= new FaceTrackAssigner(Constants.FaceTrackMatchIoU, Constants.FaceTrackMaxMissedFrames);
@@ -456,9 +467,10 @@ namespace MediaPlayer
 				FaceAnalysisFrameResult result;
 				float frameWidth = analysisBitmap.Width;
 				float frameHeight = analysisBitmap.Height;
+				var estimateAttributes = _faceAnalysisEstimateAttributes;
 				try
 				{
-					result = _facialAnalyzer!.Analyze(analysisBitmap, _faceTrackAssigner);
+					result = _facialAnalyzer!.Analyze(analysisBitmap, _faceTrackAssigner, estimateAttributes);
 				}
 				finally
 				{
@@ -474,7 +486,7 @@ namespace MediaPlayer
 					items[i] = new FaceOverlayItem(
 						face.Id,
 						new RectangleF(box.X / frameWidth, box.Y / frameHeight, box.Width / frameWidth, box.Height / frameHeight),
-						FaceOverlayForm.BuildLabel(face));
+						FaceOverlayForm.BuildLabel(face, estimateAttributes));
 				}
 
 				var displaySize = _displayMode == VideoDisplayMode.Native && nativeWidth > 0
