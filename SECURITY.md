@@ -1,0 +1,55 @@
+# Security Policy
+
+## Supported Versions
+
+Security fixes are provided for the latest release line:
+
+| Version | Supported |
+| --- | --- |
+| `1.0.x` | Yes |
+
+## Reporting a Vulnerability
+
+Please do **not** report security vulnerabilities in public GitHub issues or pull requests.
+
+Use GitHub Security Advisories to report a vulnerability privately:
+
+- https://github.com/mkduncan/Media-Player/security/advisories/new
+
+Please include as much of the following as you can:
+
+- A clear description of the issue and its potential impact.
+- Step-by-step reproduction instructions (or a sanitized proof-of-concept playlist or media file).
+- The Media Player version (`Help > About Media Player`) and Windows version.
+
+You can expect an initial acknowledgment on a best-effort basis and coordination before any public disclosure.
+
+## Security Measures in Place
+
+Media Player parses untrusted local playlists and media files, invokes optional external `ffmpeg`/`ffprobe` binaries, and can optionally download ONNX model files. The following safeguards are implemented in the codebase:
+
+- **Playlist size, entry, and parsing limits** ([PlaylistFiles.cs](src/MediaPlayer/Playlist/PlaylistFiles.cs)):
+  - Enforces a 16 MB file-size limit (`MaxFileBytes`) and a 100,000-entry limit (`MaxEntries`) across M3U/M3U8, XSPF, and JSON playlists.
+  - Parses XSPF XML with `DtdProcessing.Prohibit`, `XmlResolver = null`, and `MaxCharactersFromEntities = 0` to block XXE and entity-expansion attacks.
+  - Parses JSON playlists with `TypeNameHandling.None` and `MaxDepth = 8`.
+  - Resolves playlist locations to local filesystem paths only, rejecting network stream schemes and non-`file:` URIs.
+- **Path and scan validation** ([PathValidator.cs](src/MediaPlayer/Library/PathValidator.cs)):
+  - Restricts media discovery to an explicit allowlist of 47 video and animated-image extensions.
+  - Refuses to scan reparse points (symlinks/junctions) and protected OS roots (`Windows`, `Program Files`, `Program Files (x86)`) using segment-boundary path checks.
+- **Safe child-process invocation** ([FfmpegProcessRunner.cs](src/MediaPlayer/Library/FfmpegProcessRunner.cs)):
+  - Runs `ffmpeg` and `ffprobe` with `UseShellExecute = false`, `CreateNoWindow = true`, and `ProcessStartInfo.ArgumentList` rather than shell-interpolated command strings, with enforced timeouts and process termination on cancellation or timeout.
+- **SHA-256-pinned model downloads** ([FaceOnnxModelManager.cs](src/MediaPlayer/FaceAnalysis/FaceOnnxModelManager.cs)):
+  - Face detection is off by default and no models are downloaded unless explicitly enabled.
+  - Downloaded ONNX models (`det_10g.onnx`, and optionally `genderage.onnx`) are extracted to temporary files, verified against hardcoded SHA-256 digests, and only then atomically moved into `%LocalAppData%\MediaPlayer\Models\`.
+- **Per-user single-instance IPC** ([SingleInstanceChannel.cs](src/MediaPlayer/App/SingleInstanceChannel.cs)):
+  - Restricts the single-instance named pipe to the current Windows user (`PipeOptions.CurrentUserOnly`) and bounds received path counts (`10,000`) and path lengths (`32,767`).
+- **Atomic file writes and corrupt-database recovery**:
+  - Settings, exported playlists, generated thumbnails, and verified models are written to sibling temporary files and moved into place atomically (`File.Move(..., overwrite: true)`).
+  - Corrupt SQLite cache and playlist databases (`SQLITE_CORRUPT` / `SQLITE_NOTADB`) are quarantined and recreated automatically instead of crashing the application.
+- **Dependency auditing and release checksums**:
+  - Builds enable `NuGetAudit` across all transitive dependencies at all severities, and both CI and release workflows fail if any direct or transitive package has a known vulnerability.
+  - GitHub Releases publish a `SHA256SUMS.txt` file alongside the release archive so downloads can be verified before running.
+
+## Upstream Dependencies
+
+Security issues originating inside LibVLC, FFmpeg, SQLite, or ONNX Runtime are tracked via upstream advisories and NuGet package updates. If you discover an upstream vulnerability that affects Media Player's bundled dependencies, please report it here as well so dependencies can be updated promptly.
