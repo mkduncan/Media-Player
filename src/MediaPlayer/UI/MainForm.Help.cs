@@ -61,25 +61,23 @@ namespace MediaPlayer
 				MinimizeBox = false,
 				MaximizeBox = false,
 				ShowInTaskbar = false,
-				ClientSize = new Size(LogicalToDeviceUnits(520), LogicalToDeviceUnits(470)),
+				ClientSize = new Size(LogicalToDeviceUnits(520), LogicalToDeviceUnits(555)),
 				BackColor = _themeColors.Background,
 				ForeColor = _themeColors.Foreground,
 				KeyPreview = true
 			};
-			var list = new ListView
+			var list = new PlaylistListView
 			{
 				Dock = DockStyle.Fill,
 				View = View.Details,
 				FullRowSelect = true,
 				HeaderStyle = ColumnHeaderStyle.Nonclickable,
 				BorderStyle = BorderStyle.None,
-				BackColor = _themeColors.ListBackground,
-				ForeColor = _themeColors.Foreground,
 				ShowGroups = true,
 				AccessibleName = "Keyboard shortcuts"
 			};
 			list.Columns.Add("Shortcut", LogicalToDeviceUnits(190));
-			list.Columns.Add("Action", LogicalToDeviceUnits(300));
+			list.Columns.Add("Action", LogicalToDeviceUnits(310));
 			var groups = new Dictionary<string, ListViewGroup>();
 			foreach (var shortcut in KeyboardShortcuts)
 			{
@@ -91,7 +89,7 @@ namespace MediaPlayer
 				}
 				list.Items.Add(new ListViewItem(new[] { shortcut.Keys, shortcut.Action }, group));
 			}
-			list.HandleCreated += (_, __) => WindowTheming.ApplyListView(list, _themeColors);
+			list.ApplyTheme(_themeColors);
 			dialog.HandleCreated += (_, __) => WindowTheming.ApplyTitleBar(dialog, _themeColors);
 			dialog.KeyDown += (_, e) =>
 			{
