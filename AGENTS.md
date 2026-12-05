@@ -7,7 +7,7 @@ Instructions for coding agents working in this repository. Everything in [README
 - Product: **Media Player** (`Constants.AppName`), a C# WinForms app on .NET 10 and LibVLC. The executable is `MediaPlayer.exe` and the root namespace is `MediaPlayer`.
 - Application code lives in `src/MediaPlayer/`, organized into feature folders (`App`, `UI`, `Playback`, `Playlist`, `Library`, `Infrastructure`, `FaceAnalysis`). Tests live in `tests/MediaPlayer.Tests/`.
 - Read [docs/architecture.md](docs/architecture.md) before changing playback, threading, playlist ordering, or persistence code.
-- All per-user paths live under `%LocalAppData%\MediaPlayer\` and are centralized in `App/AppPaths.cs`.
+- All per-user paths live under `%LocalAppData%\MediaPlayer\` (overridable via `MEDIAPLAYER_DATA_DIR`) and are centralized in `App/AppPaths.cs`.
 
 ## Verify Every Change
 
@@ -17,7 +17,7 @@ dotnet test MediaPlayer.sln
 ```
 
 - The build must finish with 0 warnings (`TreatWarningsAsErrors` is enabled).
-- All tests must pass (210 tests as of 1.0.0; keep coverage growing).
+- All tests must pass (151 test methods / 225 test cases as of 1.0.0; keep coverage growing).
 - For UI or playback changes, also run the app (`dotnet run --project src/MediaPlayer`) and exercise the change manually, since unit tests do not cover live LibVLC rendering.
 
 ## Core Invariants

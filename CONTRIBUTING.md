@@ -13,7 +13,7 @@ dotnet build MediaPlayer.sln
 dotnet test MediaPlayer.sln
 ```
 
-Run just the fast smoke tests during iteration:
+Run just the smoke tests during iteration:
 
 ```bash
 dotnet test MediaPlayer.sln --filter "Category=Smoke"
@@ -59,7 +59,7 @@ dotnet test MediaPlayer.sln --filter "Category=Smoke"
 
 1. Update `<Version>` in `Directory.Build.props`.
 2. Update [CHANGELOG.md](CHANGELOG.md) with the version and release date.
-3. Commit, tag `vX.Y.Z`, and push the tag. `.github/workflows/release.yml` runs the tests, publishes `MediaPlayer-<version>-win-x64.zip`, and creates the GitHub release.
+3. Commit, tag `vX.Y.Z`, and push the tag. `.github/workflows/release.yml` runs the vulnerability gate, build, and tests, publishes `MediaPlayer-<version>-win-x64.zip` (with `LICENSE` and `THIRD-PARTY-NOTICES.txt`) plus `SHA256SUMS.txt`, and creates the GitHub release.
 
 ## App Icon
 

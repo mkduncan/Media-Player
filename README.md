@@ -5,76 +5,105 @@
 ![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6.svg)
 ![.NET 10](https://img.shields.io/badge/.NET-10-512BD4.svg)
 
-A fast, keyboard-friendly video player and media library browser for Windows, built with C#, WinForms, LibVLC, and .NET 10.
+A keyboard-friendly Windows desktop video player and media library browser built with C#, WinForms, LibVLC, and .NET 10.
 
-![Media Player playing a video with the playlist panel on the left](docs/images/main-window.png)
+![Media Player in Dark theme playing a video alongside the playlist metadata columns](docs/images/main-window.png)
+
+## Requirements
+
+- **OS:** Windows 10 or Windows 11 (x64)
+- **Runtime:** None required for release binaries (the self-contained build bundles .NET 10 and LibVLC). Building from source requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+- **Optional — FFmpeg on `PATH`:** Stream metadata (duration, resolution, codecs, frame rate, embedded tags) and video thumbnails use `ffprobe` and `ffmpeg` on `PATH` (for example, `winget install Gyan.FFmpeg`). **If FFmpeg is not installed**, playback, playlist management, filename/extension filtering, themes, and keyboard controls continue to work normally while metadata columns and thumbnail previews remain empty.
+
+## Install
+
+1. Download `MediaPlayer-<version>-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/mkduncan/Media-Player/releases).
+2. Verify the archive checksum in PowerShell:
+
+   ```powershell
+   Get-FileHash .\MediaPlayer-<version>-win-x64.zip -Algorithm SHA256
+   ```
+
+   Compare the output against `SHA256SUMS.txt`.
+3. Extract the archive (containing `MediaPlayer.exe`, `LICENSE`, and `THIRD-PARTY-NOTICES.txt`) and run `MediaPlayer.exe`.
+
+> **Note:** On the first launch of a release build, the self-contained single-file executable extracts LibVLC's native libraries into its local cache, which can take 20–40 seconds. Subsequent launches reuse the extracted cache.
 
 ## Features
 
 ### Playback
-- Plays virtually any local video format supported by LibVLC, with play/pause, stop, next/previous, live seek scrubbing with time preview tooltips, and 5 s / 30 s keyboard jumps.
-- Variable playback speed from `0.25×` to `4×`, volume control with mute, peak or loudness audio normalization, and video rotation in 90° steps.
+- Plays local video and animated-image files across 47 supported extensions (including MP4, MKV, AVI, MOV, WebM, TS, MPEG, WMV, FLV, GIF, and WebP) via LibVLC.
+- Play/pause, stop, next/previous, live seek scrubbing with time preview tooltips, and 5 s / 30 s keyboard jumps.
+- Variable playback speed (`0.25×` to `4×`), volume control with mute, peak or loudness audio normalization, and video rotation in 90° steps.
 - Fit-to-window, stretch-to-fill, original-size, and borderless full-screen display modes.
-- Shuffle all, random, repeat one, and repeat all modes with right-click mode pickers.
+- Shuffle all, random, repeat one, and repeat all modes with right-click and keyboard (`Shift+F10` / `Apps`) mode pickers.
 - Automatic failure recovery: unplayable files are skipped after a brief status notice, and playback stops after consecutive failures rather than looping indefinitely.
 
 ### Playlist and Library
-- Add individual files, entire folders recursively (`Ctrl+O`, `Ctrl+Shift+O`), or drag and drop files, folders, and playlists onto the window.
-- Background folder scanning with live progress, cancellation support, and per-volume SQLite caching so rescans only probe new or changed files.
-- Open and save **M3U**, **M3U8**, **XSPF**, and **JSON** playlists with atomic writes and strict import limits.
-- Rich metadata columns extracted via `ffprobe`: display name, duration, resolution, codecs, frame rate, container format, file size, and embedded tags (`title`, `artist`, `album`, `genre`, `comment`, and custom tags).
+- Add individual files (`Ctrl+O`), entire folders recursively (`Ctrl+Shift+O`), or drag and drop files, folders, and playlists onto the window.
+- Background folder scanning with live progress, cancellation (`Tools > Cancel Background Task`), and per-volume SQLite caching so rescans only probe new or changed files.
+- Open and save **M3U**, **M3U8**, **XSPF**, and **JSON** playlists with atomic writes and strict size/entry limits.
+- Metadata columns extracted via `ffprobe`: display name, duration, resolution, audio presence, video/audio codecs, and optional extended columns (`View > Show All Metadata Columns`: container format, frame rate, bitrate, file size, embedded tags such as `title`, `artist`, `album`, `genre`, `comment`, and custom tags).
 - Show, hide, drag-reorder, and multi-level sort columns (up to 3 sort keys). The visible order is always the play order.
-- Real-time filtering by selected field or `tag:value` syntax (for example `codec:hevc`, `ext:mkv`, `res:1920`, or `genre:jazz`).
-- Details and thumbnail views, with background thumbnail generation and an LRU-bounded 2 GB on-disk cache.
+- Real-time filtering (`Ctrl+F`) by selected field or `tag:value` syntax (for example `codec:h264`, `ext:mkv`, `res:1920`, or `genre:ambient`).
+- **Details**, **Thumbnails**, and **Hidden** playlist views (`View > Playlist View`), with background thumbnail generation and an LRU-bounded 2 GB on-disk cache.
 - Built-in **Database Viewer** (`Tools > Database Viewer...`) with search and CSV export.
 
 ### Desktop Integration and Polish
-- Single instance per Windows user: opening files from Explorer or "Open with" forwards them to the running window over a user-scoped named pipe.
-- Five themes (**Dark**, **Light**, **Cyberpunk**, **Retro**, and **Frost**) with matching Windows title bars, menus, scroll bars, headers, and DPI-crisp vector icons.
+- Single instance per Windows user: opening files from Explorer or "Open with" forwards them to the running window over a current-user named pipe.
+- Five themes (**Dark**, **Light**, **Cyberpunk**, **Retro**, and **Frost**) checked against WCAG contrast targets, with matching Windows title bars, menus, scroll bars, headers, and DPI-crisp procedural vector icons.
 - Persistent window geometry, splitter position, theme, volume, playback preferences, filter, column layout, and multi-column sort order.
-- Optional local ONNX face-analysis overlay (see [Face analysis](#face-analysis)).
+- Keyboard-accessible controls with accessible names and automatic recovery from corrupt SQLite cache or playlist databases.
+- Optional local face detection and tracking overlay, off by default (see [Face Detection](#face-detection)).
+
+## Screenshots
+
+### Thumbnail View and Metadata Filtering (`codec:h264`)
+![Thumbnail view showing generated video thumbnails filtered by codec:h264](docs/images/thumbnails-filter.png)
+
+### Light Theme and Library Metadata
+![Media Player in Light theme showing themed title bar, metadata columns, and live playback](docs/images/light-theme.png)
+
+### Keyboard Shortcuts Reference (`F1`)
+![Keyboard Shortcuts dialog displaying all 19 grouped keyboard bindings](docs/images/keyboard-shortcuts.png)
 
 ## Keyboard Shortcuts
 
-Press **F1** inside the app to view the full shortcut reference. Key bindings:
+Press **F1** inside the app to open the shortcut reference. The table below matches `Help > Keyboard Shortcuts` (`MainForm.KeyboardShortcuts`) one-to-one:
 
-| Keys | Action |
-|---|---|
-| `Space` or `Ctrl+P` | Play / pause |
-| `Ctrl+Shift+S` | Stop |
-| `Left` / `Right` | Seek 5 seconds (hold `Shift` for 30 seconds) |
-| `Up` / `Down` | Volume (`Ctrl+Up` / `Ctrl+Down` while the playlist has focus) |
-| `N` / `P` | Next / previous (`Ctrl+N` / `Ctrl+B`) |
-| `[` / `]` | Slower / faster playback speed |
-| `M` | Mute / unmute |
-| `F` or `F11` | Toggle full screen (`Esc` exits) |
-| `Enter` / `Delete` | Play / remove the selected playlist entry |
-| `Ctrl+O` / `Ctrl+Shift+O` | Add files / add folder |
-| `Ctrl+L` / `Ctrl+S` | Open / save playlist |
-| `F1` | Keyboard shortcuts reference |
+| Group | Keys | Action |
+|---|---|---|
+| Playback | `Space` or `Ctrl+P` | Play / pause |
+| Playback | `Ctrl+Shift+S` | Stop |
+| Playback | `N` or `Ctrl+N` | Next |
+| Playback | `P` or `Ctrl+B` | Previous |
+| Playback | `Left` / `Right` | Seek 5 seconds |
+| Playback | `Shift+Left` / `Shift+Right` | Seek 30 seconds |
+| Playback | `[` / `]` | Slower / faster |
+| Playback | `Up` / `Down` | Volume (`Ctrl+Up` / `Ctrl+Down` in the playlist) |
+| Playback | `M` | Mute |
+| View | `F` or `F11` | Full screen |
+| View | `Esc` | Leave full screen |
+| Playlist | `Ctrl+F` | Focus playlist filter |
+| Playlist | `Enter` | Play the selected file |
+| Playlist | `Delete` | Remove the selected file |
+| Files | `Ctrl+O` | Add files |
+| Files | `Ctrl+Shift+O` | Add a folder |
+| Files | `Ctrl+L` | Open a playlist |
+| Files | `Ctrl+S` | Save the playlist |
+| Help | `F1` | Keyboard shortcuts |
 
-Single-key shortcuts are automatically ignored while typing in the filter input.
-
-## Install
-
-Download `MediaPlayer-<version>-win-x64.zip` from [GitHub Releases](https://github.com/mkduncan/Media-Player/releases), extract it, and run `MediaPlayer.exe`. The release build is self-contained: it bundles LibVLC and requires no separate .NET runtime installation.
-
-**Optional: FFmpeg.** Duration, resolution, codec, embedded tag metadata, and thumbnails use `ffprobe` and `ffmpeg` on `PATH` (for example, `winget install Gyan.FFmpeg`). Without FFmpeg installed, playback works normally and metadata/thumbnail columns remain empty.
+Single-key shortcuts are automatically ignored while typing in the filter input, and `Space` activates the focused transport button normally when navigating by keyboard.
 
 ## Build from Source
 
-### Requirements
-- Windows 10 or Windows 11 (x64)
-- [.NET 10 SDK](https://dotnet.microsoft.com/download)
-- Optional: `ffmpeg` and `ffprobe` on `PATH`
+Requires Windows 10 or 11 (x64) and the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 
-### Commands
-
-```bash
-# Build
+```powershell
+# Build (warnings are errors)
 dotnet build MediaPlayer.sln
 
-# Run the test suite
+# Run the full test suite (151 test methods / 225 test cases)
 dotnet test MediaPlayer.sln
 
 # Run the application
@@ -84,33 +113,47 @@ dotnet run --project src/MediaPlayer
 dotnet publish src/MediaPlayer -c Release -p:PublishProfile=win-x64
 ```
 
-The build enforces warnings as errors, central package management (`Directory.Packages.props`), code-style analyzers (`.editorconfig`), single-file hazard analysis, and NuGet vulnerability auditing. See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines and [docs/architecture.md](docs/architecture.md) for a technical overview.
+The build enforces warnings as errors, central package management with transitive pinning (`Directory.Packages.props`), code-style analyzers (`.editorconfig`), single-file hazard analysis, and NuGet vulnerability auditing at all severities. See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines and [docs/architecture.md](docs/architecture.md) for a technical overview.
 
 ## Data Storage and Cache Management
 
-All user data is stored per Windows user under `%LocalAppData%\MediaPlayer\`:
+All user data is stored per Windows user under `%LocalAppData%\MediaPlayer\` (which can be overridden with the `MEDIAPLAYER_DATA_DIR` environment variable):
 
 | Path | Contents |
 |---|---|
 | `settings.json` | Window layout, theme, column order, sort stack, and playback preferences |
-| `playlist.db` | Saved playlist entries (SQLite) |
+| `playlist.db` | SQLite index of scanned playlist entries (use `Ctrl+S` to export a playlist file for reloading later) |
 | `DiskCache\*_cache.db` | Per-volume media probe and directory scan cache (SQLite) |
 | `thumbnails\` | Cached PNG thumbnails, LRU-capped at 2 GB |
-| `Models\` | Optional face-analysis ONNX models, downloaded on first use |
+| `Models\` | Optional face-detection ONNX models (`det_10g.onnx`, and `genderage.onnx` if enabled), downloaded on demand |
+| `FaceAnalysisSnapshots\` | Temporary frame snapshots used while face detection is active; deleted immediately after each frame and cleaned up on startup |
 | `Logs\` | Rotating application logs (**Help > Open Log Folder**) |
 
-Use **Tools > Clean Cache...** to either **Remove invalid entries** (pruning missing files and enforcing the thumbnail cap) or **Delete all cache data** (wiping scan caches across every volume and all cached thumbnails while keeping your playlist, settings, and downloaded models). Use **Tools > Cache Statistics...** to inspect disk usage. Deleting `%LocalAppData%\MediaPlayer\` resets the application completely.
+Use **Tools > Clean Cache...** to either **Remove invalid entries** (pruning missing files and enforcing the thumbnail cap) or **Delete all cache data** (wiping scan caches across every volume and all cached thumbnails while keeping your settings and downloaded models). Use **Tools > Cache Statistics...** to inspect disk usage. Corrupt SQLite database files are quarantined automatically (`.corrupt.<timestamp>`) and recreated. Deleting `%LocalAppData%\MediaPlayer\` resets the application completely.
 
-## Face Analysis
+## Face Detection
 
-**View > Enable Face Analysis** downloads pinned, SHA-256-verified ONNX models on first use and renders tracked face overlays on the video surface. All inference runs locally via ONNX Runtime; no video frames or metadata leave your machine.
+Face detection is **off by default**, and no model files are downloaded unless you enable it:
 
-Third-party model licenses apply separately from this repository's MIT license. In particular, InsightFace's `buffalo_l` models are distributed for non-commercial research use. Review the upstream model licenses before redistributing models or using this optional feature commercially.
+- **Detection and tracking (`View > Enable Face Detection`):** Uses InsightFace's SCRFD detector (`det_10g.onnx`) and IoU cross-frame tracking to draw tracked face bounding boxes (**View > Show Face Bounding Boxes**) and show a tracked-face count in the summary bar.
+- **Optional age and gender estimation (`View > Estimate Age and Gender`):** Controlled by a separate setting that is **off by default**. When turned on alongside face detection, it additionally loads `genderage.onnx` to display estimated age-range and gender labels per tracked face. No race or ethnicity classification is performed.
+- **Local execution:** All ONNX Runtime inference runs locally on the CPU; no video frames or metadata leave your machine.
+- **Model download and verification:** Enabling the feature for the first time downloads InsightFace's `buffalo_l.zip` archive (~288 MB) from InsightFace GitHub Releases, extracts only the needed `.onnx` model(s), and verifies every extracted model against a hardcoded SHA-256 digest before moving it into `%LocalAppData%\MediaPlayer\Models\`.
+- **Model license terms:** Third-party model licenses apply separately from this repository's MIT license. InsightFace distributes the `buffalo_l` pretrained models for **non-commercial research purposes only** (see https://github.com/deepinsight/insightface). Review those terms before using this optional feature commercially or redistributing models.
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for vulnerability reporting instructions and a summary of the safeguards implemented for playlist parsing, path validation, `ffmpeg`/`ffprobe` invocation, SHA-256-pinned model downloads, and single-instance IPC.
+
+## Development Approach
+
+The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Every change is validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`), 151 xUnit test methods (225 test cases), CI dependency vulnerability auditing, and manual live testing on Windows.
 
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
 
-Third-party libraries remain subject to their respective licenses:
+Self-contained releases include [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) with full attribution and license texts for bundled dependencies, including:
 - **LibVLC** and **LibVLCSharp** — LGPL-2.1-or-later
-- **ONNX Runtime**, **Microsoft.Data.Sqlite**, **FFMpegCore**, and **Newtonsoft.Json** — MIT
+- **SQLitePCLRaw** — Apache-2.0 (bundling **SQLite**, Public Domain)
+- **.NET Runtime**, **ONNX Runtime**, **Microsoft.Data.Sqlite**, **FFMpegCore**, and **Newtonsoft.Json** — MIT
