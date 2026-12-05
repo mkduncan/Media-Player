@@ -218,7 +218,9 @@ namespace MediaPlayer
 						{
 							resorted = SortPlaylistLocked();
 						}
-						if (replaceLocal || resorted)
+						// Re-evaluate the view when an active filter is set, since newly probed metadata
+						// (such as codec, resolution, or tags) may change which items match.
+						if (replaceLocal || resorted || !string.IsNullOrWhiteSpace(_activePlaylistSearchTerm))
 						{
 							await RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true).ConfigureAwait(false);
 						}

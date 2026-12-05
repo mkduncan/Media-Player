@@ -93,7 +93,7 @@ Player release archives and are governed by their own license terms:
 
 - InsightFace `buffalo_l` ONNX models (`det_10g.onnx`, `genderage.onnx`)
   Downloaded on demand from InsightFace GitHub Releases only if the user
-  explicitly enables Face Detection in the Tools menu. InsightFace distributes
+  explicitly enables Face Detection in the View menu. InsightFace distributes
   the `buffalo_l` pretrained models for non-commercial research purposes only
   (https://github.com/deepinsight/insightface).
 
