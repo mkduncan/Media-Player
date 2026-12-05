@@ -9,6 +9,7 @@ using Xunit;
 
 namespace MediaPlayer.Tests
 {
+	[Collection("DiskDatabase")]
 	public sealed class RobustnessAndAccessibilityTests
 	{
 		[Fact]
