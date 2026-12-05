@@ -101,6 +101,17 @@ namespace MediaPlayer.Tests
 			}
 		}
 
+		[Fact]
+		public void AppPaths_ResolveDataDirectory_HonorsOverrideAndFallsBack()
+		{
+			var localAppData = Path.Combine(Path.GetTempPath(), "FakeLocalAppData");
+			var customDir = Path.Combine(Path.GetTempPath(), "CustomMediaPlayerData");
+
+			Assert.Equal(Path.Combine(localAppData, AppPaths.DataFolderName), AppPaths.ResolveDataDirectory(null, localAppData));
+			Assert.Equal(Path.Combine(localAppData, AppPaths.DataFolderName), AppPaths.ResolveDataDirectory("   ", localAppData));
+			Assert.Equal(Path.GetFullPath(customDir), AppPaths.ResolveDataDirectory($" {customDir} ", localAppData));
+		}
+
 		private static IEnumerable<Control> EnumerateControls(Control root)
 		{
 			foreach (Control child in root.Controls)

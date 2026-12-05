@@ -73,7 +73,7 @@ namespace MediaPlayer.Tests
 				RedirectStandardOutput = true,
 				WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory
 			};
-			startInfo.Environment["LOCALAPPDATA"] = isolatedProfile;
+			startInfo.Environment[AppPaths.DataDirectoryEnvVar] = isolatedProfile;
 
 			using var process = Process.Start(startInfo);
 			Assert.NotNull(process);
