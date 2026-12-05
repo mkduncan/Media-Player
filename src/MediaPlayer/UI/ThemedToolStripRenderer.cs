@@ -71,8 +71,8 @@ namespace MediaPlayer
 				UseSystemColors = false;
 			}
 
-			private Color Selected => ThemeManager.Blend(_t.MenuBackground, _t.Accent, 0.30f);
-			private Color Pressed => ThemeManager.Blend(_t.MenuBackground, _t.Accent, 0.45f);
+			private Color Selected => ThemeManager.Blend(_t.MenuBackground, _t.Accent, 0.28f);
+			private Color Pressed => ThemeManager.Blend(_t.MenuBackground, _t.Accent, 0.35f);
 			private Color Border => ThemeManager.Blend(_t.MenuBackground, _t.Foreground, 0.18f);
 
 			public override Color MenuStripGradientBegin => _t.MenuBackground;

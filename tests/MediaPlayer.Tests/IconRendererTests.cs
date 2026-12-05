@@ -81,6 +81,32 @@ namespace MediaPlayer.Tests
 			Assert.True(ThemeManager.ContrastRatio(accent, colors.ControlBackground) >= 3.0);
 		}
 
+		[Theory]
+		[MemberData(nameof(AllThemes))]
+		public void ThemePalette_MeetsWcagContrastTargetsInEveryTheme(UITheme theme)
+		{
+			var t = ThemeManager.GetThemeColors(theme);
+
+			// Normal text surfaces: WCAG AA 4.5:1
+			Assert.True(ThemeManager.ContrastRatio(t.Foreground, t.Background) >= 4.5);
+			Assert.True(ThemeManager.ContrastRatio(t.Foreground, t.MenuBackground) >= 4.5);
+			Assert.True(ThemeManager.ContrastRatio(t.Foreground, t.ControlBackground) >= 4.5);
+			Assert.True(ThemeManager.ContrastRatio(t.Foreground, t.ListBackground) >= 4.5);
+			Assert.True(ThemeManager.ContrastRatio(t.Foreground, t.InputBackground) >= 4.5);
+			Assert.True(ThemeManager.ContrastRatio(t.ButtonForeground, t.ControlBackground) >= 4.5);
+			Assert.True(ThemeManager.ContrastRatio(t.Foreground, ThemeManager.Blend(t.ListBackground, t.Accent, 0.28f)) >= 4.5);
+			Assert.True(ThemeManager.ContrastRatio(t.Foreground, ThemeManager.Blend(t.MenuBackground, t.Accent, 0.28f)) >= 4.5);
+			Assert.True(ThemeManager.ContrastRatio(t.Foreground, ThemeManager.Blend(t.MenuBackground, t.Accent, 0.35f)) >= 4.5);
+			Assert.True(ThemeManager.ContrastRatio(t.Foreground, ThemeManager.Blend(t.ControlBackground, t.Accent, 0.32f)) >= 4.5);
+
+			var emptyHint = ThemeManager.EnsureContrast(ThemeManager.Blend(t.Foreground, t.ListBackground, 0.35f), t.ListBackground, 4.5);
+			Assert.True(ThemeManager.ContrastRatio(emptyHint, t.ListBackground) >= 4.5);
+
+			// Primary transport accent circle and icon glyph: WCAG 1.4.11 asks >= 3.0:1 for non-text icons/UI controls.
+			Assert.True(ThemeManager.ContrastRatio(t.Accent, t.ControlBackground) >= 3.0);
+			Assert.True(ThemeManager.ContrastRatio(ThemeManager.ReadableOn(t.Accent), t.Accent) >= 3.0);
+		}
+
 		public static TheoryData<UITheme> AllThemes()
 		{
 			var data = new TheoryData<UITheme>();

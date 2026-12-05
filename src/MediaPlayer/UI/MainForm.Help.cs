@@ -27,6 +27,7 @@ namespace MediaPlayer
 			new("Playback", "M", "Mute"),
 			new("View", "F  or  F11", "Full screen"),
 			new("View", "Esc", "Leave full screen"),
+			new("Playlist", "Ctrl+F", "Focus playlist filter"),
 			new("Playlist", "Enter", "Play the selected file"),
 			new("Playlist", "Delete", "Remove the selected file"),
 			new("Files", "Ctrl+O", "Add files"),
@@ -74,7 +75,8 @@ namespace MediaPlayer
 				BorderStyle = BorderStyle.None,
 				BackColor = _themeColors.ListBackground,
 				ForeColor = _themeColors.Foreground,
-				ShowGroups = true
+				ShowGroups = true,
+				AccessibleName = "Keyboard shortcuts"
 			};
 			list.Columns.Add("Shortcut", LogicalToDeviceUnits(190));
 			list.Columns.Add("Action", LogicalToDeviceUnits(300));
@@ -128,7 +130,7 @@ namespace MediaPlayer
 			{
 				Caption = $"About {Constants.AppName}",
 				Heading = $"{Constants.AppName} {version}",
-				Text = $"A fast, keyboard-friendly video player and library browser.{Environment.NewLine}{Environment.NewLine}" +
+				Text = $"A keyboard-friendly video player and library browser.{Environment.NewLine}{Environment.NewLine}" +
 					$"LibVLC {_libVLC?.Version ?? "not loaded"}{Environment.NewLine}" +
 					$".NET {Environment.Version}",
 				Footnote = new TaskDialogFootnote(copyright),

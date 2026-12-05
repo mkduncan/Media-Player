@@ -150,7 +150,7 @@ namespace MediaPlayer
 				{
 					Background = Color.FromArgb(240, 248, 255),
 					Foreground = Color.FromArgb(50, 50, 70),
-					Accent = Color.FromArgb(100, 149, 237),
+					Accent = Color.FromArgb(55, 112, 214),
 					Highlight = Color.FromArgb(135, 206, 250),
 					MenuBackground = Color.FromArgb(220, 235, 255),
 					ToolbarBackground = Color.FromArgb(230, 240, 255),
@@ -159,7 +159,7 @@ namespace MediaPlayer
 					VideoBackground = Color.Black,
 					ButtonForeground = Color.FromArgb(40, 40, 60),
 					InputBackground = Color.FromArgb(250, 253, 255),
-					ProgressBar = Color.FromArgb(100, 149, 237)
+					ProgressBar = Color.FromArgb(55, 112, 214)
 				},
 				_ => GetThemeColors(UITheme.ModernDark)
 			};

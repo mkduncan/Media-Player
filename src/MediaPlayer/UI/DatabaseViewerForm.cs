@@ -39,15 +39,20 @@ namespace MediaPlayer
 			Size = new Size(1200, 700);
 			StartPosition = FormStartPosition.CenterParent;
 			MinimumSize = new Size(800, 500);
+			KeyPreview = true;
+			KeyDown += (_, e) =>
+			{
+				if (e.KeyCode == Keys.Escape) Close();
+			};
 			var topPanel = new Panel { Dock = DockStyle.Top, Height = 80, Padding = new Padding(10) };
 			var bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(10) };
-			_driveSelector = new ComboBox { Location = new Point(10, 10), Width = 200, DropDownStyle = ComboBoxStyle.DropDownList };
+			_driveSelector = new ComboBox { Location = new Point(10, 10), Width = 200, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Drive" };
 			_driveSelector.SelectedIndexChanged += async (_, __) => await LoadDataAsync();
-			_tableSelector = new ComboBox { Location = new Point(220, 10), Width = 200, DropDownStyle = ComboBoxStyle.DropDownList };
+			_tableSelector = new ComboBox { Location = new Point(220, 10), Width = 200, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Table" };
 			_tableSelector.Items.AddRange(new[] { "MediaCache", "DirectoryCache" });
 			_tableSelector.SelectedIndex = 0;
 			_tableSelector.SelectedIndexChanged += async (_, __) => await LoadDataAsync();
-			_searchBox = new TextBox { Location = new Point(10, 45), Width = 300, PlaceholderText = "Search..." };
+			_searchBox = new TextBox { Location = new Point(10, 45), Width = 300, PlaceholderText = "Search...", AccessibleName = "Search cache" };
 			_searchBox.KeyDown += async (_, e) =>
 			{
 				if (e.KeyCode == Keys.Enter)
@@ -57,13 +62,13 @@ namespace MediaPlayer
 					await LoadDataAsync();
 				}
 			};
-			_searchButton = new Button { Location = new Point(320, 43), Width = 100, Text = "Search" };
+			_searchButton = new Button { Location = new Point(320, 43), Width = 100, Text = "Search", AccessibleName = "Search" };
 			_searchButton.Click += async (_, __) => await LoadDataAsync();
-			_refreshButton = new Button { Location = new Point(430, 10), Width = 100, Text = "Refresh" };
+			_refreshButton = new Button { Location = new Point(430, 10), Width = 100, Text = "Refresh", AccessibleName = "Refresh" };
 			_refreshButton.Click += async (_, __) => await LoadDataAsync();
-			_exportButton = new Button { Location = new Point(540, 10), Width = 100, Text = "Export CSV" };
+			_exportButton = new Button { Location = new Point(540, 10), Width = 100, Text = "Export CSV", AccessibleName = "Export CSV" };
 			_exportButton.Click += async (_, __) => await ExportToCsvAsync();
-			_statsLabel = new Label { Location = new Point(650, 12), Width = 500, Text = "Select a drive to view" };
+			_statsLabel = new Label { Location = new Point(650, 12), Width = 500, Text = "Select a drive to view", AccessibleName = "Cache summary" };
 			topPanel.Controls.AddRange(new Control[] { _driveSelector, _tableSelector, _searchBox, _searchButton, _refreshButton, _exportButton, _statsLabel });
 
 			_gridView = new DataGridView
@@ -74,9 +79,10 @@ namespace MediaPlayer
 				AllowUserToDeleteRows = false,
 				AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.AllCells,
 				SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-				MultiSelect = false
+				MultiSelect = false,
+				AccessibleName = "Cache records"
 			};
-			_statusLabel = new Label { Dock = DockStyle.Fill, Text = "Ready", TextAlign = ContentAlignment.MiddleLeft };
+			_statusLabel = new Label { Dock = DockStyle.Fill, Text = "Ready", TextAlign = ContentAlignment.MiddleLeft, AccessibleName = "Status" };
 			bottomPanel.Controls.Add(_statusLabel);
 			Controls.Add(_gridView);
 			Controls.Add(topPanel);
@@ -117,7 +123,7 @@ namespace MediaPlayer
 					grid.ColumnHeadersDefaultCellStyle.ForeColor = theme.Foreground;
 					grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = theme.MenuBackground;
 					grid.RowHeadersDefaultCellStyle.BackColor = theme.MenuBackground;
-					grid.DefaultCellStyle.SelectionBackColor = ThemeManager.Blend(theme.ControlBackground, theme.Accent, 0.4f);
+					grid.DefaultCellStyle.SelectionBackColor = ThemeManager.Blend(theme.ControlBackground, theme.Accent, 0.32f);
 					grid.DefaultCellStyle.SelectionForeColor = theme.Foreground;
 					grid.AlternatingRowsDefaultCellStyle.BackColor = ThemeManager.Blend(theme.ControlBackground, theme.Foreground, 0.04f);
 				}

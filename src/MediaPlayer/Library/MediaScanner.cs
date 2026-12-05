@@ -137,6 +137,12 @@ namespace MediaPlayer
 				{
 					throw;
 				}
+				catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or FileNotFoundException)
+				{
+					// ffprobe executable is missing or cannot be started; retrying the same file will not help.
+					lastEx = ex;
+					break;
+				}
 				catch (Exception ex)
 				{
 					lastEx = ex;

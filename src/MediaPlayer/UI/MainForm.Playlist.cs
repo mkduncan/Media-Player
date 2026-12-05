@@ -273,6 +273,11 @@ namespace MediaPlayer
 
 		private async Task ScanDirectoryAsync(string directory)
 		{
+			if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+			{
+				SetStatus("Folder not found");
+				return;
+			}
 			if (!PathValidator.IsDirectorySafeToScan(directory))
 			{
 				SetStatus("Directory not safe to scan");

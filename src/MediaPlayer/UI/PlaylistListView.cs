@@ -96,7 +96,8 @@ namespace MediaPlayer
 
 			using var g = CreateGraphics();
 			var bounds = Rectangle.Inflate(ClientRectangle, -LogicalToDeviceUnits(16), 0);
-			TextRenderer.DrawText(g, EmptyText, Font, bounds, ThemeManager.Blend(ForeColor, BackColor, 0.4f),
+			var hintColor = ThemeManager.EnsureContrast(ThemeManager.Blend(ForeColor, BackColor, 0.35f), BackColor, 4.5);
+			TextRenderer.DrawText(g, EmptyText, Font, bounds, hintColor,
 				TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
 			_paintedEmptyText = true;
 		}

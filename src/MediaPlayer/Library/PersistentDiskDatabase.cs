@@ -271,6 +271,41 @@ namespace MediaPlayer
 
 		private void InitializeDatabase(bool isNetwork)
 		{
+			try
+			{
+				OpenAndInitializeDatabase(isNetwork);
+			}
+			catch (SqliteException ex) when (ex.SqliteErrorCode is 11 or 26)
+			{
+				Logger.Log(Logger.Level.Warning, $"Disk cache database is corrupt ({ex.Message}); recreating {_dbPath}");
+				try { _connection?.Close(); } catch { }
+				try { _connection?.Dispose(); } catch { }
+				_connection = null;
+				QuarantineCorruptFiles(_dbPath);
+				OpenAndInitializeDatabase(isNetwork);
+			}
+		}
+
+		private static void QuarantineCorruptFiles(string dbPath)
+		{
+			var suffix = $".corrupt.{DateTime.UtcNow:yyyyMMddHHmmss}";
+			foreach (var candidate in new[] { dbPath, dbPath + "-wal", dbPath + "-shm", dbPath + "-journal" })
+			{
+				if (!File.Exists(candidate)) continue;
+				try
+				{
+					File.Move(candidate, candidate + suffix, overwrite: true);
+				}
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				{
+					try { File.Delete(candidate); } catch { }
+					Logger.Log(Logger.Level.Debug, $"Corrupt disk cache cleanup for {Path.GetFileName(candidate)}: {ex.Message}");
+				}
+			}
+		}
+
+		private void OpenAndInitializeDatabase(bool isNetwork)
+		{
 			var journalMode = isNetwork ? "TRUNCATE" : "WAL";
 			// Each database keeps one connection for its lifetime; without pooling, disposing releases the file.
 			var csb = new SqliteConnectionStringBuilder($"Data Source={_dbPath}")

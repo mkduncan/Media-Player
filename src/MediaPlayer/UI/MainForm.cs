@@ -357,7 +357,7 @@ namespace MediaPlayer
 
 		private void SetupMenu()
 		{
-			_menuStrip = new MenuStrip();
+			_menuStrip = new MenuStrip { AccessibleName = "Main menu" };
 			var fileMenu = new ToolStripMenuItem("&File");
 			_openFileMenuItem = new ToolStripMenuItem("Add Files...", null, async (_, __) => await OpenFileAsync())
 			{
@@ -516,6 +516,7 @@ namespace MediaPlayer
 			};
 			_filterFieldStrip.Items.AddRange(PlaylistFilterFieldLabels);
 			_filterFieldStrip.SelectedIndex = 0;
+			_filterFieldStrip.ComboBox.AccessibleName = "Metadata filter field";
 			_filterFieldStrip.SelectedIndexChanged += async (_, __) =>
 			{
 				ApplyPlaylistFilterFieldFromIndex(_filterFieldStrip.SelectedIndex);
@@ -530,6 +531,7 @@ namespace MediaPlayer
 				Width = 200,
 				AccessibleName = "Playlist metadata filter"
 			};
+			_filterSearchStrip.TextBox.AccessibleName = "Playlist metadata filter";
 			_filterSearchStrip.TextBox.PlaceholderText = "Filter (e.g. codec:h264 or ext:mkv)";
 			_filterSearchStrip.TextChanged += async (_, __) =>
 			{
@@ -608,7 +610,7 @@ namespace MediaPlayer
 			_playlistLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 			_playlistLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
 
-			_progressBar = new ProgressBar { Dock = DockStyle.Fill, Height = 14, Visible = false, Margin = Padding.Empty };
+			_progressBar = new ProgressBar { Dock = DockStyle.Fill, Height = 14, Visible = false, Margin = Padding.Empty, AccessibleName = "Background task progress" };
 
 			_playlistView = new PlaylistListView
 			{
@@ -752,8 +754,11 @@ namespace MediaPlayer
 			_loopButton = CreateIconButton(IconType.Repeat, (_, __) => CycleLoopMode(), "Repeat", "Repeat: Off");
 			_muteButton = CreateIconButton(IconType.VolumeHigh, (_, __) => ToggleMute(), "Mute", "Mute (M)");
 			_muteButton.MouseUp += MuteButton_MouseUp;
+			_muteButton.KeyUp += (_, e) => { if (IsContextMenuKey(e)) ShowMuteContextMenu(_muteButton, new Point(0, _muteButton.Height)); };
 			_shuffleButton.MouseUp += ShuffleButton_MouseUp;
+			_shuffleButton.KeyUp += (_, e) => { if (IsContextMenuKey(e)) ShowShuffleContextMenu(_shuffleButton, new Point(0, _shuffleButton.Height)); };
 			_loopButton.MouseUp += LoopButton_MouseUp;
+			_loopButton.KeyUp += (_, e) => { if (IsContextMenuKey(e)) ShowLoopContextMenu(_loopButton, new Point(0, _loopButton.Height)); };
 
 			_seekBar = new TrackBar
 			{
@@ -836,12 +841,13 @@ namespace MediaPlayer
 				TextAlign = ContentAlignment.MiddleLeft,
 				Padding = new Padding(8, 4, 8, 4),
 				AutoEllipsis = true,
-				Text = "No faces detected"
+				Text = "No faces detected",
+				AccessibleName = "Face detection summary"
 			};
 			_faceAnalysisSummaryBar.Controls.Add(_faceAnalysisSummaryLabel);
 
-			_statusStrip = new StatusStrip();
-			_statusLabel = new ToolStripStatusLabel("Ready");
+			_statusStrip = new StatusStrip { AccessibleName = "Status bar" };
+			_statusLabel = new ToolStripStatusLabel("Ready") { AccessibleName = "Status" };
 			_statusStrip.Items.Add(_statusLabel);
 		}
 

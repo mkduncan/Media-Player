@@ -1171,9 +1171,22 @@ namespace MediaPlayer
 			}
 		}
 
+		private static bool IsContextMenuKey(KeyEventArgs e) =>
+			e.KeyCode == Keys.Apps || (e.Shift && e.KeyCode == Keys.F10);
+
 		private void OnMainFormKeyDown(object? sender, KeyEventArgs e)
 		{
 			if (!IsReady) return;
+			if (e.KeyData == (Keys.Control | Keys.F))
+			{
+				if (_isFullscreen) ExitFullscreen();
+				_filterSearchStrip.Focus();
+				_filterSearchStrip.SelectAll();
+				e.Handled = true;
+				e.SuppressKeyPress = true;
+				return;
+			}
+
 			if (UiInputFocus.ShouldDeferToFocusedEditor(ActiveControl))
 				return;
 
@@ -1184,7 +1197,7 @@ namespace MediaPlayer
 			bool handled = true;
 			switch (e.KeyData)
 			{
-				case Keys.Space:
+				case Keys.Space when ActiveControl is not Button:
 					_ = TogglePlayPauseAsync();
 					break;
 				case Keys.Enter when playlistFocused:
@@ -1218,7 +1231,11 @@ namespace MediaPlayer
 					else handled = false;
 					break;
 				case Keys.F:
+				case Keys.F11:
 					ToggleFullscreen();
+					break;
+				case Keys.F1 when _isFullscreen:
+					ShowKeyboardShortcuts();
 					break;
 				case Keys.M:
 					ToggleMute();

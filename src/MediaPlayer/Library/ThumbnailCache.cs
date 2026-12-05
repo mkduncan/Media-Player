@@ -149,6 +149,10 @@ namespace MediaPlayer
 			{
 				throw;
 			}
+			catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or FileNotFoundException)
+			{
+				Logger.Log(Logger.Level.Debug, $"ffmpeg unavailable for thumbnail generation: {ex.Message}");
+			}
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Warning, $"Thumbnail generation failed: {ex.Message}");

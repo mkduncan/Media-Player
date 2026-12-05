@@ -24,9 +24,25 @@ namespace MediaPlayer
 		private void InitializeDatabase()
 		{
 			Directory.CreateDirectory(Path.GetDirectoryName(_dbPath) ?? ".");
+			try
+			{
+				OpenAndInitializeSchema();
+			}
+			catch (SqliteException ex) when (IsCorruptionError(ex))
+			{
+				Logger.Log(Logger.Level.Warning, $"Playlist database is corrupt ({ex.Message}); recreating {_dbPath}");
+				CloseConnection();
+				QuarantineCorruptDatabaseFiles(_dbPath);
+				OpenAndInitializeSchema();
+			}
+		}
+
+		private void OpenAndInitializeSchema()
+		{
 			var csb = new SqliteConnectionStringBuilder($"Data Source={_dbPath}")
 			{
-				Mode = SqliteOpenMode.ReadWriteCreate
+				Mode = SqliteOpenMode.ReadWriteCreate,
+				Pooling = false
 			};
 			_connection = new SqliteConnection(csb.ConnectionString);
 			_connection.Open();
@@ -47,7 +63,8 @@ namespace MediaPlayer
 					);";
 				using var cmd = new SqliteCommand(createTable, _connection, txn);
 				cmd.ExecuteNonQuery();
-				new SqliteCommand("CREATE INDEX IF NOT EXISTS idx_media_filename ON MediaFiles(Filename)", _connection, txn).ExecuteNonQuery();
+				using var idx = new SqliteCommand("CREATE INDEX IF NOT EXISTS idx_media_filename ON MediaFiles(Filename)", _connection, txn);
+				idx.ExecuteNonQuery();
 				txn.Commit();
 			}
 			catch (Exception ex)
@@ -60,6 +77,34 @@ namespace MediaPlayer
 				}
 
 				throw;
+			}
+		}
+
+		private static bool IsCorruptionError(SqliteException ex) =>
+			ex.SqliteErrorCode is 11 or 26;
+
+		private void CloseConnection()
+		{
+			try { _connection?.Close(); } catch { }
+			try { _connection?.Dispose(); } catch { }
+			_connection = null;
+		}
+
+		private static void QuarantineCorruptDatabaseFiles(string dbPath)
+		{
+			var suffix = $".corrupt.{DateTime.UtcNow:yyyyMMddHHmmss}";
+			foreach (var candidate in new[] { dbPath, dbPath + "-wal", dbPath + "-shm", dbPath + "-journal" })
+			{
+				if (!File.Exists(candidate)) continue;
+				try
+				{
+					File.Move(candidate, candidate + suffix, overwrite: true);
+				}
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				{
+					try { File.Delete(candidate); } catch { }
+					Logger.Log(Logger.Level.Debug, $"Corrupt database cleanup for {Path.GetFileName(candidate)}: {ex.Message}");
+				}
 			}
 		}
 

@@ -106,5 +106,37 @@ namespace MediaPlayer.Tests
 			Assert.False(result);
 			try { Directory.Delete(root, true); } catch { }
 		}
+
+		[Fact]
+		public async Task PersistentDiskDatabase_CorruptFile_RecoversAutomatically()
+		{
+			var root = Path.Combine(Path.GetTempPath(), $"CorruptDiskRoot_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(root);
+			var dbPath = Path.Combine(root, "corrupt_cache.db");
+			try
+			{
+				await File.WriteAllTextAsync(dbPath, "corrupted non-sqlite contents");
+				using var db = PersistentDiskDatabase.CreateIsolatedForTests(dbPath, root);
+				var media = Path.Combine(root, "clip.mp4");
+				await File.WriteAllTextAsync(media, "demo");
+				var info = new VideoFileInfo
+				{
+					FilePath = media,
+					Filename = "clip.mp4",
+					Directory = root,
+					DurationMs = 4200,
+					LastModified = File.GetLastWriteTimeUtc(media)
+				};
+				Assert.True(await db.UpsertFileAsync(info));
+				var cached = await db.GetCachedFileAsync(media);
+				Assert.NotNull(cached);
+				Assert.Equal(4200, cached.DurationMs);
+				Assert.Contains(Directory.GetFiles(root), f => Path.GetFileName(f).StartsWith("corrupt_cache.db.corrupt.", StringComparison.OrdinalIgnoreCase));
+			}
+			finally
+			{
+				try { Directory.Delete(root, true); } catch { }
+			}
+		}
 	}
 }
