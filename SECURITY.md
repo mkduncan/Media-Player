@@ -39,8 +39,8 @@ Media Player parses untrusted local playlists and media files, invokes optional 
 - **Safe child-process invocation** ([FfmpegProcessRunner.cs](src/MediaPlayer/Library/FfmpegProcessRunner.cs)):
   - Runs `ffmpeg` and `ffprobe` with `UseShellExecute = false`, `CreateNoWindow = true`, and `ProcessStartInfo.ArgumentList` rather than shell-interpolated command strings, with enforced timeouts and process termination on cancellation or timeout.
 - **SHA-256-pinned model downloads** ([FaceOnnxModelManager.cs](src/MediaPlayer/FaceAnalysis/FaceOnnxModelManager.cs)):
-  - Face detection is off by default and no models are downloaded unless explicitly enabled.
-  - Downloaded ONNX models (`det_10g.onnx`, and optionally `genderage.onnx`) are extracted to temporary files, verified against hardcoded SHA-256 digests, and only then atomically moved into `%LocalAppData%\MediaPlayer\Models\`.
+  - Face detection and attribute estimation are both off by default, and no models are downloaded unless explicitly enabled.
+  - Downloaded ONNX models (`det_10g.onnx`, and optionally `genderage.onnx` and `fairface_ethnicity.onnx`) are extracted or downloaded to temporary files, verified against hardcoded SHA-256 digests, and only then atomically moved into `%LocalAppData%\MediaPlayer\Models\`.
 - **Per-user single-instance IPC** ([SingleInstanceChannel.cs](src/MediaPlayer/App/SingleInstanceChannel.cs)):
   - Restricts the single-instance named pipe to the current Windows user (`PipeOptions.CurrentUserOnly`) and bounds received path counts (`10,000`) and path lengths (`32,767`).
 - **Atomic file writes and corrupt-database recovery**:

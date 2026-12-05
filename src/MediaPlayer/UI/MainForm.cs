@@ -472,7 +472,7 @@ namespace MediaPlayer
 			{
 				Checked = true
 			};
-			_faceAnalysisAttributesMenuItem = new ToolStripMenuItem("Estimate Age and Gender", null, (_, __) => ToggleFaceAnalysisEstimateAttributes());
+			_faceAnalysisAttributesMenuItem = new ToolStripMenuItem("Estimate Face Attributes (Age, Gender, Race)", null, (_, __) => ToggleFaceAnalysisEstimateAttributes());
 			viewMenu.DropDownItems.AddRange(new ToolStripItem[] { playlistViewMenu, _showExtendedColumnsMenuItem, displayMenu });
 			viewMenu.DropDownItems.Add(new ToolStripSeparator());
 			viewMenu.DropDownItems.Add(_faceAnalysisEnableMenuItem);

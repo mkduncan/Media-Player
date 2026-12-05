@@ -16,7 +16,7 @@ src/MediaPlayer/
   Playlist/                 Column specs, column layout, multi-level sort stack, path index, M3U/XSPF/JSON I/O, SQLite store
   Library/                  Folder scanning, ffprobe/ffmpeg runner, metadata parser, per-volume SQLite cache, thumbnails, path validation
   Infrastructure/           BackgroundWorkCoordinator (serialized cancellable work queue) and ThrottledProgress
-  FaceAnalysis/             ONNX model download/SHA-256 verification, SCRFD detection, opt-in age/gender attributes, IoU tracking, overlay window
+  FaceAnalysis/             ONNX model download/SHA-256 verification, SCRFD detection, opt-in age/gender/race attributes, IoU tracking, overlay window
 tests/MediaPlayer.Tests/    Unit, integration, database, UI, and smoke tests
 tools/                      Icon generator script (New-AppIcon.ps1)
 docs/                       Architecture documentation and screenshots
@@ -63,7 +63,7 @@ All per-user paths are centralized in `AppPaths` (`%LocalAppData%\MediaPlayer\`,
 | `playlist.db` | SQLite (WAL) | Index of scanned playlist entries upserted in batches after scanning; corrupt files are quarantined and recreated automatically. |
 | `DiskCache\{volume}_cache.db` | SQLite (WAL locally, TRUNCATE on network paths) | Per-volume `ffprobe` and directory-sentinel cache; entries invalidate automatically when file timestamps change, and corrupt files are quarantined and recreated automatically. |
 | `thumbnails\` | PNG files | Keyed by SHA-256 of path and last-write timestamp; written to `.partial.png` before atomic move; LRU-pruned at 2 GB. |
-| `Models\` | ONNX files | Optional face-detection models (`det_10g.onnx`, and `genderage.onnx` when enabled), verified by SHA-256 before atomic move. |
+| `Models\` | ONNX files | Optional face-detection and attribute models (`det_10g.onnx`, and `genderage.onnx` / `fairface_ethnicity.onnx` when enabled), verified by SHA-256 before atomic move. |
 | `FaceAnalysisSnapshots\` | Temporary PNGs | Per-frame snapshots while face detection is active; deleted immediately after analysis and swept on startup. |
 
 ## Theming and Icons

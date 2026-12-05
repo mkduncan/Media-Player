@@ -11,12 +11,14 @@ using System.Threading.Tasks;
 namespace MediaPlayer.FaceAnalysis
 {
 	/// <summary>
-	/// Downloads, verifies, and caches the ONNX models used by optional face detection and tracking.
+	/// Downloads, verifies, and caches the ONNX models used by optional face detection and attribute estimation.
 	///
 	/// InsightFace distributes the <c>buffalo_l</c> pack as a single ZIP archive (~288 MB,
 	/// github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip);
 	/// <see cref="EnsureBuffaloModelsPresentAsync"/> downloads it on demand and extracts
-	/// <c>det_10g.onnx</c> (detection) and, when explicitly enabled, <c>genderage.onnx</c>.
+	/// <c>det_10g.onnx</c> (detection) and, when attribute estimation is enabled, <c>genderage.onnx</c>.
+	/// The FairFace ethnicity model (<c>fairface_ethnicity.onnx</c>) is a standalone file downloaded only
+	/// when attribute estimation is enabled.
 	///
 	/// Every model is pinned to a SHA-256 digest. Files are written to a temporary path, verified, and
 	/// only then moved into place, so a truncated or substituted download is never cached.
@@ -25,9 +27,13 @@ namespace MediaPlayer.FaceAnalysis
 	{
 		public const string BuffaloDetFileName = "det_10g.onnx";
 		public const string BuffaloGenderAgeFileName = "genderage.onnx";
+		public const string FairFaceEthnicityFileName = "fairface_ethnicity.onnx";
 
 		private const string BuffaloZipUrl =
 			"https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip";
+
+		public static readonly string FairFaceDownloadUrl =
+			"https://github.com/yakhyo/fairface-onnx/releases/download/weights/fairface.onnx";
 
 		/// <summary>Expected SHA-256 digests (lowercase hex). Update these when model versions change.</summary>
 		internal static readonly IReadOnlyDictionary<string, string> ExpectedSha256 =
@@ -35,6 +41,7 @@ namespace MediaPlayer.FaceAnalysis
 			{
 				[BuffaloDetFileName] = "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
 				[BuffaloGenderAgeFileName] = "4fde69b1c810857b88c64a335084f1c3fe8f01246c9a191b48c7bb756d6652fb",
+				[FairFaceEthnicityFileName] = "9c8c47d437cd310538d233f2465f9ed0524cb7fb51882a37f74e8bc22437fdbf",
 			};
 
 		// Verified (path, length, last-write) tuples so large models are hashed once per process.
@@ -166,6 +173,26 @@ namespace MediaPlayer.FaceAnalysis
 			finally
 			{
 				TryDelete(zipTemp);
+			}
+		}
+
+		/// <summary>Ensures a standalone model is present and verified, downloading it when needed.</summary>
+		public async Task EnsureModelPresentAsync(string fileName, string downloadUrl, CancellationToken cancellationToken)
+		{
+			Directory.CreateDirectory(GetModelsRootDirectory());
+			var path = GetModelPath(fileName);
+			if (IsVerifiedModel(path, fileName)) return;
+
+			Logger.Log(Logger.Level.Info, $"Downloading model: {fileName} from {downloadUrl}");
+			var temp = $"{path}.{Guid.NewGuid():N}.download";
+			try
+			{
+				await DownloadToFileAsync(downloadUrl, temp, null, cancellationToken).ConfigureAwait(false);
+				CommitVerifiedFile(temp, path, fileName);
+			}
+			finally
+			{
+				TryDelete(temp);
 			}
 		}
 

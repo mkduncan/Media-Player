@@ -106,14 +106,14 @@ namespace MediaPlayer
 
 			if (!_faceAnalysisEstimateAttributes)
 			{
-				_facialAnalyzer?.UnloadGenderAgeModel();
+				_facialAnalyzer?.UnloadAttributeModels();
 				_faceTrackAssigner?.Reset();
-				SetStatus("Age and gender estimation disabled");
+				SetStatus("Face attribute estimation disabled");
 				return;
 			}
 
-			SetStatus("Age and gender estimation enabled");
-			if (_faceAnalysisEnabled && (_facialAnalyzer == null || !_facialAnalyzer.HasGenderAgeModel))
+			SetStatus("Face attribute estimation enabled");
+			if (_faceAnalysisEnabled && (_facialAnalyzer == null || !_facialAnalyzer.HasGenderAgeModel || !_facialAnalyzer.HasEthnicityModel))
 			{
 				EnsureFaceModelsAndStartLoop();
 			}
@@ -232,7 +232,7 @@ namespace MediaPlayer
 		{
 			var needAttributes = _faceAnalysisEstimateAttributes;
 			var detectorReady = _facialAnalyzer != null && _facialAnalyzer.HasWorkingDetector;
-			var attributesReady = !needAttributes || (_facialAnalyzer != null && _facialAnalyzer.HasGenderAgeModel);
+			var attributesReady = !needAttributes || (_facialAnalyzer != null && _facialAnalyzer.HasGenderAgeModel && _facialAnalyzer.HasEthnicityModel);
 			if (detectorReady && attributesReady)
 			{
 				return;
@@ -240,12 +240,29 @@ namespace MediaPlayer
 
 			_faceModelManager ??= new FaceOnnxModelManager();
 
-			// buffalo_l comes as a single ZIP; extract det_10g (and genderage only when explicitly enabled).
+			// buffalo_l comes as a single ZIP; extract det_10g (and genderage only when attribute estimation is enabled).
 			void Progress(string msg) =>
 				UiHelpers.SafeInvoke(this, () => SetStatus(msg), "FaceModelProgress");
 
 			await _faceModelManager.EnsureBuffaloModelsPresentAsync(needAttributes, Progress, cancellationToken)
 				.ConfigureAwait(false);
+
+			// FairFace race/ethnicity model is a standalone file downloaded only when attribute estimation is enabled.
+			if (needAttributes)
+			{
+				try
+				{
+					await _faceModelManager.EnsureModelPresentAsync(
+						FaceOnnxModelManager.FairFaceEthnicityFileName,
+						FaceOnnxModelManager.FairFaceDownloadUrl,
+						cancellationToken).ConfigureAwait(false);
+				}
+				catch (Exception ex)
+				{
+					Logger.Log(Logger.Level.Warning,
+						$"Ethnicity model download failed (analysis continues without it): {ex.Message}");
+				}
+			}
 
 			if (!detectorReady)
 			{
@@ -259,6 +276,15 @@ namespace MediaPlayer
 			{
 				_facialAnalyzer.LoadGenderAgeModel(
 					FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloGenderAgeFileName));
+			}
+
+			if (needAttributes && !_facialAnalyzer!.HasEthnicityModel)
+			{
+				var fairPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.FairFaceEthnicityFileName);
+				if (FaceOnnxModelManager.IsVerifiedModel(fairPath, FaceOnnxModelManager.FairFaceEthnicityFileName))
+				{
+					_facialAnalyzer.LoadEthnicityModel(fairPath);
+				}
 			}
 
 			_faceTrackAssigner ??= new FaceTrackAssigner(Constants.FaceTrackMatchIoU, Constants.FaceTrackMaxMissedFrames);

@@ -125,7 +125,7 @@ All user data is stored per Windows user under `%LocalAppData%\MediaPlayer\` (wh
 | `playlist.db` | SQLite index of scanned playlist entries (use `Ctrl+S` to export a playlist file for reloading later) |
 | `DiskCache\*_cache.db` | Per-volume media probe and directory scan cache (SQLite) |
 | `thumbnails\` | Cached PNG thumbnails, LRU-capped at 2 GB |
-| `Models\` | Optional face-detection ONNX models (`det_10g.onnx`, and `genderage.onnx` if enabled), downloaded on demand |
+| `Models\` | Optional face-detection and attribute ONNX models (`det_10g.onnx`, and `genderage.onnx` / `fairface_ethnicity.onnx` if enabled), downloaded on demand |
 | `FaceAnalysisSnapshots\` | Temporary frame snapshots used while face detection is active; deleted immediately after each frame and cleaned up on startup |
 | `Logs\` | Rotating application logs (**Help > Open Log Folder**) |
 
@@ -136,10 +136,10 @@ Use **Tools > Clean Cache...** to either **Remove invalid entries** (pruning mis
 Face detection is **off by default**, and no model files are downloaded unless you enable it:
 
 - **Detection and tracking (`View > Enable Face Detection`):** Uses InsightFace's SCRFD detector (`det_10g.onnx`) and IoU cross-frame tracking to draw tracked face bounding boxes (**View > Show Face Bounding Boxes**) and show a tracked-face count in the summary bar.
-- **Optional age and gender estimation (`View > Estimate Age and Gender`):** Controlled by a separate setting that is **off by default**. When turned on alongside face detection, it additionally loads `genderage.onnx` to display estimated age-range and gender labels per tracked face. No race or ethnicity classification is performed.
+- **Optional attribute estimation (`View > Estimate Face Attributes (Age, Gender, Race)`):** Controlled by a separate setting that is **off by default**. When turned on alongside face detection, it additionally loads InsightFace's `genderage.onnx` (age and gender) and FairFace's `fairface_ethnicity.onnx` (7-class race/ethnicity: White, Black, Latino/Hispanic, East Asian, SE Asian, Indian, Middle Eastern), showing age/gender tags on bounding boxes and an `Ages / Sexes / Races` summary bar.
 - **Local execution:** All ONNX Runtime inference runs locally on the CPU; no video frames or metadata leave your machine.
-- **Model download and verification:** Enabling the feature for the first time downloads InsightFace's `buffalo_l.zip` archive (~288 MB) from InsightFace GitHub Releases, extracts only the needed `.onnx` model(s), and verifies every extracted model against a hardcoded SHA-256 digest before moving it into `%LocalAppData%\MediaPlayer\Models\`.
-- **Model license terms:** Third-party model licenses apply separately from this repository's MIT license. InsightFace distributes the `buffalo_l` pretrained models for **non-commercial research purposes only** (see https://github.com/deepinsight/insightface). Review those terms before using this optional feature commercially or redistributing models.
+- **Model downloads and verification:** Enabling face detection for the first time downloads InsightFace's `buffalo_l.zip` archive (~288 MB) from InsightFace GitHub Releases and extracts `det_10g.onnx` (plus `genderage.onnx` if attribute estimation is enabled). Enabling attribute estimation also downloads the standalone FairFace ONNX model (`fairface_ethnicity.onnx` from `yakhyo/fairface-onnx`). Every model is verified against a hardcoded SHA-256 digest before moving into `%LocalAppData%\MediaPlayer\Models\`.
+- **Model license terms:** Third-party model licenses apply separately from this repository's MIT license. InsightFace distributes the `buffalo_l` pretrained models for **non-commercial research purposes only** (see https://github.com/deepinsight/insightface), and the FairFace weights are governed by the upstream FairFace project terms (see https://github.com/joojs/fairface and https://github.com/yakhyo/fairface-onnx). Review those terms before using this optional feature commercially or redistributing models.
 
 ## Security
 

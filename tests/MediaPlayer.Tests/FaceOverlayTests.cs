@@ -83,26 +83,24 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void BuildSummaryLine_WithAttributes_IncludesAgeAndGenderOnly()
+		public void BuildSummaryLine_WithAttributes_IncludesAgeSexAndRace()
 		{
 			var summary = FacialAnalyzer.BuildSummaryLine(
-				new[] { new TrackedFace { Id = 1, AgeLabel = "30", GenderLabel = "Female" } },
+				new[] { new TrackedFace { Id = 1, AgeLabel = "30", GenderLabel = "Female", EthnicityLabel = "East Asian" } },
 				includeAttributes: true);
 
-			Assert.Contains("1 face tracked", summary);
-			Assert.Contains("#1: 30, Female", summary);
-			Assert.DoesNotContain("Race", summary, System.StringComparison.OrdinalIgnoreCase);
-			Assert.DoesNotContain("Ethnic", summary, System.StringComparison.OrdinalIgnoreCase);
+			Assert.Equal("Ages: { 30 }; Sexes: { Female }; Races: { East Asian }", summary);
 		}
 
 		[Fact]
 		public void ModelManager_PinsEveryModel()
 		{
-			Assert.Equal(2, FaceOnnxModelManager.ExpectedSha256.Count);
+			Assert.Equal(3, FaceOnnxModelManager.ExpectedSha256.Count);
 			foreach (var name in new[]
 			{
 				FaceOnnxModelManager.BuffaloDetFileName,
-				FaceOnnxModelManager.BuffaloGenderAgeFileName
+				FaceOnnxModelManager.BuffaloGenderAgeFileName,
+				FaceOnnxModelManager.FairFaceEthnicityFileName
 			})
 			{
 				Assert.Matches("^[0-9a-f]{64}$", FaceOnnxModelManager.ExpectedSha256[name]);

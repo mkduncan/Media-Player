@@ -11,23 +11,33 @@ using Microsoft.ML.OnnxRuntime.Tensors;
 namespace MediaPlayer.FaceAnalysis
 {
 	/// <summary>
-	/// Orchestrates local face detection and tracking using InsightFace <c>buffalo_l</c> ONNX models:
+	/// Orchestrates local face detection, tracking, and optional demographic attribute estimation:
 	///   • Detection        — <c>det_10g.onnx</c> (<see cref="ScfrdFaceDetector"/>)
 	///   • Age &amp; Gender — <c>genderage.onnx</c> (optional, off by default; float32 RGB 96×96)
+	///   • Race / Ethnicity — <c>fairface_ethnicity.onnx</c> (optional, off by default; float32 RGB 224×224)
 	/// </summary>
 	public sealed class FacialAnalyzer : IDisposable
 	{
 		// Output [0,0]=female score, [0,1]=male score, [0,2]=normalised age (×100).
 		private static readonly string[] GenderLabels = { "Female", "Male" };
 
+		private static readonly string[] FairFaceRaceLabels =
+		{
+			"White", "Black", "Latino/Hispanic",
+			"East Asian", "SE Asian", "Indian", "Middle Eastern"
+		};
+
 		private ScfrdFaceDetector? _detector;
 		private InferenceSession? _genderAgeSession;
 		private string? _genderAgeInput;
+		private InferenceSession? _fairFaceSession;
+		private string? _fairFaceInput;
 		private bool _genderAgeLogged;
 		private int _attributeFrameCounter;
 
 		public bool HasWorkingDetector => _detector != null;
 		public bool HasGenderAgeModel => _genderAgeSession != null;
+		public bool HasEthnicityModel => _fairFaceSession != null;
 
 		public void LoadDetector(string? path)
 		{
@@ -84,11 +94,42 @@ namespace MediaPlayer.FaceAnalysis
 			}
 		}
 
+		public void LoadEthnicityModel(string? path)
+		{
+			UnloadEthnicityModel();
+			if (!IsUsable(path)) return;
+			try
+			{
+				using var so = new SessionOptions();
+				so.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
+				_fairFaceSession = new InferenceSession(path!, so);
+				_fairFaceInput = _fairFaceSession.InputMetadata.Keys.First();
+			}
+			catch (Exception ex)
+			{
+				UnloadEthnicityModel();
+				Logger.Log(Logger.Level.Error, $"Failed to load ethnicity (FairFace) model: {ex.Message}");
+			}
+		}
+
 		public void UnloadGenderAgeModel()
 		{
 			_genderAgeSession?.Dispose();
 			_genderAgeSession = null;
 			_genderAgeInput = null;
+		}
+
+		public void UnloadEthnicityModel()
+		{
+			_fairFaceSession?.Dispose();
+			_fairFaceSession = null;
+			_fairFaceInput = null;
+		}
+
+		public void UnloadAttributeModels()
+		{
+			UnloadGenderAgeModel();
+			UnloadEthnicityModel();
 		}
 
 		public FaceAnalysisFrameResult Analyze(Bitmap snapshot, FaceTrackAssigner tracker, bool estimateAttributes = false)
@@ -110,7 +151,7 @@ namespace MediaPlayer.FaceAnalysis
 			}
 
 			var tracks = tracker.Update(detections);
-			if (estimateAttributes && _genderAgeSession != null)
+			if (estimateAttributes && (_genderAgeSession != null || _fairFaceSession != null))
 			{
 				_attributeFrameCounter++;
 				foreach (var track in tracks)
@@ -121,14 +162,38 @@ namespace MediaPlayer.FaceAnalysis
 					}
 					track.LastAttributeFrame = _attributeFrameCounter;
 
-					try
+					if (_genderAgeSession != null)
 					{
-						RunGenderAge(snapshot, track);
+						try
+						{
+							RunGenderAge(snapshot, track);
+						}
+						catch (Exception ex)
+						{
+							Logger.Log(Logger.Level.Debug,
+								$"Gender/age inference failed for face {track.Id}: {ex.Message}");
+						}
 					}
-					catch (Exception ex)
+
+					if (_fairFaceSession != null)
 					{
-						Logger.Log(Logger.Level.Debug,
-							$"Gender/age inference failed for face {track.Id}: {ex.Message}");
+						if (!TryCrop(snapshot, track.Box, marginFraction: 0.20f, out var crop))
+						{
+							continue;
+						}
+
+						using (crop)
+						{
+							try
+							{
+								track.EthnicityLabel = RunFairFaceRace(crop);
+							}
+							catch (Exception ex)
+							{
+								Logger.Log(Logger.Level.Debug,
+									$"Ethnicity inference failed for face {track.Id}: {ex.Message}");
+							}
+						}
 					}
 				}
 			}
@@ -290,6 +355,114 @@ namespace MediaPlayer.FaceAnalysis
 			return $"mean=({meanR:F1},{meanG:F1},{meanB:F1}) std=({stdR:F1},{stdG:F1},{stdB:F1}) nonBlack={nonBlackPct:F1}%";
 		}
 
+		// FairFace: 224×224 RGB, ImageNet normalisation (mean/std per channel).
+		private string RunFairFaceRace(Bitmap crop)
+		{
+			if (_fairFaceSession == null || _fairFaceInput == null) return "—";
+
+			using var resized = ResizeRgb(crop, 224, 224);
+			var tensor = FairFacePreprocess(resized);
+			var inputs = new List<NamedOnnxValue>
+			{
+				NamedOnnxValue.CreateFromTensor(_fairFaceInput, tensor)
+			};
+
+			using var outputs = _fairFaceSession.Run(inputs);
+			Tensor<float>? raceTensor = null;
+
+			foreach (var o in outputs)
+			{
+				var t = o.AsTensor<float>();
+				if (t == null) continue;
+				if (t.Length == FairFaceRaceLabels.Length ||
+				    t.Dimensions[^1] == FairFaceRaceLabels.Length)
+				{
+					raceTensor = t;
+					break;
+				}
+			}
+
+			if (raceTensor == null) return "—";
+			int idx = ArgMax(raceTensor.ToArray());
+			return idx >= 0 && idx < FairFaceRaceLabels.Length ? FairFaceRaceLabels[idx] : "—";
+		}
+
+		private static DenseTensor<float> FairFacePreprocess(Bitmap rgbBitmap)
+		{
+			ReadOnlySpan<float> mean = stackalloc float[] { 0.485f, 0.456f, 0.406f };
+			ReadOnlySpan<float> std = stackalloc float[] { 0.229f, 0.224f, 0.225f };
+
+			var t = new DenseTensor<float>(new[] { 1, 3, 224, 224 });
+			var rect = new Rectangle(0, 0, 224, 224);
+			var data = rgbBitmap.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+			try
+			{
+				unsafe
+				{
+					byte* basePtr = (byte*)data.Scan0;
+					for (int y = 0; y < 224; y++)
+					{
+						for (int x = 0; x < 224; x++)
+						{
+							byte* px = basePtr + y * data.Stride + x * 4;
+							float b = px[0] / 255f;
+							float g = px[1] / 255f;
+							float r = px[2] / 255f;
+							t[0, 0, y, x] = (r - mean[0]) / std[0];
+							t[0, 1, y, x] = (g - mean[1]) / std[1];
+							t[0, 2, y, x] = (b - mean[2]) / std[2];
+						}
+					}
+				}
+			}
+			finally
+			{
+				rgbBitmap.UnlockBits(data);
+			}
+
+			return t;
+		}
+
+		private static Bitmap ResizeRgb(Bitmap src, int w, int h)
+		{
+			var dst = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+			using var g = Graphics.FromImage(dst);
+			g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+			g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+			g.DrawImage(src, 0, 0, w, h);
+			return dst;
+		}
+
+		private static bool TryCrop(Bitmap src, FaceBox box, float marginFraction, out Bitmap crop)
+		{
+			crop = null!;
+			float mw = box.Width * marginFraction;
+			float mh = box.Height * marginFraction;
+			int x = (int)Math.Floor(box.X - mw);
+			int y = (int)Math.Floor(box.Y - mh);
+			int w = (int)Math.Ceiling(box.Width + mw * 2);
+			int h = (int)Math.Ceiling(box.Height + mh * 2);
+
+			var region = new Rectangle(x, y, w, h);
+			region.Intersect(new Rectangle(0, 0, src.Width, src.Height));
+			if (region.Width < 4 || region.Height < 4) return false;
+
+			crop = src.Clone(region, PixelFormat.Format32bppArgb);
+			return true;
+		}
+
+		private static int ArgMax(ReadOnlySpan<float> v)
+		{
+			if (v.Length == 0) return -1;
+			int bi = 0;
+			for (int i = 1; i < v.Length; i++)
+			{
+				if (v[i] > v[bi]) bi = i;
+			}
+
+			return bi;
+		}
+
 		internal static string BuildSummaryLine(IReadOnlyList<TrackedFace> tracks, bool includeAttributes = false)
 		{
 			if (tracks.Count == 0)
@@ -302,10 +475,9 @@ namespace MediaPlayer.FaceAnalysis
 				return tracks.Count == 1 ? "1 face tracked" : $"{tracks.Count} faces tracked";
 			}
 
-			var details = tracks.Select(t => $"#{t.Id}: {t.AgeLabel}, {t.GenderLabel}");
-			return tracks.Count == 1
-				? $"1 face tracked ({string.Join("; ", details)})"
-				: $"{tracks.Count} faces tracked ({string.Join("; ", details)})";
+			return $"Ages: {{ {string.Join(", ", tracks.Select(t => t.AgeLabel))} }}; " +
+			       $"Sexes: {{ {string.Join(", ", tracks.Select(t => t.GenderLabel))} }}; " +
+			       $"Races: {{ {string.Join(", ", tracks.Select(t => t.EthnicityLabel))} }}";
 		}
 
 		private static FaceAnalysisFrameResult Empty(bool includeAttributes) =>
@@ -318,7 +490,7 @@ namespace MediaPlayer.FaceAnalysis
 		{
 			_detector?.Dispose();
 			_detector = null;
-			UnloadGenderAgeModel();
+			UnloadAttributeModels();
 		}
 	}
 }
