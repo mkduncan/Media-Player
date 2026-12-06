@@ -35,6 +35,7 @@ namespace MediaPlayer.FaceEval
 			int maxAttrSamples = 0;
 			bool tuneAlign = false;
 			bool compareDetectors = false;
+			bool fitCalibration = false;
 
 			for (int i = 0; i < args.Length; i++)
 			{
@@ -63,6 +64,9 @@ namespace MediaPlayer.FaceEval
 						break;
 					case "--compare-detectors":
 						compareDetectors = true;
+						break;
+					case "--fit-calibration":
+						fitCalibration = true;
 						break;
 				}
 			}
@@ -112,6 +116,12 @@ namespace MediaPlayer.FaceEval
 			if (compareDetectors)
 			{
 				RunDetectorComparison(scfrdPath, yunetPath, Path.Combine(datasetDir, "detection"));
+				return 0;
+			}
+
+			if (fitCalibration)
+			{
+				RunCalibrationFit(analyzer, datasetDir, outDir, maxAttrSamples);
 				return 0;
 			}
 
@@ -268,6 +278,243 @@ namespace MediaPlayer.FaceEval
 				if (values[i] > values[best]) best = i;
 			}
 			return best;
+		}
+
+		private static void RunCalibrationFit(FacialAnalyzer analyzer, string datasetDir, string outDir, int maxSamples)
+		{
+			var manifestPath = Path.Combine(datasetDir, "attributes_manifest.json");
+			var manifest = JsonSerializer.Deserialize<AttributesManifest>(File.ReadAllText(manifestPath), JsonOptions)
+				?? throw new InvalidDataException("Invalid attributes manifest.");
+			var cal = maxSamples > 0 ? manifest.Calibration125.Take(maxSamples).ToList() : manifest.Calibration125;
+			var dir125 = Path.Combine(datasetDir, "fairface_val_125");
+
+			Console.WriteLine($"[CalFit] Extracting raw logits on calibration_125 (n={cal.Count})...");
+			analyzer.EnableSmallFaceTiling = false; // 448x448 calibration portraits fit inside 640x640 directly.
+
+			var raceLogitsList = new List<(float[] Logits, int GtIdx)>(cal.Count);
+			var ffGenderList = new List<(float[] Logits, int GtIdx)>(cal.Count);
+			var gaGenderList = new List<(float[] Logits, int GtIdx)>(cal.Count);
+			var pairedGenderList = new List<(float[] FfLogits, float[] GaLogits, int GtIdx)>(cal.Count);
+			var ffAgeList = new List<(float[] Logits, int GtIdx)>(cal.Count);
+			var pairedAgeList = new List<(float[] FfLogits, float GaYears, int GtIdx)>(cal.Count);
+
+			for (int i = 0; i < cal.Count; i++)
+			{
+				var rec = cal[i];
+				using var bmp = LoadBitmap(Path.Combine(dir125, rec.File));
+				var obs = analyzer.AnalyzeFrameForScan(bmp, i, i * 1000L, extractEmbedding: false, estimateAgeGender: true, estimateRace: true);
+				if (obs.Count == 0) continue;
+				var best = PickCenterFace(obs, bmp.Width, bmp.Height);
+
+				int gtRace = Array.IndexOf(EvalMetricsCalculator.CanonicalRaces, EvalMetricsCalculator.NormalizeRace(rec.Race));
+				int gtGender = Array.IndexOf(EvalMetricsCalculator.CanonicalGenders, EvalMetricsCalculator.NormalizeGender(rec.Gender));
+				int gtAge = Array.IndexOf(EvalMetricsCalculator.CanonicalAges, EvalMetricsCalculator.NormalizeAgeBucket(rec.Age));
+
+				if (gtRace >= 0 && best.RaceLogits is { Length: 7 })
+				{
+					raceLogitsList.Add((best.RaceLogits, gtRace));
+				}
+				if (gtGender >= 0 && best.FairFaceGenderLogits is { Length: 2 })
+				{
+					ffGenderList.Add((best.FairFaceGenderLogits, gtGender));
+				}
+				if (gtGender >= 0 && best.GenderAgeGenderLogits is { Length: 2 })
+				{
+					gaGenderList.Add((best.GenderAgeGenderLogits, gtGender));
+				}
+				if (gtGender >= 0 && best.FairFaceGenderLogits is { Length: 2 } && best.GenderAgeGenderLogits is { Length: 2 })
+				{
+					pairedGenderList.Add((best.FairFaceGenderLogits, best.GenderAgeGenderLogits, gtGender));
+				}
+				if (gtAge >= 0 && best.FairFaceAgeLogits is { Length: 9 })
+				{
+					ffAgeList.Add((best.FairFaceAgeLogits, gtAge));
+					if (best.GenderAgePredictedYears.HasValue)
+					{
+						pairedAgeList.Add((best.FairFaceAgeLogits, best.GenderAgePredictedYears.Value, gtAge));
+					}
+				}
+			}
+
+			Console.WriteLine($"[CalFit] Extracted {raceLogitsList.Count}/{cal.Count} calibration faces.");
+
+			var (tRace, nllRaceBefore, nllRaceAfter, eceRaceBefore, eceRaceAfter, accRace) = FitTemperature(raceLogitsList);
+			var (tFfGender, nllFfGBefore, nllFfGAfter, eceFfGBefore, eceFfGAfter, accFfGender) = FitTemperature(ffGenderList);
+			var (tGaGender, nllGaGBefore, nllGaGAfter, eceGaGBefore, eceGaGAfter, accGaGender) = FitTemperature(gaGenderList);
+			var (tFfAge, nllFfABefore, nllFfAAfter, eceFfABefore, eceFfAAfter, accFfAge) = FitTemperature(ffAgeList);
+
+			Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+				$"  Race (FairFace):     Acc={accRace:P1} | T={tRace:F2} | NLL {nllRaceBefore:F3}->{nllRaceAfter:F3} | ECE {eceRaceBefore:F3}->{eceRaceAfter:F3}"));
+			Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+				$"  Gender (FairFace):   Acc={accFfGender:P1} | T={tFfGender:F2} | NLL {nllFfGBefore:F3}->{nllFfGAfter:F3} | ECE {eceFfGBefore:F3}->{eceFfGAfter:F3}"));
+			Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+				$"  Gender (GenderAge):  Acc={accGaGender:P1} | T={tGaGender:F2} | NLL {nllGaGBefore:F3}->{nllGaGAfter:F3} | ECE {eceGaGBefore:F3}->{eceGaGAfter:F3}"));
+			Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+				$"  Age (FairFace):      Acc={accFfAge:P1} | T={tFfAge:F2} | NLL {nllFfABefore:F3}->{nllFfAAfter:F3} | ECE {eceFfABefore:F3}->{eceFfAAfter:F3}"));
+
+			// Sweep Gender ensemble weight w (FairFace weight) on calibrated log-probabilities
+			Console.WriteLine("[CalFit] Gender Ensemble Sweep (w * logP_FairFace + (1-w) * logP_GenderAge):");
+			float bestGenderW = 1.0f;
+			double bestGenderNll = double.PositiveInfinity;
+			double bestGenderAcc = 0;
+			foreach (float w in new[] { 0.0f, 0.25f, 0.50f, 0.65f, 0.75f, 0.80f, 0.85f, 0.90f, 0.95f, 1.0f })
+			{
+				var blended = new List<(float[] Logits, int GtIdx)>(pairedGenderList.Count);
+				foreach (var (ff, ga, gt) in pairedGenderList)
+				{
+					var pFf = FacePreprocessor.Softmax(ff, tFfGender);
+					var pGa = FacePreprocessor.Softmax(ga, tGaGender);
+					var logBlend = new float[2];
+					for (int k = 0; k < 2; k++)
+					{
+						logBlend[k] = (w * MathF.Log(MathF.Max(1e-7f, pFf[k]))) + ((1f - w) * MathF.Log(MathF.Max(1e-7f, pGa[k])));
+					}
+					blended.Add((logBlend, gt));
+				}
+				var (tEns, _, nllAfter, _, eceAfter, acc) = FitTemperature(blended);
+				Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+					$"    w={w:F2} -> Acc={acc:P1} | T_ens={tEns:F2} | NLL={nllAfter:F4} | ECE={eceAfter:F3}"));
+				if (acc > bestGenderAcc + 1e-6 || (Math.Abs(acc - bestGenderAcc) <= 1e-6 && nllAfter < bestGenderNll))
+				{
+					bestGenderAcc = acc;
+					bestGenderNll = nllAfter;
+					bestGenderW = w;
+				}
+			}
+
+			// Sweep Age ensemble: FairFace 9-bucket calibrated log-probs + Gaussian prior from genderage years
+			Console.WriteLine("[CalFit] Age Ensemble Sweep (w * logP_FairFace + (1-w) * logP_GenderAgeGaussian):");
+			float[] midpoints = { 1.0f, 6.0f, 14.5f, 24.5f, 34.5f, 44.5f, 54.5f, 64.5f, 76.0f };
+			const float gaSigma = 11.0f;
+			foreach (float w in new[] { 0.0f, 0.50f, 0.70f, 0.80f, 0.85f, 0.90f, 0.95f, 1.0f })
+			{
+				var blended = new List<(float[] Logits, int GtIdx)>(pairedAgeList.Count);
+				int adjOk = 0;
+				double maeSum = 0;
+				foreach (var (ff, gaYears, gt) in pairedAgeList)
+				{
+					var pFf = FacePreprocessor.Softmax(ff, tFfAge);
+					var gaRaw = new float[9];
+					for (int k = 0; k < 9; k++)
+					{
+						float diff = (gaYears - midpoints[k]) / gaSigma;
+						gaRaw[k] = -0.5f * diff * diff;
+					}
+					var pGa = FacePreprocessor.Softmax(gaRaw, 1.0f);
+					var logBlend = new float[9];
+					for (int k = 0; k < 9; k++)
+					{
+						logBlend[k] = (w * MathF.Log(MathF.Max(1e-7f, pFf[k]))) + ((1f - w) * MathF.Log(MathF.Max(1e-7f, pGa[k])));
+					}
+					blended.Add((logBlend, gt));
+					var pFinal = FacePreprocessor.Softmax(logBlend, 1.0f);
+					int pred = ArgMax(pFinal);
+					if (Math.Abs(pred - gt) <= 1) adjOk++;
+					float expAge = 0;
+					for (int k = 0; k < 9; k++) expAge += pFinal[k] * midpoints[k];
+					maeSum += Math.Abs(expAge - midpoints[gt]);
+				}
+				var (tEns, _, nllAfter, _, eceAfter, acc) = FitTemperature(blended);
+				Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+					$"    w={w:F2} -> Acc={acc:P1} | ±1={adjOk / (double)pairedAgeList.Count:P1} | MAE={maeSum / pairedAgeList.Count:F2}y | T_ens={tEns:F2} | NLL={nllAfter:F4} | ECE={eceAfter:F3}"));
+			}
+
+			// Selective accuracy / coverage curves for abstention threshold tuning on calibration_125
+			PrintAbstentionCurve("Race (FairFace)", raceLogitsList, tRace, new[] { 0.40f, 0.50f, 0.55f, 0.60f, 0.65f, 0.70f });
+			PrintAbstentionCurve("Gender (FairFace)", ffGenderList, tFfGender, new[] { 0.60f, 0.65f, 0.70f, 0.75f, 0.80f, 0.85f });
+			PrintAbstentionCurve("Age (FairFace)", ffAgeList, tFfAge, new[] { 0.30f, 0.35f, 0.40f, 0.45f, 0.50f, 0.55f });
+
+			var fitSummary = new
+			{
+				calibration_samples = raceLogitsList.Count,
+				race_temperature = tRace,
+				fairface_gender_temperature = tFfGender,
+				genderage_gender_temperature = tGaGender,
+				fairface_age_temperature = tFfAge,
+				best_gender_fairface_weight = bestGenderW
+			};
+			File.WriteAllText(Path.Combine(outDir, "calibration_fit.json"), JsonSerializer.Serialize(fitSummary, JsonOptions));
+		}
+
+		private static (float BestT, double NllBefore, double NllAfter, double EceBefore, double EceAfter, double Acc)
+			FitTemperature(List<(float[] Logits, int GtIdx)> samples)
+		{
+			if (samples.Count == 0) return (1.0f, 0, 0, 0, 0, 0);
+			var (nllBefore, eceBefore, acc) = EvalCalibration(samples, 1.0f);
+			float bestT = 1.0f;
+			double bestNll = nllBefore;
+			double bestEce = eceBefore;
+
+			for (int step = 30; step <= 400; step += 2)
+			{
+				float t = step / 100.0f;
+				var (nll, ece, _) = EvalCalibration(samples, t);
+				if (nll < bestNll)
+				{
+					bestNll = nll;
+					bestEce = ece;
+					bestT = t;
+				}
+			}
+
+			return (bestT, nllBefore, bestNll, eceBefore, bestEce, acc);
+		}
+
+		private static (double Nll, double Ece, double Acc) EvalCalibration(List<(float[] Logits, int GtIdx)> samples, float temperature)
+		{
+			double nll = 0;
+			int correct = 0;
+			const int bins = 10;
+			var binCount = new int[bins];
+			var binConf = new double[bins];
+			var binAcc = new double[bins];
+
+			foreach (var (logits, gt) in samples)
+			{
+				var probs = FacePreprocessor.Softmax(logits, temperature);
+				int pred = ArgMax(probs);
+				float conf = probs[pred];
+				bool ok = pred == gt;
+				if (ok) correct++;
+				nll += -Math.Log(Math.Max(1e-7, probs[gt]));
+
+				int b = Math.Clamp((int)(conf * bins), 0, bins - 1);
+				binCount[b]++;
+				binConf[b] += conf;
+				if (ok) binAcc[b] += 1.0;
+			}
+
+			double ece = 0;
+			for (int b = 0; b < bins; b++)
+			{
+				if (binCount[b] == 0) continue;
+				ece += (binCount[b] / (double)samples.Count) * Math.Abs((binAcc[b] / binCount[b]) - (binConf[b] / binCount[b]));
+			}
+
+			return (nll / samples.Count, ece, correct / (double)samples.Count);
+		}
+
+		private static void PrintAbstentionCurve(string name, List<(float[] Logits, int GtIdx)> samples, float temperature, float[] thresholds)
+		{
+			Console.WriteLine($"[CalFit] Abstention Curve — {name} (T={temperature:F2}):");
+			foreach (float th in thresholds)
+			{
+				int kept = 0, ok = 0;
+				foreach (var (logits, gt) in samples)
+				{
+					var probs = FacePreprocessor.Softmax(logits, temperature);
+					int pred = ArgMax(probs);
+					if (probs[pred] >= th)
+					{
+						kept++;
+						if (pred == gt) ok++;
+					}
+				}
+				double cov = samples.Count > 0 ? kept / (double)samples.Count : 0;
+				double selAcc = kept > 0 ? ok / (double)kept : 0;
+				Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+					$"    conf >= {th:F2} -> coverage={cov:P1} ({kept}/{samples.Count}) | selective_acc={selAcc:P1}"));
+			}
 		}
 
 		private static void RunDetectorComparison(string scfrdPath, string yunetPath, string detDir)
@@ -480,33 +727,9 @@ namespace MediaPlayer.FaceEval
 				var gtGender = EvalMetricsCalculator.NormalizeGender(rec.Gender);
 				var gtAge = EvalMetricsCalculator.NormalizeAgeBucket(rec.Age);
 
-				raceSamples.Add(new ClassificationSample
-				{
-					GroundTruth = gtRace,
-					Predicted = EvalMetricsCalculator.NormalizeRace(best.Race),
-					Confidence = 1.0,
-					IsUncertain = string.IsNullOrWhiteSpace(best.Race) || best.Race.Equals("uncertain", StringComparison.OrdinalIgnoreCase),
-					Group = gtRace
-				});
-
-				genderSamples.Add(new ClassificationSample
-				{
-					GroundTruth = gtGender,
-					Predicted = EvalMetricsCalculator.NormalizeGender(best.Gender),
-					Confidence = 1.0,
-					IsUncertain = string.IsNullOrWhiteSpace(best.Gender) || best.Gender.Equals("uncertain", StringComparison.OrdinalIgnoreCase),
-					Group = gtRace
-				});
-
-				ageSamples.Add(new ClassificationSample
-				{
-					GroundTruth = gtAge,
-					Predicted = best.EstimatedAge.HasValue ? EvalMetricsCalculator.YearsToFairFaceBucket(best.EstimatedAge.Value) : "uncertain",
-					Confidence = 1.0,
-					IsUncertain = !best.EstimatedAge.HasValue,
-					Group = gtAge,
-					PredictedAgeYears = best.EstimatedAge
-				});
+				raceSamples.Add(BuildRaceEvalSample(best, gtRace));
+				genderSamples.Add(BuildGenderEvalSample(best, gtGender, gtRace));
+				ageSamples.Add(BuildAgeEvalSample(best, gtAge));
 			}
 			swFull.Stop();
 
@@ -548,31 +771,9 @@ namespace MediaPlayer.FaceEval
 				var gtGender = EvalMetricsCalculator.NormalizeGender(rec.Gender);
 				var gtAge = EvalMetricsCalculator.NormalizeAgeBucket(rec.Age);
 
-				cropRace.Add(new ClassificationSample
-				{
-					GroundTruth = gtRace,
-					Predicted = EvalMetricsCalculator.NormalizeRace(best.Race),
-					Confidence = 1.0,
-					IsUncertain = string.IsNullOrWhiteSpace(best.Race),
-					Group = gtRace
-				});
-				cropGender.Add(new ClassificationSample
-				{
-					GroundTruth = gtGender,
-					Predicted = EvalMetricsCalculator.NormalizeGender(best.Gender),
-					Confidence = 1.0,
-					IsUncertain = string.IsNullOrWhiteSpace(best.Gender),
-					Group = gtRace
-				});
-				cropAge.Add(new ClassificationSample
-				{
-					GroundTruth = gtAge,
-					Predicted = best.EstimatedAge.HasValue ? EvalMetricsCalculator.YearsToFairFaceBucket(best.EstimatedAge.Value) : "uncertain",
-					Confidence = 1.0,
-					IsUncertain = !best.EstimatedAge.HasValue,
-					Group = gtAge,
-					PredictedAgeYears = best.EstimatedAge
-				});
+				cropRace.Add(BuildRaceEvalSample(best, gtRace));
+				cropGender.Add(BuildGenderEvalSample(best, gtGender, gtRace));
+				cropAge.Add(BuildAgeEvalSample(best, gtAge));
 			}
 			swCrop.Stop();
 
@@ -773,6 +974,63 @@ namespace MediaPlayer.FaceEval
 			return (report, fps);
 		}
 
+		private static ClassificationSample BuildRaceEvalSample(FaceObservation best, string gtRace)
+		{
+			var probs = FaceAttributeAggregator.ComputeObservationRaceProbabilities(best);
+			string rawPred = probs is { Length: 7 }
+				? EvalMetricsCalculator.CanonicalRaces[ArgMax(probs)]
+				: EvalMetricsCalculator.NormalizeRace(best.Race);
+			double conf = probs is { Length: 7 } ? probs.Max() : (best.RaceConfidence > 0 ? best.RaceConfidence : 1.0);
+			bool isUncertain = string.IsNullOrWhiteSpace(best.Race) || FaceModelLabelSet.IsUncertain(best.Race);
+			return new ClassificationSample
+			{
+				GroundTruth = gtRace,
+				Predicted = rawPred,
+				Confidence = conf,
+				IsUncertain = isUncertain,
+				Group = gtRace
+			};
+		}
+
+		private static ClassificationSample BuildGenderEvalSample(FaceObservation best, string gtGender, string gtRace)
+		{
+			var probs = FaceAttributeAggregator.ComputeObservationGenderProbabilities(best);
+			string rawPred = probs is { Length: 2 }
+				? EvalMetricsCalculator.CanonicalGenders[ArgMax(probs)]
+				: EvalMetricsCalculator.NormalizeGender(best.Gender);
+			double conf = probs is { Length: 2 } ? probs.Max() : (best.GenderConfidence > 0 ? best.GenderConfidence : 1.0);
+			bool isUncertain = string.IsNullOrWhiteSpace(best.Gender) || FaceModelLabelSet.IsUncertain(best.Gender);
+			return new ClassificationSample
+			{
+				GroundTruth = gtGender,
+				Predicted = rawPred,
+				Confidence = conf,
+				IsUncertain = isUncertain,
+				Group = gtRace
+			};
+		}
+
+		private static ClassificationSample BuildAgeEvalSample(FaceObservation best, string gtAge)
+		{
+			var (probs, continuousYears) = FaceAttributeAggregator.ComputeObservationAgeEstimate(best);
+			string rawPred = probs is { Length: 9 }
+				? EvalMetricsCalculator.CanonicalAges[ArgMax(probs)]
+				: (best.EstimatedAge.HasValue ? EvalMetricsCalculator.YearsToFairFaceBucket(best.EstimatedAge.Value) : "uncertain");
+			double conf = probs is { Length: 9 } ? probs.Max() : (best.AgeConfidence > 0 ? best.AgeConfidence : 1.0);
+			bool isUncertain = string.IsNullOrWhiteSpace(best.AgeBucket)
+				? !best.EstimatedAge.HasValue
+				: FaceModelLabelSet.IsUncertain(best.AgeBucket);
+			return new ClassificationSample
+			{
+				GroundTruth = gtAge,
+				Predicted = rawPred,
+				Confidence = conf,
+				IsUncertain = isUncertain,
+				Group = gtAge,
+				PredictedAgeYears = continuousYears.HasValue ? (int)Math.Round(continuousYears.Value) : best.EstimatedAge
+			};
+		}
+
 		private static FaceObservation PickCenterFace(IReadOnlyList<FaceObservation> obs, int width, int height)
 		{
 			float cx = width * 0.5f;
@@ -895,24 +1153,25 @@ namespace MediaPlayer.FaceEval
 			sb.AppendLine($"## {heading}");
 			sb.AppendLine($"Dataset: `{a.Dataset}`, split `{a.Split}` — detected {a.FacesDetected}/{a.TotalImages} faces ({a.DetectionRate:P1}).");
 			sb.AppendLine();
-			sb.AppendLine("| Attribute | Evaluated | Confident | Uncertain | Overall Acc | Selective Acc | Macro-F1 | ECE (10-bin) | Extra |");
-			sb.AppendLine("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |");
+			sb.AppendLine("| Attribute | Evaluated | Coverage | Top-1 Acc | Selective Acc | Top-1 Macro-F1 | ECE (10-bin) | Extra |");
+			sb.AppendLine("| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |");
 			sb.AppendLine(CultureInfo.InvariantCulture,
-				$"| Race / Ethnicity (7-class) | {a.Race.TotalEvaluated} | {a.Race.ConfidentCount} | {a.Race.UncertainCount} | {a.Race.OverallAccuracy:P1} | {a.Race.SelectiveAccuracy:P1} | {a.Race.MacroF1:P1} | {a.Race.ExpectedCalibrationError:F3} | — |");
+				$"| Race / Ethnicity (7-class) | {a.Race.TotalEvaluated} | {a.Race.Coverage:P1} ({a.Race.ConfidentCount}/{a.Race.TotalEvaluated}) | {a.Race.Top1Accuracy:P1} | {a.Race.SelectiveAccuracy:P1} | {a.Race.Top1MacroF1:P1} | {a.Race.ExpectedCalibrationError:F3} | — |");
 			sb.AppendLine(CultureInfo.InvariantCulture,
-				$"| Gender (2-class) | {a.Gender.TotalEvaluated} | {a.Gender.ConfidentCount} | {a.Gender.UncertainCount} | {a.Gender.OverallAccuracy:P1} | {a.Gender.SelectiveAccuracy:P1} | {a.Gender.MacroF1:P1} | {a.Gender.ExpectedCalibrationError:F3} | — |");
+				$"| Gender (2-class) | {a.Gender.TotalEvaluated} | {a.Gender.Coverage:P1} ({a.Gender.ConfidentCount}/{a.Gender.TotalEvaluated}) | {a.Gender.Top1Accuracy:P1} | {a.Gender.SelectiveAccuracy:P1} | {a.Gender.Top1MacroF1:P1} | {a.Gender.ExpectedCalibrationError:F3} | — |");
 			sb.AppendLine(CultureInfo.InvariantCulture,
-				$"| Age (9-bucket) | {a.Age.TotalEvaluated} | {a.Age.ConfidentCount} | {a.Age.UncertainCount} | {a.Age.OverallAccuracy:P1} | {a.Age.SelectiveAccuracy:P1} | {a.Age.MacroF1:P1} | {a.Age.ExpectedCalibrationError:F3} | ±1 bucket: {a.Age.AdjacentBucketAccuracy:P1}, midpoint MAE: {a.Age.MidpointMaeYears:F2} yr |");
+				$"| Age (9-bucket) | {a.Age.TotalEvaluated} | {a.Age.Coverage:P1} ({a.Age.ConfidentCount}/{a.Age.TotalEvaluated}) | {a.Age.Top1Accuracy:P1} | {a.Age.SelectiveAccuracy:P1} | {a.Age.Top1MacroF1:P1} | {a.Age.ExpectedCalibrationError:F3} | ±1 bucket: {a.Age.Top1AdjacentBucketAccuracy:P1} (sel {a.Age.AdjacentBucketAccuracy:P1}), MAE: {a.Age.MidpointMaeYears:F2} yr |");
 			sb.AppendLine();
 
-			if (a.Gender.PerGroupAccuracy.Count > 0)
+			if (a.Gender.Top1PerGroupAccuracy.Count > 0)
 			{
 				sb.AppendLine("### Gender Accuracy by Race Group");
-				sb.AppendLine("| Race Group | Gender Accuracy |");
-				sb.AppendLine("| --- | ---: |");
-				foreach (var kv in a.Gender.PerGroupAccuracy)
+				sb.AppendLine("| Race Group | Top-1 Accuracy | Selective Accuracy (Confident) |");
+				sb.AppendLine("| --- | ---: | ---: |");
+				foreach (var kv in a.Gender.Top1PerGroupAccuracy)
 				{
-					sb.AppendLine(CultureInfo.InvariantCulture, $"| {kv.Key} | {kv.Value:P1} |");
+					double sel = a.Gender.PerGroupAccuracy.GetValueOrDefault(kv.Key);
+					sb.AppendLine(CultureInfo.InvariantCulture, $"| {kv.Key} | {kv.Value:P1} | {sel:P1} |");
 				}
 				sb.AppendLine();
 			}
@@ -952,9 +1211,9 @@ namespace MediaPlayer.FaceEval
 				Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"    [{b.Bucket,-6}] P={b.Precision:P1} R={b.Recall:P1} F1={b.F1:P1}"));
 			}
 			Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-				$"  Attr Full (1.25, det={r.AttributesFullFrame.DetectionRate:P1}): Race={r.AttributesFullFrame.Race.OverallAccuracy:P1} (F1={r.AttributesFullFrame.Race.MacroF1:P1}, ECE={r.AttributesFullFrame.Race.ExpectedCalibrationError:F3}) | Gender={r.AttributesFullFrame.Gender.OverallAccuracy:P1} (ECE={r.AttributesFullFrame.Gender.ExpectedCalibrationError:F3}) | Age={r.AttributesFullFrame.Age.OverallAccuracy:P1} (±1={r.AttributesFullFrame.Age.AdjacentBucketAccuracy:P1}, MAE={r.AttributesFullFrame.Age.MidpointMaeYears:F2}y, ECE={r.AttributesFullFrame.Age.ExpectedCalibrationError:F3})"));
+				$"  Attr Full (1.25, det={r.AttributesFullFrame.DetectionRate:P1}): Race Top1={r.AttributesFullFrame.Race.Top1Accuracy:P1}/Sel={r.AttributesFullFrame.Race.SelectiveAccuracy:P1}@Cov={r.AttributesFullFrame.Race.Coverage:P0} (F1={r.AttributesFullFrame.Race.Top1MacroF1:P1}, ECE={r.AttributesFullFrame.Race.ExpectedCalibrationError:F3}) | Gender Top1={r.AttributesFullFrame.Gender.Top1Accuracy:P1}/Sel={r.AttributesFullFrame.Gender.SelectiveAccuracy:P1}@Cov={r.AttributesFullFrame.Gender.Coverage:P0} (ECE={r.AttributesFullFrame.Gender.ExpectedCalibrationError:F3}) | Age Top1={r.AttributesFullFrame.Age.Top1Accuracy:P1}/Sel={r.AttributesFullFrame.Age.SelectiveAccuracy:P1}@Cov={r.AttributesFullFrame.Age.Coverage:P0} (±1={r.AttributesFullFrame.Age.Top1AdjacentBucketAccuracy:P1}, MAE={r.AttributesFullFrame.Age.MidpointMaeYears:F2}y, ECE={r.AttributesFullFrame.Age.ExpectedCalibrationError:F3})"));
 			Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-				$"  Attr Crop (0.25, det={r.AttributesAlignedCrop.DetectionRate:P1}): Race={r.AttributesAlignedCrop.Race.OverallAccuracy:P1} | Gender={r.AttributesAlignedCrop.Gender.OverallAccuracy:P1} | Age={r.AttributesAlignedCrop.Age.OverallAccuracy:P1}"));
+				$"  Attr Crop (0.25, det={r.AttributesAlignedCrop.DetectionRate:P1}): Race={r.AttributesAlignedCrop.Race.Top1Accuracy:P1} (Sel={r.AttributesAlignedCrop.Race.SelectiveAccuracy:P1}) | Gender={r.AttributesAlignedCrop.Gender.Top1Accuracy:P1} (Sel={r.AttributesAlignedCrop.Gender.SelectiveAccuracy:P1}) | Age={r.AttributesAlignedCrop.Age.Top1Accuracy:P1} (MAE={r.AttributesAlignedCrop.Age.MidpointMaeYears:F2}y)"));
 			Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
 				$"  Grouping: Pairwise F1={r.Grouping.MeanPairwiseF1:P1} | BCubed F1={r.Grouping.MeanBCubedF1:P1} | Pred/True={r.Grouping.TotalPredictedSubjects}/{r.Grouping.TotalTrueSubjects} | Split={r.Grouping.MeanOverSplitRate:P1} | Merge={r.Grouping.MeanOverMergeRate:P1} | EdgeCases={r.Grouping.EdgeCasesPassed}/{r.Grouping.VideoEdgeCases.Count}"));
 			Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
@@ -970,10 +1229,13 @@ namespace MediaPlayer.FaceEval
 			{
 				["detection_f1"] = report.Detection.Overall.F1,
 				["detection_recall"] = report.Detection.Overall.Recall,
-				["race_accuracy"] = report.AttributesFullFrame.Race.OverallAccuracy,
-				["race_macro_f1"] = report.AttributesFullFrame.Race.MacroF1,
-				["gender_accuracy"] = report.AttributesFullFrame.Gender.OverallAccuracy,
-				["age_bucket_accuracy"] = report.AttributesFullFrame.Age.OverallAccuracy,
+				["race_accuracy"] = report.AttributesFullFrame.Race.Top1Accuracy,
+				["race_selective_accuracy"] = report.AttributesFullFrame.Race.SelectiveAccuracy,
+				["race_macro_f1"] = report.AttributesFullFrame.Race.Top1MacroF1,
+				["gender_accuracy"] = report.AttributesFullFrame.Gender.Top1Accuracy,
+				["gender_selective_accuracy"] = report.AttributesFullFrame.Gender.SelectiveAccuracy,
+				["age_bucket_accuracy"] = report.AttributesFullFrame.Age.Top1Accuracy,
+				["age_adjacent_accuracy"] = report.AttributesFullFrame.Age.Top1AdjacentBucketAccuracy ?? 0.0,
 				["grouping_bcubed_f1"] = report.Grouping.MeanBCubedF1,
 				["grouping_pairwise_f1"] = report.Grouping.MeanPairwiseF1
 			};

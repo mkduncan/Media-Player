@@ -1,0 +1,398 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace MediaPlayer.FaceAnalysis
+{
+	/// <summary>Calibrated demographic attribute estimate with honest abstention support.</summary>
+	public readonly record struct CalibratedAttributeResult(
+		string? Label,
+		float Confidence,
+		bool IsUncertain,
+		float[] Probabilities);
+
+	/// <summary>Aggregated age distribution with weighted median, interquartile range (IQR), and calibrated bucket.</summary>
+	public readonly record struct CalibratedAgeResult(
+		int? MedianYears,
+		int? IqrLowYears,
+		int? IqrHighYears,
+		string? BucketLabel,
+		float Confidence,
+		bool IsUncertain,
+		float[] BucketProbabilities);
+
+	/// <summary>
+	/// Temperature-calibrated probability inference, FairFace + InsightFace <c>genderage.onnx</c> gender ensembling,
+	/// quality-weighted mean log-probability temporal aggregation, weighted median + IQR age estimation,
+	/// and calibrated abstention (<c>"uncertain"</c>).
+	///
+	/// All temperature scalars, ensemble weights, and abstention thresholds were fitted exclusively on the held-out
+	/// FairFace validation <c>calibration_125</c> split (n=699, rows 0..699) — never on the test split.
+	/// </summary>
+	public static class FaceAttributeAggregator
+	{
+		// Temperature-scaling constants fitted by NLL minimization on calibration_125 (n=699):
+		public const float RaceTemperature = 1.26f;
+		public const float FairFaceGenderTemperature = 1.14f;
+		public const float GenderAgeGenderTemperature = 2.46f;
+		public const float GenderEnsembleFairFaceWeight = 0.72f;
+		public const float GenderEnsembleTemperature = 0.76f;
+		public const float FairFaceAgeTemperature = 1.04f;
+		public const float GenderAgeGaussianSigmaYears = 11.0f;
+		public const float GenderAgeGaussianTemperature = 1.62f;
+
+		// Abstention thresholds tuned on calibration_125 selective-accuracy vs coverage curves:
+		public const float RaceAbstainThreshold = 0.50f;
+		public const float GenderAbstainThreshold = 0.70f;
+		public const float AgeAbstainThreshold = 0.45f;
+
+		private const float MinProb = 1e-6f;
+
+		/// <summary>Returns calibrated 7-class race probabilities for a single observation, or null if FairFace did not run.</summary>
+		public static float[]? ComputeObservationRaceProbabilities(FaceObservation obs)
+		{
+			if (obs.RaceLogits is not { Length: 7 }) return null;
+			return FacePreprocessor.Softmax(obs.RaceLogits, RaceTemperature);
+		}
+
+		/// <summary>
+		/// Returns calibrated 2-class canonical <c>[Female, Male]</c> gender probabilities for a single observation.
+		/// When both FairFace and <c>genderage.onnx</c> logits are available, computes the winning calibrated
+		/// log-linear ensemble (<c>0.72 * logP_FairFace + 0.28 * logP_GenderAge</c>, <c>T=0.76</c>).
+		/// </summary>
+		public static float[]? ComputeObservationGenderProbabilities(FaceObservation obs)
+		{
+			bool hasFf = obs.FairFaceGenderLogits is { Length: 2 };
+			bool hasGa = obs.GenderAgeGenderLogits is { Length: 2 };
+
+			if (hasFf && hasGa)
+			{
+				var pFf = FacePreprocessor.Softmax(obs.FairFaceGenderLogits!, FairFaceGenderTemperature);
+				var pGa = FacePreprocessor.Softmax(obs.GenderAgeGenderLogits!, GenderAgeGenderTemperature);
+				float w = GenderEnsembleFairFaceWeight;
+				Span<float> logBlend = stackalloc float[2];
+				logBlend[0] = (w * MathF.Log(MathF.Max(MinProb, pFf[0]))) + ((1f - w) * MathF.Log(MathF.Max(MinProb, pGa[0])));
+				logBlend[1] = (w * MathF.Log(MathF.Max(MinProb, pFf[1]))) + ((1f - w) * MathF.Log(MathF.Max(MinProb, pGa[1])));
+				return FacePreprocessor.Softmax(logBlend, GenderEnsembleTemperature);
+			}
+
+			if (hasFf)
+			{
+				return FacePreprocessor.Softmax(obs.FairFaceGenderLogits!, FairFaceGenderTemperature);
+			}
+
+			if (hasGa)
+			{
+				return FacePreprocessor.Softmax(obs.GenderAgeGenderLogits!, GenderAgeGenderTemperature);
+			}
+
+			return null;
+		}
+
+		/// <summary>
+		/// Returns calibrated 9-bucket age probabilities and expected continuous age (years) for one observation.
+		/// Uses FairFace's 9-bucket head when present (which outperformed both <c>genderage.onnx</c> alone and blends
+		/// on <c>calibration_125</c>), falling back cleanly to a Gaussian prior around <c>genderage.onnx</c> years.
+		/// </summary>
+		public static (float[]? BucketProbabilities, float? ContinuousYears) ComputeObservationAgeEstimate(FaceObservation obs)
+		{
+			var labelSet = FaceModelLabelSet.FairFace;
+			if (obs.FairFaceAgeLogits is { Length: 9 })
+			{
+				var probs = FacePreprocessor.Softmax(obs.FairFaceAgeLogits, FairFaceAgeTemperature);
+				float expectedYears = 0f;
+				for (int k = 0; k < 9; k++)
+				{
+					expectedYears += probs[k] * labelSet.AgeBucketMidpoints[k];
+				}
+				return (probs, expectedYears);
+			}
+
+			if (obs.GenderAgePredictedYears.HasValue && float.IsFinite(obs.GenderAgePredictedYears.Value))
+			{
+				float yrs = Math.Clamp(obs.GenderAgePredictedYears.Value, 1f, 100f);
+				Span<float> raw = stackalloc float[9];
+				for (int k = 0; k < 9; k++)
+				{
+					float diff = (yrs - labelSet.AgeBucketMidpoints[k]) / GenderAgeGaussianSigmaYears;
+					raw[k] = -0.5f * diff * diff;
+				}
+				return (FacePreprocessor.Softmax(raw, GenderAgeGaussianTemperature), yrs);
+			}
+
+			if (obs.EstimatedAge.HasValue && obs.EstimatedAge.Value > 0)
+			{
+				return (null, obs.EstimatedAge.Value);
+			}
+
+			return (null, null);
+		}
+
+		/// <summary>
+		/// Aggregates calibrated probabilities over a subject's good-quality faces using quality-weighted
+		/// mean log-probabilities (log-opinion pooling), applying honest abstention below <paramref name="abstainThreshold"/>.
+		/// </summary>
+		public static CalibratedAttributeResult AggregateCategorical(
+			IReadOnlyList<FaceObservation> subjectObservations,
+			Func<FaceObservation, float[]?> probExtractor,
+			IReadOnlyList<string> labels,
+			float abstainThreshold,
+			Func<FaceObservation, string?> legacyLabelExtractor)
+		{
+			var goodObs = SelectAttributeObservations(subjectObservations);
+			int numClasses = labels.Count;
+			var weightedLogSums = new double[numClasses];
+			double totalWeight = 0.0;
+			int probCount = 0;
+
+			foreach (var obs in goodObs)
+			{
+				var probs = probExtractor(obs);
+				if (probs == null || probs.Length != numClasses) continue;
+				double w = FaceTracklet.ComputeObservationWeight(obs);
+				totalWeight += w;
+				probCount++;
+				for (int c = 0; c < numClasses; c++)
+				{
+					weightedLogSums[c] += w * Math.Log(Math.Max(MinProb, probs[c]));
+				}
+			}
+
+			if (probCount > 0 && totalWeight > 0.0)
+			{
+				var meanLogProbs = new float[numClasses];
+				for (int c = 0; c < numClasses; c++)
+				{
+					meanLogProbs[c] = (float)(weightedLogSums[c] / totalWeight);
+				}
+
+				var pooled = FacePreprocessor.Softmax(meanLogProbs, temperature: 1.0f);
+				int bestIdx = ArgMax(pooled);
+				float conf = bestIdx >= 0 ? pooled[bestIdx] : 0f;
+				bool uncertain = conf < abstainThreshold;
+
+				return new CalibratedAttributeResult(
+					Label: uncertain ? FaceModelLabelSet.UncertainLabel : labels[bestIdx],
+					Confidence: conf,
+					IsUncertain: uncertain,
+					Probabilities: pooled);
+			}
+
+			// Fallback for synthetic/legacy observations that carry string labels without ONNX logits.
+			var votes = new Dictionary<string, (int Count, double Weight)>(StringComparer.OrdinalIgnoreCase);
+			double sumVoteWeight = 0.0;
+			foreach (var obs in goodObs)
+			{
+				var lbl = legacyLabelExtractor(obs);
+				if (string.IsNullOrWhiteSpace(lbl) || lbl == "—") continue;
+				double w = FaceTracklet.ComputeObservationWeight(obs);
+				sumVoteWeight += w;
+				if (votes.TryGetValue(lbl.Trim(), out var existing))
+				{
+					votes[lbl.Trim()] = (existing.Count + 1, existing.Weight + w);
+				}
+				else
+				{
+					votes[lbl.Trim()] = (1, w);
+				}
+			}
+
+			if (votes.Count == 0)
+			{
+				return new CalibratedAttributeResult(null, 0f, false, Array.Empty<float>());
+			}
+
+			var winner = votes
+				.OrderByDescending(kv => kv.Value.Weight)
+				.ThenByDescending(kv => kv.Value.Count)
+				.ThenBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+				.First();
+			float voteConf = sumVoteWeight > 0 ? (float)(winner.Value.Weight / sumVoteWeight) : 0f;
+			return new CalibratedAttributeResult(winner.Key, voteConf, FaceModelLabelSet.IsUncertain(winner.Key), Array.Empty<float>());
+		}
+
+		/// <summary>
+		/// Aggregates age across a subject's good-quality faces: computes quality-weighted mean log-probabilities
+		/// over the 9 age buckets for calibrated confidence and abstention, and reports age as a quality-weighted
+		/// median with interquartile range (Q1–Q3).
+		/// </summary>
+		public static CalibratedAgeResult AggregateAge(IReadOnlyList<FaceObservation> subjectObservations)
+		{
+			var labelSet = FaceModelLabelSet.FairFace;
+			var goodObs = SelectAttributeObservations(subjectObservations);
+			int numBuckets = labelSet.AgeBuckets.Count;
+			var weightedLogSums = new double[numBuckets];
+			double probWeightSum = 0.0;
+			int probCount = 0;
+
+			var ageSamples = new List<(float Years, double Weight)>(goodObs.Count);
+
+			foreach (var obs in goodObs)
+			{
+				var (probs, continuousYears) = ComputeObservationAgeEstimate(obs);
+				double w = FaceTracklet.ComputeObservationWeight(obs);
+
+				if (probs is { Length: 9 })
+				{
+					probWeightSum += w;
+					probCount++;
+					for (int k = 0; k < numBuckets; k++)
+					{
+						weightedLogSums[k] += w * Math.Log(Math.Max(MinProb, probs[k]));
+					}
+				}
+
+				if (continuousYears.HasValue && continuousYears.Value > 0f)
+				{
+					ageSamples.Add((continuousYears.Value, w));
+				}
+			}
+
+			if (probCount == 0 && ageSamples.Count == 0)
+			{
+				return new CalibratedAgeResult(null, null, null, null, 0f, false, Array.Empty<float>());
+			}
+
+			float[] pooledProbs = Array.Empty<float>();
+			string? bucketLabel = null;
+			float conf = 1.0f;
+			bool uncertain = false;
+
+			if (probCount > 0 && probWeightSum > 0.0)
+			{
+				var meanLog = new float[numBuckets];
+				for (int k = 0; k < numBuckets; k++)
+				{
+					meanLog[k] = (float)(weightedLogSums[k] / probWeightSum);
+				}
+
+				pooledProbs = FacePreprocessor.Softmax(meanLog, temperature: 1.0f);
+				int bestIdx = ArgMax(pooledProbs);
+				conf = bestIdx >= 0 ? pooledProbs[bestIdx] : 0f;
+				uncertain = conf < AgeAbstainThreshold;
+				bucketLabel = uncertain ? FaceModelLabelSet.UncertainLabel : labelSet.AgeBuckets[bestIdx];
+			}
+
+			int medianYears;
+			int iqrLow;
+			int iqrHigh;
+
+			if (ageSamples.Count >= 2)
+			{
+				medianYears = Math.Clamp((int)Math.Round(WeightedQuantile(ageSamples, 0.50)), 1, 100);
+				iqrLow = Math.Clamp((int)Math.Floor(WeightedQuantile(ageSamples, 0.25)), 1, medianYears);
+				iqrHigh = Math.Clamp((int)Math.Ceiling(WeightedQuantile(ageSamples, 0.75)), medianYears, 100);
+			}
+			else if (pooledProbs.Length == numBuckets)
+			{
+				// Single-observation (or distribution-only) IQR derived directly from the calibrated 9-bucket CDF.
+				(iqrLow, medianYears, iqrHigh) = DistributionQuantiles(pooledProbs, labelSet.AgeBucketBounds);
+			}
+			else
+			{
+				int single = Math.Clamp((int)Math.Round(ageSamples[0].Years), 1, 100);
+				medianYears = single;
+				iqrLow = single;
+				iqrHigh = single;
+			}
+
+			return new CalibratedAgeResult(
+				MedianYears: medianYears,
+				IqrLowYears: iqrLow,
+				IqrHighYears: iqrHigh,
+				BucketLabel: bucketLabel,
+				Confidence: conf,
+				IsUncertain: uncertain,
+				BucketProbabilities: pooledProbs);
+		}
+
+		/// <summary>
+		/// Computes a continuous weighted quantile (<paramref name="q"/> in [0, 1]) over (value, weight) samples
+		/// using standard mid-rank linear interpolation.
+		/// </summary>
+		public static double WeightedQuantile(IReadOnlyList<(float Value, double Weight)> samples, double q)
+		{
+			if (samples.Count == 0) return 0.0;
+			if (samples.Count == 1) return samples[0].Value;
+
+			var sorted = samples.OrderBy(s => s.Value).ToList();
+			double totalWeight = sorted.Sum(s => Math.Max(1e-6, s.Weight));
+			double clampedQ = Math.Clamp(q, 0.0, 1.0);
+
+			var midRanks = new double[sorted.Count];
+			double cum = 0.0;
+			for (int i = 0; i < sorted.Count; i++)
+			{
+				double w = Math.Max(1e-6, sorted[i].Weight);
+				midRanks[i] = (cum + 0.5 * w) / totalWeight;
+				cum += w;
+			}
+
+			if (clampedQ <= midRanks[0]) return sorted[0].Value;
+			if (clampedQ >= midRanks[^1]) return sorted[^1].Value;
+
+			for (int i = 1; i < sorted.Count; i++)
+			{
+				if (clampedQ <= midRanks[i])
+				{
+					double span = midRanks[i] - midRanks[i - 1];
+					double t = span > 1e-12 ? (clampedQ - midRanks[i - 1]) / span : 0.5;
+					return sorted[i - 1].Value + t * (sorted[i].Value - sorted[i - 1].Value);
+				}
+			}
+
+			return sorted[^1].Value;
+		}
+
+		/// <summary>Derives Q1 (25%), median (50%), and Q3 (75%) in years from a calibrated 9-bucket age distribution.</summary>
+		public static (int Q1, int Median, int Q3) DistributionQuantiles(
+			float[] probs,
+			IReadOnlyList<(int Low, int High)> bounds)
+		{
+			int q1 = SampleCdf(probs, bounds, 0.25);
+			int med = SampleCdf(probs, bounds, 0.50);
+			int q3 = SampleCdf(probs, bounds, 0.75);
+			q1 = Math.Clamp(q1, 1, med);
+			q3 = Math.Clamp(q3, med, 100);
+			return (q1, Math.Clamp(med, 1, 100), q3);
+		}
+
+		private static int SampleCdf(float[] probs, IReadOnlyList<(int Low, int High)> bounds, double q)
+		{
+			double cum = 0.0;
+			int n = Math.Min(probs.Length, bounds.Count);
+			for (int i = 0; i < n; i++)
+			{
+				double p = Math.Max(0.0, probs[i]);
+				if (cum + p >= q && p > 1e-9)
+				{
+					double frac = Math.Clamp((q - cum) / p, 0.0, 1.0);
+					double val = bounds[i].Low + frac * (bounds[i].High - bounds[i].Low);
+					return (int)Math.Round(val);
+				}
+				cum += p;
+			}
+
+			return n > 0 ? bounds[n - 1].High : 30;
+		}
+
+		private static IReadOnlyList<FaceObservation> SelectAttributeObservations(
+			IReadOnlyList<FaceObservation> observations)
+		{
+			var good = observations.Where(o => o.IsGoodForAttributes).ToList();
+			return good.Count > 0 ? good : observations;
+		}
+
+		private static int ArgMax(float[] values)
+		{
+			if (values.Length == 0) return -1;
+			int best = 0;
+			for (int i = 1; i < values.Length; i++)
+			{
+				if (values[i] > values[best]) best = i;
+			}
+
+			return best;
+		}
+	}
+}

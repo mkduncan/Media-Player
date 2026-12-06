@@ -15,7 +15,8 @@ namespace MediaPlayer.FaceAnalysis
 		bool EstimateRace = false,
 		int MaxFramesPerVideo = Constants.FaceScanDefaultMaxFramesPerVideo,
 		bool ForceRescan = false,
-		bool LinkAcrossVideos = false)
+		bool LinkAcrossVideos = false,
+		string? DetectorModelName = null)
 	{
 		/// <summary>
 		/// Canonical module fingerprint folded into <see cref="FaceScanMetadata.ScanHashKey"/> so changing
@@ -47,17 +48,20 @@ namespace MediaPlayer.FaceAnalysis
 	/// </summary>
 	public static class FaceScanMetadata
 	{
-		public const int ScannerVersion = 1;
+		public const int ScannerVersion = 2;
 		public const string KeyPrefix = "face_";
 		public const string ScanHashKey = "face_scan_hash";
 		public const string ScanModulesKey = "face_scan_modules";
+		public const string LabelSetVersionKey = "face_label_set_version";
 		public const string ScanUtcKey = "face_scan_utc";
 		public const string ScanFramesKey = "face_scan_frames";
 		public const string SubjectsCountKey = "face_subjects_count";
 		public const string SubjectsSummaryKey = "face_subjects_summary";
 		public const string AgesKey = "face_ages";
+		public const string AgeRangesKey = "face_age_ranges";
 		public const string GendersKey = "face_genders";
 		public const string RacesKey = "face_races";
+		public const string UncertainKey = "face_uncertain";
 		public const string SubjectKeyPrefix = "face_subject_";
 
 		public static bool IsFaceMetadataKey(string key) =>
@@ -70,12 +74,17 @@ namespace MediaPlayer.FaceAnalysis
 			MediaScanner.ComputeQuickHash(fullPath, fileSize, lastModifiedUtc.ToUniversalTime());
 
 		/// <summary>
-		/// Computes the deterministic SHA-256 scan signature for a specific file state and enabled module set.
+		/// Computes the deterministic SHA-256 scan signature for a specific file state, enabled module set,
+		/// and pinned model + label-set versions.
 		/// </summary>
 		public static string ComputeScanHash(string fileIdentityHash, FaceScanOptions options)
 		{
 			ArgumentNullException.ThrowIfNull(options);
-			var payload = $"v{ScannerVersion}|{fileIdentityHash ?? string.Empty}|{options.ModulesSignature}";
+			var versionSig = FaceModelLabelSet.BuildVersionSignature(
+				options.EstimateAgeGender,
+				options.EstimateRace,
+				options.DetectorModelName);
+			var payload = $"v{ScannerVersion}|{fileIdentityHash ?? string.Empty}|{options.ModulesSignature}|{versionSig}";
 			return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
 		}
 
@@ -201,13 +210,18 @@ namespace MediaPlayer.FaceAnalysis
 
 			metadata[ScanHashKey] = scanHash;
 			metadata[ScanModulesKey] = options.ModulesSignature;
+			metadata[LabelSetVersionKey] = FaceModelLabelSet.BuildVersionSignature(
+				options.EstimateAgeGender,
+				options.EstimateRace,
+				options.DetectorModelName);
 			metadata[ScanUtcKey] = (scannedUtc ?? DateTime.UtcNow).ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
 			metadata[ScanFramesKey] = result.SampledFrameCount.ToString(CultureInfo.InvariantCulture);
 			metadata[SubjectsCountKey] = subjects.Count.ToString(CultureInfo.InvariantCulture);
 			metadata[SubjectsSummaryKey] = FormatSubjectsSummary(subjects);
 
+			// Only confident labels populate face_ages / face_genders / face_races so searches return confident matches by default.
 			var ages = subjects
-				.Where(s => s.EstimatedAge.HasValue)
+				.Where(s => s.EstimatedAge.HasValue && !s.AgeUncertain)
 				.Select(s => s.EstimatedAge!.Value.ToString(CultureInfo.InvariantCulture))
 				.Distinct(StringComparer.Ordinal)
 				.ToList();
@@ -216,8 +230,25 @@ namespace MediaPlayer.FaceAnalysis
 				metadata[AgesKey] = string.Join(", ", ages);
 			}
 
+			var ageRanges = subjects
+				.Where(s => s.EstimatedAge.HasValue && !s.AgeUncertain)
+				.Select(s =>
+				{
+					int low = s.AgeMin ?? s.EstimatedAge!.Value;
+					int high = s.AgeMax ?? s.EstimatedAge!.Value;
+					return low == high
+						? low.ToString(CultureInfo.InvariantCulture)
+						: $"{low}-{high}";
+				})
+				.Distinct(StringComparer.Ordinal)
+				.ToList();
+			if (ageRanges.Count > 0)
+			{
+				metadata[AgeRangesKey] = string.Join(", ", ageRanges);
+			}
+
 			var genders = subjects
-				.Where(s => !string.IsNullOrWhiteSpace(s.Gender))
+				.Where(s => !string.IsNullOrWhiteSpace(s.Gender) && !s.GenderUncertain && !FaceModelLabelSet.IsUncertain(s.Gender))
 				.Select(s => s.Gender!)
 				.Distinct(StringComparer.OrdinalIgnoreCase)
 				.ToList();
@@ -227,13 +258,22 @@ namespace MediaPlayer.FaceAnalysis
 			}
 
 			var races = subjects
-				.Where(s => !string.IsNullOrWhiteSpace(s.Race))
+				.Where(s => !string.IsNullOrWhiteSpace(s.Race) && !s.RaceUncertain && !FaceModelLabelSet.IsUncertain(s.Race))
 				.Select(s => s.Race!)
 				.Distinct(StringComparer.OrdinalIgnoreCase)
 				.ToList();
 			if (races.Count > 0)
 			{
 				metadata[RacesKey] = string.Join(", ", races);
+			}
+
+			var uncertainAttrs = new List<string>(3);
+			if (subjects.Any(s => s.AgeUncertain || FaceModelLabelSet.IsUncertain(s.AgeBucket))) uncertainAttrs.Add("age");
+			if (subjects.Any(s => s.GenderUncertain || FaceModelLabelSet.IsUncertain(s.Gender))) uncertainAttrs.Add("gender");
+			if (subjects.Any(s => s.RaceUncertain || FaceModelLabelSet.IsUncertain(s.Race))) uncertainAttrs.Add("race");
+			if (uncertainAttrs.Count > 0)
+			{
+				metadata[UncertainKey] = string.Join(", ", uncertainAttrs);
 			}
 
 			foreach (var subject in subjects)
@@ -253,9 +293,36 @@ namespace MediaPlayer.FaceAnalysis
 			foreach (var s in subjects)
 			{
 				var attrs = new List<string>(4);
-				if (s.EstimatedAge.HasValue) attrs.Add($"Age {s.EstimatedAge.Value}");
-				if (!string.IsNullOrWhiteSpace(s.Gender)) attrs.Add(s.Gender!);
-				if (!string.IsNullOrWhiteSpace(s.Race)) attrs.Add(s.Race!);
+				if (s.AgeUncertain || FaceModelLabelSet.IsUncertain(s.AgeBucket))
+				{
+					attrs.Add(FormatWithConfidence("Age uncertain", s.AgeConfidence));
+				}
+				else if (s.EstimatedAge.HasValue)
+				{
+					var ageCore = s.AgeMin.HasValue && s.AgeMax.HasValue && s.AgeMin.Value != s.AgeMax.Value
+						? $"Age {s.AgeMin.Value}-{s.AgeMax.Value}"
+						: $"Age {s.EstimatedAge.Value}";
+					attrs.Add(FormatWithConfidence(ageCore, s.AgeConfidence));
+				}
+
+				if (s.GenderUncertain || FaceModelLabelSet.IsUncertain(s.Gender))
+				{
+					attrs.Add(FormatWithConfidence("Gender uncertain", s.GenderConfidence));
+				}
+				else if (!string.IsNullOrWhiteSpace(s.Gender))
+				{
+					attrs.Add(FormatWithConfidence(s.Gender!, s.GenderConfidence));
+				}
+
+				if (s.RaceUncertain || FaceModelLabelSet.IsUncertain(s.Race))
+				{
+					attrs.Add(FormatWithConfidence("Race uncertain", s.RaceConfidence));
+				}
+				else if (!string.IsNullOrWhiteSpace(s.Race))
+				{
+					attrs.Add(FormatWithConfidence(s.Race!, s.RaceConfidence));
+				}
+
 				if (attrs.Count == 0)
 				{
 					attrs.Add(s.AppearanceCount == 1 ? "1 frame" : $"{s.AppearanceCount} frames");
@@ -268,25 +335,51 @@ namespace MediaPlayer.FaceAnalysis
 
 		public static string FormatSubjectEntry(ClassifiedFaceSubject subject)
 		{
-			var parts = new List<string>(6) { subject.EffectiveName };
-			if (subject.EstimatedAge.HasValue)
+			var parts = new List<string>(7) { subject.EffectiveName };
+			if (subject.AgeUncertain || FaceModelLabelSet.IsUncertain(subject.AgeBucket))
+			{
+				parts.Add(FormatWithConfidence("Age: uncertain", subject.AgeConfidence));
+			}
+			else if (subject.EstimatedAge.HasValue)
 			{
 				var ageText = subject.AgeMin.HasValue && subject.AgeMax.HasValue && subject.AgeMin.Value != subject.AgeMax.Value
-					? $"Age: {subject.EstimatedAge.Value} ({subject.AgeMin.Value}-{subject.AgeMax.Value})"
+					? $"Age: {subject.AgeMin.Value}-{subject.AgeMax.Value} (median {subject.EstimatedAge.Value})"
 					: $"Age: {subject.EstimatedAge.Value}";
-				parts.Add(ageText);
+				parts.Add(FormatWithConfidence(ageText, subject.AgeConfidence));
 			}
-			if (!string.IsNullOrWhiteSpace(subject.Gender))
+
+			if (subject.GenderUncertain || FaceModelLabelSet.IsUncertain(subject.Gender))
 			{
-				parts.Add($"Gender: {subject.Gender}");
+				parts.Add(FormatWithConfidence("Gender: uncertain", subject.GenderConfidence));
 			}
-			if (!string.IsNullOrWhiteSpace(subject.Race))
+			else if (!string.IsNullOrWhiteSpace(subject.Gender))
 			{
-				parts.Add($"Race: {subject.Race}");
+				parts.Add(FormatWithConfidence($"Gender: {subject.Gender}", subject.GenderConfidence));
 			}
+
+			if (subject.RaceUncertain || FaceModelLabelSet.IsUncertain(subject.Race))
+			{
+				parts.Add(FormatWithConfidence("Race: uncertain", subject.RaceConfidence));
+			}
+			else if (!string.IsNullOrWhiteSpace(subject.Race))
+			{
+				parts.Add(FormatWithConfidence($"Race: {subject.Race}", subject.RaceConfidence));
+			}
+
 			parts.Add($"Frames: {subject.AppearanceCount}");
 			parts.Add($"Seen: {VideoFileInfo.FormatTime(subject.FirstSeenMs)}-{VideoFileInfo.FormatTime(subject.LastSeenMs)}");
 			return string.Join(" | ", parts);
+		}
+
+		private static string FormatWithConfidence(string label, float confidence)
+		{
+			if (confidence > 0.005f && confidence < 0.999f)
+			{
+				int pct = Math.Clamp((int)MathF.Round(confidence * 100f), 1, 99);
+				return $"{label} [{pct}%]";
+			}
+
+			return label;
 		}
 
 		public static string GetScanHash(VideoFileInfo file) =>
@@ -343,15 +436,30 @@ namespace MediaPlayer.FaceAnalysis
 			return parts.Count == 0 ? string.Empty : string.Join("; ", parts);
 		}
 
-		public static bool MatchesAgeFilter(VideoFileInfo file, string term)
+		public static bool MatchesAgeFilter(VideoFileInfo file, string term, bool includeUncertain = false)
 		{
 			if (string.IsNullOrWhiteSpace(term)) return true;
 			var trimmed = term.Trim();
-			var ages = ExtractSubjectAges(file);
 
-			if (TryParseAgePredicate(trimmed, out var predicate))
+			if (FaceModelLabelSet.IsUncertain(trimmed))
 			{
-				return ages.Any(predicate);
+				return HasUncertainAttribute(file, "age");
+			}
+
+			var ranges = ExtractSubjectAgeRanges(file);
+			if (TryParseAgeRangePredicate(trimmed, out var rangePredicate))
+			{
+				if (ranges.Any(rangePredicate))
+				{
+					return true;
+				}
+				return includeUncertain && HasUncertainAttribute(file, "age");
+			}
+
+			if (TryGetValueIgnoreCase(file.Metadata, AgeRangesKey, out var rangesText) &&
+				rangesText.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
+			{
+				return true;
 			}
 
 			if (TryGetValueIgnoreCase(file.Metadata, AgesKey, out var agesText) &&
@@ -360,28 +468,77 @@ namespace MediaPlayer.FaceAnalysis
 				return true;
 			}
 
-			return false;
+			return includeUncertain && HasUncertainAttribute(file, "age");
 		}
 
-		public static bool MatchesGenderFilter(VideoFileInfo file, string term)
+		public static bool MatchesGenderFilter(VideoFileInfo file, string term, bool includeUncertain = false)
 		{
 			if (string.IsNullOrWhiteSpace(term)) return true;
-			if (!TryGetValueIgnoreCase(file.Metadata, GendersKey, out var gendersText) ||
-				string.IsNullOrWhiteSpace(gendersText))
+			var target = FaceModelLabelSet.NormalizeGenderLabel(term);
+
+			if (FaceModelLabelSet.IsUncertain(target))
 			{
-				return false;
+				return HasUncertainAttribute(file, "gender");
 			}
 
-			var target = term.Trim().ToLowerInvariant() switch
+			if (TryGetValueIgnoreCase(file.Metadata, GendersKey, out var gendersText) &&
+				!string.IsNullOrWhiteSpace(gendersText))
 			{
-				"f" => "female",
-				"m" => "male",
-				var other => other
-			};
+				foreach (var token in gendersText.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+				{
+					if (string.Equals(FaceModelLabelSet.NormalizeGenderLabel(token), target, StringComparison.OrdinalIgnoreCase))
+					{
+						return true;
+					}
+				}
+			}
 
-			foreach (var token in gendersText.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+			return includeUncertain && HasUncertainAttribute(file, "gender");
+		}
+
+		public static bool MatchesRaceFilter(VideoFileInfo file, string term, bool includeUncertain = false)
+		{
+			if (string.IsNullOrWhiteSpace(term)) return true;
+			var trimmed = term.Trim();
+
+			if (FaceModelLabelSet.IsUncertain(trimmed))
 			{
-				if (string.Equals(token, target, StringComparison.OrdinalIgnoreCase))
+				return HasUncertainAttribute(file, "race");
+			}
+
+			if (TryGetValueIgnoreCase(file.Metadata, RacesKey, out var racesText) &&
+				!string.IsNullOrWhiteSpace(racesText))
+			{
+				foreach (var token in racesText.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+				{
+					if (FaceModelLabelSet.RaceMatchesQuery(token, trimmed))
+					{
+						return true;
+					}
+				}
+			}
+
+			return includeUncertain && HasUncertainAttribute(file, "race");
+		}
+
+		public static bool HasUncertainAttribute(VideoFileInfo file, string? attributeName = null)
+		{
+			if (!TryGetValueIgnoreCase(file.Metadata, UncertainKey, out var raw) || string.IsNullOrWhiteSpace(raw))
+			{
+				// Fallback check for older/imported summary tags containing "uncertain".
+				return string.IsNullOrWhiteSpace(attributeName) &&
+					TryGetValueIgnoreCase(file.Metadata, SubjectsSummaryKey, out var sum) &&
+					sum.Contains(FaceModelLabelSet.UncertainLabel, StringComparison.OrdinalIgnoreCase);
+			}
+
+			if (string.IsNullOrWhiteSpace(attributeName))
+			{
+				return true;
+			}
+
+			foreach (var token in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+			{
+				if (string.Equals(token, attributeName, StringComparison.OrdinalIgnoreCase))
 				{
 					return true;
 				}
@@ -390,60 +547,68 @@ namespace MediaPlayer.FaceAnalysis
 			return false;
 		}
 
-		public static bool MatchesRaceFilter(VideoFileInfo file, string term)
+		private static List<(int Low, int High)> ExtractSubjectAgeRanges(VideoFileInfo file)
 		{
-			if (string.IsNullOrWhiteSpace(term)) return true;
-			var trimmed = term.Trim();
-			if (TryGetValueIgnoreCase(file.Metadata, RacesKey, out var racesText) &&
-				racesText.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
+			var result = new List<(int Low, int High)>();
+			if (TryGetValueIgnoreCase(file.Metadata, AgeRangesKey, out var rangesText) && !string.IsNullOrWhiteSpace(rangesText))
 			{
-				return true;
+				foreach (var token in rangesText.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+				{
+					int dash = token.IndexOf('-', 1);
+					if (dash > 0 && dash < token.Length - 1 &&
+						int.TryParse(token[..dash].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var low) &&
+						int.TryParse(token[(dash + 1)..].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var high))
+					{
+						result.Add((Math.Min(low, high), Math.Max(low, high)));
+					}
+					else if (int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var exact))
+					{
+						result.Add((exact, exact));
+					}
+				}
 			}
 
-			return false;
-		}
-
-		private static List<int> ExtractSubjectAges(VideoFileInfo file)
-		{
-			var result = new List<int>();
-			if (TryGetValueIgnoreCase(file.Metadata, AgesKey, out var agesText) && !string.IsNullOrWhiteSpace(agesText))
+			if (result.Count == 0 &&
+				TryGetValueIgnoreCase(file.Metadata, AgesKey, out var agesText) &&
+				!string.IsNullOrWhiteSpace(agesText))
 			{
 				foreach (var token in agesText.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
 				{
 					if (int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var age))
 					{
-						result.Add(age);
+						result.Add((age, age));
 					}
 				}
 			}
+
 			return result;
 		}
 
-		private static bool TryParseAgePredicate(string trimmed, out Func<int, bool> predicate)
+		private static bool TryParseAgeRangePredicate(string trimmed, out Func<(int Low, int High), bool> predicate)
 		{
 			predicate = null!;
 			if (trimmed.StartsWith(">=", StringComparison.Ordinal) &&
 				int.TryParse(trimmed[2..].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var gte))
 			{
-				predicate = a => a >= gte;
+				predicate = r => r.High >= gte;
 				return true;
 			}
 			if (trimmed.StartsWith("<=", StringComparison.Ordinal) &&
 				int.TryParse(trimmed[2..].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var lte))
 			{
-				predicate = a => a <= lte;
+				predicate = r => r.Low <= lte;
 				return true;
 			}
 			if (trimmed.StartsWith('>') &&
 				int.TryParse(trimmed[1..].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var gt))
 			{
-				predicate = a => a > gt;
+				predicate = r => r.High > gt;
 				return true;
 			}
 			if (trimmed.StartsWith('<') &&
 				int.TryParse(trimmed[1..].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var lt))
 			{
-				predicate = a => a < lt;
+				predicate = r => r.Low < lt;
 				return true;
 			}
 
@@ -454,13 +619,14 @@ namespace MediaPlayer.FaceAnalysis
 			{
 				int min = Math.Min(low, high);
 				int max = Math.Max(low, high);
-				predicate = a => a >= min && a <= max;
+				// Intervals [r.Low, r.High] and [min, max] overlap iff r.Low <= max && r.High >= min.
+				predicate = r => r.Low <= max && r.High >= min;
 				return true;
 			}
 
 			if (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var exact))
 			{
-				predicate = a => a == exact;
+				predicate = r => exact >= r.Low && exact <= r.High;
 				return true;
 			}
 

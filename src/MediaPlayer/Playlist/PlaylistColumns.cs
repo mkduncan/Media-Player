@@ -75,7 +75,11 @@ namespace MediaPlayer
 		public static bool MatchesFilter(VideoFileInfo file, string? filterText, PlaylistFilterField field)
 		{
 			if (string.IsNullOrWhiteSpace(filterText)) return true;
-			var text = filterText.Trim();
+			var text = ExtractIncludeUncertainModifier(filterText.Trim(), out bool includeUncertain);
+			if (string.IsNullOrEmpty(text))
+			{
+				return FaceScanMetadata.HasUncertainAttribute(file);
+			}
 
 			if (text.Contains(';'))
 			{
@@ -84,7 +88,7 @@ namespace MediaPlayer
 				{
 					foreach (var clause in clauses)
 					{
-						if (!MatchesSingleClause(file, clause, field)) return false;
+						if (!MatchesSingleClause(file, clause, field, includeUncertain)) return false;
 					}
 					return true;
 				}
@@ -95,15 +99,28 @@ namespace MediaPlayer
 			{
 				foreach (var (tagField, value) in taggedClauses)
 				{
-					if (!MatchesField(file, tagField, value)) return false;
+					if (!MatchesField(file, tagField, value, includeUncertain)) return false;
 				}
 				return true;
 			}
 
-			return MatchesSingleClause(file, text, field);
+			return MatchesSingleClause(file, text, field, includeUncertain);
 		}
 
-		private static bool MatchesSingleClause(VideoFileInfo file, string text, PlaylistFilterField field)
+		private static string ExtractIncludeUncertainModifier(string text, out bool includeUncertain)
+		{
+			includeUncertain = false;
+			int idx = text.IndexOf("include:uncertain", StringComparison.OrdinalIgnoreCase);
+			if (idx < 0) return text;
+			includeUncertain = true;
+			var before = text[..idx].Trim();
+			var after = text[(idx + "include:uncertain".Length)..].Trim();
+			if (string.IsNullOrEmpty(before)) return after.TrimStart(';').Trim();
+			if (string.IsNullOrEmpty(after)) return before.TrimEnd(';').Trim();
+			return $"{before.TrimEnd(';').Trim()} {after.TrimStart(';').Trim()}".Trim();
+		}
+
+		private static bool MatchesSingleClause(VideoFileInfo file, string text, PlaylistFilterField field, bool includeUncertain)
 		{
 			if (text.Contains(':'))
 			{
@@ -112,14 +129,14 @@ namespace MediaPlayer
 				var value = text[(colon + 1)..].Trim();
 				if (!string.IsNullOrEmpty(tag) && !string.IsNullOrEmpty(value) && TryMapTagToField(tag, out var mappedField))
 				{
-					return MatchesField(file, mappedField, value);
+					return MatchesField(file, mappedField, value, includeUncertain);
 				}
 			}
 
 			return field switch
 			{
-				PlaylistFilterField.All => MatchesAllFields(file, text),
-				_ => MatchesField(file, field, text)
+				PlaylistFilterField.All => MatchesAllFields(file, text, includeUncertain),
+				_ => MatchesField(file, field, text, includeUncertain)
 			};
 		}
 
@@ -264,7 +281,7 @@ namespace MediaPlayer
 			}
 		}
 
-		private static bool MatchesAllFields(VideoFileInfo file, string term)
+		private static bool MatchesAllFields(VideoFileInfo file, string term, bool includeUncertain)
 		{
 			foreach (PlaylistFilterField f in Enum.GetValues(typeof(PlaylistFilterField)))
 			{
@@ -272,17 +289,21 @@ namespace MediaPlayer
 				{
 					continue;
 				}
-				if (MatchesField(file, f, term)) return true;
+				if (MatchesField(file, f, term, includeUncertain)) return true;
 			}
 			return false;
 		}
 
-		private static bool MatchesField(VideoFileInfo file, PlaylistFilterField field, string term)
+		private static bool MatchesField(VideoFileInfo file, PlaylistFilterField field, string term, bool includeUncertain = false)
 		{
-			if (field == PlaylistFilterField.All) return MatchesAllFields(file, term);
-			if (field == PlaylistFilterField.FaceAge) return FaceScanMetadata.MatchesAgeFilter(file, term);
-			if (field == PlaylistFilterField.FaceGender) return FaceScanMetadata.MatchesGenderFilter(file, term);
-			if (field == PlaylistFilterField.FaceRace) return FaceScanMetadata.MatchesRaceFilter(file, term);
+			if (field == PlaylistFilterField.All) return MatchesAllFields(file, term, includeUncertain);
+			if (field == PlaylistFilterField.FaceAge) return FaceScanMetadata.MatchesAgeFilter(file, term, includeUncertain);
+			if (field == PlaylistFilterField.FaceGender) return FaceScanMetadata.MatchesGenderFilter(file, term, includeUncertain);
+			if (field == PlaylistFilterField.FaceRace) return FaceScanMetadata.MatchesRaceFilter(file, term, includeUncertain);
+			if (field == PlaylistFilterField.FaceSubjects && FaceScanMetadata.MatchesRaceFilter(file, term, includeUncertain))
+			{
+				return true;
+			}
 
 			var haystack = field switch
 			{

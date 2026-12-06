@@ -38,22 +38,15 @@ namespace MediaPlayer.FaceAnalysis
 	/// </summary>
 	public sealed class FacialAnalyzer : IVideoFrameFaceAnalyzer, IDisposable
 	{
-		// Output [0,0]=female score, [0,1]=male score, [0,2]=normalised age (×100).
-		private static readonly string[] GenderLabels = { "Female", "Male" };
-
-		private static readonly string[] FairFaceRaceLabels =
-		{
-			"White", "Black", "Latino/Hispanic",
-			"East Asian", "SE Asian", "Indian", "Middle Eastern"
-		};
-
 		private IFaceDetector? _detector;
 		private InferenceSession? _recognitionSession;
 		private string? _recognitionInput;
 		private InferenceSession? _genderAgeSession;
 		private string? _genderAgeInput;
+		private FaceModelLabelSet _genderAgeLabels = FaceModelLabelSet.InsightFaceGenderAge;
 		private InferenceSession? _fairFaceSession;
 		private string? _fairFaceInput;
+		private FaceModelLabelSet _fairFaceLabels = FaceModelLabelSet.FairFace;
 		private bool _genderAgeLogged;
 		private int _attributeFrameCounter;
 
@@ -149,6 +142,7 @@ namespace MediaPlayer.FaceAnalysis
 				so.LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR;
 				_genderAgeSession = new InferenceSession(path!, so);
 				_genderAgeInput = _genderAgeSession.InputMetadata.Keys.First();
+				_genderAgeLabels = FaceModelLabelSet.ForModel(Path.GetFileName(path!));
 
 				var inputMeta = _genderAgeSession.InputMetadata[_genderAgeInput];
 				var output = _genderAgeSession.OutputMetadata.FirstOrDefault();
@@ -190,6 +184,7 @@ namespace MediaPlayer.FaceAnalysis
 				so.LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR;
 				_fairFaceSession = new InferenceSession(path!, so);
 				_fairFaceInput = _fairFaceSession.InputMetadata.Keys.First();
+				_fairFaceLabels = FaceModelLabelSet.ForModel(Path.GetFileName(path!));
 			}
 			catch (Exception ex)
 			{
@@ -241,9 +236,9 @@ namespace MediaPlayer.FaceAnalysis
 			}
 
 			var tracks = tracker.Update(detections);
-			var runAgeGender = estimateAgeGender && _genderAgeSession != null;
-			var runRace = estimateRace && _fairFaceSession != null;
-			if (runAgeGender || runRace)
+			var runGenderAgeModel = estimateAgeGender && _genderAgeSession != null;
+			var runFairFaceModel = (estimateRace || estimateAgeGender) && _fairFaceSession != null;
+			if (runGenderAgeModel || runFairFaceModel)
 			{
 				_attributeFrameCounter++;
 				foreach (var track in tracks)
@@ -254,11 +249,12 @@ namespace MediaPlayer.FaceAnalysis
 					}
 					track.LastAttributeFrame = _attributeFrameCounter;
 
-					if (runAgeGender)
+					(int Age, float ContinuousAge, string Gender, float[] GenderLogits)? gaResult = null;
+					if (runGenderAgeModel)
 					{
 						try
 						{
-							RunGenderAge(snapshot, track);
+							gaResult = InferGenderAge(snapshot, track.Box);
 						}
 						catch (Exception ex)
 						{
@@ -267,21 +263,70 @@ namespace MediaPlayer.FaceAnalysis
 						}
 					}
 
-					if (runRace)
+					FairFacePrediction? ffResult = null;
+					if (runFairFaceModel)
 					{
 						try
 						{
-							var ff = InferFairFace(snapshot, track.Box);
-							if (ff != null && ff.RaceLogits.Length == FairFaceRaceLabels.Length)
-							{
-								int raceIdx = ArgMax(ff.RaceLogits);
-								track.EthnicityLabel = raceIdx >= 0 ? FairFaceRaceLabels[raceIdx] : "—";
-							}
+							ffResult = InferFairFace(snapshot, track.Box);
 						}
 						catch (Exception ex)
 						{
 							Logger.Log(Logger.Level.Debug,
-								$"Ethnicity inference failed for face {track.Id}: {ex.Message}");
+								$"FairFace inference failed for face {track.Id}: {ex.Message}");
+						}
+					}
+
+					var singleObs = new FaceObservation
+					{
+						Confidence = track.Box.Score,
+						Box = track.Box,
+						GenderAgeGenderLogits = gaResult?.GenderLogits,
+						GenderAgePredictedYears = gaResult?.ContinuousAge,
+						FairFaceGenderLogits = estimateAgeGender ? ffResult?.GenderLogits : null,
+						FairFaceAgeLogits = estimateAgeGender ? ffResult?.AgeLogits : null,
+						RaceLogits = estimateRace ? ffResult?.RaceLogits : null
+					};
+
+					if (estimateAgeGender)
+					{
+						var genderCal = FaceAttributeAggregator.AggregateCategorical(
+							new[] { singleObs },
+							FaceAttributeAggregator.ComputeObservationGenderProbabilities,
+							_genderAgeLabels.GenderLabels,
+							FaceAttributeAggregator.GenderAbstainThreshold,
+							_ => null);
+						if (!string.IsNullOrWhiteSpace(genderCal.Label))
+						{
+							track.GenderLabel = genderCal.Label!;
+						}
+
+						var ageCal = FaceAttributeAggregator.AggregateAge(new[] { singleObs });
+						if (ageCal.IsUncertain)
+						{
+							track.AgeLabel = FaceModelLabelSet.UncertainLabel;
+						}
+						else if (ageCal.IqrLowYears.HasValue && ageCal.IqrHighYears.HasValue && ageCal.IqrLowYears != ageCal.IqrHighYears)
+						{
+							track.AgeLabel = $"{ageCal.IqrLowYears.Value}-{ageCal.IqrHighYears.Value}";
+						}
+						else if (ageCal.MedianYears.HasValue)
+						{
+							track.AgeLabel = ageCal.MedianYears.Value.ToString();
+						}
+					}
+
+					if (estimateRace && ffResult != null)
+					{
+						var raceCal = FaceAttributeAggregator.AggregateCategorical(
+							new[] { singleObs },
+							FaceAttributeAggregator.ComputeObservationRaceProbabilities,
+							_fairFaceLabels.RaceLabels,
+							FaceAttributeAggregator.RaceAbstainThreshold,
+							_ => null);
+						if (!string.IsNullOrWhiteSpace(raceCal.Label))
+						{
+							track.EthnicityLabel = raceCal.Label!;
 						}
 					}
 				}
@@ -297,7 +342,7 @@ namespace MediaPlayer.FaceAnalysis
 		/// <summary>
 		/// Analyzes one sampled video frame for offline playlist subject scanning: detects faces, computes
 		/// L2-normalized identity embeddings (via <c>w600k_r50.onnx</c> or appearance fallback), and evaluates
-		/// whichever demographic attribute modules are enabled.
+		/// whichever demographic attribute modules are enabled using calibrated probability heads.
 		/// </summary>
 		public IReadOnlyList<FaceObservation> AnalyzeFrameForScan(
 			Bitmap frame,
@@ -331,8 +376,8 @@ namespace MediaPlayer.FaceAnalysis
 				return Array.Empty<FaceObservation>();
 			}
 
-			var runAgeGender = estimateAgeGender && _genderAgeSession != null;
-			var runRace = estimateRace && _fairFaceSession != null;
+			var runGenderAgeModel = estimateAgeGender && _genderAgeSession != null;
+			var runFairFaceModel = (estimateRace || estimateAgeGender) && _fairFaceSession != null;
 			var observations = new List<FaceObservation>(detections.Count);
 
 			foreach (var box in detections)
@@ -360,20 +405,16 @@ namespace MediaPlayer.FaceAnalysis
 					}
 				}
 
-				int? estimatedAge = null;
 				float? genderAgeContinuousYears = null;
-				string? gender = null;
 				float[]? genderAgeLogits = null;
-				if (runAgeGender && allowAttributes)
+				if (runGenderAgeModel && allowAttributes)
 				{
 					try
 					{
 						var result = InferGenderAge(frame, box);
 						if (result.HasValue)
 						{
-							estimatedAge = result.Value.Age;
 							genderAgeContinuousYears = result.Value.ContinuousAge;
-							gender = result.Value.Gender;
 							genderAgeLogits = result.Value.GenderLogits;
 						}
 					}
@@ -383,31 +424,26 @@ namespace MediaPlayer.FaceAnalysis
 					}
 				}
 
-				string? race = null;
 				float[]? raceLogits = null;
 				float[]? fairFaceGenderLogits = null;
 				float[]? fairFaceAgeLogits = null;
-				if (runRace && allowAttributes)
+				if (runFairFaceModel && allowAttributes)
 				{
 					try
 					{
 						var ff = InferFairFace(frame, box);
 						if (ff != null)
 						{
-							if (ff.RaceLogits.Length == FairFaceRaceLabels.Length)
+							// Strictly gate race output on explicit opt-in estimateRace.
+							if (estimateRace && ff.RaceLogits.Length == _fairFaceLabels.RaceLabels.Count)
 							{
 								raceLogits = ff.RaceLogits;
-								int raceIdx = ArgMax(ff.RaceLogits);
-								if (raceIdx >= 0 && raceIdx < FairFaceRaceLabels.Length)
-								{
-									race = FairFaceRaceLabels[raceIdx];
-								}
 							}
-							if (ff.GenderLogits.Length == 2)
+							if (estimateAgeGender && ff.GenderLogits.Length == 2)
 							{
 								fairFaceGenderLogits = ff.GenderLogits;
 							}
-							if (ff.AgeLogits.Length == 9)
+							if (estimateAgeGender && ff.AgeLogits.Length == _fairFaceLabels.AgeBuckets.Count)
 							{
 								fairFaceAgeLogits = ff.AgeLogits;
 							}
@@ -417,6 +453,59 @@ namespace MediaPlayer.FaceAnalysis
 					{
 						Logger.Log(Logger.Level.Debug, $"Playlist scan FairFace inference failed: {ex.Message}");
 					}
+				}
+
+				var rawObs = new FaceObservation
+				{
+					FrameIndex = frameIndex,
+					TimestampMs = timestampMs,
+					Confidence = box.Score,
+					Box = box,
+					QualityScore = quality.OverallScore,
+					IsGoodForAttributes = quality.IsGoodForAttributes,
+					Embedding = embedding,
+					RaceLogits = raceLogits,
+					GenderAgeGenderLogits = genderAgeLogits,
+					GenderAgePredictedYears = genderAgeContinuousYears,
+					FairFaceGenderLogits = fairFaceGenderLogits,
+					FairFaceAgeLogits = fairFaceAgeLogits
+				};
+
+				// Compute calibrated single-observation labels & confidences (respecting abstention thresholds).
+				int? estimatedAge = null;
+				string? ageBucket = null;
+				float ageConf = 0f;
+				string? gender = null;
+				float genderConf = 0f;
+				if (estimateAgeGender && allowAttributes)
+				{
+					var ageCal = FaceAttributeAggregator.AggregateAge(new[] { rawObs });
+					estimatedAge = ageCal.MedianYears;
+					ageBucket = ageCal.BucketLabel;
+					ageConf = ageCal.Confidence;
+
+					var genderCal = FaceAttributeAggregator.AggregateCategorical(
+						new[] { rawObs },
+						FaceAttributeAggregator.ComputeObservationGenderProbabilities,
+						_genderAgeLabels.GenderLabels,
+						FaceAttributeAggregator.GenderAbstainThreshold,
+						_ => null);
+					gender = genderCal.Label;
+					genderConf = genderCal.Confidence;
+				}
+
+				string? race = null;
+				float raceConf = 0f;
+				if (estimateRace && allowAttributes && raceLogits != null)
+				{
+					var raceCal = FaceAttributeAggregator.AggregateCategorical(
+						new[] { rawObs },
+						FaceAttributeAggregator.ComputeObservationRaceProbabilities,
+						_fairFaceLabels.RaceLabels,
+						FaceAttributeAggregator.RaceAbstainThreshold,
+						_ => null);
+					race = raceCal.Label;
+					raceConf = raceCal.Confidence;
 				}
 
 				observations.Add(new FaceObservation
@@ -429,8 +518,12 @@ namespace MediaPlayer.FaceAnalysis
 					IsGoodForAttributes = quality.IsGoodForAttributes,
 					Embedding = embedding,
 					EstimatedAge = estimatedAge,
+					AgeBucket = ageBucket,
+					AgeConfidence = ageConf,
 					Gender = gender,
+					GenderConfidence = genderConf,
 					Race = race,
+					RaceConfidence = raceConf,
 					RaceLogits = raceLogits,
 					GenderAgeGenderLogits = genderAgeLogits,
 					GenderAgePredictedYears = genderAgeContinuousYears,
@@ -466,15 +559,6 @@ namespace MediaPlayer.FaceAnalysis
 			return FaceAligner.NormalizeL2(pred.ToArray());
 		}
 
-		// InsightFace Attribute.get() uses a centered bbox crop (scale = 96 / (max(w,h) * 1.5)).
-		private void RunGenderAge(Bitmap snapshot, TrackedFace track)
-		{
-			var result = InferGenderAge(snapshot, track.Box);
-			if (!result.HasValue) return;
-			track.GenderLabel = result.Value.Gender;
-			track.AgeLabel = result.Value.Age.ToString();
-		}
-
 		private (int Age, float ContinuousAge, string Gender, float[] GenderLogits)? InferGenderAge(Bitmap snapshot, FaceBox box)
 		{
 			if (_genderAgeSession == null || _genderAgeInput == null) return null;
@@ -508,7 +592,7 @@ namespace MediaPlayer.FaceAnalysis
 			int genderIdx = values[0] >= values[1] ? 0 : 1;
 			float continuousAge = Math.Clamp(values[2] * 100.0f, 1.0f, 100.0f);
 			int age = (int)Math.Round(continuousAge);
-			return (age, continuousAge, GenderLabels[genderIdx], genderLogits);
+			return (age, continuousAge, _genderAgeLabels.GenderLabels[genderIdx], genderLogits);
 		}
 
 		private static string FormatDims(IReadOnlyList<int> dims) =>
@@ -635,18 +719,6 @@ namespace MediaPlayer.FaceAnalysis
 				GenderLogits = genderLogits,
 				AgeLogits = ageLogits
 			};
-		}
-
-		private static int ArgMax(ReadOnlySpan<float> v)
-		{
-			if (v.Length == 0) return -1;
-			int bi = 0;
-			for (int i = 1; i < v.Length; i++)
-			{
-				if (v[i] > v[bi]) bi = i;
-			}
-
-			return bi;
 		}
 
 		internal static string BuildSummaryLine(

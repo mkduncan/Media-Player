@@ -61,3 +61,26 @@ Architectural and model choices for Media Player, backed by measured data from `
   5. Keep subjects scoped to one video by default (`FaceAnalysisLinkAcrossVideos = false`), persist user names and merges in `PlaylistDatabase` (`FaceSubjects`, `VideoFaceSubjects`) so edits survive re-scans, and provide one-click `Tools > Clear Face Data...` across `playlist.db`, volume caches, snapshots, and in-memory state.
 - **Measured Result:** On the 4-clip multi-shot benchmark, grouping improved from `15/12` to `13/12` predicted/true subjects (`two_person_dialogue` 2/2, `panel_four_people` 4/4, `single_subject_reappearance` 1/1, `challenging_five_subjects` 6/5 due to a real background face in one source photograph), with 100.0% Pairwise F1 and 100.0% BCubed F1 on all matched observations, 5/5 video edge cases passing, and end-to-end throughput increasing from 0.30 FPS to 1.03 FPS (3.4×).
 
+---
+
+## ADR-005: Temperature-Scaled Calibration, FairFace + `buffalo_l` Gender Ensemble, and Honest Abstention
+
+- **Date:** 2026-12-06
+- **Status:** Accepted
+- **Context:** In v1.1.0, `genderage.onnx` predicted gender (84.6% accuracy, ECE 0.154) and integer age (32.0% exact FairFace bucket, 75.9% ±1 bucket, 9.81 yr MAE, ECE 0.680), while FairFace only used its race head (64.3% accuracy, ECE 0.357). No confidences were calibrated, no uncertain estimates abstained, and age was reported as a misleading single integer.
+- **Experiment (`calibration_125`, `n = 699/700`, zero test-split access):**
+  1. Fitted NLL-minimizing temperature scaling per head:
+     - FairFace race (`T = 1.26`): Acc `73.2%`, ECE `0.046 → 0.025`
+     - FairFace gender (`T = 1.14`): Acc `93.8%`, ECE `0.023 → 0.012`
+     - InsightFace `genderage.onnx` gender (`T = 2.46`): Acc `81.1%`, ECE `0.110 → 0.005`
+     - FairFace 9-bucket age (`T = 1.04`): Acc `61.5%`, ±1 `96.3%`, MAE `4.71 yr`, ECE `0.029`
+  2. Evaluated FairFace + `genderage.onnx` log-linear ensembles across weights `w ∈ [0, 1]`:
+     - **Gender:** `0.72 * logP_FairFace + 0.28 * logP_GenderAge` (`T_ens = 0.76`) beat **both models alone** (`94.3%–94.4%` acc, NLL `0.1521`, ECE `0.014` vs FairFace alone `93.8%` / `0.1574` and `genderage.onnx` alone `81.1%` / `0.4111`). **Kept.**
+     - **Age:** FairFace 9-bucket alone (`w = 1.00`, `61.5%` exact, `4.71 yr` MAE, NLL `0.8926`) beat both `genderage.onnx` alone (`28.9%`, `10.61 yr` MAE) and every blend (`w = 0.80`: `61.4%`, `4.88 yr` MAE, NLL `0.9037`). **Kept FairFace 9-bucket as primary age estimator with `genderage.onnx` as fallback.**
+  3. Tuned abstention thresholds on `calibration_125` selective-accuracy curves:
+     - Race `>= 0.50` (`79.5%` coverage, selective acc `80.6%`)
+     - Gender `>= 0.70` (`91.6%` coverage, selective acc `96.9%`)
+     - Age `>= 0.45` (`90.0%` coverage, selective acc `64.5%`)
+- **Decision:** Use data-driven versioned label sets (`FaceModelLabelSet`, folded into `face_scan_hash`), quality-weighted mean log-probability temporal pooling (`FaceAttributeAggregator`), weighted median + IQR age ranges, calibrated abstention emitting `"uncertain"`, and confident-by-default search supporting `uncertain`, `include:uncertain`, age ranges, and legacy label aliases (`SE Asian`, `Latino/Hispanic`).
+
+

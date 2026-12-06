@@ -453,8 +453,9 @@ namespace MediaPlayer
 						ct,
 						requireRecognition: true).ConfigureAwait(false);
 
-					var effectiveRace = options.EstimateRace;
-					if (effectiveRace)
+					var needFairFace = options.EstimateRace || options.EstimateAgeGender;
+					var fairFaceAvailable = false;
+					if (needFairFace)
 					{
 						try
 						{
@@ -463,6 +464,7 @@ namespace MediaPlayer
 								FaceOnnxModelManager.FairFaceDownloadUrl,
 								ct,
 								ReportModelProgress).ConfigureAwait(false);
+							fairFaceAvailable = true;
 						}
 						catch (OperationCanceledException)
 						{
@@ -470,9 +472,8 @@ namespace MediaPlayer
 						}
 						catch (Exception ex)
 						{
-							effectiveRace = false;
 							Logger.Log(Logger.Level.Warning,
-								$"Playlist face scan: race/ethnicity model unavailable, continuing without it: {ex.Message}");
+								$"Playlist face scan: FairFace model unavailable, continuing with fallback: {ex.Message}");
 						}
 					}
 
@@ -483,7 +484,7 @@ namespace MediaPlayer
 					{
 						batchAnalyzer.LoadGenderAgeModel(FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloGenderAgeFileName));
 					}
-					if (effectiveRace)
+					if (fairFaceAvailable)
 					{
 						batchAnalyzer.LoadEthnicityModel(FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.FairFaceEthnicityFileName));
 					}
@@ -496,8 +497,9 @@ namespace MediaPlayer
 
 					var effectiveOptions = options with
 					{
-						EstimateAgeGender = options.EstimateAgeGender && batchAnalyzer.HasGenderAgeModel,
-						EstimateRace = effectiveRace && batchAnalyzer.HasEthnicityModel
+						EstimateAgeGender = options.EstimateAgeGender && (batchAnalyzer.HasGenderAgeModel || batchAnalyzer.HasEthnicityModel),
+						EstimateRace = options.EstimateRace && batchAnalyzer.HasEthnicityModel,
+						DetectorModelName = batchAnalyzer.DetectorModelName
 					};
 
 					var scanner = new PlaylistFaceScanner(extractor, batchAnalyzer, store, subjectRegistryDb: _playlistDatabase);
@@ -808,7 +810,8 @@ namespace MediaPlayer
 			}
 
 			bool raceDownloadFailed = false;
-			if (needRace && !raceReady)
+			bool needFairFace = needRace || needAgeGender;
+			if (needFairFace && (_facialAnalyzer == null || !_facialAnalyzer.HasEthnicityModel))
 			{
 				try
 				{
@@ -824,9 +827,9 @@ namespace MediaPlayer
 				}
 				catch (Exception ex)
 				{
-					raceDownloadFailed = true;
+					if (needRace) raceDownloadFailed = true;
 					Logger.Log(Logger.Level.Warning,
-						$"Race/ethnicity model download failed (detection continues without it): {ex.Message}");
+						$"FairFace attribute model download failed (continuing with fallback): {ex.Message}");
 				}
 			}
 
@@ -842,18 +845,22 @@ namespace MediaPlayer
 			{
 				_facialAnalyzer.LoadGenderAgeModel(
 					FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloGenderAgeFileName));
-				ageGenderFailed = !_facialAnalyzer.HasGenderAgeModel;
 			}
 
 			bool raceFailed = raceDownloadFailed;
-			if (needRace && !raceDownloadFailed && !_facialAnalyzer!.HasEthnicityModel)
+			if (needFairFace && !raceDownloadFailed && !_facialAnalyzer!.HasEthnicityModel)
 			{
 				var fairPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.FairFaceEthnicityFileName);
 				if (FaceOnnxModelManager.IsVerifiedModel(fairPath, FaceOnnxModelManager.FairFaceEthnicityFileName))
 				{
 					_facialAnalyzer.LoadEthnicityModel(fairPath);
 				}
-				raceFailed = !_facialAnalyzer.HasEthnicityModel;
+				if (needRace) raceFailed = !_facialAnalyzer.HasEthnicityModel;
+			}
+
+			if (needAgeGender)
+			{
+				ageGenderFailed = !_facialAnalyzer!.HasGenderAgeModel && !_facialAnalyzer.HasEthnicityModel;
 			}
 
 			_faceTrackAssigner ??= new FaceTrackAssigner(Constants.FaceTrackMatchIoU, Constants.FaceTrackMaxMissedFrames);

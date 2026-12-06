@@ -75,8 +75,12 @@ namespace MediaPlayer.FaceAnalysis
 		public bool IsGoodForAttributes { get; init; } = true;
 		public float[] Embedding { get; init; } = Array.Empty<float>();
 		public int? EstimatedAge { get; init; }
+		public string? AgeBucket { get; init; }
+		public float AgeConfidence { get; init; }
 		public string? Gender { get; init; }
+		public float GenderConfidence { get; init; }
 		public string? Race { get; init; }
+		public float RaceConfidence { get; init; }
 
 		/// <summary>Raw 7-class FairFace race logits when FairFace ran on this observation.</summary>
 		public float[]? RaceLogits { get; init; }
@@ -110,8 +114,15 @@ namespace MediaPlayer.FaceAnalysis
 		public int? EstimatedAge { get; init; }
 		public int? AgeMin { get; init; }
 		public int? AgeMax { get; init; }
+		public string? AgeBucket { get; init; }
+		public float AgeConfidence { get; init; }
+		public bool AgeUncertain { get; init; }
 		public string? Gender { get; init; }
+		public float GenderConfidence { get; init; }
+		public bool GenderUncertain { get; init; }
 		public string? Race { get; init; }
+		public float RaceConfidence { get; init; }
+		public bool RaceUncertain { get; init; }
 
 		/// <summary>Display label: user-assigned name if set, otherwise <c>Subject {SubjectId}</c>.</summary>
 		public string EffectiveName => string.IsNullOrWhiteSpace(DisplayName) ? $"Subject {SubjectId}" : DisplayName.Trim();

@@ -44,13 +44,18 @@ namespace MediaPlayer.FaceEval
 		public int TotalEvaluated { get; set; }
 		public int ConfidentCount { get; set; }
 		public int UncertainCount { get; set; }
+		public double Coverage => TotalEvaluated == 0 ? 0.0 : ConfidentCount / (double)TotalEvaluated;
 		public double OverallAccuracy { get; set; }
+		public double Top1Accuracy { get; set; }
+		public double Top1MacroF1 { get; set; }
 		public double SelectiveAccuracy { get; set; }
 		public double MacroF1 { get; set; }
 		public double ExpectedCalibrationError { get; set; }
 		public double? AdjacentBucketAccuracy { get; set; }
+		public double? Top1AdjacentBucketAccuracy { get; set; }
 		public double? MidpointMaeYears { get; set; }
 		public Dictionary<string, double> PerGroupAccuracy { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+		public Dictionary<string, double> Top1PerGroupAccuracy { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 		public Dictionary<string, Dictionary<string, int>> ConfusionMatrix { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 	}
 
@@ -266,20 +271,30 @@ namespace MediaPlayer.FaceEval
 			}
 
 			int correctAll = 0;
+			int correctTop1 = 0;
 			int confident = 0;
 			int correctConfident = 0;
 			int adjacentCorrect = 0;
+			int top1AdjacentCorrect = 0;
 			double maeSum = 0;
 			int maeCount = 0;
 
-			var groupTotals = new Dictionary<string, (int Correct, int Total)>(StringComparer.OrdinalIgnoreCase);
+			var groupTotals = new Dictionary<string, (int CorrectConf, int CorrectTop1, int TotalConf, int Total)>(StringComparer.OrdinalIgnoreCase);
+			var top1ConfMat = new Dictionary<string, Dictionary<string, int>>(StringComparer.OrdinalIgnoreCase);
+			foreach (var cls in classes)
+			{
+				top1ConfMat[cls] = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+				foreach (var pred in classes) top1ConfMat[cls][pred] = 0;
+			}
 
 			foreach (var s in samples)
 			{
 				var gt = s.GroundTruth;
 				var pred = s.IsUncertain ? "uncertain" : s.Predicted;
-				bool isCorrect = !s.IsUncertain && string.Equals(gt, pred, StringComparison.OrdinalIgnoreCase);
+				bool isTop1Correct = string.Equals(gt, s.Predicted, StringComparison.OrdinalIgnoreCase);
+				bool isCorrect = !s.IsUncertain && isTop1Correct;
 
+				if (isTop1Correct) correctTop1++;
 				if (isCorrect) correctAll++;
 				if (!s.IsUncertain)
 				{
@@ -293,22 +308,33 @@ namespace MediaPlayer.FaceEval
 					row[pred]++;
 				}
 
-				if (!string.IsNullOrWhiteSpace(s.Group))
+				if (top1ConfMat.TryGetValue(gt, out var top1Row) && !string.IsNullOrWhiteSpace(s.Predicted))
 				{
-					var existing = groupTotals.TryGetValue(s.Group, out var g) ? g : (0, 0);
-					groupTotals[s.Group] = (existing.Item1 + (isCorrect ? 1 : 0), existing.Item2 + 1);
+					if (!top1Row.ContainsKey(s.Predicted)) top1Row[s.Predicted] = 0;
+					top1Row[s.Predicted]++;
 				}
 
-				if (computeAgeMetrics && !s.IsUncertain)
+				if (!string.IsNullOrWhiteSpace(s.Group))
+				{
+					var existing = groupTotals.TryGetValue(s.Group, out var g) ? g : (0, 0, 0, 0);
+					groupTotals[s.Group] = (
+						existing.Item1 + (isCorrect ? 1 : 0),
+						existing.Item2 + (isTop1Correct ? 1 : 0),
+						existing.Item3 + (!s.IsUncertain ? 1 : 0),
+						existing.Item4 + 1);
+				}
+
+				if (computeAgeMetrics)
 				{
 					int gtIdx = BucketIndex(gt);
-					int predIdx = BucketIndex(pred);
-					if (gtIdx >= 0 && predIdx >= 0 && Math.Abs(gtIdx - predIdx) <= 1)
+					int rawPredIdx = BucketIndex(s.Predicted);
+					if (gtIdx >= 0 && rawPredIdx >= 0 && Math.Abs(gtIdx - rawPredIdx) <= 1)
 					{
-						adjacentCorrect++;
+						top1AdjacentCorrect++;
+						if (!s.IsUncertain) adjacentCorrect++;
 					}
 
-					double predYears = s.PredictedAgeYears ?? BucketToMidpointYears(pred);
+					double predYears = s.PredictedAgeYears ?? BucketToMidpointYears(s.Predicted);
 					double gtYears = BucketToMidpointYears(gt);
 					maeSum += Math.Abs(predYears - gtYears);
 					maeCount++;
@@ -318,17 +344,44 @@ namespace MediaPlayer.FaceEval
 			metrics.ConfidentCount = confident;
 			metrics.UncertainCount = samples.Count - confident;
 			metrics.OverallAccuracy = correctAll / (double)samples.Count;
+			metrics.Top1Accuracy = correctTop1 / (double)samples.Count;
 			metrics.SelectiveAccuracy = confident == 0 ? 0.0 : correctConfident / (double)confident;
 
-			// Macro-F1 across all canonical classes
+			// Macro-F1 across all canonical classes (both post-abstention and raw Top-1)
+			metrics.MacroF1 = ComputeMacroF1(metrics.ConfusionMatrix, classes);
+			metrics.Top1MacroF1 = ComputeMacroF1(top1ConfMat, classes);
+
+			// Per-group accuracy (selective on confident predictions, and Top-1 across all images)
+			foreach (var kvp in groupTotals.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
+			{
+				metrics.PerGroupAccuracy[kvp.Key] = kvp.Value.TotalConf == 0 ? 0.0 : kvp.Value.CorrectConf / (double)kvp.Value.TotalConf;
+				metrics.Top1PerGroupAccuracy[kvp.Key] = kvp.Value.Total == 0 ? 0.0 : kvp.Value.CorrectTop1 / (double)kvp.Value.Total;
+			}
+
+			if (computeAgeMetrics)
+			{
+				metrics.AdjacentBucketAccuracy = confident == 0 ? 0.0 : adjacentCorrect / (double)confident;
+				metrics.Top1AdjacentBucketAccuracy = samples.Count == 0 ? 0.0 : top1AdjacentCorrect / (double)samples.Count;
+				metrics.MidpointMaeYears = maeCount == 0 ? 0.0 : maeSum / maeCount;
+			}
+
+			// 10-bin Expected Calibration Error (ECE) on all samples with a predicted probability
+			metrics.ExpectedCalibrationError = ComputeEce(samples, bins: 10);
+			return metrics;
+		}
+
+		private static double ComputeMacroF1(
+			Dictionary<string, Dictionary<string, int>> matrix,
+			IReadOnlyList<string> classes)
+		{
 			double f1Sum = 0;
 			int presentClasses = 0;
 			foreach (var cls in classes)
 			{
-				int tp = metrics.ConfusionMatrix[cls].GetValueOrDefault(cls);
-				int fn = metrics.ConfusionMatrix[cls].Where(kv => !kv.Key.Equals(cls, StringComparison.OrdinalIgnoreCase)).Sum(kv => kv.Value);
+				int tp = matrix[cls].GetValueOrDefault(cls);
+				int fn = matrix[cls].Where(kv => !kv.Key.Equals(cls, StringComparison.OrdinalIgnoreCase)).Sum(kv => kv.Value);
 				int fp = classes.Where(other => !other.Equals(cls, StringComparison.OrdinalIgnoreCase))
-					.Sum(other => metrics.ConfusionMatrix[other].GetValueOrDefault(cls));
+					.Sum(other => matrix[other].GetValueOrDefault(cls));
 				if (tp + fn == 0) continue;
 				presentClasses++;
 				double prec = tp + fp == 0 ? 0.0 : tp / (double)(tp + fp);
@@ -336,23 +389,8 @@ namespace MediaPlayer.FaceEval
 				double f1 = prec + rec <= 0 ? 0.0 : 2.0 * prec * rec / (prec + rec);
 				f1Sum += f1;
 			}
-			metrics.MacroF1 = presentClasses == 0 ? 0.0 : f1Sum / presentClasses;
 
-			// Per-group accuracy (e.g. gender accuracy per race group, or per-class recall)
-			foreach (var kvp in groupTotals.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
-			{
-				metrics.PerGroupAccuracy[kvp.Key] = kvp.Value.Total == 0 ? 0.0 : kvp.Value.Correct / (double)kvp.Value.Total;
-			}
-
-			if (computeAgeMetrics)
-			{
-				metrics.AdjacentBucketAccuracy = samples.Count == 0 ? 0.0 : adjacentCorrect / (double)samples.Count;
-				metrics.MidpointMaeYears = maeCount == 0 ? 0.0 : maeSum / maeCount;
-			}
-
-			// 10-bin Expected Calibration Error (ECE) on all samples with a predicted probability
-			metrics.ExpectedCalibrationError = ComputeEce(samples, bins: 10);
-			return metrics;
+			return presentClasses == 0 ? 0.0 : f1Sum / presentClasses;
 		}
 
 		public static double ComputeEce(IReadOnlyList<ClassificationSample> samples, int bins = 10)

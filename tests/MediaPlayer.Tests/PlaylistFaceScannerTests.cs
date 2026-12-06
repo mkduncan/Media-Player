@@ -390,7 +390,7 @@ namespace MediaPlayer.Tests
 				Assert.Equal("2", aTagged.Metadata[FaceScanMetadata.SubjectsCountKey]);
 				Assert.Equal("det+rec+age_gender+race", aTagged.Metadata[FaceScanMetadata.ScanModulesKey]);
 				Assert.Matches("^[0-9a-f]{64}$", aTagged.Metadata[FaceScanMetadata.ScanHashKey]);
-				Assert.Contains("Subject 1 (Age 32, Female, East Asian)", aTagged.Metadata[FaceScanMetadata.SubjectsSummaryKey]);
+				Assert.Contains("Subject 1 (Age 31-33, Female, East Asian)", aTagged.Metadata[FaceScanMetadata.SubjectsSummaryKey]);
 				Assert.Contains("Subject 2 (Age 45, Male, White)", aTagged.Metadata[FaceScanMetadata.SubjectsSummaryKey]);
 				Assert.True(aTagged.Metadata.ContainsKey("face_subject_1"));
 				Assert.True(aTagged.Metadata.ContainsKey("face_subject_2"));

@@ -465,8 +465,15 @@ namespace MediaPlayer
 						EstimatedAge = subj.EstimatedAge,
 						AgeMin = subj.AgeMin,
 						AgeMax = subj.AgeMax,
+						AgeBucket = subj.AgeBucket,
+						AgeConfidence = subj.AgeConfidence,
+						AgeUncertain = subj.AgeUncertain,
 						Gender = subj.Gender,
-						Race = subj.Race
+						GenderConfidence = subj.GenderConfidence,
+						GenderUncertain = subj.GenderUncertain,
+						Race = subj.Race,
+						RaceConfidence = subj.RaceConfidence,
+						RaceUncertain = subj.RaceUncertain
 					});
 				}
 

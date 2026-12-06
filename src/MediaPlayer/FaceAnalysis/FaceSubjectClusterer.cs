@@ -390,55 +390,27 @@ namespace MediaPlayer.FaceAnalysis
 			double confidenceSum = 0;
 			double qualitySum = 0;
 
-			// Prefer good-quality faces for demographic attribute voting; fall back to all faces if none pass gate.
-			bool hasGoodAttrFaces = observations.Any(o => o.IsGoodForAttributes);
-			var ages = new List<int>();
-			var genderVotes = new Dictionary<string, (int Count, double Weight)>(StringComparer.OrdinalIgnoreCase);
-			var raceVotes = new Dictionary<string, (int Count, double Weight)>(StringComparer.OrdinalIgnoreCase);
-
 			foreach (var obs in observations)
 			{
 				if (obs.TimestampMs < firstSeen) firstSeen = obs.TimestampMs;
 				if (obs.TimestampMs > lastSeen) lastSeen = obs.TimestampMs;
 				confidenceSum += obs.Confidence;
 				qualitySum += Math.Clamp(obs.QualityScore, 0f, 1f);
-
-				if (hasGoodAttrFaces && !obs.IsGoodForAttributes)
-				{
-					continue;
-				}
-
-				double weight = FaceTracklet.ComputeObservationWeight(obs);
-
-				if (obs.EstimatedAge.HasValue && obs.EstimatedAge.Value > 0)
-				{
-					ages.Add(obs.EstimatedAge.Value);
-				}
-
-				if (!string.IsNullOrWhiteSpace(obs.Gender) && obs.Gender != "—")
-				{
-					AddVote(genderVotes, obs.Gender.Trim(), weight);
-				}
-
-				if (!string.IsNullOrWhiteSpace(obs.Race) && obs.Race != "—")
-				{
-					AddVote(raceVotes, obs.Race.Trim(), weight);
-				}
 			}
 
-			int? medianAge = null;
-			int? ageMin = null;
-			int? ageMax = null;
-			if (ages.Count > 0)
-			{
-				ages.Sort();
-				ageMin = ages[0];
-				ageMax = ages[^1];
-				int mid = ages.Count / 2;
-				medianAge = ages.Count % 2 == 1
-					? ages[mid]
-					: (int)Math.Round((ages[mid - 1] + ages[mid]) / 2.0);
-			}
+			var ageResult = FaceAttributeAggregator.AggregateAge(observations);
+			var genderResult = FaceAttributeAggregator.AggregateCategorical(
+				observations,
+				FaceAttributeAggregator.ComputeObservationGenderProbabilities,
+				FaceModelLabelSet.InsightFaceGenderAge.GenderLabels,
+				FaceAttributeAggregator.GenderAbstainThreshold,
+				o => o.Gender);
+			var raceResult = FaceAttributeAggregator.AggregateCategorical(
+				observations,
+				FaceAttributeAggregator.ComputeObservationRaceProbabilities,
+				FaceModelLabelSet.FairFace.RaceLabels,
+				FaceAttributeAggregator.RaceAbstainThreshold,
+				o => o.Race);
 
 			return new ClassifiedFaceSubject
 			{
@@ -450,39 +422,19 @@ namespace MediaPlayer.FaceAnalysis
 				AverageConfidence = observations.Count > 0 ? (float)(confidenceSum / observations.Count) : 0f,
 				AverageQuality = observations.Count > 0 ? (float)(qualitySum / observations.Count) : 0f,
 				CentroidEmbedding = centroidEmbedding.Length > 0 ? (float[])centroidEmbedding.Clone() : Array.Empty<float>(),
-				EstimatedAge = medianAge,
-				AgeMin = ageMin,
-				AgeMax = ageMax,
-				Gender = ResolveMajority(genderVotes),
-				Race = ResolveMajority(raceVotes)
+				EstimatedAge = ageResult.MedianYears,
+				AgeMin = ageResult.IqrLowYears,
+				AgeMax = ageResult.IqrHighYears,
+				AgeBucket = ageResult.BucketLabel,
+				AgeConfidence = ageResult.Confidence,
+				AgeUncertain = ageResult.IsUncertain,
+				Gender = genderResult.Label,
+				GenderConfidence = genderResult.Confidence,
+				GenderUncertain = genderResult.IsUncertain,
+				Race = raceResult.Label,
+				RaceConfidence = raceResult.Confidence,
+				RaceUncertain = raceResult.IsUncertain
 			};
-		}
-
-		private static void AddVote(Dictionary<string, (int Count, double Weight)> votes, string label, double weight)
-		{
-			if (votes.TryGetValue(label, out var existing))
-			{
-				votes[label] = (existing.Count + 1, existing.Weight + weight);
-			}
-			else
-			{
-				votes[label] = (1, weight);
-			}
-		}
-
-		private static string? ResolveMajority(Dictionary<string, (int Count, double Weight)> votes)
-		{
-			if (votes.Count == 0)
-			{
-				return null;
-			}
-
-			return votes
-				.OrderByDescending(kvp => kvp.Value.Weight)
-				.ThenByDescending(kvp => kvp.Value.Count)
-				.ThenBy(kvp => kvp.Key, StringComparer.OrdinalIgnoreCase)
-				.First()
-				.Key;
 		}
 	}
 }
