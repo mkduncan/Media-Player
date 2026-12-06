@@ -817,7 +817,7 @@ namespace MediaPlayer
 		{
 			return tableName switch
 			{
-				"MediaCache" => "Filename LIKE @search OR Directory LIKE @search OR VideoCodec LIKE @search OR AudioCodec LIKE @search",
+				"MediaCache" => "Filename LIKE @search OR Directory LIKE @search OR VideoCodec LIKE @search OR AudioCodec LIKE @search OR Title LIKE @search OR Artist LIKE @search OR Genre LIKE @search OR Metadata LIKE @search",
 				"DirectoryCache" => "DirectoryPath LIKE @search",
 				_ => ""
 			};

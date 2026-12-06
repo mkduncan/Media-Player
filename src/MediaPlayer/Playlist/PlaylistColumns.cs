@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Forms;
+using MediaPlayer.FaceAnalysis;
 
 namespace MediaPlayer
 {
@@ -22,7 +23,11 @@ namespace MediaPlayer
 		VideoCodec,
 		AudioCodec,
 		Resolution,
-		Metadata
+		Metadata,
+		FaceSubjects,
+		FaceAge,
+		FaceGender,
+		FaceRace
 	}
 
 	internal readonly record struct PlaylistColumnSpec(
@@ -72,14 +77,42 @@ namespace MediaPlayer
 			if (string.IsNullOrWhiteSpace(filterText)) return true;
 			var text = filterText.Trim();
 
+			if (text.Contains(';'))
+			{
+				var clauses = text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+				if (clauses.Length > 0)
+				{
+					foreach (var clause in clauses)
+					{
+						if (!MatchesSingleClause(file, clause, field)) return false;
+					}
+					return true;
+				}
+			}
+
+			var taggedClauses = SplitTaggedClauses(text);
+			if (taggedClauses != null)
+			{
+				foreach (var (tagField, value) in taggedClauses)
+				{
+					if (!MatchesField(file, tagField, value)) return false;
+				}
+				return true;
+			}
+
+			return MatchesSingleClause(file, text, field);
+		}
+
+		private static bool MatchesSingleClause(VideoFileInfo file, string text, PlaylistFilterField field)
+		{
 			if (text.Contains(':'))
 			{
 				var colon = text.IndexOf(':');
 				var tag = text[..colon].Trim();
 				var value = text[(colon + 1)..].Trim();
-				if (!string.IsNullOrEmpty(tag) && !string.IsNullOrEmpty(value))
+				if (!string.IsNullOrEmpty(tag) && !string.IsNullOrEmpty(value) && TryMapTagToField(tag, out var mappedField))
 				{
-					return MatchesField(file, MapTagToField(tag), value);
+					return MatchesField(file, mappedField, value);
 				}
 			}
 
@@ -90,31 +123,155 @@ namespace MediaPlayer
 			};
 		}
 
-		private static PlaylistFilterField MapTagToField(string tag) => tag.ToLowerInvariant() switch
+		/// <summary>
+		/// Splits compound space-separated <c>tag:value</c> queries (e.g. <c>gender:female race:east asian age:25-40</c>)
+		/// when two or more recognized tags appear, preserving multi-word values inside each tag.
+		/// </summary>
+		private static List<(PlaylistFilterField Field, string Value)>? SplitTaggedClauses(string text)
 		{
-			"name" or "display" or "displayname" => PlaylistFilterField.DisplayName,
-			"title" => PlaylistFilterField.Title,
-			"artist" => PlaylistFilterField.Artist,
-			"album" => PlaylistFilterField.Album,
-			"genre" => PlaylistFilterField.Genre,
-			"comment" => PlaylistFilterField.Comment,
-			"file" or "filename" => PlaylistFilterField.Filename,
-			"dir" or "directory" or "folder" => PlaylistFilterField.Directory,
-			"path" => PlaylistFilterField.FilePath,
-			"ext" or "extension" => PlaylistFilterField.Extension,
-			"format" or "container" => PlaylistFilterField.Format,
-			"codec" or "vcodec" or "video" => PlaylistFilterField.VideoCodec,
-			"acodec" or "audio" => PlaylistFilterField.AudioCodec,
-			"res" or "resolution" => PlaylistFilterField.Resolution,
-			"meta" or "metadata" or "tag" => PlaylistFilterField.Metadata,
-			_ => PlaylistFilterField.All
-		};
+			var markers = new List<(int Start, int Colon, PlaylistFilterField Field)>();
+			int pos = 0;
+			while (pos < text.Length)
+			{
+				while (pos < text.Length && char.IsWhiteSpace(text[pos])) pos++;
+				if (pos >= text.Length) break;
+
+				int tokenStart = pos;
+				while (pos < text.Length && !char.IsWhiteSpace(text[pos])) pos++;
+				int tokenEnd = pos;
+
+				int colon = text.IndexOf(':', tokenStart, tokenEnd - tokenStart);
+				if (colon > tokenStart)
+				{
+					var candidateTag = text[tokenStart..colon];
+					if (TryMapTagToField(candidateTag, out var mapped))
+					{
+						markers.Add((tokenStart, colon, mapped));
+					}
+				}
+			}
+
+			if (markers.Count < 2 || markers[0].Start != 0)
+			{
+				return null;
+			}
+
+			var result = new List<(PlaylistFilterField Field, string Value)>(markers.Count);
+			for (int i = 0; i < markers.Count; i++)
+			{
+				int valueStart = markers[i].Colon + 1;
+				int valueEnd = i + 1 < markers.Count ? markers[i + 1].Start : text.Length;
+				var value = text[valueStart..valueEnd].Trim();
+				if (string.IsNullOrEmpty(value))
+				{
+					return null;
+				}
+				result.Add((markers[i].Field, value));
+			}
+
+			return result;
+		}
+
+		private static bool TryMapTagToField(string tag, out PlaylistFilterField field)
+		{
+			switch (tag.ToLowerInvariant())
+			{
+				case "name":
+				case "display":
+				case "displayname":
+					field = PlaylistFilterField.DisplayName;
+					return true;
+				case "title":
+					field = PlaylistFilterField.Title;
+					return true;
+				case "artist":
+					field = PlaylistFilterField.Artist;
+					return true;
+				case "album":
+					field = PlaylistFilterField.Album;
+					return true;
+				case "genre":
+					field = PlaylistFilterField.Genre;
+					return true;
+				case "comment":
+					field = PlaylistFilterField.Comment;
+					return true;
+				case "file":
+				case "filename":
+					field = PlaylistFilterField.Filename;
+					return true;
+				case "dir":
+				case "directory":
+				case "folder":
+					field = PlaylistFilterField.Directory;
+					return true;
+				case "path":
+					field = PlaylistFilterField.FilePath;
+					return true;
+				case "ext":
+				case "extension":
+					field = PlaylistFilterField.Extension;
+					return true;
+				case "format":
+				case "container":
+					field = PlaylistFilterField.Format;
+					return true;
+				case "codec":
+				case "vcodec":
+				case "video":
+					field = PlaylistFilterField.VideoCodec;
+					return true;
+				case "acodec":
+				case "audio":
+					field = PlaylistFilterField.AudioCodec;
+					return true;
+				case "res":
+				case "resolution":
+					field = PlaylistFilterField.Resolution;
+					return true;
+				case "meta":
+				case "metadata":
+				case "tag":
+				case "facehash":
+				case "scanhash":
+					field = PlaylistFilterField.Metadata;
+					return true;
+				case "subject":
+				case "subjects":
+				case "person":
+				case "people":
+				case "face":
+				case "faces":
+					field = PlaylistFilterField.FaceSubjects;
+					return true;
+				case "age":
+				case "ages":
+					field = PlaylistFilterField.FaceAge;
+					return true;
+				case "gender":
+				case "genders":
+				case "sex":
+					field = PlaylistFilterField.FaceGender;
+					return true;
+				case "race":
+				case "races":
+				case "ethnicity":
+					field = PlaylistFilterField.FaceRace;
+					return true;
+				default:
+					field = PlaylistFilterField.All;
+					return false;
+			}
+		}
 
 		private static bool MatchesAllFields(VideoFileInfo file, string term)
 		{
 			foreach (PlaylistFilterField f in Enum.GetValues(typeof(PlaylistFilterField)))
 			{
-				if (f == PlaylistFilterField.All) continue;
+				if (f is PlaylistFilterField.All or PlaylistFilterField.FaceAge or PlaylistFilterField.FaceGender or PlaylistFilterField.FaceRace)
+				{
+					continue;
+				}
 				if (MatchesField(file, f, term)) return true;
 			}
 			return false;
@@ -123,6 +280,9 @@ namespace MediaPlayer
 		private static bool MatchesField(VideoFileInfo file, PlaylistFilterField field, string term)
 		{
 			if (field == PlaylistFilterField.All) return MatchesAllFields(file, term);
+			if (field == PlaylistFilterField.FaceAge) return FaceScanMetadata.MatchesAgeFilter(file, term);
+			if (field == PlaylistFilterField.FaceGender) return FaceScanMetadata.MatchesGenderFilter(file, term);
+			if (field == PlaylistFilterField.FaceRace) return FaceScanMetadata.MatchesRaceFilter(file, term);
 
 			var haystack = field switch
 			{
@@ -141,6 +301,7 @@ namespace MediaPlayer
 				PlaylistFilterField.AudioCodec => file.AudioCodec,
 				PlaylistFilterField.Resolution => file.Resolution,
 				PlaylistFilterField.Metadata => FormatMetadata(file),
+				PlaylistFilterField.FaceSubjects => FaceScanMetadata.GetSearchableSubjectsText(file),
 				_ => string.Empty
 			};
 
@@ -181,6 +342,7 @@ namespace MediaPlayer
 			new("filename", "Filename", 160, f => f.Filename),
 			new("extension", "Extension", 70, f => f.Extension),
 			new("directory", "Directory", 200, f => f.Directory),
+			new("faceSubjects", "Face Subjects", 190, FaceScanMetadata.GetSubjectsDisplay, CompareFaceSubjects),
 			new("probeError", "Probe Error", 80, f => f.ProbingError ? "Yes" : "No")
 		};
 
@@ -224,7 +386,18 @@ namespace MediaPlayer
 			new("scanCount", "Scan Count", 90, f => f.ScanCount.ToString(), (a, b) => a.ScanCount.CompareTo(b.ScanCount)),
 			new("probeError", "Probe Error", 90, f => f.ProbingError ? "Yes" : "No"),
 			new("probeErrorMessage", "Probe Error Message", 220, f => f.ProbeErrorMessage),
+			new("faceSubjectsCount", "Unique Subjects", 105, f => FaceScanMetadata.GetSubjectCount(f) is var c && c >= 0 ? c.ToString() : string.Empty, (a, b) => FaceScanMetadata.GetSubjectCount(a).CompareTo(FaceScanMetadata.GetSubjectCount(b))),
+			new("faceSubjects", "Face Subjects", 260, FaceScanMetadata.GetSubjectsDisplay, CompareFaceSubjects),
+			new("faceScanHash", "Face Scan Hash", 180, FaceScanMetadata.GetScanHash),
 			new("metadata", "Metadata", 300, FormatMetadata)
 		};
+
+		private static int CompareFaceSubjects(VideoFileInfo a, VideoFileInfo b)
+		{
+			var countCompare = FaceScanMetadata.GetSubjectCount(a).CompareTo(FaceScanMetadata.GetSubjectCount(b));
+			return countCompare != 0
+				? countCompare
+				: string.Compare(FaceScanMetadata.GetSubjectsDisplay(a), FaceScanMetadata.GetSubjectsDisplay(b), StringComparison.OrdinalIgnoreCase);
+		}
 	}
 }

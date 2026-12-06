@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 
 namespace MediaPlayer.FaceAnalysis
@@ -48,4 +49,40 @@ namespace MediaPlayer.FaceAnalysis
 
 	/// <summary>Immutable snapshot of one face for the overlay. <see cref="NormalizedBox"/> is in 0..1 frame units.</summary>
 	public readonly record struct FaceOverlayItem(int Id, RectangleF NormalizedBox, string Label);
+
+	/// <summary>One face detected in a sampled video frame during an automated playlist face scan.</summary>
+	public sealed class FaceObservation
+	{
+		public int FrameIndex { get; init; }
+		public long TimestampMs { get; init; }
+		public float Confidence { get; init; }
+		public FaceBox Box { get; init; }
+		public float[] Embedding { get; init; } = Array.Empty<float>();
+		public int? EstimatedAge { get; init; }
+		public string? Gender { get; init; }
+		public string? Race { get; init; }
+	}
+
+	/// <summary>Aggregated classification for one unique human subject detected across a video.</summary>
+	public sealed class ClassifiedFaceSubject
+	{
+		public int SubjectId { get; init; }
+		public int AppearanceCount { get; init; }
+		public long FirstSeenMs { get; init; }
+		public long LastSeenMs { get; init; }
+		public float AverageConfidence { get; init; }
+		public int? EstimatedAge { get; init; }
+		public int? AgeMin { get; init; }
+		public int? AgeMax { get; init; }
+		public string? Gender { get; init; }
+		public string? Race { get; init; }
+	}
+
+	/// <summary>Result of scanning one video's sampled frames for unique human subjects.</summary>
+	public sealed class VideoFaceScanResult
+	{
+		public int SampledFrameCount { get; init; }
+		public int TotalDetections { get; init; }
+		public IReadOnlyList<ClassifiedFaceSubject> Subjects { get; init; } = Array.Empty<ClassifiedFaceSubject>();
+	}
 }

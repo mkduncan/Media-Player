@@ -47,7 +47,8 @@ namespace MediaPlayer
 		Document,
 		Info,
 		RemoveFromList,
-		Trash
+		Trash,
+		FaceScan
 	}
 
 	/// <summary>
@@ -216,6 +217,17 @@ namespace MediaPlayer
 					c.Polyline((6f, 6.5f), (7f, 20.5f), (17f, 20.5f), (18f, 6.5f));
 					c.Line(10.25f, 10.5f, 10.5f, 16.5f);
 					c.Line(13.75f, 10.5f, 13.5f, 16.5f);
+					break;
+				case IconType.FaceScan:
+					// Viewfinder corners around a minimalist face silhouette.
+					c.Polyline((3.5f, 8f), (3.5f, 3.5f), (8f, 3.5f));
+					c.Polyline((16f, 3.5f), (20.5f, 3.5f), (20.5f, 8f));
+					c.Polyline((20.5f, 16f), (20.5f, 20.5f), (16f, 20.5f));
+					c.Polyline((8f, 20.5f), (3.5f, 20.5f), (3.5f, 16f));
+					c.StrokeCircle(12f, 11.5f, 4.75f);
+					c.FillCircle(10.25f, 10.75f, 0.9f);
+					c.FillCircle(13.75f, 10.75f, 0.9f);
+					c.Arc(12f, 12.25f, 2.25f, 25f, 130f);
 					break;
 				default:
 					throw new ArgumentOutOfRangeException(nameof(type), type, null);

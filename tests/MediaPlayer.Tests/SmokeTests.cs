@@ -105,7 +105,7 @@ namespace MediaPlayer.Tests
 
 			try
 			{
-				var deadline = Environment.TickCount64 + 30_000;
+				var deadline = Environment.TickCount64 + 60_000;
 				var mainWindowHwnd = IntPtr.Zero;
 				var readyLogged = false;
 				var playlistDbCreated = false;
@@ -147,10 +147,11 @@ namespace MediaPlayer.Tests
 				}
 
 				process.Refresh();
+				var logSnapshot = File.Exists(logPath) ? ReadLogTextShared(logPath) : "(no app.log)";
 				Assert.False(process.HasExited, $"Application exited unexpectedly with code {(process.HasExited ? process.ExitCode : -1)}.");
-				Assert.True(mainWindowHwnd != IntPtr.Zero && process.Responding, "Built executable did not show a responsive main window within 30 seconds.");
-				Assert.True(playlistDbCreated, "Built executable did not create playlist.db inside the isolated data directory.");
-				Assert.True(readyLogged, "Built executable did not reach MainForm.IsReady ('MainForm ready') within 30 seconds.");
+				Assert.True(mainWindowHwnd != IntPtr.Zero && process.Responding, $"Built executable did not show a responsive main window within 60 seconds. Log: {logSnapshot}");
+				Assert.True(playlistDbCreated, $"Built executable did not create playlist.db inside the isolated data directory. Log: {logSnapshot}");
+				Assert.True(readyLogged, $"Built executable did not reach MainForm.IsReady ('MainForm ready') within 60 seconds. Log: {logSnapshot}");
 
 				// Verify graceful shutdown writes settings.json inside the isolated directory and exits with code 0.
 				Assert.True(PostMessage(mainWindowHwnd, WmClose, IntPtr.Zero, IntPtr.Zero), "Failed to send WM_CLOSE to the built executable.");

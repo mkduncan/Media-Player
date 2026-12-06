@@ -132,7 +132,18 @@ namespace MediaPlayer.Tests
 			Assert.False(defaults.FaceAnalysisEnabled);
 			Assert.False(defaults.FaceAnalysisEstimateAgeGender);
 			Assert.False(defaults.FaceAnalysisEstimateRace);
+			Assert.False(defaults.FaceAnalysisAutoScanPlaylist);
 			Assert.Null(defaults.FaceAnalysisEstimateAttributes);
+		}
+
+		[Fact]
+		public void RoundTrip_PreservesFaceAnalysisAutoScanPlaylist()
+		{
+			var original = new UserSettings { FaceAnalysisAutoScanPlaylist = true };
+			var json = JsonSerializer.Serialize(original);
+			var restored = JsonSerializer.Deserialize<UserSettings>(json);
+			Assert.NotNull(restored);
+			Assert.True(restored.FaceAnalysisAutoScanPlaylist);
 		}
 
 		[Theory]

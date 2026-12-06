@@ -132,14 +132,20 @@ namespace MediaPlayer
 			return MediaProbeParser.ParseFfprobeJson(result.StandardOutput);
 		}
 
-		public static async Task RunFfmpegAsync(IEnumerable<string> arguments, CancellationToken cancellationToken)
+		public static Task RunFfmpegAsync(IEnumerable<string> arguments, CancellationToken cancellationToken) =>
+			RunFfmpegAsync(arguments, TimeSpan.FromSeconds(Constants.FFmpegTimeoutSeconds), cancellationToken);
+
+		public static async Task RunFfmpegAsync(
+			IEnumerable<string> arguments,
+			TimeSpan timeout,
+			CancellationToken cancellationToken)
 		{
 			var options = GlobalFFOptions.Current;
 			var binary = GlobalFFOptions.GetFFMpegBinaryPath(options);
 			var result = await RunAsync(
 				binary,
 				arguments,
-				TimeSpan.FromSeconds(Constants.FFmpegTimeoutSeconds),
+				timeout,
 				cancellationToken,
 				options.WorkingDirectory).ConfigureAwait(false);
 
@@ -150,6 +156,53 @@ namespace MediaPlayer
 					: result.StandardError.Trim();
 				throw new InvalidOperationException(message);
 			}
+		}
+
+		/// <summary>
+		/// Builds safe <c>ArgumentList</c> tokens for sampling evenly spaced video frames across a file's duration
+		/// without shell interpolation.
+		/// </summary>
+		public static IReadOnlyList<string> BuildSampleFramesArguments(
+			string videoPath,
+			long durationMs,
+			int maxFrames,
+			int maxWidth,
+			string outputPattern)
+		{
+			var clampedFrames = Math.Clamp(maxFrames, 1, 120);
+			var clampedWidth = Math.Clamp(maxWidth, 64, 1920);
+			int targetFrames;
+			double fps;
+
+			if (durationMs > 0)
+			{
+				var durationSeconds = durationMs / 1000.0;
+				targetFrames = durationSeconds <= 2.0
+					? Math.Min(clampedFrames, 4)
+					: Math.Clamp((int)Math.Ceiling(durationSeconds / 3.0), 4, clampedFrames);
+				fps = targetFrames / Math.Max(0.5, durationSeconds);
+			}
+			else
+			{
+				targetFrames = clampedFrames;
+				fps = 0.5;
+			}
+
+			var fpsText = fps.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
+			var filter = $"fps={fpsText},scale='min({clampedWidth},iw)':-2";
+
+			return new[]
+			{
+				"-hide_banner",
+				"-loglevel", "error",
+				"-nostdin",
+				"-i", videoPath,
+				"-an", "-sn", "-dn",
+				"-vf", filter,
+				"-frames:v", targetFrames.ToString(System.Globalization.CultureInfo.InvariantCulture),
+				"-q:v", "3",
+				outputPattern
+			};
 		}
 
 		private static void TryKillProcess(int processId)

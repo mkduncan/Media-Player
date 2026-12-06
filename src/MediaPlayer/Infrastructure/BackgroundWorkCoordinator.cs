@@ -11,7 +11,8 @@ namespace MediaPlayer
 	{
 		MediaScan,
 		ThumbnailGeneration,
-		CacheCleanup
+		CacheCleanup,
+		FaceScan
 	}
 
 	public sealed record BackgroundWorkProgress(int Current, int Total, string Message);

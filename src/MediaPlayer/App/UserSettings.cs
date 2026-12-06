@@ -36,6 +36,7 @@ namespace MediaPlayer
 		public bool FaceAnalysisShowBoxes { get; set; } = true;
 		public bool FaceAnalysisEstimateAgeGender { get; set; }
 		public bool FaceAnalysisEstimateRace { get; set; }
+		public bool FaceAnalysisAutoScanPlaylist { get; set; }
 
 		/// <summary>Legacy v1.0.0 combined attribute toggle; migrated on load and omitted when saving.</summary>
 		[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

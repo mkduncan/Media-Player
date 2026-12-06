@@ -1,0 +1,220 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+
+namespace MediaPlayer.FaceAnalysis
+{
+	/// <summary>
+	/// 2D orientation-preserving similarity transform (<c>x' = A*x - B*y + Tx</c>, <c>y' = B*x + A*y + Ty</c>).
+	/// </summary>
+	public readonly record struct SimilarityTransform2D(float A, float B, float Tx, float Ty)
+	{
+		public PointF Apply(PointF point) => new(
+			A * point.X - B * point.Y + Tx,
+			B * point.X + A * point.Y + Ty);
+
+		public Matrix ToDrawingMatrix() => new(A, B, -B, A, Tx, Ty);
+	}
+
+	/// <summary>
+	/// Aligns detected faces to the canonical 112x112 ArcFace reference geometry using SCRFD 5-point landmarks,
+	/// with a centered square-crop fallback when landmarks are missing or degenerate.
+	/// </summary>
+	public static class FaceAligner
+	{
+		public const int AlignedSize = 112;
+
+		/// <summary>
+		/// Standard InsightFace/ArcFace 112x112 reference coordinates:
+		/// left eye, right eye, nose tip, left mouth corner, right mouth corner.
+		/// </summary>
+		public static readonly PointF[] ArcFaceReference112 =
+		{
+			new(38.2946f, 51.6963f),
+			new(73.5318f, 51.5014f),
+			new(56.0252f, 71.7366f),
+			new(41.5493f, 92.3655f),
+			new(70.7299f, 92.2041f)
+		};
+
+		/// <summary>
+		/// Computes the least-squares 2D similarity transform mapping <paramref name="source"/> points to
+		/// <paramref name="destination"/> points. Returns false if the point sets are mismatched or collinearly collapsed.
+		/// </summary>
+		public static bool TryEstimateSimilarityTransform(
+			ReadOnlySpan<PointF> source,
+			ReadOnlySpan<PointF> destination,
+			out SimilarityTransform2D transform)
+		{
+			transform = default;
+			if (source.Length < 2 || source.Length != destination.Length)
+			{
+				return false;
+			}
+
+			int n = source.Length;
+			double srcMeanX = 0;
+			double srcMeanY = 0;
+			double dstMeanX = 0;
+			double dstMeanY = 0;
+			for (int i = 0; i < n; i++)
+			{
+				if (!float.IsFinite(source[i].X) || !float.IsFinite(source[i].Y) ||
+					!float.IsFinite(destination[i].X) || !float.IsFinite(destination[i].Y))
+				{
+					return false;
+				}
+				srcMeanX += source[i].X;
+				srcMeanY += source[i].Y;
+				dstMeanX += destination[i].X;
+				dstMeanY += destination[i].Y;
+			}
+
+			srcMeanX /= n;
+			srcMeanY /= n;
+			dstMeanX /= n;
+			dstMeanY /= n;
+
+			double denom = 0;
+			double numA = 0;
+			double numB = 0;
+			for (int i = 0; i < n; i++)
+			{
+				double dx = source[i].X - srcMeanX;
+				double dy = source[i].Y - srcMeanY;
+				double ux = destination[i].X - dstMeanX;
+				double uy = destination[i].Y - dstMeanY;
+				denom += dx * dx + dy * dy;
+				numA += dx * ux + dy * uy;
+				numB += dx * uy - dy * ux;
+			}
+
+			if (denom < 1e-6)
+			{
+				return false;
+			}
+
+			double a = numA / denom;
+			double b = numB / denom;
+			if (a * a + b * b < 1e-6)
+			{
+				return false;
+			}
+
+			double tx = dstMeanX - (a * srcMeanX - b * srcMeanY);
+			double ty = dstMeanY - (b * srcMeanX + a * srcMeanY);
+			transform = new SimilarityTransform2D((float)a, (float)b, (float)tx, (float)ty);
+			return true;
+		}
+
+		/// <summary>
+		/// Produces a 112x112 32bpp aligned face crop suitable for ArcFace (<c>w600k_r50.onnx</c>) inference.
+		/// </summary>
+		public static Bitmap AlignFace112(Bitmap source, FaceBox face)
+		{
+			var aligned = new Bitmap(AlignedSize, AlignedSize, PixelFormat.Format32bppArgb);
+			using var g = Graphics.FromImage(aligned);
+			g.Clear(Color.Black);
+			g.CompositingMode = CompositingMode.SourceCopy;
+			g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+			g.PixelOffsetMode = PixelOffsetMode.Half;
+
+			if (face.Keypoints.Length == ArcFaceReference112.Length &&
+				TryEstimateSimilarityTransform(face.Keypoints, ArcFaceReference112, out var transform))
+			{
+				using var matrix = transform.ToDrawingMatrix();
+				g.Transform = matrix;
+				g.DrawImage(source, 0, 0, source.Width, source.Height);
+				return aligned;
+			}
+
+			// Fallback: centered square crop of the bounding box scaled to 112x112.
+			float side = Math.Max(4f, Math.Max(face.Width, face.Height) * 1.15f);
+			float cx = face.X + face.Width * 0.5f;
+			float cy = face.Y + face.Height * 0.5f;
+			var srcRect = new RectangleF(cx - side * 0.5f, cy - side * 0.5f, side, side);
+			g.DrawImage(source, new RectangleF(0, 0, AlignedSize, AlignedSize), srcRect, GraphicsUnit.Pixel);
+			return aligned;
+		}
+
+		/// <summary>
+		/// Computes a compact L2-normalized 192-element spatial color descriptor from an aligned 112x112 crop.
+		/// Used only as a deterministic fallback when the ArcFace ONNX recognition model is not loaded.
+		/// </summary>
+		public static float[] ComputeAppearanceDescriptor(Bitmap aligned112)
+		{
+			const int grid = 8;
+			var descriptor = new float[grid * grid * 3];
+			int w = aligned112.Width;
+			int h = aligned112.Height;
+			if (w <= 0 || h <= 0)
+			{
+				return descriptor;
+			}
+
+			var counts = new int[grid * grid];
+			var rect = new Rectangle(0, 0, w, h);
+			var data = aligned112.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+			try
+			{
+				unsafe
+				{
+					byte* basePtr = (byte*)data.Scan0;
+					for (int y = 0; y < h; y++)
+					{
+						int gy = Math.Min(grid - 1, y * grid / h);
+						for (int x = 0; x < w; x++)
+						{
+							int gx = Math.Min(grid - 1, x * grid / w);
+							int cell = gy * grid + gx;
+							byte* px = basePtr + y * data.Stride + x * 4;
+							descriptor[cell * 3 + 0] += (px[2] - 127.5f) / 127.5f;
+							descriptor[cell * 3 + 1] += (px[1] - 127.5f) / 127.5f;
+							descriptor[cell * 3 + 2] += (px[0] - 127.5f) / 127.5f;
+							counts[cell]++;
+						}
+					}
+				}
+			}
+			finally
+			{
+				aligned112.UnlockBits(data);
+			}
+
+			for (int cell = 0; cell < counts.Length; cell++)
+			{
+				if (counts[cell] <= 0) continue;
+				float inv = 1f / counts[cell];
+				descriptor[cell * 3 + 0] *= inv;
+				descriptor[cell * 3 + 1] *= inv;
+				descriptor[cell * 3 + 2] *= inv;
+			}
+
+			return NormalizeL2(descriptor);
+		}
+
+		public static float[] NormalizeL2(float[] vector)
+		{
+			double sumSq = 0;
+			for (int i = 0; i < vector.Length; i++)
+			{
+				double v = vector[i];
+				sumSq += v * v;
+			}
+
+			if (sumSq <= 1e-12)
+			{
+				return vector;
+			}
+
+			float invNorm = (float)(1.0 / Math.Sqrt(sumSq));
+			for (int i = 0; i < vector.Length; i++)
+			{
+				vector[i] *= invNorm;
+			}
+
+			return vector;
+		}
+	}
+}

@@ -125,7 +125,7 @@ namespace MediaPlayer
 			}
 		}
 
-		private static string ComputeQuickHash(string path, long size, DateTime lastWrite)
+		internal static string ComputeQuickHash(string path, long size, DateTime lastWrite)
 		{
 			using var sha = SHA256.Create();
 			var data = Encoding.UTF8.GetBytes($"{path}|{size}|{lastWrite.Ticks}");

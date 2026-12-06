@@ -11,12 +11,33 @@ using Microsoft.ML.OnnxRuntime.Tensors;
 namespace MediaPlayer.FaceAnalysis
 {
 	/// <summary>
-	/// Orchestrates local face detection, tracking, and optional demographic attribute estimation:
+	/// Abstraction over frame-level face analysis so playlist-wide face scanning can be unit-tested
+	/// independently of ONNX Runtime model files.
+	/// </summary>
+	public interface IVideoFrameFaceAnalyzer
+	{
+		bool HasWorkingDetector { get; }
+		bool HasRecognitionModel { get; }
+		bool HasGenderAgeModel { get; }
+		bool HasEthnicityModel { get; }
+
+		IReadOnlyList<FaceObservation> AnalyzeFrameForScan(
+			Bitmap frame,
+			int frameIndex,
+			long timestampMs,
+			bool extractEmbedding,
+			bool estimateAgeGender,
+			bool estimateRace);
+	}
+
+	/// <summary>
+	/// Orchestrates local face detection, recognition embeddings, tracking, and optional demographic attribute estimation:
 	///   • Detection        — <c>det_10g.onnx</c> (<see cref="ScfrdFaceDetector"/>)
+	///   • Recognition      — <c>w600k_r50.onnx</c> (ArcFace 512-d embedding; float32 RGB 112×112)
 	///   • Age &amp; Gender — <c>genderage.onnx</c> (optional, off by default; float32 RGB 96×96)
 	///   • Race / Ethnicity — <c>fairface_ethnicity.onnx</c> (optional, off by default; float32 RGB 224×224)
 	/// </summary>
-	public sealed class FacialAnalyzer : IDisposable
+	public sealed class FacialAnalyzer : IVideoFrameFaceAnalyzer, IDisposable
 	{
 		// Output [0,0]=female score, [0,1]=male score, [0,2]=normalised age (×100).
 		private static readonly string[] GenderLabels = { "Female", "Male" };
@@ -28,6 +49,8 @@ namespace MediaPlayer.FaceAnalysis
 		};
 
 		private ScfrdFaceDetector? _detector;
+		private InferenceSession? _recognitionSession;
+		private string? _recognitionInput;
 		private InferenceSession? _genderAgeSession;
 		private string? _genderAgeInput;
 		private InferenceSession? _fairFaceSession;
@@ -36,6 +59,7 @@ namespace MediaPlayer.FaceAnalysis
 		private int _attributeFrameCounter;
 
 		public bool HasWorkingDetector => _detector != null;
+		public bool HasRecognitionModel => _recognitionSession != null;
 		public bool HasGenderAgeModel => _genderAgeSession != null;
 		public bool HasEthnicityModel => _fairFaceSession != null;
 
@@ -52,6 +76,42 @@ namespace MediaPlayer.FaceAnalysis
 			{
 				Logger.Log(Logger.Level.Error, $"Failed to load SCRFD detector: {ex.Message}");
 			}
+		}
+
+		public void LoadRecognitionModel(string? path)
+		{
+			UnloadRecognitionModel();
+			if (!IsUsable(path)) return;
+			try
+			{
+				using var so = new SessionOptions();
+				so.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
+				_recognitionSession = new InferenceSession(path!, so);
+				_recognitionInput = _recognitionSession.InputMetadata.Keys.First();
+
+				var inputMeta = _recognitionSession.InputMetadata[_recognitionInput];
+				var output = _recognitionSession.OutputMetadata.FirstOrDefault();
+				if (output.Value != null)
+				{
+					Logger.Log(
+						Logger.Level.Info,
+						$"Loaded face recognition model '{Path.GetFileName(path)}', " +
+						$"input='{_recognitionInput}'[{FormatDims(inputMeta.Dimensions)}], " +
+						$"output='{output.Key}'[{FormatDims(output.Value.Dimensions)}]");
+				}
+			}
+			catch (Exception ex)
+			{
+				UnloadRecognitionModel();
+				Logger.Log(Logger.Level.Error, $"Failed to load face recognition model: {ex.Message}");
+			}
+		}
+
+		public void UnloadRecognitionModel()
+		{
+			_recognitionSession?.Dispose();
+			_recognitionSession = null;
+			_recognitionInput = null;
 		}
 
 		public void LoadGenderAgeModel(string? path)
@@ -211,18 +271,165 @@ namespace MediaPlayer.FaceAnalysis
 			};
 		}
 
+		/// <summary>
+		/// Analyzes one sampled video frame for offline playlist subject scanning: detects faces, computes
+		/// L2-normalized identity embeddings (via <c>w600k_r50.onnx</c> or appearance fallback), and evaluates
+		/// whichever demographic attribute modules are enabled.
+		/// </summary>
+		public IReadOnlyList<FaceObservation> AnalyzeFrameForScan(
+			Bitmap frame,
+			int frameIndex,
+			long timestampMs,
+			bool extractEmbedding,
+			bool estimateAgeGender,
+			bool estimateRace)
+		{
+			if (_detector == null)
+			{
+				return Array.Empty<FaceObservation>();
+			}
+
+			IReadOnlyList<FaceBox> detections;
+			try
+			{
+				detections = _detector.Detect(frame);
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Warning, $"Playlist face scan detection error: {ex.Message}");
+				return Array.Empty<FaceObservation>();
+			}
+
+			if (detections.Count == 0)
+			{
+				return Array.Empty<FaceObservation>();
+			}
+
+			var runAgeGender = estimateAgeGender && _genderAgeSession != null;
+			var runRace = estimateRace && _fairFaceSession != null;
+			var observations = new List<FaceObservation>(detections.Count);
+
+			foreach (var box in detections)
+			{
+				if (box.Score < Constants.FaceScanMinDetectionScore ||
+					box.Width < Constants.FaceScanMinFaceSizePx ||
+					box.Height < Constants.FaceScanMinFaceSizePx)
+				{
+					continue;
+				}
+
+				float[] embedding = Array.Empty<float>();
+				if (extractEmbedding)
+				{
+					try
+					{
+						embedding = ExtractFaceEmbedding(frame, box);
+					}
+					catch (Exception ex)
+					{
+						Logger.Log(Logger.Level.Debug, $"Face embedding extraction failed: {ex.Message}");
+					}
+				}
+
+				int? estimatedAge = null;
+				string? gender = null;
+				if (runAgeGender)
+				{
+					try
+					{
+						var result = InferGenderAge(frame, box);
+						if (result.HasValue)
+						{
+							estimatedAge = result.Value.Age;
+							gender = result.Value.Gender;
+						}
+					}
+					catch (Exception ex)
+					{
+						Logger.Log(Logger.Level.Debug, $"Playlist scan gender/age inference failed: {ex.Message}");
+					}
+				}
+
+				string? race = null;
+				if (runRace && TryCrop(frame, box, marginFraction: 0.20f, out var crop))
+				{
+					using (crop)
+					{
+						try
+						{
+							var label = RunFairFaceRace(crop);
+							if (!string.IsNullOrWhiteSpace(label) && label != "—")
+							{
+								race = label;
+							}
+						}
+						catch (Exception ex)
+						{
+							Logger.Log(Logger.Level.Debug, $"Playlist scan race/ethnicity inference failed: {ex.Message}");
+						}
+					}
+				}
+
+				observations.Add(new FaceObservation
+				{
+					FrameIndex = frameIndex,
+					TimestampMs = timestampMs,
+					Confidence = box.Score,
+					Box = box,
+					Embedding = embedding,
+					EstimatedAge = estimatedAge,
+					Gender = gender,
+					Race = race
+				});
+			}
+
+			return observations;
+		}
+
+		private float[] ExtractFaceEmbedding(Bitmap snapshot, FaceBox box)
+		{
+			using var aligned = FaceAligner.AlignFace112(snapshot, box);
+			if (_recognitionSession == null || _recognitionInput == null)
+			{
+				return FaceAligner.ComputeAppearanceDescriptor(aligned);
+			}
+
+			var tensor = BuffaloNormalise(aligned, mean: 127.5f, scale: 127.5f);
+			var inputs = new List<NamedOnnxValue>
+			{
+				NamedOnnxValue.CreateFromTensor(_recognitionInput, tensor)
+			};
+
+			using var outputs = _recognitionSession.Run(inputs);
+			var pred = outputs[0].AsTensor<float>();
+			if (pred == null || pred.Length == 0)
+			{
+				return FaceAligner.ComputeAppearanceDescriptor(aligned);
+			}
+
+			return FaceAligner.NormalizeL2(pred.ToArray());
+		}
+
 		// InsightFace Attribute.get() uses a centered bbox crop (scale = 96 / (max(w,h) * 1.5)).
 		private void RunGenderAge(Bitmap snapshot, TrackedFace track)
 		{
-			if (_genderAgeSession == null || _genderAgeInput == null) return;
+			var result = InferGenderAge(snapshot, track.Box);
+			if (!result.HasValue) return;
+			track.GenderLabel = result.Value.Gender;
+			track.AgeLabel = result.Value.Age.ToString();
+		}
+
+		private (int Age, string Gender)? InferGenderAge(Bitmap snapshot, FaceBox box)
+		{
+			if (_genderAgeSession == null || _genderAgeInput == null) return null;
 
 			const int targetSize = 96;
-			float bw = track.Box.Width;
-			float bh = track.Box.Height;
-			if (bw < 4 || bh < 4) return;
+			float bw = box.Width;
+			float bh = box.Height;
+			if (bw < 4 || bh < 4) return null;
 
-			float cx = track.Box.X + bw / 2f;
-			float cy = track.Box.Y + bh / 2f;
+			float cx = box.X + bw / 2f;
+			float cy = box.Y + bh / 2f;
 			float scale = targetSize / (Math.Max(bw, bh) * 1.5f);
 			float tx = targetSize / 2f - cx * scale;
 			float ty = targetSize / 2f - cy * scale;
@@ -250,7 +457,7 @@ namespace MediaPlayer.FaceAnalysis
 
 			using var outputs = _genderAgeSession.Run(inputs);
 			var pred = outputs[0].AsTensor<float>();
-			if (pred == null || pred.Length < 3) return;
+			if (pred == null || pred.Length < 3) return null;
 
 			var values = pred.ToArray();
 
@@ -260,16 +467,14 @@ namespace MediaPlayer.FaceAnalysis
 				string stats = DescribeRgbStats(cropped);
 				Logger.Log(Logger.Level.Info,
 					$"GenderAge raw output: [{values[0]:F4}, {values[1]:F4}, {values[2]:F4}] " +
-					$"bbox=({track.Box.X:F0},{track.Box.Y:F0},{bw:F0},{bh:F0}) " +
+					$"bbox=({box.X:F0},{box.Y:F0},{bw:F0},{bh:F0}) " +
 					$"scale={scale:F4} tx={tx:F2} ty={ty:F2} stats={stats}");
 			}
 
 			int genderIdx = values[0] >= values[1] ? 0 : 1;
-			track.GenderLabel = GenderLabels[genderIdx];
-
 			int age = (int)Math.Round(values[2] * 100.0f);
 			age = Math.Clamp(age, 1, 100);
-			track.AgeLabel = age.ToString();
+			return (age, GenderLabels[genderIdx]);
 		}
 
 		private static DenseTensor<float> BuffaloNormalise(Bitmap rgbBitmap, float mean, float scale)
@@ -508,6 +713,7 @@ namespace MediaPlayer.FaceAnalysis
 		{
 			_detector?.Dispose();
 			_detector = null;
+			UnloadRecognitionModel();
 			UnloadAttributeModels();
 		}
 	}

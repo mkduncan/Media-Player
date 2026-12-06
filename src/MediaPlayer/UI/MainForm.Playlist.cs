@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Globalization;
 using LibVLCSharp.Shared;
+using MediaPlayer.FaceAnalysis;
 
 namespace MediaPlayer
 {
@@ -267,6 +268,11 @@ namespace MediaPlayer
 							var addedPaths = normalized.Select(n => n.FilePath).ToList();
 							UiHelpers.SafeInvoke(this, () => _ = StartPlaybackIfIdleAsync(addedPaths), "PlayOnAdd");
 						}
+
+						if (_faceAnalysisAutoScanPlaylist && !ct.IsCancellationRequested && !_isClosing)
+						{
+							UiHelpers.SafeInvoke(this, () => StartPlaylistFaceScan(triggeredAutomatically: true), "AutoFaceScan");
+						}
 						// The scan gate is released by OnBackgroundWorkCompleted, which also fires when the
 						// job is cancelled before it starts.
 					}
@@ -442,13 +448,15 @@ namespace MediaPlayer
 				Artist = entry.Artist ?? string.Empty,
 				Album = entry.Album ?? string.Empty,
 				Genre = entry.Genre ?? string.Empty,
-				Comment = entry.Comment ?? string.Empty
+				Comment = entry.Comment ?? string.Empty,
+				Metadata = entry.Metadata is { Count: > 0 } ? new Dictionary<string, string>(entry.Metadata) : new Dictionary<string, string>()
 			};
 		}
 
 		private async Task ClearPlaylistAsync()
 		{
 			_backgroundWork.Cancel(BackgroundWorkKind.ThumbnailGeneration);
+			_backgroundWork.Cancel(BackgroundWorkKind.FaceScan);
 			await RunPlaybackActionAsync(async () => await StopAndDisposeCurrentMediaAsync());
 			lock (_stateLock)
 			{
@@ -541,7 +549,7 @@ namespace MediaPlayer
 				Album = string.IsNullOrWhiteSpace(incoming.Album) ? existing.Album : incoming.Album,
 				Genre = string.IsNullOrWhiteSpace(incoming.Genre) ? existing.Genre : incoming.Genre,
 				Comment = string.IsNullOrWhiteSpace(incoming.Comment) ? existing.Comment : incoming.Comment,
-				Metadata = existing.Metadata.Count > 0 ? new Dictionary<string, string>(existing.Metadata) : new Dictionary<string, string>(incoming.Metadata),
+				Metadata = FaceScanMetadata.MergeMetadataPreservingFaceTags(existing.Metadata, incoming.Metadata),
 				ThumbnailPath = string.IsNullOrWhiteSpace(existing.ThumbnailPath) ? incoming.ThumbnailPath : existing.ThumbnailPath,
 				ProbingError = existing.ProbingError,
 				ProbeErrorMessage = existing.ProbeErrorMessage,
@@ -596,7 +604,7 @@ namespace MediaPlayer
 				Album = string.IsNullOrWhiteSpace(existing.Album) ? scanned.Album : existing.Album,
 				Genre = string.IsNullOrWhiteSpace(existing.Genre) ? scanned.Genre : existing.Genre,
 				Comment = string.IsNullOrWhiteSpace(existing.Comment) ? scanned.Comment : existing.Comment,
-				Metadata = existing.Metadata.Count > 0 ? new Dictionary<string, string>(existing.Metadata) : new Dictionary<string, string>(scanned.Metadata),
+				Metadata = FaceScanMetadata.MergeMetadataPreservingFaceTags(existing.Metadata, scanned.Metadata),
 				ThumbnailPath = string.IsNullOrWhiteSpace(existing.ThumbnailPath) ? scanned.ThumbnailPath : existing.ThumbnailPath,
 				ProbingError = scanned.ProbingError,
 				ProbeErrorMessage = scanned.ProbeErrorMessage,

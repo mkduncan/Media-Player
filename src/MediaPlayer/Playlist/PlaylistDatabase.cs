@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using Microsoft.Data.Sqlite;
 using System.IO;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using MediaPlayer.FaceAnalysis;
 
 namespace MediaPlayer
 {
@@ -59,12 +61,19 @@ namespace MediaPlayer
 						Filename TEXT,
 						Directory TEXT,
 						DurationMs INTEGER,
-						LastPlayed TEXT
+						LastPlayed TEXT,
+						FaceScanHash TEXT,
+						FaceSubjectsSummary TEXT,
+						Metadata TEXT
 					);";
 				using var cmd = new SqliteCommand(createTable, _connection, txn);
 				cmd.ExecuteNonQuery();
-				using var idx = new SqliteCommand("CREATE INDEX IF NOT EXISTS idx_media_filename ON MediaFiles(Filename)", _connection, txn);
-				idx.ExecuteNonQuery();
+				EnsureColumnExists("MediaFiles", "FaceScanHash", "TEXT", txn);
+				EnsureColumnExists("MediaFiles", "FaceSubjectsSummary", "TEXT", txn);
+				EnsureColumnExists("MediaFiles", "Metadata", "TEXT", txn);
+				using (var idx = new SqliteCommand("CREATE INDEX IF NOT EXISTS idx_media_filename ON MediaFiles(Filename)", _connection, txn)) idx.ExecuteNonQuery();
+				using (var idxHash = new SqliteCommand("CREATE INDEX IF NOT EXISTS idx_media_facescanhash ON MediaFiles(FaceScanHash)", _connection, txn)) idxHash.ExecuteNonQuery();
+				using (var idxSubj = new SqliteCommand("CREATE INDEX IF NOT EXISTS idx_media_facesubjects ON MediaFiles(FaceSubjectsSummary)", _connection, txn)) idxSubj.ExecuteNonQuery();
 				txn.Commit();
 			}
 			catch (Exception ex)
@@ -78,6 +87,21 @@ namespace MediaPlayer
 
 				throw;
 			}
+		}
+
+		private void EnsureColumnExists(string tableName, string columnName, string columnType, SqliteTransaction txn)
+		{
+			using var cmd = new SqliteCommand($"PRAGMA table_info({tableName});", _connection, txn);
+			using var reader = cmd.ExecuteReader();
+			var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			while (reader.Read())
+			{
+				var name = reader["name"]?.ToString();
+				if (!string.IsNullOrWhiteSpace(name)) columns.Add(name);
+			}
+			if (columns.Contains(columnName)) return;
+			using var alter = new SqliteCommand($"ALTER TABLE {tableName} ADD COLUMN {columnName} {columnType};", _connection, txn);
+			alter.ExecuteNonQuery();
 		}
 
 		private static bool IsCorruptionError(SqliteException ex) =>
@@ -127,14 +151,17 @@ namespace MediaPlayer
 				acquired = true;
 				using var txn = _connection!.BeginTransaction();
 				const string sql = @"
-					INSERT OR REPLACE INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed)
-					VALUES (@FilePath, @Filename, @Directory, @DurationMs, @LastPlayed);";
+					INSERT OR REPLACE INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata)
+					VALUES (@FilePath, @Filename, @Directory, @DurationMs, @LastPlayed, @FaceScanHash, @FaceSubjectsSummary, @Metadata);";
 				using var cmd = new SqliteCommand(sql, _connection, txn);
 				var filePathParam = cmd.Parameters.Add("@FilePath", SqliteType.Text);
 				var filenameParam = cmd.Parameters.Add("@Filename", SqliteType.Text);
 				var directoryParam = cmd.Parameters.Add("@Directory", SqliteType.Text);
 				var durationParam = cmd.Parameters.Add("@DurationMs", SqliteType.Integer);
 				var lastPlayedParam = cmd.Parameters.Add("@LastPlayed", SqliteType.Text);
+				var faceScanHashParam = cmd.Parameters.Add("@FaceScanHash", SqliteType.Text);
+				var faceSubjectsSummaryParam = cmd.Parameters.Add("@FaceSubjectsSummary", SqliteType.Text);
+				var metadataParam = cmd.Parameters.Add("@Metadata", SqliteType.Text);
 				var lastPlayed = DateTime.UtcNow.ToString("O");
 				foreach (var info in files)
 				{
@@ -145,6 +172,11 @@ namespace MediaPlayer
 						directoryParam.Value = info.Directory;
 						durationParam.Value = info.DurationMs;
 						lastPlayedParam.Value = lastPlayed;
+						faceScanHashParam.Value = FaceScanMetadata.GetScanHash(info);
+						faceSubjectsSummaryParam.Value = FaceScanMetadata.GetSubjectsDisplay(info);
+						metadataParam.Value = info.Metadata.Count > 0
+							? JsonSerializer.Serialize(info.Metadata)
+							: string.Empty;
 						cmd.ExecuteNonQuery();
 						succeeded++;
 					}
@@ -183,20 +215,14 @@ namespace MediaPlayer
 			{
 				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
 				acquired = true;
-				const string sql = "SELECT FilePath, Filename, Directory, DurationMs FROM MediaFiles WHERE FilePath = @FilePath";
+				const string sql = "SELECT FilePath, Filename, Directory, DurationMs, Metadata FROM MediaFiles WHERE FilePath = @FilePath";
 				using var cmd = new SqliteCommand(sql, _connection);
 
 				cmd.Parameters.AddWithValue("@FilePath", filePath);
 				using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
 				if (await reader.ReadAsync().ConfigureAwait(false))
 				{
-					return new VideoFileInfo
-					{
-						FilePath = reader["FilePath"].ToString() ?? string.Empty,
-						Filename = reader["Filename"].ToString() ?? string.Empty,
-						Directory = reader["Directory"].ToString() ?? string.Empty,
-						DurationMs = Convert.ToInt64(reader["DurationMs"])
-					};
+					return ReadVideoFileInfo(reader);
 				}
 			}
 			catch
@@ -220,7 +246,7 @@ namespace MediaPlayer
 			{
 				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
 				acquired = true;
-				const string sql = "SELECT FilePath, Filename, Directory, DurationMs FROM MediaFiles WHERE Filename LIKE @search LIMIT @limit";
+				const string sql = "SELECT FilePath, Filename, Directory, DurationMs, Metadata FROM MediaFiles WHERE Filename LIKE @search OR FaceSubjectsSummary LIKE @search OR Metadata LIKE @search LIMIT @limit";
 				using var cmd = new SqliteCommand(sql, _connection);
 
 				cmd.Parameters.AddWithValue("@search", "%" + searchTerm + "%");
@@ -228,13 +254,7 @@ namespace MediaPlayer
 				using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
 				while (await reader.ReadAsync().ConfigureAwait(false))
 				{
-					results.Add(new VideoFileInfo
-					{
-						FilePath = reader["FilePath"].ToString() ?? string.Empty,
-						Filename = reader["Filename"].ToString() ?? string.Empty,
-						Directory = reader["Directory"].ToString() ?? string.Empty,
-						DurationMs = Convert.ToInt64(reader["DurationMs"])
-					});
+					results.Add(ReadVideoFileInfo(reader));
 				}
 			}
 			catch (Exception ex)
@@ -277,6 +297,32 @@ namespace MediaPlayer
 			{
 				if (acquired) _semaphore.Release();
 			}
+		}
+
+		private static VideoFileInfo ReadVideoFileInfo(SqliteDataReader reader)
+		{
+			var metadata = new Dictionary<string, string>();
+			var metadataJson = reader.IsDBNull(4) ? string.Empty : reader.GetString(4);
+			if (!string.IsNullOrWhiteSpace(metadataJson))
+			{
+				try
+				{
+					metadata = JsonSerializer.Deserialize<Dictionary<string, string>>(metadataJson) ?? new Dictionary<string, string>();
+				}
+				catch (JsonException)
+				{
+					metadata = new Dictionary<string, string>();
+				}
+			}
+
+			return new VideoFileInfo
+			{
+				FilePath = reader.IsDBNull(0) ? string.Empty : reader.GetString(0),
+				Filename = reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+				Directory = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+				DurationMs = reader.IsDBNull(3) ? 0 : reader.GetInt64(3),
+				Metadata = metadata
+			};
 		}
 
 		public void Dispose()

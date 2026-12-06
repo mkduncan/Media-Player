@@ -100,11 +100,12 @@ namespace MediaPlayer.Tests
 		[Fact]
 		public void ModelManager_PinsEveryModel()
 		{
-			Assert.Equal(3, FaceOnnxModelManager.ExpectedSha256.Count);
+			Assert.Equal(4, FaceOnnxModelManager.ExpectedSha256.Count);
 			foreach (var name in new[]
 			{
 				FaceOnnxModelManager.BuffaloDetFileName,
 				FaceOnnxModelManager.BuffaloGenderAgeFileName,
+				FaceOnnxModelManager.BuffaloRecognitionFileName,
 				FaceOnnxModelManager.FairFaceEthnicityFileName
 			})
 			{

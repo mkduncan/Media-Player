@@ -140,6 +140,326 @@ namespace MediaPlayer
 			}
 		}
 
+		private void ToggleFaceAnalysisAutoScanPlaylist()
+		{
+			_faceAnalysisAutoScanPlaylist = !_faceAnalysisAutoScanPlaylist;
+			_faceAnalysisAutoScanMenuItem.Checked = _faceAnalysisAutoScanPlaylist;
+			RequestSaveUserSettings();
+
+			if (!_faceAnalysisAutoScanPlaylist)
+			{
+				SetStatus("Automatic playlist face scanning disabled");
+				return;
+			}
+
+			SetStatus("Automatic playlist face scanning enabled (already-scanned videos will be skipped)");
+			if (GetPlaylistSnapshot().Count > 0 && !_backgroundWork.IsBusy(BackgroundWorkKind.FaceScan))
+			{
+				StartPlaylistFaceScan(triggeredAutomatically: true);
+			}
+		}
+
+		// ----------------------------------------------------------------
+		// Automated playlist-wide face subject scanning
+		// ----------------------------------------------------------------
+
+		internal void StartPlaylistFaceScan(bool forceRescan = false, bool triggeredAutomatically = false)
+		{
+			if (_isClosing) return;
+
+			var snapshot = GetPlaylistSnapshot();
+			if (snapshot.Count == 0)
+			{
+				if (!triggeredAutomatically)
+				{
+					SetStatus("The playlist is empty; nothing to scan for faces");
+				}
+				return;
+			}
+
+			if (_backgroundWork.IsBusy(BackgroundWorkKind.FaceScan))
+			{
+				if (!triggeredAutomatically)
+				{
+					SetStatus("A playlist face scan is already in progress");
+				}
+				return;
+			}
+
+			var options = new FaceScanOptions(
+				EstimateAgeGender: _faceAnalysisEstimateAgeGender,
+				EstimateRace: _faceAnalysisEstimateRace,
+				MaxFramesPerVideo: Constants.FaceScanDefaultMaxFramesPerVideo,
+				ForceRescan: forceRescan);
+
+			SetStatus($"Preparing playlist face scan ({options.DescribeEnabledModules()})…");
+
+			_backgroundWork.Enqueue(BackgroundWorkKind.FaceScan, async (progress, ct) =>
+			{
+				var store = new PersistentFaceMetadataStore(_playlistDatabase);
+				var pendingToScan = new List<VideoFileInfo>();
+				int cachedSkipped = 0;
+				int missingCount = 0;
+				int cachedSubjects = 0;
+				var updatedPaths = new List<string>();
+
+				// Phase 1: check saved face_scan_hash attributes before touching ONNX models or ffmpeg,
+				// so an unchanged playlist completes immediately without loading models into memory.
+				for (int i = 0; i < snapshot.Count; i++)
+				{
+					ct.ThrowIfCancellationRequested();
+					var file = snapshot[i];
+					var info = new FileInfo(file.FilePath);
+					if (!info.Exists)
+					{
+						missingCount++;
+						continue;
+					}
+
+					var fileHash = FaceScanMetadata.ComputeFileIdentityHash(info.FullName, info.Length, info.LastWriteTimeUtc);
+					if (!FaceScanMetadata.NeedsScan(file.Metadata, fileHash, options))
+					{
+						cachedSkipped++;
+						cachedSubjects += Math.Max(0, FaceScanMetadata.GetSubjectCount(file));
+						continue;
+					}
+
+					var cached = await store.GetCachedFileAsync(file.FilePath).ConfigureAwait(false);
+					if (cached != null && !FaceScanMetadata.NeedsScan(cached.Metadata, fileHash, options))
+					{
+						var mergedMeta = FaceScanMetadata.MergeMetadataPreservingFaceTags(file.Metadata, cached.Metadata);
+						var hydrated = ClonePlaylistEntryWithFaceMetadata(file, mergedMeta, fileHash);
+						ApplyFaceScanUpdateToPlaylist(hydrated);
+						updatedPaths.Add(hydrated.FilePath);
+						cachedSkipped++;
+						cachedSubjects += Math.Max(0, FaceScanMetadata.GetSubjectCount(hydrated));
+						continue;
+					}
+
+					pendingToScan.Add(file);
+				}
+
+				if (updatedPaths.Count > 0)
+				{
+					await UpdatePlaylistRowsForPathsAsync(updatedPaths).ConfigureAwait(false);
+				}
+
+				if (pendingToScan.Count == 0)
+				{
+					var upToDateMessage = BuildFaceScanCompletionMessage(
+						new PlaylistFaceScanSummary(snapshot.Count, 0, cachedSkipped, 0, missingCount, cachedSubjects),
+						options);
+					await FinishPlaylistFaceScanUiAsync(upToDateMessage, rowsChanged: updatedPaths.Count > 0).ConfigureAwait(false);
+					return;
+				}
+
+				// Phase 2: download & verify required ONNX models on demand for the videos that need scanning.
+				using var modelManager = new FaceOnnxModelManager();
+				using var batchAnalyzer = new FacialAnalyzer();
+				var extractor = new FfmpegVideoFrameExtractor();
+				extractor.FfmpegMissing += OnFfmpegMissing;
+
+				try
+				{
+					void ReportModelProgress(string msg) =>
+						progress.Report(new BackgroundWorkProgress(0, snapshot.Count, msg));
+
+					await modelManager.EnsureBuffaloModelsPresentAsync(
+						options.EstimateAgeGender,
+						ReportModelProgress,
+						ct,
+						requireRecognition: true).ConfigureAwait(false);
+
+					var effectiveRace = options.EstimateRace;
+					if (effectiveRace)
+					{
+						try
+						{
+							await modelManager.EnsureModelPresentAsync(
+								FaceOnnxModelManager.FairFaceEthnicityFileName,
+								FaceOnnxModelManager.FairFaceDownloadUrl,
+								ct,
+								ReportModelProgress).ConfigureAwait(false);
+						}
+						catch (OperationCanceledException)
+						{
+							throw;
+						}
+						catch (Exception ex)
+						{
+							effectiveRace = false;
+							Logger.Log(Logger.Level.Warning,
+								$"Playlist face scan: race/ethnicity model unavailable, continuing without it: {ex.Message}");
+						}
+					}
+
+					batchAnalyzer.LoadDetector(FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloDetFileName));
+					batchAnalyzer.LoadRecognitionModel(FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloRecognitionFileName));
+					if (options.EstimateAgeGender)
+					{
+						batchAnalyzer.LoadGenderAgeModel(FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloGenderAgeFileName));
+					}
+					if (effectiveRace)
+					{
+						batchAnalyzer.LoadEthnicityModel(FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.FairFaceEthnicityFileName));
+					}
+
+					if (!batchAnalyzer.HasWorkingDetector)
+					{
+						UiHelpers.SafeInvoke(this, () => SetStatus("Playlist face scan: face detector model could not be loaded (see log)"), "FaceScanNoDetector");
+						return;
+					}
+
+					var effectiveOptions = options with
+					{
+						EstimateAgeGender = options.EstimateAgeGender && batchAnalyzer.HasGenderAgeModel,
+						EstimateRace = effectiveRace && batchAnalyzer.HasEthnicityModel
+					};
+
+					var scanner = new PlaylistFaceScanner(extractor, batchAnalyzer, store);
+					var scanProgress = new Progress<PlaylistFaceScanProgress>(p =>
+					{
+						var overallCompleted = cachedSkipped + missingCount + p.Completed;
+						progress.Report(new BackgroundWorkProgress(overallCompleted, snapshot.Count, p.Message));
+					});
+
+					void OnFileFaceScanned(VideoFileInfo updated)
+					{
+						ApplyFaceScanUpdateToPlaylist(updated);
+						lock (_scanPendingRowLock)
+						{
+							_scanPendingRowPaths.Add(updated.FilePath);
+						}
+						ScheduleScanRowUpdate();
+					}
+
+					var batchSummary = await scanner.ScanPlaylistAsync(
+						pendingToScan,
+						effectiveOptions,
+						scanProgress,
+						OnFileFaceScanned,
+						ct).ConfigureAwait(false);
+
+					await FlushScanRowUpdatesAsync().ConfigureAwait(false);
+
+					var combined = new PlaylistFaceScanSummary(
+						snapshot.Count,
+						batchSummary.ScannedCount,
+						cachedSkipped + batchSummary.SkippedCount,
+						batchSummary.FailedCount,
+						missingCount + batchSummary.MissingCount,
+						cachedSubjects + batchSummary.TotalUniqueSubjects);
+
+					var summaryMessage = BuildFaceScanCompletionMessage(combined, effectiveOptions);
+					await FinishPlaylistFaceScanUiAsync(summaryMessage, rowsChanged: batchSummary.ScannedCount > 0 || updatedPaths.Count > 0)
+						.ConfigureAwait(false);
+				}
+				catch (OperationCanceledException)
+				{
+					await FlushScanRowUpdatesAsync().ConfigureAwait(false);
+					UiHelpers.SafeInvoke(this, () => SetStatus("Playlist face scan cancelled"), "FaceScanCancelled");
+					throw;
+				}
+				catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or FileNotFoundException)
+				{
+					UiHelpers.SafeInvoke(this, () => SetStatus("Playlist face scan requires FFmpeg on PATH to sample video frames"), "FaceScanNoFfmpeg");
+				}
+				catch (Exception ex)
+				{
+					Logger.Log(Logger.Level.Warning, $"Playlist face scan failed: {ex.Message}");
+					UiHelpers.SafeInvoke(this, () => SetStatus($"Playlist face scan failed: {ex.Message}"), "FaceScanFailed");
+				}
+				finally
+				{
+					extractor.FfmpegMissing -= OnFfmpegMissing;
+				}
+			}, cancelSameKindQueued: false);
+		}
+
+		private void ApplyFaceScanUpdateToPlaylist(VideoFileInfo updated)
+		{
+			lock (_stateLock)
+			{
+				if (TryGetPlaylistIndexLocked(updated.FilePath, out var index))
+				{
+					_playlist[index] = MergeScanIntoEntry(_playlist[index], updated);
+				}
+			}
+		}
+
+		private static VideoFileInfo ClonePlaylistEntryWithFaceMetadata(
+			VideoFileInfo existing,
+			Dictionary<string, string> metadata,
+			string fileHash) => new()
+		{
+			FilePath = existing.FilePath,
+			Filename = existing.Filename,
+			Extension = existing.Extension,
+			Directory = existing.Directory,
+			FileSize = existing.FileSize,
+			LastModified = existing.LastModified,
+			LastAccessed = existing.LastAccessed,
+			CreationDate = existing.CreationDate,
+			DurationMs = existing.DurationMs,
+			Width = existing.Width,
+			Height = existing.Height,
+			FrameRate = existing.FrameRate,
+			VideoBitrate = existing.VideoBitrate,
+			VideoCodec = existing.VideoCodec,
+			FormatName = existing.FormatName,
+			PixelFormat = existing.PixelFormat,
+			AspectRatio = existing.AspectRatio,
+			HasAudio = existing.HasAudio,
+			AudioChannels = existing.AudioChannels,
+			AudioSampleRate = existing.AudioSampleRate,
+			AudioBitrate = existing.AudioBitrate,
+			AudioCodec = existing.AudioCodec,
+			Title = existing.Title,
+			Artist = existing.Artist,
+			Album = existing.Album,
+			Genre = existing.Genre,
+			Comment = existing.Comment,
+			Metadata = metadata,
+			ThumbnailPath = existing.ThumbnailPath,
+			ProbingError = existing.ProbingError,
+			ProbeErrorMessage = existing.ProbeErrorMessage,
+			FileHash = string.IsNullOrWhiteSpace(fileHash) ? existing.FileHash : fileHash,
+			LastScanned = existing.LastScanned,
+			ScanCount = existing.ScanCount
+		};
+
+		private async Task FinishPlaylistFaceScanUiAsync(string statusMessage, bool rowsChanged)
+		{
+			if (rowsChanged)
+			{
+				bool resorted;
+				lock (_stateLock)
+				{
+					resorted = SortPlaylistLocked();
+				}
+
+				if (resorted || !string.IsNullOrWhiteSpace(_activePlaylistSearchTerm))
+				{
+					await RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true).ConfigureAwait(false);
+				}
+			}
+
+			UiHelpers.SafeInvoke(this, () => SetStatus(statusMessage), "FaceScanComplete");
+		}
+
+		internal static string BuildFaceScanCompletionMessage(PlaylistFaceScanSummary summary, FaceScanOptions options)
+		{
+			var parts = new List<string>(4);
+			if (summary.ScannedCount > 0) parts.Add($"{summary.ScannedCount:N0} scanned");
+			if (summary.SkippedCount > 0) parts.Add($"{summary.SkippedCount:N0} cached");
+			if (summary.FailedCount > 0) parts.Add($"{summary.FailedCount:N0} failed");
+			if (summary.MissingCount > 0) parts.Add($"{summary.MissingCount:N0} missing");
+			if (parts.Count == 0) parts.Add("0 videos");
+
+			var subjectWord = summary.TotalUniqueSubjects == 1 ? "unique subject" : "unique subjects";
+			return $"Face scan complete: {string.Join(", ", parts)} — {summary.TotalUniqueSubjects:N0} {subjectWord} ({options.DescribeEnabledModules()})";
+		}
+
 		private void ToggleFaceAnalysisShowBoxes()
 		{
 			_faceAnalysisShowBoxes = !_faceAnalysisShowBoxes;
@@ -350,7 +670,7 @@ namespace MediaPlayer
 			return (ageGenderFailed, raceFailed);
 		}
 
-		/// <summary>Removes snapshots left behind by a crash.</summary>
+		/// <summary>Removes snapshots and temporary scan frame directories left behind by a crash.</summary>
 		private static void CleanUpFaceAnalysisArtifacts(string snapshotDirectory)
 		{
 			if (Interlocked.Exchange(ref _faceArtifactsCleaned, 1) == 1) return;
@@ -359,6 +679,10 @@ namespace MediaPlayer
 				foreach (var file in Directory.EnumerateFiles(snapshotDirectory, "*.png"))
 				{
 					File.Delete(file);
+				}
+				foreach (var dir in Directory.EnumerateDirectories(snapshotDirectory, "scan_*"))
+				{
+					Directory.Delete(dir, recursive: true);
 				}
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

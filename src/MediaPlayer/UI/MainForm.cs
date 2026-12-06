@@ -54,6 +54,7 @@ namespace MediaPlayer
 		private bool _faceAnalysisShowBoxes = true;
 		private bool _faceAnalysisEstimateAgeGender;
 		private bool _faceAnalysisEstimateRace;
+		private bool _faceAnalysisAutoScanPlaylist;
 		private Rectangle _previousBounds;
 		private FormWindowState _windowStateBeforeFullscreen = FormWindowState.Normal;
 		private PlaylistViewMode _playlistViewMode = PlaylistViewMode.Details;
@@ -82,6 +83,7 @@ namespace MediaPlayer
 		private ToolStripMenuItem _loadPlaylistMenuItem = null!;
 		private ToolStripMenuItem _savePlaylistMenuItem = null!;
 		private ToolStripMenuItem _rescanMenuItem = null!;
+		private ToolStripMenuItem _scanPlaylistFacesMenuItem = null!;
 		private SplitContainer _splitContainer = null!;
 		private Panel _controlPanel = null!;
 		private Panel _videoHostPanel = null!;
@@ -129,6 +131,7 @@ namespace MediaPlayer
 		private ToolStripMenuItem _faceAnalysisShowBoxesMenuItem = null!;
 		private ToolStripMenuItem _faceAnalysisAgeGenderMenuItem = null!;
 		private ToolStripMenuItem _faceAnalysisRaceMenuItem = null!;
+		private ToolStripMenuItem _faceAnalysisAutoScanMenuItem = null!;
 		private ToolStripMenuItem _playlistViewDetailsItem = null!;
 		private ToolStripMenuItem _playlistViewThumbnailsItem = null!;
 		private ToolStripMenuItem _playlistViewHiddenItem = null!;
@@ -361,7 +364,8 @@ namespace MediaPlayer
 		{
 			"All fields", "Display name", "Title", "Artist", "Album", "Genre", "Comment",
 			"Filename", "Directory", "File path", "Extension", "Format", "Video codec",
-			"Audio codec", "Resolution", "Embedded metadata"
+			"Audio codec", "Resolution", "Embedded metadata",
+			"Face subjects", "Face age", "Face gender", "Face race/ethnicity"
 		};
 
 		private void SetupMenu()
@@ -485,18 +489,22 @@ namespace MediaPlayer
 			};
 			_faceAnalysisAgeGenderMenuItem = new ToolStripMenuItem("Estimate Age and Gender", null, (_, __) => ToggleFaceAnalysisEstimateAgeGender());
 			_faceAnalysisRaceMenuItem = new ToolStripMenuItem("Estimate Race / Ethnicity", null, (_, __) => ToggleFaceAnalysisEstimateRace());
+			_faceAnalysisAutoScanMenuItem = new ToolStripMenuItem("Auto-Scan Added Videos for Faces", null, (_, __) => ToggleFaceAnalysisAutoScanPlaylist());
 			viewMenu.DropDownItems.AddRange(new ToolStripItem[] { playlistViewMenu, _showExtendedColumnsMenuItem, displayMenu });
 			viewMenu.DropDownItems.Add(new ToolStripSeparator());
 			viewMenu.DropDownItems.Add(_faceAnalysisEnableMenuItem);
 			viewMenu.DropDownItems.Add(_faceAnalysisShowBoxesMenuItem);
 			viewMenu.DropDownItems.Add(_faceAnalysisAgeGenderMenuItem);
 			viewMenu.DropDownItems.Add(_faceAnalysisRaceMenuItem);
+			viewMenu.DropDownItems.Add(_faceAnalysisAutoScanMenuItem);
 			viewMenu.DropDownItems.Add(new ToolStripSeparator());
 			viewMenu.DropDownItems.Add(themeMenu);
 
 			var toolsMenu = new ToolStripMenuItem("&Tools");
 			_rescanMenuItem = WithIcon(new ToolStripMenuItem("Rescan Last Folder", null, async (_, __) => await RescanLastDirectoryAsync()), IconType.Refresh);
+			_scanPlaylistFacesMenuItem = WithIcon(new ToolStripMenuItem("Scan Playlist for Faces", null, (_, __) => StartPlaylistFaceScan()), IconType.FaceScan);
 			toolsMenu.DropDownItems.Add(_rescanMenuItem);
+			toolsMenu.DropDownItems.Add(_scanPlaylistFacesMenuItem);
 			toolsMenu.DropDownItems.Add(new ToolStripSeparator());
 			toolsMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Database Viewer...", null, (_, __) => ShowDatabaseViewer()), IconType.Database));
 			toolsMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Clean Cache...", null, async (_, __) => await CleanupCacheAsync()), IconType.Broom));
@@ -543,7 +551,7 @@ namespace MediaPlayer
 				AccessibleName = "Playlist metadata filter"
 			};
 			_filterSearchStrip.TextBox.AccessibleName = "Playlist metadata filter";
-			_filterSearchStrip.TextBox.PlaceholderText = "Filter (e.g. codec:h264 or ext:mkv)";
+			_filterSearchStrip.TextBox.PlaceholderText = "Filter (e.g. codec:h264, gender:female, age:25-40)";
 			_filterSearchStrip.TextChanged += async (_, __) =>
 			{
 				RequestSaveUserSettings();
@@ -587,6 +595,10 @@ namespace MediaPlayer
 				13 => PlaylistFilterField.AudioCodec,
 				14 => PlaylistFilterField.Resolution,
 				15 => PlaylistFilterField.Metadata,
+				16 => PlaylistFilterField.FaceSubjects,
+				17 => PlaylistFilterField.FaceAge,
+				18 => PlaylistFilterField.FaceGender,
+				19 => PlaylistFilterField.FaceRace,
 				_ => PlaylistFilterField.All
 			};
 		}
@@ -933,6 +945,7 @@ namespace MediaPlayer
 				await ClearPlaylistAsync();
 		}), IconType.Trash));
 		_playlistContextMenuStrip.Items.Add(new ToolStripSeparator());
+			_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem("Scan Playlist for Faces", null, (_, __) => StartPlaylistFaceScan()), IconType.FaceScan));
 			_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem("Open File Location", null, (_, __) => OpenPlaylistItemFileLocation()), IconType.Folder));
 			BuildPlaylistColumnsContextMenu(_playlistContextMenuStrip);
 		

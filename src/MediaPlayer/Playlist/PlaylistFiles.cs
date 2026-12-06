@@ -16,6 +16,8 @@ namespace MediaPlayer
 		public string Genre { get; set; } = string.Empty;
 		public string Comment { get; set; } = string.Empty;
 		public long DurationMs { get; set; }
+		[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+		public Dictionary<string, string>? Metadata { get; set; }
 	}
 
 	/// <summary>Reads and writes M3U/M3U8, XSPF, and JSON playlists.</summary>
@@ -186,7 +188,8 @@ namespace MediaPlayer
 					Album = entry.Album ?? string.Empty,
 					Genre = entry.Genre ?? string.Empty,
 					Comment = entry.Comment ?? string.Empty,
-					DurationMs = Math.Max(0, entry.DurationMs)
+					DurationMs = Math.Max(0, entry.DurationMs),
+					Metadata = entry.Metadata is { Count: > 0 } ? new Dictionary<string, string>(entry.Metadata) : null
 				});
 				if (entries.Count >= MaxEntries) break;
 			}
@@ -260,7 +263,8 @@ namespace MediaPlayer
 				Album = f.Album,
 				Genre = f.Genre,
 				Comment = f.Comment,
-				DurationMs = f.DurationMs
+				DurationMs = f.DurationMs,
+				Metadata = f.Metadata.Count > 0 ? new Dictionary<string, string>(f.Metadata) : null
 			}), Newtonsoft.Json.Formatting.Indented);
 
 		/// <summary>Resolves a playlist location (absolute path, relative path, or file:// URI) to an
