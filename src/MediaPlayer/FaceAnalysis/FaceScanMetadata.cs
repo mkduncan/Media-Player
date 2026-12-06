@@ -14,7 +14,8 @@ namespace MediaPlayer.FaceAnalysis
 		bool EstimateAgeGender = false,
 		bool EstimateRace = false,
 		int MaxFramesPerVideo = Constants.FaceScanDefaultMaxFramesPerVideo,
-		bool ForceRescan = false)
+		bool ForceRescan = false,
+		bool LinkAcrossVideos = false)
 	{
 		/// <summary>
 		/// Canonical module fingerprint folded into <see cref="FaceScanMetadata.ScanHashKey"/> so changing
@@ -259,7 +260,7 @@ namespace MediaPlayer.FaceAnalysis
 				{
 					attrs.Add(s.AppearanceCount == 1 ? "1 frame" : $"{s.AppearanceCount} frames");
 				}
-				entries.Add($"Subject {s.SubjectId} ({string.Join(", ", attrs)})");
+				entries.Add($"{s.EffectiveName} ({string.Join(", ", attrs)})");
 			}
 
 			return string.Join("; ", entries);
@@ -267,7 +268,7 @@ namespace MediaPlayer.FaceAnalysis
 
 		public static string FormatSubjectEntry(ClassifiedFaceSubject subject)
 		{
-			var parts = new List<string>(6) { $"Subject {subject.SubjectId}" };
+			var parts = new List<string>(6) { subject.EffectiveName };
 			if (subject.EstimatedAge.HasValue)
 			{
 				var ageText = subject.AgeMin.HasValue && subject.AgeMax.HasValue && subject.AgeMin.Value != subject.AgeMax.Value

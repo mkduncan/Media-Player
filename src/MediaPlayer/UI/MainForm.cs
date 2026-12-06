@@ -55,6 +55,7 @@ namespace MediaPlayer
 		private bool _faceAnalysisEstimateAgeGender;
 		private bool _faceAnalysisEstimateRace;
 		private bool _faceAnalysisAutoScanPlaylist;
+		private bool _faceAnalysisLinkAcrossVideos;
 		private Rectangle _previousBounds;
 		private FormWindowState _windowStateBeforeFullscreen = FormWindowState.Normal;
 		private PlaylistViewMode _playlistViewMode = PlaylistViewMode.Details;
@@ -84,6 +85,8 @@ namespace MediaPlayer
 		private ToolStripMenuItem _savePlaylistMenuItem = null!;
 		private ToolStripMenuItem _rescanMenuItem = null!;
 		private ToolStripMenuItem _scanPlaylistFacesMenuItem = null!;
+		private ToolStripMenuItem _manageFaceSubjectsMenuItem = null!;
+		private ToolStripMenuItem _clearFaceDataMenuItem = null!;
 		private SplitContainer _splitContainer = null!;
 		private Panel _controlPanel = null!;
 		private Panel _videoHostPanel = null!;
@@ -132,6 +135,7 @@ namespace MediaPlayer
 		private ToolStripMenuItem _faceAnalysisAgeGenderMenuItem = null!;
 		private ToolStripMenuItem _faceAnalysisRaceMenuItem = null!;
 		private ToolStripMenuItem _faceAnalysisAutoScanMenuItem = null!;
+		private ToolStripMenuItem _faceAnalysisLinkAcrossVideosMenuItem = null!;
 		private ToolStripMenuItem _playlistViewDetailsItem = null!;
 		private ToolStripMenuItem _playlistViewThumbnailsItem = null!;
 		private ToolStripMenuItem _playlistViewHiddenItem = null!;
@@ -482,14 +486,31 @@ namespace MediaPlayer
 				_themeMenuItems[theme] = item;
 				themeMenu.DropDownItems.Add(item);
 			}
-			_faceAnalysisEnableMenuItem = new ToolStripMenuItem("Enable Face Detection", null, (_, __) => ToggleFaceAnalysisEnabled());
+			_faceAnalysisEnableMenuItem = new ToolStripMenuItem("Enable Face Detection", null, (_, __) => ToggleFaceAnalysisEnabled())
+			{
+				AccessibleName = "Enable Face Detection"
+			};
 			_faceAnalysisShowBoxesMenuItem = new ToolStripMenuItem("Show Face Bounding Boxes", null, (_, __) => ToggleFaceAnalysisShowBoxes())
 			{
-				Checked = true
+				Checked = true,
+				AccessibleName = "Show Face Bounding Boxes"
 			};
-			_faceAnalysisAgeGenderMenuItem = new ToolStripMenuItem("Estimate Age and Gender", null, (_, __) => ToggleFaceAnalysisEstimateAgeGender());
-			_faceAnalysisRaceMenuItem = new ToolStripMenuItem("Estimate Race / Ethnicity", null, (_, __) => ToggleFaceAnalysisEstimateRace());
-			_faceAnalysisAutoScanMenuItem = new ToolStripMenuItem("Auto-Scan Added Videos for Faces", null, (_, __) => ToggleFaceAnalysisAutoScanPlaylist());
+			_faceAnalysisAgeGenderMenuItem = new ToolStripMenuItem("Estimate Age and Gender", null, (_, __) => ToggleFaceAnalysisEstimateAgeGender())
+			{
+				AccessibleName = "Estimate Age and Gender"
+			};
+			_faceAnalysisRaceMenuItem = new ToolStripMenuItem("Estimate Race / Ethnicity", null, (_, __) => ToggleFaceAnalysisEstimateRace())
+			{
+				AccessibleName = "Estimate Race and Ethnicity"
+			};
+			_faceAnalysisAutoScanMenuItem = new ToolStripMenuItem("Auto-Scan Added Videos for Faces", null, (_, __) => ToggleFaceAnalysisAutoScanPlaylist())
+			{
+				AccessibleName = "Auto-Scan Added Videos for Faces"
+			};
+			_faceAnalysisLinkAcrossVideosMenuItem = new ToolStripMenuItem("Link Face Subjects Across Videos", null, (_, __) => ToggleFaceAnalysisLinkAcrossVideos())
+			{
+				AccessibleName = "Link Face Subjects Across Videos"
+			};
 			viewMenu.DropDownItems.AddRange(new ToolStripItem[] { playlistViewMenu, _showExtendedColumnsMenuItem, displayMenu });
 			viewMenu.DropDownItems.Add(new ToolStripSeparator());
 			viewMenu.DropDownItems.Add(_faceAnalysisEnableMenuItem);
@@ -497,14 +518,28 @@ namespace MediaPlayer
 			viewMenu.DropDownItems.Add(_faceAnalysisAgeGenderMenuItem);
 			viewMenu.DropDownItems.Add(_faceAnalysisRaceMenuItem);
 			viewMenu.DropDownItems.Add(_faceAnalysisAutoScanMenuItem);
+			viewMenu.DropDownItems.Add(_faceAnalysisLinkAcrossVideosMenuItem);
 			viewMenu.DropDownItems.Add(new ToolStripSeparator());
 			viewMenu.DropDownItems.Add(themeMenu);
 
 			var toolsMenu = new ToolStripMenuItem("&Tools");
 			_rescanMenuItem = WithIcon(new ToolStripMenuItem("Rescan Last Folder", null, async (_, __) => await RescanLastDirectoryAsync()), IconType.Refresh);
-			_scanPlaylistFacesMenuItem = WithIcon(new ToolStripMenuItem("Scan Playlist for Faces", null, (_, __) => StartPlaylistFaceScan()), IconType.FaceScan);
+			_scanPlaylistFacesMenuItem = WithIcon(new ToolStripMenuItem("Scan Playlist for Faces", null, (_, __) => StartPlaylistFaceScan())
+			{
+				AccessibleName = "Scan Playlist for Faces"
+			}, IconType.FaceScan);
+			_manageFaceSubjectsMenuItem = WithIcon(new ToolStripMenuItem("Manage Face Subjects...", null, (_, __) => ShowManageFaceSubjectsDialog())
+			{
+				AccessibleName = "Manage Face Subjects"
+			}, IconType.FaceScan);
+			_clearFaceDataMenuItem = WithIcon(new ToolStripMenuItem("Clear Face Data...", null, async (_, __) => await ClearAllFaceDataAsync(confirmPrompt: true))
+			{
+				AccessibleName = "Clear Face Data"
+			}, IconType.Broom);
 			toolsMenu.DropDownItems.Add(_rescanMenuItem);
 			toolsMenu.DropDownItems.Add(_scanPlaylistFacesMenuItem);
+			toolsMenu.DropDownItems.Add(_manageFaceSubjectsMenuItem);
+			toolsMenu.DropDownItems.Add(_clearFaceDataMenuItem);
 			toolsMenu.DropDownItems.Add(new ToolStripSeparator());
 			toolsMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Database Viewer...", null, (_, __) => ShowDatabaseViewer()), IconType.Database));
 			toolsMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Clean Cache...", null, async (_, __) => await CleanupCacheAsync()), IconType.Broom));

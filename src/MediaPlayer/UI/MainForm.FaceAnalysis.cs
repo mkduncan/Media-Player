@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -159,6 +160,183 @@ namespace MediaPlayer
 			}
 		}
 
+		private void ToggleFaceAnalysisLinkAcrossVideos()
+		{
+			_faceAnalysisLinkAcrossVideos = !_faceAnalysisLinkAcrossVideos;
+			_faceAnalysisLinkAcrossVideosMenuItem.Checked = _faceAnalysisLinkAcrossVideos;
+			RequestSaveUserSettings();
+			SetStatus(_faceAnalysisLinkAcrossVideos
+				? "Cross-video face subject linking enabled (opt-in)"
+				: "Cross-video face subject linking disabled (subjects scoped per video)");
+		}
+
+		private void ShowManageFaceSubjectsDialog()
+		{
+			if (_playlistDatabase == null)
+			{
+				SetStatus("Playlist database is not ready yet");
+				return;
+			}
+
+			using var dialog = new ManageFaceSubjectsForm(
+				_playlistDatabase,
+				_themeColors,
+				RefreshVideosAfterSubjectEditAsync);
+			dialog.ShowDialog(this);
+		}
+
+		private async Task RefreshVideosAfterSubjectEditAsync(IReadOnlyList<string> affectedPaths)
+		{
+			if (_playlistDatabase == null || affectedPaths.Count == 0) return;
+			var updatedPaths = new List<string>();
+			var store = new PersistentFaceMetadataStore(_playlistDatabase);
+
+			foreach (var path in affectedPaths)
+			{
+				var links = await _playlistDatabase.GetVideoFaceSubjectsAsync(path).ConfigureAwait(false);
+				var current = GetPlaylistSnapshot().FirstOrDefault(f =>
+					string.Equals(f.FilePath, path, StringComparison.OrdinalIgnoreCase))
+					?? await _playlistDatabase.GetFileAsync(path).ConfigureAwait(false);
+				if (current == null || links.Count == 0) continue;
+
+				// Rewrite subject labels in face_subject_N and face_subjects_summary to reflect user rename/merge.
+				var updatedMeta = new Dictionary<string, string>(current.Metadata, StringComparer.OrdinalIgnoreCase);
+				var uniqueNames = new List<string>();
+				var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+				foreach (var link in links.OrderBy(l => l.LocalSubjectId))
+				{
+					var display = string.IsNullOrWhiteSpace(link.DisplayName) ? $"Subject {link.LocalSubjectId}" : link.DisplayName.Trim();
+					var key = $"{FaceScanMetadata.SubjectKeyPrefix}{link.LocalSubjectId}";
+					if (updatedMeta.TryGetValue(key, out var existingEntry))
+					{
+						int sep = existingEntry.IndexOf(" | ", StringComparison.Ordinal);
+						updatedMeta[key] = sep >= 0 ? display + existingEntry[sep..] : display;
+					}
+					if (seenKeys.Add(link.SubjectKey))
+					{
+						uniqueNames.Add(display);
+					}
+				}
+
+				if (updatedMeta.TryGetValue(FaceScanMetadata.SubjectsSummaryKey, out var summary) && !string.IsNullOrWhiteSpace(summary))
+				{
+					var parts = summary.Split("; ", StringSplitOptions.RemoveEmptyEntries);
+					var rebuilt = new List<string>(parts.Length);
+					var usedCanonical = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+					for (int i = 0; i < parts.Length; i++)
+					{
+						var link = links.FirstOrDefault(l => l.LocalSubjectId == i + 1);
+						if (link != null && !usedCanonical.Add(link.SubjectKey))
+						{
+							continue;
+						}
+						var display = link != null && !string.IsNullOrWhiteSpace(link.DisplayName)
+							? link.DisplayName.Trim()
+							: (link != null ? $"Subject {link.LocalSubjectId}" : null);
+						if (display != null)
+						{
+							int paren = parts[i].IndexOf(" (", StringComparison.Ordinal);
+							rebuilt.Add(paren >= 0 ? display + parts[i][paren..] : display);
+						}
+						else
+						{
+							rebuilt.Add(parts[i]);
+						}
+					}
+					updatedMeta[FaceScanMetadata.SubjectsSummaryKey] = string.Join("; ", rebuilt);
+					updatedMeta[FaceScanMetadata.SubjectsCountKey] = Math.Max(1, usedCanonical.Count > 0 ? usedCanonical.Count : rebuilt.Count)
+						.ToString(System.Globalization.CultureInfo.InvariantCulture);
+				}
+
+				var updated = ClonePlaylistEntryWithFaceMetadata(current, updatedMeta, current.FileHash);
+				await store.SaveFileAsync(updated).ConfigureAwait(false);
+				ApplyFaceScanUpdateToPlaylist(updated);
+				updatedPaths.Add(updated.FilePath);
+			}
+
+			if (updatedPaths.Count > 0)
+			{
+				await UpdatePlaylistRowsForPathsAsync(updatedPaths).ConfigureAwait(false);
+			}
+		}
+
+		/// <summary>
+		/// One-click command that removes all stored face subjects, embeddings, video-subject links,
+		/// <c>face_*</c> metadata tags across <c>playlist.db</c> and volume caches, temporary snapshots,
+		/// and in-memory playlist entries.
+		/// </summary>
+		internal async Task ClearAllFaceDataAsync(bool confirmPrompt = true)
+		{
+			if (confirmPrompt)
+			{
+				var confirm = MessageBox.Show(
+					this,
+					"Delete all stored face subjects, custom names, embeddings, and face metadata from this device?\n\n" +
+					"Your video files, playlists, and non-face media metadata will not be touched.",
+					"Clear Face Data",
+					MessageBoxButtons.YesNo,
+					MessageBoxIcon.Warning);
+				if (confirm != DialogResult.Yes)
+				{
+					return;
+				}
+			}
+
+			SetStatus("Clearing all stored face data…");
+			int playlistDbCleared = _playlistDatabase != null
+				? await _playlistDatabase.ClearAllFaceDataAsync().ConfigureAwait(false)
+				: 0;
+			int cacheDbCleared = await PersistentDiskDatabase.ClearAllFaceMetadataAsync(CancellationToken.None).ConfigureAwait(false);
+
+			try
+			{
+				if (Directory.Exists(AppPaths.FaceSnapshotsDirectory))
+				{
+					foreach (var entry in Directory.EnumerateFileSystemEntries(AppPaths.FaceSnapshotsDirectory))
+					{
+						try
+						{
+							if (Directory.Exists(entry)) Directory.Delete(entry, recursive: true);
+							else File.Delete(entry);
+						}
+						catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+						{
+							Logger.Log(Logger.Level.Debug, $"Face snapshot delete skipped: {ex.Message}");
+						}
+					}
+				}
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				Logger.Log(Logger.Level.Debug, $"Face snapshot directory cleanup skipped: {ex.Message}");
+			}
+
+			var clearedPaths = new List<string>();
+			lock (_stateLock)
+			{
+				for (int i = 0; i < _playlist.Count; i++)
+				{
+					var item = _playlist[i];
+					if (item.Metadata.Keys.Any(FaceScanMetadata.IsFaceMetadataKey))
+					{
+						var cleanedMeta = new Dictionary<string, string>(item.Metadata, StringComparer.OrdinalIgnoreCase);
+						FaceScanMetadata.RemoveFaceTags(cleanedMeta);
+						_playlist[i] = ClonePlaylistEntryWithFaceMetadata(item, cleanedMeta, item.FileHash);
+						clearedPaths.Add(item.FilePath);
+					}
+				}
+			}
+
+			if (clearedPaths.Count > 0)
+			{
+				await UpdatePlaylistRowsForPathsAsync(clearedPaths).ConfigureAwait(false);
+			}
+
+			await FinishPlaylistFaceScanUiAsync(
+				$"Cleared all stored face data ({Math.Max(playlistDbCleared, cacheDbCleared)} {(Math.Max(playlistDbCleared, cacheDbCleared) == 1 ? "video" : "videos")} cleaned)",
+				rowsChanged: clearedPaths.Count > 0).ConfigureAwait(false);
+		}
+
 		// ----------------------------------------------------------------
 		// Automated playlist-wide face subject scanning
 		// ----------------------------------------------------------------
@@ -190,7 +368,8 @@ namespace MediaPlayer
 				EstimateAgeGender: _faceAnalysisEstimateAgeGender,
 				EstimateRace: _faceAnalysisEstimateRace,
 				MaxFramesPerVideo: Constants.FaceScanDefaultMaxFramesPerVideo,
-				ForceRescan: forceRescan);
+				ForceRescan: forceRescan,
+				LinkAcrossVideos: _faceAnalysisLinkAcrossVideos);
 
 			SetStatus($"Preparing playlist face scan ({options.DescribeEnabledModules()})…");
 
@@ -321,7 +500,7 @@ namespace MediaPlayer
 						EstimateRace = effectiveRace && batchAnalyzer.HasEthnicityModel
 					};
 
-					var scanner = new PlaylistFaceScanner(extractor, batchAnalyzer, store);
+					var scanner = new PlaylistFaceScanner(extractor, batchAnalyzer, store, subjectRegistryDb: _playlistDatabase);
 					var scanProgress = new Progress<PlaylistFaceScanProgress>(p =>
 					{
 						var overallCompleted = cachedSkipped + missingCount + p.Completed;

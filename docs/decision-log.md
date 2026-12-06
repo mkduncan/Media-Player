@@ -45,3 +45,19 @@ Architectural and model choices for Media Player, backed by measured data from `
 - **Decision:**
   1. Extract candidate frames with FFmpeg's `select='eq(n,0)+gt(scene,0.22)*gte(t-prev_selected_t,0.35)+gte(t-prev_selected_t,baseInterval)'` + `metadata=print:file=pts.txt` (falling back to uniform SDR extraction if unsupported), then thin candidates exceeding `MaxFramesPerVideo` with `AdaptiveFrameSelector` (prioritizing shot boundaries and motion while thinning static runs).
   2. Score every detected face with `FaceQualityScorer` (detector confidence, Laplacian focus variance, face pixel size, 5-landmark yaw/pitch/roll, exposure/contrast, and boundary/occlusion heuristics). Low-quality faces still participate in tracking and down-weighted embedding grouping, but are excluded from demographic attribute votes.
+
+---
+
+## ADR-004: Shot-Aware ByteTrack Tracklets, Average-Linkage Agglomerative Clustering, and Scoped Subjects
+
+- **Date:** 2026-12-06
+- **Status:** Accepted
+- **Context:** In v1.1.0, `FaceSubjectClusterer` grouped single-frame detections greedily across the entire video without shot boundaries, spatial tracking, or quality weighting, producing 15 predicted subjects vs 12 ground-truth subjects on the 4-clip grouping benchmark (3 spurious splits/ghosts on `two_person_dialogue` and `challenging_five_subjects`).
+- **Decision:**
+  1. Partition sampled frames into shots with `ShotBoundaryDetector` (RGB histogram distance `>= 0.24`, luma motion diff `>= 0.22`, or timestamp gap `>= 12 s`).
+  2. Within each shot, associate detections into tracklets via ByteTrack-style two-stage matching (`FaceTrackletBuilder`): Stage 1 matches high-confidence detections (`conf >= 0.70`, `quality >= 0.30`) on `0.45 * IoU + 0.55 * cosine`; Stage 2 recovers low-confidence/blurry detections (`IoU >= 0.22`, `cosine >= 0.18`). Each tracklet receives a quality-weighted (`confidence * quality`), L2-normalized embedding.
+  3. Cluster tracklets across shots via average-linkage agglomerative clustering (`threshold = 0.40`) followed by a stricter centroid consolidation pass (`threshold = 0.48`, anti-chaining minimum-link guard `>= 0.22`), strictly enforcing same-frame cannot-link.
+  4. Order subjects stably by estimated screen time descending, then first appearance ascending.
+  5. Keep subjects scoped to one video by default (`FaceAnalysisLinkAcrossVideos = false`), persist user names and merges in `PlaylistDatabase` (`FaceSubjects`, `VideoFaceSubjects`) so edits survive re-scans, and provide one-click `Tools > Clear Face Data...` across `playlist.db`, volume caches, snapshots, and in-memory state.
+- **Measured Result:** On the 4-clip multi-shot benchmark, grouping improved from `15/12` to `13/12` predicted/true subjects (`two_person_dialogue` 2/2, `panel_four_people` 4/4, `single_subject_reappearance` 1/1, `challenging_five_subjects` 6/5 due to a real background face in one source photograph), with 100.0% Pairwise F1 and 100.0% BCubed F1 on all matched observations, 5/5 video edge cases passing, and end-to-end throughput increasing from 0.30 FPS to 1.03 FPS (3.4×).
+

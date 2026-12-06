@@ -172,6 +172,109 @@ namespace MediaPlayer
 			}).ConfigureAwait(false);
 		}
 
+		/// <summary>
+		/// Strips all <c>face_*</c> metadata tags from cached entries in this volume database while
+		/// keeping non-face media metadata and thumbnails intact.
+		/// </summary>
+		public async Task<int> ClearFaceMetadataAsync()
+		{
+			if (_disposed) return 0;
+			return await WithWriteLockAsync(() =>
+			{
+				using var txn = _connection!.BeginTransaction();
+				var cleaned = new List<(string FilePath, string Json)>();
+				using (var sel = new SqliteCommand(
+					"SELECT FilePath, Metadata FROM MediaCache WHERE Metadata LIKE '%face_%';",
+					_connection, txn))
+				using (var reader = sel.ExecuteReader())
+				{
+					while (reader.Read())
+					{
+						var path = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
+						var raw = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+						var updatedJson = string.Empty;
+						if (!string.IsNullOrWhiteSpace(raw))
+						{
+							try
+							{
+								var dict = JsonConvert.DeserializeObject<Dictionary<string, string>>(raw);
+								if (dict != null)
+								{
+									FaceAnalysis.FaceScanMetadata.RemoveFaceTags(dict);
+									updatedJson = dict.Count > 0 ? JsonConvert.SerializeObject(dict) : string.Empty;
+								}
+							}
+							catch (JsonException)
+							{
+								updatedJson = string.Empty;
+							}
+						}
+						cleaned.Add((path, updatedJson));
+					}
+				}
+
+				using (var upd = new SqliteCommand(
+					"UPDATE MediaCache SET Metadata = @Json WHERE FilePath = @FilePath;",
+					_connection, txn))
+				{
+					var pJson = upd.Parameters.Add("@Json", SqliteType.Text);
+					var pPath = upd.Parameters.Add("@FilePath", SqliteType.Text);
+					foreach (var (path, json) in cleaned)
+					{
+						pJson.Value = json;
+						pPath.Value = path;
+						upd.ExecuteNonQuery();
+					}
+				}
+
+				txn.Commit();
+				return Task.FromResult(cleaned.Count);
+			}).ConfigureAwait(false);
+		}
+
+		/// <summary>
+		/// Strips all <c>face_*</c> tags across every volume cache database (both open and closed on disk).
+		/// </summary>
+		public static async Task<int> ClearAllFaceMetadataAsync(CancellationToken cancellationToken = default)
+		{
+			var cacheDir = CacheDirectory;
+			var prefix = cacheDir + "|";
+			var openForDir = DiskDatabases
+				.Where(kv => kv.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && kv.Value.IsValueCreated)
+				.Select(kv => kv.Value.Value)
+				.Where(db => !db._disposed)
+				.ToList();
+
+			int totalCleaned = 0;
+			var openPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			foreach (var db in openForDir)
+			{
+				cancellationToken.ThrowIfCancellationRequested();
+				openPaths.Add(Path.GetFullPath(db._dbPath));
+				totalCleaned += await db.ClearFaceMetadataAsync().ConfigureAwait(false);
+			}
+
+			if (!Directory.Exists(cacheDir)) return totalCleaned;
+
+			foreach (var dbFile in Directory.EnumerateFiles(cacheDir, "*_cache.db"))
+			{
+				cancellationToken.ThrowIfCancellationRequested();
+				var full = Path.GetFullPath(dbFile);
+				if (openPaths.Contains(full)) continue;
+				try
+				{
+					using var temp = CreateIsolatedForTests(full, cacheDir);
+					totalCleaned += await temp.ClearFaceMetadataAsync().ConfigureAwait(false);
+				}
+				catch (Exception ex)
+				{
+					Logger.Log(Logger.Level.Warning, $"Failed to clear face metadata from {Path.GetFileName(dbFile)}: {ex.Message}");
+				}
+			}
+
+			return totalCleaned;
+		}
+
 		public void Dispose()
 		{
 			Dispose(true);

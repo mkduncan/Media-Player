@@ -612,10 +612,26 @@ namespace MediaPlayer.FaceEval
 				var observations = new List<FaceObservation>();
 				var gtPersonByObs = new List<string?>();
 
+				var framePaths = new List<(GroupingFrame Meta, string Path)>();
 				foreach (var frameMeta in clip.Frames)
 				{
 					var framePath = Path.Combine(frameDir, $"f_{frameMeta.FrameIndex:D4}.png");
-					if (!File.Exists(framePath)) continue;
+					if (File.Exists(framePath)) framePaths.Add((frameMeta, framePath));
+				}
+
+				var frameSigs = new List<FrameVisualSignature>(framePaths.Count);
+				var frameTs = new List<long>(framePaths.Count);
+				foreach (var (meta, fp) in framePaths)
+				{
+					using var bmp = LoadBitmap(fp);
+					frameSigs.Add(FrameVisualSignature.Compute(bmp));
+					frameTs.Add(meta.FrameIndex * 500L);
+				}
+				var shotIds = ShotBoundaryDetector.DetectShots(frameSigs, frameTs);
+
+				for (int fi = 0; fi < framePaths.Count; fi++)
+				{
+					var (frameMeta, framePath) = framePaths[fi];
 					using var bmp = LoadBitmap(framePath);
 					totalFramesProcessed++;
 
@@ -627,9 +643,28 @@ namespace MediaPlayer.FaceEval
 						estimateAgeGender: true,
 						estimateRace: true);
 
+					int shotId = fi < shotIds.Length ? shotIds[fi] : 0;
 					foreach (var obs in detected)
 					{
-						observations.Add(obs);
+						observations.Add(new FaceObservation
+						{
+							FrameIndex = obs.FrameIndex,
+							ShotId = shotId,
+							TimestampMs = obs.TimestampMs,
+							Confidence = obs.Confidence,
+							Box = obs.Box,
+							QualityScore = obs.QualityScore,
+							IsGoodForAttributes = obs.IsGoodForAttributes,
+							Embedding = obs.Embedding,
+							EstimatedAge = obs.EstimatedAge,
+							Gender = obs.Gender,
+							Race = obs.Race,
+							RaceLogits = obs.RaceLogits,
+							GenderAgeGenderLogits = obs.GenderAgeGenderLogits,
+							GenderAgePredictedYears = obs.GenderAgePredictedYears,
+							FairFaceGenderLogits = obs.FairFaceGenderLogits,
+							FairFaceAgeLogits = obs.FairFaceAgeLogits
+						});
 						// Match observation to ground-truth person in this frame by IoU
 						string? matchedPerson = null;
 						float bestIoU = 0.25f;

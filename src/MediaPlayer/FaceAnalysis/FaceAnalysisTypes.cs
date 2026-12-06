@@ -67,6 +67,7 @@ namespace MediaPlayer.FaceAnalysis
 	public sealed class FaceObservation
 	{
 		public int FrameIndex { get; init; }
+		public int ShotId { get; init; }
 		public long TimestampMs { get; init; }
 		public float Confidence { get; init; }
 		public FaceBox Box { get; init; }
@@ -97,15 +98,23 @@ namespace MediaPlayer.FaceAnalysis
 	public sealed class ClassifiedFaceSubject
 	{
 		public int SubjectId { get; init; }
+		public string? SubjectKey { get; init; }
+		public string? DisplayName { get; init; }
 		public int AppearanceCount { get; init; }
+		public long ScreenTimeMs { get; init; }
 		public long FirstSeenMs { get; init; }
 		public long LastSeenMs { get; init; }
 		public float AverageConfidence { get; init; }
+		public float AverageQuality { get; init; }
+		public float[] CentroidEmbedding { get; init; } = Array.Empty<float>();
 		public int? EstimatedAge { get; init; }
 		public int? AgeMin { get; init; }
 		public int? AgeMax { get; init; }
 		public string? Gender { get; init; }
 		public string? Race { get; init; }
+
+		/// <summary>Display label: user-assigned name if set, otherwise <c>Subject {SubjectId}</c>.</summary>
+		public string EffectiveName => string.IsNullOrWhiteSpace(DisplayName) ? $"Subject {SubjectId}" : DisplayName.Trim();
 	}
 
 	/// <summary>Result of scanning one video's sampled frames for unique human subjects.</summary>
