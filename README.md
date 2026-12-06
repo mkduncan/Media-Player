@@ -17,11 +17,11 @@ A keyboard-friendly Windows desktop video player and media library browser built
 
 ## Install
 
-1. Download `MediaPlayer-1.0.0-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/mkduncan/Media-Player/releases) (substitute the version number for newer releases).
+1. Download `MediaPlayer-1.1.0-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/mkduncan/Media-Player/releases) (substitute the version number for newer releases).
 2. Verify the archive checksum in PowerShell:
 
    ```powershell
-   $actual = (Get-FileHash .\MediaPlayer-1.0.0-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+   $actual = (Get-FileHash .\MediaPlayer-1.1.0-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
    $expected = (Get-Content .\SHA256SUMS.txt).Split()[0]
    if ($actual -eq $expected) { "Checksum OK" } else { throw "Checksum mismatch: $actual != $expected" }
    ```

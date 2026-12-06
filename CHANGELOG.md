@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## 1.1.0 - 2026-12-06
+
 ### Added
 - **Independent face attribute switches**: separated **View > Estimate Age and Gender** (`FaceAnalysisEstimateAgeGender`) and **View > Estimate Race / Ethnicity** (`FaceAnalysisEstimateRace`) into independent, off-by-default settings (with automatic migration from v1.0.0's combined `FaceAnalysisEstimateAttributes` flag).
 - **Dismissible missing-FFmpeg notice**: shows a clear, dismissible in-app notice banner once per session when `ffprobe` or `ffmpeg` is missing on `PATH`, explaining that metadata columns and thumbnails are unavailable and how to install FFmpeg.
