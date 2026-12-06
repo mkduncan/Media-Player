@@ -7,15 +7,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
-- **Automated playlist-wide face-subject scanning**: added **Tools > Scan Playlist for Faces** (also in the playlist context menu) and opt-in **View > Auto-Scan Added Videos for Faces** (`FaceAnalysisAutoScanPlaylist`, off by default) to sample frames across every video in the playlist via `ffmpeg`, cluster unique human subjects per video using 5-point similarity face alignment (`FaceAligner`) and ArcFace 512-d embeddings (`w600k_r50.onnx`, SHA-256 verified), and classify each unique individual's age, gender, and race/ethnicity according to the enabled face-analysis modules.
-- **Indexable face-subject metadata and search filters**: tagged scanned videos with `face_subjects_count`, `face_subjects_summary`, `face_ages`, `face_genders`, `face_races`, and per-subject `face_subject_1..N` tags persisted across `MediaCache`, `playlist.db` (with automatic schema upgrade and indexes), and JSON playlists; added the sortable **Face Subjects** playlist column (plus **Unique Subjects** and **Face Scan Hash** in extended columns), `subject:`, `age:` (exact, range, and comparator syntax), `gender:`, `race:`/`ethnicity:`, and compound multi-tag playlist filtering, and expanded Database Viewer search to cover `Metadata`.
-- **Hash-based re-scan avoidance (`face_scan_hash`)**: saved a deterministic SHA-256 signature combining each video's file identity (path, byte size, UTC modification timestamp), scanner version, and enabled module set so automated and repeated playlist scans immediately skip unchanged videos without invoking `ffmpeg` or loading ONNX models, re-scanning only when a file changes on disk or additional face-analysis modules are enabled.
+- **MIT-licensed OpenCV YuNet face detector (`face_detection_yunet_2023mar.onnx`, ~233 KB)**: adopted YuNet as the primary detector with `2×2` overlapping small-face tiling for offline playlist scanning (`85.1%` F1, `87.3%` recall, `96.7%` small-face F1, `0` negative FPs) and single-pass `640×640` live playback detection (`9.87 FPS`), keeping `det_10g.onnx` as an automatic offline fallback ([docs/decision-log.md](docs/decision-log.md)).
+- **Shot-aware subject tracking and persistent Subject Manager**: added `ShotBoundaryDetector`, two-stage ByteTrack-style within-shot tracklet association (`FaceTrackletBuilder`), average-linkage agglomerative cross-shot clustering with quality-weighted L2 embeddings, **Tools > Manage Face Subjects...** (rename and merge subjects persisted in `playlist.db` across re-scans), opt-in **View > Link Face Subjects Across Videos** (off by default; subjects stay scoped per video), and one-click **Tools > Clear Face Data...**.
+- **Calibrated demographic estimation and honest abstention**: decoded all three FairFace heads (`race`, `gender`, 9-bucket `age`) via 5-point similarity alignment (`zoom = 1.15`), fitted temperature scaling on the disjoint calibration split, added a calibrated FairFace + `genderage.onnx` gender ensemble (`94.8%` top-1 / `97.1%` selective accuracy, ECE `0.010`), reported age as weighted median + IQR range (`59.7%` exact / `97.0%` ±1 bucket, MAE `4.74 yr`, ECE `0.033`), emitted `"uncertain"` below calibrated thresholds, and added versioned label sets (`FaceModelLabelSet`) with confident-by-default search (`uncertain`, `include:uncertain`, overlapping age ranges, and legacy aliases `SE Asian` / `Latino/Hispanic`).
+- **Automated playlist-wide face-subject scanning**: added **Tools > Scan Playlist for Faces** (also in the playlist context menu) and opt-in **View > Auto-Scan Added Videos for Faces** (`FaceAnalysisAutoScanPlaylist`, off by default), writing indexable `face_*` tags across `MediaCache`, `playlist.db`, and JSON playlists with the sortable **Face Subjects** playlist column and compound tag filters.
+- **Reproducible evaluation harness and CI accuracy floor**: added `tools/FaceEval` (`CC-BY-4.0` FairFace validation splits, multi-scale detection scenes, multi-shot grouping clips, and geometry/color-space edge cases), published measured before-and-after results in [docs/face-analysis.md](docs/face-analysis.md), and added CI accuracy floor checks (`tools/FaceEval/accuracy-floor.json`) plus SHA-256-cached real-model tests.
+- **Dependabot configuration**: added `.github/dependabot.yml` for weekly GitHub Actions and NuGet dependency updates.
 
 ### Changed
-- **Single-download `buffalo_l` extraction**: extracting `buffalo_l.zip` now also extracts and SHA-256-verifies `w600k_r50.onnx` alongside `det_10g.onnx` and `genderage.onnx`, while only loading each model into memory when needed.
-- **Metadata preservation across folder rescans**: merging `ffprobe` scan results into playlist entries now merges container tags cleanly while preserving existing `face_*` tags and saved scan hashes.
+- **Fast partial content hashing for scan caching**: replaced path+mtime hashing with `FaceScanMetadata.ComputePartialContentHash` (file length + first, middle, and last 64 KB chunks) and content-hash cache lookup so moving, renaming, or touching unchanged videos avoids re-scanning while content edits invalidate immediately.
+- **Reference-matched preprocessing, HDR/SAR video decoding, and batched ONNX inference**: added `FacePreprocessor`, Display Matrix rotation / anamorphic SAR / letterbox-bar / HDR10 PQ tone-mapping (`zscale + tonemap=hable`) normalization in `FfmpegProcessRunner`, adaptive scene-change frame sampling (`AdaptiveFrameSelector`), per-face quality scoring (`FaceQualityScorer`), single per-frame ARGB conversion, dynamic-batch ONNX inference for ArcFace and FairFace, and per-video frame progress reporting.
+- **Fail-closed model verification**: `FaceOnnxModelManager.IsVerifiedModel` now rejects any unknown or unpinned model filename.
+- **Hardened CI and release workflows**: pinned every GitHub Action to an immutable commit SHA, added tag-vs-`Directory.Build.props` version enforcement to `release.yml`, and updated `tools/Get-ReleaseNotes.ps1` to rewrite relative links to tagged GitHub URLs and include README's exact PowerShell checksum verification snippet.
 
-## 1.1.0 - 2026-12-06
+### Fixed
+- **UI visual polish**: suppressed the initial dotted focus rectangle on the `"Playback"` header row in **Help > Keyboard Shortcuts**, and rendered crisp theme-matched borders on the playlist filter field combo box and search box across all five themes (fixing the invisible white-on-white border in Light theme).
+
+## [1.1.0] - 2026-12-06
 
 ### Added
 - **Independent face attribute switches**: separated **View > Estimate Age and Gender** (`FaceAnalysisEstimateAgeGender`) and **View > Estimate Race / Ethnicity** (`FaceAnalysisEstimateRace`) into independent, off-by-default settings (with automatic migration from v1.0.0's combined `FaceAnalysisEstimateAttributes` flag).
@@ -35,7 +43,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Large and unreadable folder handling**: streamed large playlist additions (> `PlaylistUiBatchSize`) in UI batches, replaced O(N²) batch slicing and linear scan-row lookups with `GetRange` and O(1) path-index lookups, and reported clear status messages when a folder cannot be read due to access permissions.
 - **Test isolation and smoke-test fidelity**: isolated all in-process tests from `%LocalAppData%\MediaPlayer` via `AsyncLocal` overrides in `AppPaths` and directory-scoped `PersistentDiskDatabase` keys, scoped single-instance mutex/pipe names to `MEDIAPLAYER_DATA_DIR`, and made the executable smoke test fail on early exit and verify `MainForm ready`, `playlist.db`, and clean exit code `0`.
 
-## 1.0.0 - 2026-12-05
+## [1.0.0] - 2026-12-05
 
 Initial public release of Media Player.
 
@@ -46,3 +54,7 @@ Initial public release of Media Player.
 - **Optional local face detection and attribute estimation**: off-by-default SCRFD face detection (`det_10g.onnx`) and IoU cross-frame tracking with SHA-256-verified on-demand model downloads, summary bar, transparent click-through overlay, and opt-in age, gender, and FairFace 7-class race/ethnicity estimation (`genderage.onnx`, `fairface_ethnicity.onnx`).
 - **Desktop integration, theming, and accessibility**: single-instance per-user named pipe forwarding, `MEDIAPLAYER_DATA_DIR` storage override, five WCAG-checked themes (Dark, Light, Cyberpunk, Retro, Frost) with matching Windows title bars, menus, scroll bars, headers, and DPI-aware vector icons, full session persistence, keyboard context menus (`Shift+F10` / `Apps`), and accessible control names.
 - **Help, security, and release automation**: keyboard shortcuts dialog (`F1`) with all 19 shortcuts, Open Log Folder, About dialog with version and license notices, `SECURITY.md`, bundled `LICENSE` and `THIRD-PARTY-NOTICES.txt` (including full LGPL-2.1 and Apache-2.0 texts), self-contained single-file `win-x64` publish profile, CI vulnerability gate, and automated tagged GitHub releases with `SHA256SUMS.txt`.
+
+[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/mkduncan/Media-Player/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/mkduncan/Media-Player/releases/tag/v1.0.0

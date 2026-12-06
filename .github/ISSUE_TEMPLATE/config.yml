@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Security policy and reporting instructions
+  - name: Report a security vulnerability privately
+    url: https://github.com/mkduncan/Media-Player/security/advisories/new
+    about: Submit a private GitHub Security Advisory instead of posting vulnerability details in a public issue.
+  - name: Security policy
     url: https://github.com/mkduncan/Media-Player/blob/main/SECURITY.md
-    about: Read SECURITY.md before reporting a security vulnerability (do not post exploit details in public issues).
+    about: Read SECURITY.md for supported versions, safeguards, and reporting guidelines.

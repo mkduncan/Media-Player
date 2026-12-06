@@ -12,12 +12,12 @@ Security fixes are provided for the latest release line:
 
 Please do **not** post exploit details, proof-of-concept payloads, or unpatched vulnerability specifics in public GitHub issues or pull requests.
 
-To report a security issue:
+To report a security issue privately:
 
-1. **Preferred (when enabled on the repository):** Use GitHub Private Vulnerability Reporting at https://github.com/mkduncan/Media-Player/security/advisories/new.
-2. **Working fallback route today:** If the GitHub advisory form is unavailable, reach out via the contact links on the maintainer's site (https://mkduncan.github.io) or open a minimal issue titled **"Security report — request private contact"** without including vulnerability details so a private channel can be established.
+1. **Primary channel (GitHub Private Vulnerability Reporting — enabled):** Submit a private advisory directly at [https://github.com/mkduncan/Media-Player/security/advisories/new](https://github.com/mkduncan/Media-Player/security/advisories/new).
+2. **Fallback route:** If you cannot use GitHub's advisory form, reach out via the contact links on the maintainer's site (https://mkduncan.github.io) or open a minimal issue titled **"Security report — request private contact"** without including vulnerability details so a private channel can be established.
 
-Once in a private channel, please share:
+In your report, please share:
 
 - A clear description of the issue and its potential impact.
 - Step-by-step reproduction instructions (or a sanitized sample playlist/media file).
@@ -39,16 +39,17 @@ Media Player parses untrusted local playlists and media files, invokes optional 
   - Refuses to scan reparse points (symlinks/junctions) and protected OS roots (`Windows`, `Program Files`, `Program Files (x86)`) using segment-boundary path checks.
 - **Safe child-process invocation** ([FfmpegProcessRunner.cs](src/MediaPlayer/Library/FfmpegProcessRunner.cs)):
   - Runs `ffmpeg` and `ffprobe` with `UseShellExecute = false`, `CreateNoWindow = true`, and `ProcessStartInfo.ArgumentList` rather than shell-interpolated command strings, with enforced timeouts and process termination on cancellation or timeout.
-- **SHA-256-pinned model downloads** ([FaceOnnxModelManager.cs](src/MediaPlayer/FaceAnalysis/FaceOnnxModelManager.cs)):
-  - Live face detection (`Enable Face Detection`), age/gender estimation (`Estimate Age and Gender`), race/ethnicity estimation (`Estimate Race / Ethnicity`), and automatic playlist face scanning (`Auto-Scan Added Videos for Faces`) are all off by default, and no models are downloaded unless explicitly enabled or invoked via **Tools > Scan Playlist for Faces**.
-  - Downloaded ONNX models (`det_10g.onnx`, `w600k_r50.onnx`, `genderage.onnx`, and optionally `fairface_ethnicity.onnx`) are extracted or downloaded to temporary files, verified against hardcoded SHA-256 digests, and only then atomically moved into `%LocalAppData%\MediaPlayer\Models\`.
+- **Fail-closed SHA-256-pinned model downloads** ([FaceOnnxModelManager.cs](src/MediaPlayer/FaceAnalysis/FaceOnnxModelManager.cs)):
+  - Live face detection (`Enable Face Detection`), age/gender estimation (`Estimate Age and Gender`), race/ethnicity estimation (`Estimate Race / Ethnicity`), automatic playlist face scanning (`Auto-Scan Added Videos for Faces`), and cross-video subject linking (`Link Face Subjects Across Videos`) are all **off by default**; no models are downloaded unless explicitly enabled or invoked via **Tools > Scan Playlist for Faces**.
+  - Every downloaded ONNX model (`face_detection_yunet_2023mar.onnx`, `det_10g.onnx`, `w600k_r50.onnx`, `genderage.onnx`, `fairface_ethnicity.onnx`) is extracted or written to a temporary file, verified against a hardcoded SHA-256 digest (failing closed for any unknown filename or digest mismatch), and only then atomically moved into `%LocalAppData%\MediaPlayer\Models\`.
+  - All face inference runs locally on-device with no network upload, and **Tools > Clear Face Data...** removes all stored subjects, embeddings, metadata tags, and temporary snapshots in one action.
 - **Per-user single-instance IPC** ([SingleInstanceChannel.cs](src/MediaPlayer/App/SingleInstanceChannel.cs)):
   - Restricts the single-instance named pipe to the current Windows user (`PipeOptions.CurrentUserOnly`) and bounds received path counts (`10,000`) and path lengths (`32,767`).
 - **Atomic file writes and corrupt-database recovery**:
   - Settings, exported playlists, generated thumbnails, and verified models are written to sibling temporary files and moved into place atomically (`File.Move(..., overwrite: true)`).
   - Corrupt SQLite cache and playlist databases (`SQLITE_CORRUPT` / `SQLITE_NOTADB`) are quarantined and recreated automatically instead of crashing the application.
-- **Dependency auditing and release checksums**:
-  - Builds enable `NuGetAudit` across all transitive dependencies at all severities, and both CI and release workflows fail if any direct or transitive package has a known vulnerability.
+- **Dependency auditing, pinned CI actions, and release checksums**:
+  - Builds enable `NuGetAudit` across all transitive dependencies at all severities, GitHub Actions workflows pin every action to an immutable commit SHA, Dependabot monitors NuGet and Actions dependencies weekly, and both CI and release workflows fail if any direct or transitive package has a known vulnerability.
   - GitHub Releases publish a `SHA256SUMS.txt` file alongside the release archive so downloads can be verified before running.
 
 ## Upstream Dependencies
