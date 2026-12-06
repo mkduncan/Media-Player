@@ -14,6 +14,99 @@ namespace MediaPlayer
 		private const int DwmwaCaptionColor = 35;
 		private const int DwmwaTextColor = 36;
 		private const int LvmGetHeader = 0x101F;
+		private const int WmUpdateUiState = 0x0128;
+		private const int WmChangeUiState = 0x0127;
+		private const int UisSet = 1;
+		private const int UisfHideFocus = 0x1;
+
+		/// <summary>Hides WinForms initial dotted focus cues until the user navigates with the keyboard.</summary>
+		public static void HideInitialFocusCue(Control control)
+		{
+			if (!control.IsHandleCreated) return;
+			var wParam = (IntPtr)((UisfHideFocus << 16) | UisSet);
+			_ = SendMessage(control.Handle, WmUpdateUiState, wParam, IntPtr.Zero);
+			_ = SendMessage(control.Handle, WmChangeUiState, wParam, IntPtr.Zero);
+		}
+
+		/// <summary>Computes a WCAG 1.4.11 (&gt;= 3.0:1) border color for flat input controls in the active theme.</summary>
+		public static Color GetInputBorderColor(ThemeColors theme) =>
+			ThemeManager.EnsureContrast(
+				ThemeManager.Blend(theme.InputBackground, theme.Foreground, 0.45f),
+				theme.InputBackground,
+				3.3);
+
+		/// <summary>
+		/// Subclasses a flat WinForms <see cref="ComboBox"/> so its outer border is painted with a
+		/// theme-matched WCAG-visible border instead of WinForms' hardcoded white flat border.
+		/// </summary>
+		internal sealed class ThemedComboBoxBorder : NativeWindow, IDisposable
+		{
+			private const int WmPaint = 0x000F;
+			private const int WmNcPaint = 0x0085;
+			private readonly ComboBox _comboBox;
+			private Color _borderColor;
+			private bool _disposed;
+
+			public ThemedComboBoxBorder(ComboBox comboBox, Color borderColor)
+			{
+				_comboBox = comboBox;
+				_borderColor = borderColor;
+				_comboBox.HandleCreated += OnHandleCreated;
+				_comboBox.HandleDestroyed += OnHandleDestroyed;
+				if (_comboBox.IsHandleCreated)
+				{
+					AssignHandle(_comboBox.Handle);
+				}
+			}
+
+			public void SetBorderColor(Color color)
+			{
+				_borderColor = color;
+				if (_comboBox.IsHandleCreated)
+				{
+					_comboBox.Invalidate();
+				}
+			}
+
+			private void OnHandleCreated(object? sender, EventArgs e)
+			{
+				if (!_disposed && Handle == IntPtr.Zero && _comboBox.IsHandleCreated)
+				{
+					AssignHandle(_comboBox.Handle);
+				}
+			}
+
+			private void OnHandleDestroyed(object? sender, EventArgs e)
+			{
+				if (Handle != IntPtr.Zero)
+				{
+					ReleaseHandle();
+				}
+			}
+
+			protected override void WndProc(ref Message m)
+			{
+				base.WndProc(ref m);
+				if ((m.Msg == WmPaint || m.Msg == WmNcPaint) && _comboBox.Width > 2 && _comboBox.Height > 2)
+				{
+					using var g = Graphics.FromHwnd(_comboBox.Handle);
+					using var pen = new Pen(_borderColor, 1f);
+					g.DrawRectangle(pen, 0, 0, _comboBox.Width - 1, _comboBox.Height - 1);
+				}
+			}
+
+			public void Dispose()
+			{
+				if (_disposed) return;
+				_disposed = true;
+				_comboBox.HandleCreated -= OnHandleCreated;
+				_comboBox.HandleDestroyed -= OnHandleDestroyed;
+				if (Handle != IntPtr.Zero)
+				{
+					ReleaseHandle();
+				}
+			}
+		}
 
 		/// <summary>Matches the caption to the theme: dark mode on Windows 10 1809+, and the exact menu
 		/// color on Windows 11.</summary>

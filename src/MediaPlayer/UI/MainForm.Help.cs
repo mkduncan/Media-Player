@@ -103,7 +103,8 @@ namespace MediaPlayer
 						Font = groupFont,
 						ForeColor = groupFore,
 						BackColor = groupBack,
-						UseItemStyleForSubItems = true
+						UseItemStyleForSubItems = true,
+						Tag = "group"
 					};
 					list.Items.Add(headerItem);
 				}
@@ -117,8 +118,32 @@ namespace MediaPlayer
 				list.Items.Add(item);
 			}
 
+			list.ItemSelectionChanged += (_, e) =>
+			{
+				if (e.IsSelected && ReferenceEquals(e.Item?.Tag, "group"))
+				{
+					e.Item.Selected = false;
+				}
+			};
 			list.ApplyTheme(theme);
-			dialog.HandleCreated += (_, __) => WindowTheming.ApplyTitleBar(dialog, theme);
+			list.HandleCreated += (_, __) => WindowTheming.HideInitialFocusCue(list);
+			dialog.HandleCreated += (_, __) =>
+			{
+				WindowTheming.ApplyTitleBar(dialog, theme);
+				WindowTheming.HideInitialFocusCue(dialog);
+			};
+			dialog.Shown += (_, __) =>
+			{
+				// Never leave the initial focus cue parked on the "Playback" section header row.
+				if (list.Items.Count > 1)
+				{
+					list.Items[0].Focused = false;
+					list.Items[0].Selected = false;
+					list.Items[1].Focused = true;
+				}
+				WindowTheming.HideInitialFocusCue(dialog);
+				WindowTheming.HideInitialFocusCue(list);
+			};
 			dialog.Disposed += (_, __) => groupFont.Dispose();
 			dialog.KeyDown += (_, e) =>
 			{

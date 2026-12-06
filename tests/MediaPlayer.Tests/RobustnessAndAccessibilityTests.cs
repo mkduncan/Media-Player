@@ -182,6 +182,10 @@ namespace MediaPlayer.Tests
 						Assert.True(ThemeManager.ContrastRatio(item.ForeColor, item.BackColor) >= 4.5,
 							$"Item '{item.Text}' in theme {theme} failed 4.5:1 contrast ({ThemeManager.ContrastRatio(item.ForeColor, item.BackColor):F2}:1).");
 					}
+
+					var borderColor = WindowTheming.GetInputBorderColor(colors);
+					Assert.True(ThemeManager.ContrastRatio(borderColor, colors.InputBackground) >= 3.0,
+						$"Input border color in theme {theme} failed WCAG 1.4.11 3.0:1 contrast.");
 				}
 			});
 		}

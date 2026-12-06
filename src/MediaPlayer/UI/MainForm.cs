@@ -113,6 +113,7 @@ namespace MediaPlayer
 		private TransportButton _shuffleButton = null!;
 		private TransportButton _loopButton = null!;
 		private ToolStripComboBox _filterFieldStrip = null!;
+		private WindowTheming.ThemedComboBoxBorder? _filterFieldBorder;
 		private ToolStripTextBox _filterSearchStrip = null!;
 		private ToolStripButton _filterClearStrip = null!;
 		private TableLayoutPanel _playlistLayout = null!;
@@ -175,7 +176,11 @@ namespace MediaPlayer
 			Move += (_, __) => SyncFaceOverlayLayout();
 			KeyDown += OnMainFormKeyDown;
 			DpiChanged += (_, __) => { UpdateDpiScale(); ScaleControls(); ApplyMenuIcons(); };
-			Disposed += (_, __) => _nowPlayingFont?.Dispose();
+			Disposed += (_, __) =>
+			{
+				_nowPlayingFont?.Dispose();
+				_filterFieldBorder?.Dispose();
+			};
 		}
 
 		private async Task InitializeAsync()
@@ -570,7 +575,11 @@ namespace MediaPlayer
 			};
 			_filterFieldStrip.Items.AddRange(PlaylistFilterFieldLabels);
 			_filterFieldStrip.SelectedIndex = 0;
+			_filterFieldStrip.Margin = new Padding(4, 2, 6, 2);
 			_filterFieldStrip.ComboBox.AccessibleName = "Metadata filter field";
+			_filterFieldBorder = new WindowTheming.ThemedComboBoxBorder(
+				_filterFieldStrip.ComboBox,
+				WindowTheming.GetInputBorderColor(_themeColors));
 			_filterFieldStrip.SelectedIndexChanged += async (_, __) =>
 			{
 				ApplyPlaylistFilterFieldFromIndex(_filterFieldStrip.SelectedIndex);
@@ -583,6 +592,8 @@ namespace MediaPlayer
 				Alignment = ToolStripItemAlignment.Right,
 				AutoSize = false,
 				Width = 200,
+				BorderStyle = BorderStyle.FixedSingle,
+				Margin = new Padding(2, 2, 4, 2),
 				AccessibleName = "Playlist metadata filter"
 			};
 			_filterSearchStrip.TextBox.AccessibleName = "Playlist metadata filter";
@@ -1243,6 +1254,7 @@ namespace MediaPlayer
 			_filterFieldStrip.ForeColor = _themeColors.Foreground;
 			_filterFieldStrip.ComboBox.BackColor = _themeColors.InputBackground;
 			_filterFieldStrip.ComboBox.ForeColor = _themeColors.Foreground;
+			_filterFieldBorder?.SetBorderColor(WindowTheming.GetInputBorderColor(_themeColors));
 			_filterSearchStrip.BackColor = _themeColors.InputBackground;
 			_filterSearchStrip.ForeColor = _themeColors.Foreground;
 			_filterSearchStrip.TextBox.BackColor = _themeColors.InputBackground;

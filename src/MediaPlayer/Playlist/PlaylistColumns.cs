@@ -363,7 +363,7 @@ namespace MediaPlayer
 			new("filename", "Filename", 160, f => f.Filename),
 			new("extension", "Extension", 70, f => f.Extension),
 			new("directory", "Directory", 200, f => f.Directory),
-			new("faceSubjects", "Face Subjects", 190, FaceScanMetadata.GetSubjectsDisplay, CompareFaceSubjects),
+			new("faceSubjects", "Face Subjects", 380, FaceScanMetadata.GetSubjectsDisplay, CompareFaceSubjects),
 			new("probeError", "Probe Error", 80, f => f.ProbingError ? "Yes" : "No")
 		};
 
@@ -408,7 +408,7 @@ namespace MediaPlayer
 			new("probeError", "Probe Error", 90, f => f.ProbingError ? "Yes" : "No"),
 			new("probeErrorMessage", "Probe Error Message", 220, f => f.ProbeErrorMessage),
 			new("faceSubjectsCount", "Unique Subjects", 105, f => FaceScanMetadata.GetSubjectCount(f) is var c && c >= 0 ? c.ToString() : string.Empty, (a, b) => FaceScanMetadata.GetSubjectCount(a).CompareTo(FaceScanMetadata.GetSubjectCount(b))),
-			new("faceSubjects", "Face Subjects", 260, FaceScanMetadata.GetSubjectsDisplay, CompareFaceSubjects),
+			new("faceSubjects", "Face Subjects", 420, FaceScanMetadata.GetSubjectsDisplay, CompareFaceSubjects),
 			new("faceScanHash", "Face Scan Hash", 180, FaceScanMetadata.GetScanHash),
 			new("metadata", "Metadata", 300, FormatMetadata)
 		};
