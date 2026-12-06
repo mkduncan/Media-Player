@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Automated playlist-wide face-subject scanning**: added **Tools > Scan Playlist for Faces** (also in the playlist context menu) and opt-in **View > Auto-Scan Added Videos for Faces** (`FaceAnalysisAutoScanPlaylist`, off by default) to sample frames across every video in the playlist via `ffmpeg`, cluster unique human subjects per video using 5-point similarity face alignment (`FaceAligner`) and ArcFace 512-d embeddings (`w600k_r50.onnx`, SHA-256 verified), and classify each unique individual's age, gender, and race/ethnicity according to the enabled face-analysis modules.
+- **Indexable face-subject metadata and search filters**: tagged scanned videos with `face_subjects_count`, `face_subjects_summary`, `face_ages`, `face_genders`, `face_races`, and per-subject `face_subject_1..N` tags persisted across `MediaCache`, `playlist.db` (with automatic schema upgrade and indexes), and JSON playlists; added the sortable **Face Subjects** playlist column (plus **Unique Subjects** and **Face Scan Hash** in extended columns), `subject:`, `age:` (exact, range, and comparator syntax), `gender:`, `race:`/`ethnicity:`, and compound multi-tag playlist filtering, and expanded Database Viewer search to cover `Metadata`.
+- **Hash-based re-scan avoidance (`face_scan_hash`)**: saved a deterministic SHA-256 signature combining each video's file identity (path, byte size, UTC modification timestamp), scanner version, and enabled module set so automated and repeated playlist scans immediately skip unchanged videos without invoking `ffmpeg` or loading ONNX models, re-scanning only when a file changes on disk or additional face-analysis modules are enabled.
+
+### Changed
+- **Single-download `buffalo_l` extraction**: extracting `buffalo_l.zip` now also extracts and SHA-256-verifies `w600k_r50.onnx` alongside `det_10g.onnx` and `genderage.onnx`, while only loading each model into memory when needed.
+- **Metadata preservation across folder rescans**: merging `ffprobe` scan results into playlist entries now merges container tags cleanly while preserving existing `face_*` tags and saved scan hashes.
+
 ## 1.1.0 - 2026-12-06
 
 ### Added

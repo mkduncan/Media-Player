@@ -16,7 +16,7 @@ src/MediaPlayer/
   Playlist/                 Column specs, column layout, multi-level sort stack, path index, M3U/XSPF/JSON I/O, SQLite store
   Library/                  Folder scanning, ffprobe/ffmpeg runner, metadata parser, per-volume SQLite cache, thumbnails, path validation
   Infrastructure/           BackgroundWorkCoordinator (serialized cancellable work queue) and ThrottledProgress
-  FaceAnalysis/             ONNX model download/SHA-256 verification, SCRFD detection, separate opt-in age/gender and race estimation, IoU tracking, overlay window
+  FaceAnalysis/             ONNX model download/SHA-256 verification, SCRFD detection, 5-point ArcFace alignment & recognition, unique-subject clustering, playlist face scanner, scan-hash metadata, separate opt-in age/gender and race estimation, IoU tracking, overlay window
 tests/MediaPlayer.Tests/    Unit, integration, database, UI, and smoke tests
 tools/                      Icon generator script (New-AppIcon.ps1)
 docs/                       Architecture documentation and screenshots
@@ -42,7 +42,7 @@ docs/                       Architecture documentation and screenshots
 - **LibVLC callbacks never re-enter LibVLC.** Callbacks such as `EndReached` and `EncounteredError` execute on LibVLC threads and only post work to the UI thread.
 - **Playback commands are serialized.** Play, pause, stop, next, previous, rotation/normalization reloads, and seeks route through `RunPlaybackActionAsync` (`_playbackSemaphore`).
 - **Playlist state is guarded by `_stateLock`.** `_playlist`, `_currentIndex`, `_playerState`, shuffle state, `_playlistPathIndex`, and `_sortStack` are read and mutated under `_stateLock`. Never hold `_stateLock` across an `await` or UI call.
-- **Background jobs are serialized.** Media scans, thumbnail generation, and cache maintenance run through `BackgroundWorkCoordinator`. Child `ffmpeg` and `ffprobe` processes invoke executables via `ProcessStartInfo.ArgumentList` (preventing quoting/injection bugs) and are killed by PID on timeout, cancellation, or shutdown.
+- **Background jobs are serialized.** Media scans, thumbnail generation, cache maintenance, and playlist face scans run through `BackgroundWorkCoordinator`. Child `ffmpeg` and `ffprobe` processes invoke executables via `ProcessStartInfo.ArgumentList` (preventing quoting/injection bugs) and are killed by PID on timeout, cancellation, or shutdown.
 
 ## Playlist Model
 
@@ -50,7 +50,7 @@ docs/                       Architecture documentation and screenshots
 - `PlaylistPathIndex` provides O(1) path-to-index lookup and is rebuilt whenever `_playlist` is reordered.
 - Scan metadata (`MediaProbeParser`) extracts video/audio stream properties, container and stream-tag durations (including Matroska 9-digit nanosecond `DURATION` tags), and container/stream tags (`title`, `artist`, `album`, `genre`, `comment`, plus all custom tags).
 - Scan UI updates coalesce row refreshes and stream batches to the `ListView` with a generation counter that drops stale refreshes.
-- `PlaylistColumns` defines column specs and `tag:value` filtering; `PlaylistColumnLayout` manages display order and hidden columns by stable key.
+- `PlaylistColumns` defines column specs (including `Face Subjects`, `Unique Subjects`, and `Face Scan Hash`) and single- or multi-clause `tag:value` filtering (including `subject:`, `age:` ranges/comparators, `gender:`, and `race:`/`ethnicity:`); `PlaylistColumnLayout` manages display order and hidden columns by stable key.
 - `PlaylistFiles` imports/exports M3U/M3U8, XSPF (with DTDs prohibited), and JSON with 16 MB / 100,000-entry limits and atomic temp-file writes.
 
 ## Persistence
@@ -60,11 +60,11 @@ All per-user paths are centralized in `AppPaths` (`%LocalAppData%\MediaPlayer\`,
 | Store | Format | Notes |
 |---|---|---|
 | `settings.json` | JSON (`System.Text.Json`) | Debounced async saves plus synchronous close save; gate-serialized with monotonic snapshot counters and atomic temp-file swap. |
-| `playlist.db` | SQLite (WAL) | Index of scanned playlist entries upserted in batches after scanning; corrupt files are quarantined and recreated automatically. |
-| `DiskCache\{volume}_cache.db` | SQLite (WAL locally, TRUNCATE on network paths) | Per-volume `ffprobe` and directory-sentinel cache; entries invalidate automatically when file timestamps change, and corrupt files are quarantined and recreated automatically. |
+| `playlist.db` | SQLite (WAL) | Index of scanned playlist entries (including indexed `FaceScanHash`, `FaceSubjectsSummary`, and `Metadata` JSON) upserted in batches after scanning; legacy schemas upgrade automatically and corrupt files are quarantined and recreated. |
+| `DiskCache\{volume}_cache.db` | SQLite (WAL locally, TRUNCATE on network paths) | Per-volume `ffprobe`, directory-sentinel, and face-scan metadata cache (`face_scan_hash` and `face_*` tags); entries invalidate automatically when file timestamps change, and corrupt files are quarantined and recreated automatically. |
 | `thumbnails\` | PNG files | Keyed by SHA-256 of path and last-write timestamp; written to `.partial.png` before atomic move; LRU-pruned at 2 GB. |
-| `Models\` | ONNX files | Optional face-detection and attribute models (`det_10g.onnx`, `genderage.onnx`, and optionally `fairface_ethnicity.onnx`), verified by SHA-256 before atomic move. |
-| `FaceAnalysisSnapshots\` | Temporary PNGs | Per-frame snapshots while face detection is active; deleted immediately after analysis and swept on startup. |
+| `Models\` | ONNX files | Optional face-detection, recognition, and attribute models (`det_10g.onnx`, `w600k_r50.onnx`, `genderage.onnx`, and optionally `fairface_ethnicity.onnx`), verified by SHA-256 before atomic move. |
+| `FaceAnalysisSnapshots\` | Temporary PNGs / JPEGs | Per-frame snapshots while live face detection is active and per-video `scan_*` frame batches during playlist face scans; deleted immediately after analysis and swept on startup. |
 
 ## Theming and Icons
 

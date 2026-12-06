@@ -40,8 +40,8 @@ Media Player parses untrusted local playlists and media files, invokes optional 
 - **Safe child-process invocation** ([FfmpegProcessRunner.cs](src/MediaPlayer/Library/FfmpegProcessRunner.cs)):
   - Runs `ffmpeg` and `ffprobe` with `UseShellExecute = false`, `CreateNoWindow = true`, and `ProcessStartInfo.ArgumentList` rather than shell-interpolated command strings, with enforced timeouts and process termination on cancellation or timeout.
 - **SHA-256-pinned model downloads** ([FaceOnnxModelManager.cs](src/MediaPlayer/FaceAnalysis/FaceOnnxModelManager.cs)):
-  - Face detection (`Enable Face Detection`), age/gender estimation (`Estimate Age and Gender`), and race/ethnicity estimation (`Estimate Race / Ethnicity`) are all off by default, and no models are downloaded unless explicitly enabled.
-  - Downloaded ONNX models (`det_10g.onnx`, `genderage.onnx`, and optionally `fairface_ethnicity.onnx`) are extracted or downloaded to temporary files, verified against hardcoded SHA-256 digests, and only then atomically moved into `%LocalAppData%\MediaPlayer\Models\`.
+  - Live face detection (`Enable Face Detection`), age/gender estimation (`Estimate Age and Gender`), race/ethnicity estimation (`Estimate Race / Ethnicity`), and automatic playlist face scanning (`Auto-Scan Added Videos for Faces`) are all off by default, and no models are downloaded unless explicitly enabled or invoked via **Tools > Scan Playlist for Faces**.
+  - Downloaded ONNX models (`det_10g.onnx`, `w600k_r50.onnx`, `genderage.onnx`, and optionally `fairface_ethnicity.onnx`) are extracted or downloaded to temporary files, verified against hardcoded SHA-256 digests, and only then atomically moved into `%LocalAppData%\MediaPlayer\Models\`.
 - **Per-user single-instance IPC** ([SingleInstanceChannel.cs](src/MediaPlayer/App/SingleInstanceChannel.cs)):
   - Restricts the single-instance named pipe to the current Windows user (`PipeOptions.CurrentUserOnly`) and bounds received path counts (`10,000`) and path lengths (`32,767`).
 - **Atomic file writes and corrupt-database recovery**:

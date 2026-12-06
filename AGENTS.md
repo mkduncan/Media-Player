@@ -17,7 +17,7 @@ dotnet test MediaPlayer.sln
 ```
 
 - The build must finish with 0 warnings (`TreatWarningsAsErrors` is enabled).
-- All tests must pass (158 test methods / 236 test cases; keep coverage growing).
+- All tests must pass (177 test methods / 256 test cases; keep coverage growing).
 - For UI or playback changes, also run the app (`dotnet run --project src/MediaPlayer`) and exercise the change manually, since unit tests do not cover live LibVLC rendering.
 
 ## Core Invariants

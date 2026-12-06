@@ -68,8 +68,8 @@ Get-Content .\SHA256SUMS.txt
 
 - **Media Player** is MIT licensed (``LICENSE``).
 - Bundled **LibVLC** and **LibVLCSharp** are licensed under **LGPL-2.1-or-later** (see ``THIRD-PARTY-NOTICES.txt``).
-- **Optional Face Analysis** (off by default, local CPU inference via ONNX Runtime) offers three independent switches in the **View** menu:
-  - **Enable Face Detection** (``det_10g.onnx``) and **Estimate Age and Gender** (``genderage.onnx``) download InsightFace's ``buffalo_l.zip`` (~288 MB, extracted once; SHA-256 verified). InsightFace distributes ``buffalo_l`` for **non-commercial research purposes only**.
+- **Optional Face Analysis** (off by default, local CPU inference via ONNX Runtime) offers independent switches in the **View** menu plus **Tools > Scan Playlist for Faces**:
+  - **Enable Face Detection** (``det_10g.onnx``), **Scan Playlist for Faces** (``w600k_r50.onnx``), and **Estimate Age and Gender** (``genderage.onnx``) download InsightFace's ``buffalo_l.zip`` (~288 MB, extracted once; SHA-256 verified). InsightFace distributes ``buffalo_l`` for **non-commercial research purposes only**.
   - **Estimate Race / Ethnicity** downloads FairFace's ``fairface_ethnicity.onnx`` (85,160,429 bytes / ~81 MB; SHA-256 verified). Neither upstream FairFace repository (``joojs/fairface``, ``yakhyo/fairface-onnx``) publishes a license; evaluate legal suitability before commercial use or redistribution.
 "@
 

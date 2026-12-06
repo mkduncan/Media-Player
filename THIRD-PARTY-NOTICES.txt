@@ -91,13 +91,13 @@ Player release archives and are governed by their own license terms:
   thumbnails. Licensed separately by the FFmpeg project under LGPL-2.1-or-later
   or GPL depending on the build installed (https://ffmpeg.org/legal.html).
 
-- InsightFace `buffalo_l` ONNX models (`det_10g.onnx`, `genderage.onnx`)
+- InsightFace `buffalo_l` ONNX models (`det_10g.onnx`, `w600k_r50.onnx`, `genderage.onnx`)
   Downloaded on demand as `buffalo_l.zip` (~288 MB) from InsightFace GitHub
-  Releases only if the user explicitly enables Face Detection in the View menu
-  (both models are extracted once; `genderage.onnx` is only loaded when
-  Estimate Age and Gender is enabled). InsightFace distributes the `buffalo_l`
-  pretrained models for non-commercial research purposes only
-  (https://github.com/deepinsight/insightface).
+  Releases only if the user explicitly enables Face Detection or runs a playlist
+  face scan (all three models are extracted once; `genderage.onnx` and
+  `w600k_r50.onnx` are only loaded into memory when their corresponding feature
+  is active). InsightFace distributes the `buffalo_l` pretrained models for
+  non-commercial research purposes only (https://github.com/deepinsight/insightface).
 
 - FairFace ONNX model (`fairface_ethnicity.onnx`, 85,160,429 bytes / ~81 MB)
   Downloaded on demand from https://github.com/yakhyo/fairface-onnx only if the
