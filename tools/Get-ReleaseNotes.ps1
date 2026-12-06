@@ -27,7 +27,7 @@ if (-not (Test-Path $ChangelogPath)) {
     throw "Changelog not found at $ChangelogPath"
 }
 
-$lines = Get-Content -Path $ChangelogPath
+$lines = Get-Content -Path $ChangelogPath -Encoding UTF8
 $escapedVersion = [regex]::Escape($Version)
 $headingPattern = "^##\s+\[?$escapedVersion\]?(?:\s|$)"
 

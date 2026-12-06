@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-06
+
 ### Added
 - **MIT-licensed OpenCV YuNet face detector (`face_detection_yunet_2023mar.onnx`, ~233 KB)**: adopted YuNet as the primary detector with `2×2` overlapping small-face tiling for offline playlist scanning (`85.1%` F1, `87.3%` recall, `96.7%` small-face F1, `0` negative FPs) and single-pass `640×640` live playback detection (`9.87 FPS`), keeping `det_10g.onnx` as an automatic offline fallback ([docs/decision-log.md](docs/decision-log.md)).
 - **Shot-aware subject tracking and persistent Subject Manager**: added `ShotBoundaryDetector`, two-stage ByteTrack-style within-shot tracklet association (`FaceTrackletBuilder`), average-linkage agglomerative cross-shot clustering with quality-weighted L2 embeddings, **Tools > Manage Face Subjects...** (rename and merge subjects persisted in `playlist.db` across re-scans), opt-in **View > Link Face Subjects Across Videos** (off by default; subjects stay scoped per video), and one-click **Tools > Clear Face Data...**.
@@ -55,6 +57,7 @@ Initial public release of Media Player.
 - **Desktop integration, theming, and accessibility**: single-instance per-user named pipe forwarding, `MEDIAPLAYER_DATA_DIR` storage override, five WCAG-checked themes (Dark, Light, Cyberpunk, Retro, Frost) with matching Windows title bars, menus, scroll bars, headers, and DPI-aware vector icons, full session persistence, keyboard context menus (`Shift+F10` / `Apps`), and accessible control names.
 - **Help, security, and release automation**: keyboard shortcuts dialog (`F1`) with all 19 shortcuts, Open Log Folder, About dialog with version and license notices, `SECURITY.md`, bundled `LICENSE` and `THIRD-PARTY-NOTICES.txt` (including full LGPL-2.1 and Apache-2.0 texts), self-contained single-file `win-x64` publish profile, CI vulnerability gate, and automated tagged GitHub releases with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/mkduncan/Media-Player/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/mkduncan/Media-Player/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/mkduncan/Media-Player/releases/tag/v1.0.0

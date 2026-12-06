@@ -26,7 +26,7 @@ namespace MediaPlayer.Tests
 ## [1.2.0] - 2026-12-06
 
 ### Added
-- See [accessibility](docs/accessibility.md) and [face analysis](docs/face-analysis.md#section) and [external](https://example.com/ok) and [anchor](#local).
+- Improved `2×2` tiling and `±1` bucket accuracy; see [accessibility](docs/accessibility.md) and [face analysis](docs/face-analysis.md#section) and [external](https://example.com/ok) and [anchor](#local).
 
 [1.2.0]: https://github.com/mkduncan/Media-Player/compare/v1.1.0...v1.2.0
 ");
@@ -58,6 +58,9 @@ namespace MediaPlayer.Tests
 				Assert.True(proc.ExitCode == 0, $"Get-ReleaseNotes.ps1 failed ({proc.ExitCode}): {stderr} {stdout}");
 
 				var notes = File.ReadAllText(outFile);
+				Assert.Contains("2×2", notes);
+				Assert.Contains("±1", notes);
+				Assert.DoesNotContain("Ã—", notes);
 				Assert.Contains("https://github.com/mkduncan/Media-Player/blob/v1.2.0/docs/accessibility.md", notes);
 				Assert.Contains("https://github.com/mkduncan/Media-Player/blob/v1.2.0/docs/face-analysis.md#section", notes);
 				Assert.Contains("(https://example.com/ok)", notes);

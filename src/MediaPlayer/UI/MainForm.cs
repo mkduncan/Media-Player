@@ -533,11 +533,11 @@ namespace MediaPlayer
 			{
 				AccessibleName = "Scan Playlist for Faces"
 			}, IconType.FaceScan);
-			_manageFaceSubjectsMenuItem = WithIcon(new ToolStripMenuItem("Manage Face Subjects...", null, (_, __) => ShowManageFaceSubjectsDialog())
+			_manageFaceSubjectsMenuItem = WithIcon(new ToolStripMenuItem("Manage Face Subjects...", null, (_, __) => BeginInvoke(ShowManageFaceSubjectsDialog))
 			{
 				AccessibleName = "Manage Face Subjects"
 			}, IconType.FaceScan);
-			_clearFaceDataMenuItem = WithIcon(new ToolStripMenuItem("Clear Face Data...", null, async (_, __) => await ClearAllFaceDataAsync(confirmPrompt: true))
+			_clearFaceDataMenuItem = WithIcon(new ToolStripMenuItem("Clear Face Data...", null, (_, __) => BeginInvoke(() => _ = ClearAllFaceDataAsync(confirmPrompt: true)))
 			{
 				AccessibleName = "Clear Face Data"
 			}, IconType.Broom);
@@ -546,7 +546,7 @@ namespace MediaPlayer
 			toolsMenu.DropDownItems.Add(_manageFaceSubjectsMenuItem);
 			toolsMenu.DropDownItems.Add(_clearFaceDataMenuItem);
 			toolsMenu.DropDownItems.Add(new ToolStripSeparator());
-			toolsMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Database Viewer...", null, (_, __) => ShowDatabaseViewer()), IconType.Database));
+			toolsMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Database Viewer...", null, (_, __) => BeginInvoke(ShowDatabaseViewer)), IconType.Database));
 			toolsMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Clean Cache...", null, async (_, __) => await CleanupCacheAsync()), IconType.Broom));
 			toolsMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Cache Statistics...", null, async (_, __) => await ShowCacheStatisticsAsync()), IconType.BarChart));
 			_cancelBackgroundWorkMenuItem = WithIcon(new ToolStripMenuItem("Cancel Background Task", null, (_, __) => CancelBackgroundWork())

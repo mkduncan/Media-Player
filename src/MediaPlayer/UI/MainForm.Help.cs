@@ -40,7 +40,7 @@ namespace MediaPlayer
 		private ToolStripMenuItem BuildHelpMenu()
 		{
 			var helpMenu = new ToolStripMenuItem("&Help");
-			helpMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Keyboard Shortcuts", null, (_, __) => ShowKeyboardShortcuts())
+			helpMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Keyboard Shortcuts", null, (_, __) => BeginInvoke(ShowKeyboardShortcuts))
 			{
 				ShortcutKeys = Keys.F1
 			}, IconType.Keyboard));
