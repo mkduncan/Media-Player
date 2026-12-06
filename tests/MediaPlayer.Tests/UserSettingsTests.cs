@@ -125,16 +125,74 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void FaceAnalysisEstimateAttributes_DefaultsToFalseAndRoundTrips()
+		public void FaceAnalysisSwitches_DefaultToFalse()
 		{
 			var defaults = new UserSettings();
+			Assert.Equal("3", defaults.SettingsVersion);
 			Assert.False(defaults.FaceAnalysisEnabled);
-			Assert.False(defaults.FaceAnalysisEstimateAttributes);
+			Assert.False(defaults.FaceAnalysisEstimateAgeGender);
+			Assert.False(defaults.FaceAnalysisEstimateRace);
+			Assert.Null(defaults.FaceAnalysisEstimateAttributes);
+		}
 
-			var enabled = new UserSettings { FaceAnalysisEstimateAttributes = true };
-			var restored = JsonSerializer.Deserialize<UserSettings>(JsonSerializer.Serialize(enabled));
-			Assert.NotNull(restored);
-			Assert.True(restored.FaceAnalysisEstimateAttributes);
+		[Theory]
+		[InlineData(false, false)]
+		[InlineData(true, false)]
+		[InlineData(false, true)]
+		[InlineData(true, true)]
+		public async Task FaceAnalysisSwitches_RoundTripEachCombination(bool estimateAgeGender, bool estimateRace)
+		{
+			var path = Path.Combine(Path.GetTempPath(), $"mediaplayer-face-{Guid.NewGuid():N}.json");
+			try
+			{
+				var settings = new UserSettings
+				{
+					FaceAnalysisEstimateAgeGender = estimateAgeGender,
+					FaceAnalysisEstimateRace = estimateRace
+				};
+				await settings.SaveToPathAsync(path, CancellationToken.None);
+				var raw = await File.ReadAllTextAsync(path);
+				Assert.DoesNotContain(nameof(UserSettings.FaceAnalysisEstimateAttributes), raw);
+
+				var loaded = UserSettings.LoadFromPath(path);
+				Assert.Equal(estimateAgeGender, loaded.FaceAnalysisEstimateAgeGender);
+				Assert.Equal(estimateRace, loaded.FaceAnalysisEstimateRace);
+				Assert.Null(loaded.FaceAnalysisEstimateAttributes);
+			}
+			finally
+			{
+				if (File.Exists(path)) File.Delete(path);
+			}
+		}
+
+		[Theory]
+		[InlineData(true, true, true)]
+		[InlineData(false, false, false)]
+		public void LoadFromPath_MigratesLegacyCombinedFaceAttributesFlag(bool legacyFlag, bool expectedAgeGender, bool expectedRace)
+		{
+			var path = Path.Combine(Path.GetTempPath(), $"mediaplayer-legacy-{Guid.NewGuid():N}.json");
+			try
+			{
+				var legacyJson = $$"""
+				{
+				  "SettingsVersion": "2",
+				  "FaceAnalysisEnabled": true,
+				  "FaceAnalysisEstimateAttributes": {{(legacyFlag ? "true" : "false")}}
+				}
+				""";
+				File.WriteAllText(path, legacyJson);
+
+				var loaded = UserSettings.LoadFromPath(path);
+				Assert.Equal("3", loaded.SettingsVersion);
+				Assert.True(loaded.FaceAnalysisEnabled);
+				Assert.Equal(expectedAgeGender, loaded.FaceAnalysisEstimateAgeGender);
+				Assert.Equal(expectedRace, loaded.FaceAnalysisEstimateRace);
+				Assert.Null(loaded.FaceAnalysisEstimateAttributes);
+			}
+			finally
+			{
+				if (File.Exists(path)) File.Delete(path);
+			}
 		}
 	}
 }

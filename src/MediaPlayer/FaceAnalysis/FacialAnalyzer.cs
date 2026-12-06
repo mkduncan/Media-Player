@@ -132,11 +132,15 @@ namespace MediaPlayer.FaceAnalysis
 			UnloadEthnicityModel();
 		}
 
-		public FaceAnalysisFrameResult Analyze(Bitmap snapshot, FaceTrackAssigner tracker, bool estimateAttributes = false)
+		public FaceAnalysisFrameResult Analyze(
+			Bitmap snapshot,
+			FaceTrackAssigner tracker,
+			bool estimateAgeGender = false,
+			bool estimateRace = false)
 		{
 			if (_detector == null)
 			{
-				return Empty(estimateAttributes);
+				return Empty(estimateAgeGender, estimateRace);
 			}
 
 			List<FaceBox> detections;
@@ -147,11 +151,13 @@ namespace MediaPlayer.FaceAnalysis
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Warning, $"Face detection error: {ex.Message}");
-				return Empty(estimateAttributes);
+				return Empty(estimateAgeGender, estimateRace);
 			}
 
 			var tracks = tracker.Update(detections);
-			if (estimateAttributes && (_genderAgeSession != null || _fairFaceSession != null))
+			var runAgeGender = estimateAgeGender && _genderAgeSession != null;
+			var runRace = estimateRace && _fairFaceSession != null;
+			if (runAgeGender || runRace)
 			{
 				_attributeFrameCounter++;
 				foreach (var track in tracks)
@@ -162,7 +168,7 @@ namespace MediaPlayer.FaceAnalysis
 					}
 					track.LastAttributeFrame = _attributeFrameCounter;
 
-					if (_genderAgeSession != null)
+					if (runAgeGender)
 					{
 						try
 						{
@@ -175,7 +181,7 @@ namespace MediaPlayer.FaceAnalysis
 						}
 					}
 
-					if (_fairFaceSession != null)
+					if (runRace)
 					{
 						if (!TryCrop(snapshot, track.Box, marginFraction: 0.20f, out var crop))
 						{
@@ -201,7 +207,7 @@ namespace MediaPlayer.FaceAnalysis
 			return new FaceAnalysisFrameResult
 			{
 				Faces = tracks.ToArray(),
-				SummaryLine = BuildSummaryLine(tracks, estimateAttributes)
+				SummaryLine = BuildSummaryLine(tracks, estimateAgeGender, estimateRace)
 			};
 		}
 
@@ -463,25 +469,37 @@ namespace MediaPlayer.FaceAnalysis
 			return bi;
 		}
 
-		internal static string BuildSummaryLine(IReadOnlyList<TrackedFace> tracks, bool includeAttributes = false)
+		internal static string BuildSummaryLine(
+			IReadOnlyList<TrackedFace> tracks,
+			bool includeAgeGender = false,
+			bool includeRace = false)
 		{
 			if (tracks.Count == 0)
 			{
 				return "No faces detected";
 			}
 
-			if (!includeAttributes)
+			if (!includeAgeGender && !includeRace)
 			{
 				return tracks.Count == 1 ? "1 face tracked" : $"{tracks.Count} faces tracked";
 			}
 
-			return $"Ages: {{ {string.Join(", ", tracks.Select(t => t.AgeLabel))} }}; " +
-			       $"Sexes: {{ {string.Join(", ", tracks.Select(t => t.GenderLabel))} }}; " +
-			       $"Races: {{ {string.Join(", ", tracks.Select(t => t.EthnicityLabel))} }}";
+			var parts = new List<string>(3);
+			if (includeAgeGender)
+			{
+				parts.Add($"Ages: {{ {string.Join(", ", tracks.Select(t => t.AgeLabel))} }}");
+				parts.Add($"Genders: {{ {string.Join(", ", tracks.Select(t => t.GenderLabel))} }}");
+			}
+			if (includeRace)
+			{
+				parts.Add($"Races: {{ {string.Join(", ", tracks.Select(t => t.EthnicityLabel))} }}");
+			}
+
+			return string.Join("; ", parts);
 		}
 
-		private static FaceAnalysisFrameResult Empty(bool includeAttributes) =>
-			new() { Faces = [], SummaryLine = BuildSummaryLine(Array.Empty<TrackedFace>(), includeAttributes) };
+		private static FaceAnalysisFrameResult Empty(bool includeAgeGender, bool includeRace) =>
+			new() { Faces = [], SummaryLine = BuildSummaryLine(Array.Empty<TrackedFace>(), includeAgeGender, includeRace) };
 
 		private static bool IsUsable(string? path) =>
 			!string.IsNullOrWhiteSpace(path) && FaceOnnxModelManager.IsValidOnnxFile(path);

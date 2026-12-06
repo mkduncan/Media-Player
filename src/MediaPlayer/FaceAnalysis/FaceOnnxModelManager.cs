@@ -15,10 +15,12 @@ namespace MediaPlayer.FaceAnalysis
 	///
 	/// InsightFace distributes the <c>buffalo_l</c> pack as a single ZIP archive (~288 MB,
 	/// github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip);
-	/// <see cref="EnsureBuffaloModelsPresentAsync"/> downloads it on demand and extracts
-	/// <c>det_10g.onnx</c> (detection) and, when attribute estimation is enabled, <c>genderage.onnx</c>.
-	/// The FairFace ethnicity model (<c>fairface_ethnicity.onnx</c>) is a standalone file downloaded only
-	/// when attribute estimation is enabled.
+	/// <see cref="EnsureBuffaloModelsPresentAsync"/> downloads it once on demand and extracts both
+	/// <c>det_10g.onnx</c> (detection) and <c>genderage.onnx</c> (age and gender) so turning on age and
+	/// gender estimation later never re-downloads the archive. <c>genderage.onnx</c> is only loaded when
+	/// age and gender estimation is enabled.
+	/// The FairFace race/ethnicity model (<c>fairface_ethnicity.onnx</c>, 85,160,429 bytes / ~81 MB) is a
+	/// standalone file downloaded only when race/ethnicity estimation is explicitly enabled.
 	///
 	/// Every model is pinned to a SHA-256 digest. Files are written to a temporary path, verified, and
 	/// only then moved into place, so a truncated or substituted download is never cached.
@@ -110,27 +112,29 @@ namespace MediaPlayer.FaceAnalysis
 		}
 
 		/// <summary>
-		/// Ensures <c>det_10g.onnx</c> (and <c>genderage.onnx</c> when <paramref name="includeGenderAge"/> is
-		/// true) is present and verified, downloading the <c>buffalo_l</c> ZIP (~288 MB) when missing or corrupt.
+		/// Ensures <c>det_10g.onnx</c> (and <c>genderage.onnx</c> when <paramref name="requireGenderAge"/> is
+		/// true) is present and verified. Whenever <c>buffalo_l.zip</c> (~288 MB) must be downloaded, both
+		/// <c>det_10g.onnx</c> and <c>genderage.onnx</c> are extracted and verified together so enabling age
+		/// and gender estimation later does not re-download the archive.
 		/// </summary>
 		public async Task EnsureBuffaloModelsPresentAsync(
-			bool includeGenderAge,
+			bool requireGenderAge,
 			Action<string>? progressCallback,
 			CancellationToken cancellationToken)
 		{
 			Directory.CreateDirectory(GetModelsRootDirectory());
 
 			bool detReady = IsVerifiedModel(GetModelPath(BuffaloDetFileName), BuffaloDetFileName);
-			bool gaReady = !includeGenderAge || IsVerifiedModel(GetModelPath(BuffaloGenderAgeFileName), BuffaloGenderAgeFileName);
-			if (detReady && gaReady) return;
+			bool gaReady = IsVerifiedModel(GetModelPath(BuffaloGenderAgeFileName), BuffaloGenderAgeFileName);
+			if (detReady && (!requireGenderAge || gaReady)) return;
 
 			var zipTemp = Path.Combine(GetModelsRootDirectory(), $"buffalo_l.{Guid.NewGuid():N}.zip.tmp");
 			try
 			{
-				progressCallback?.Invoke("Face detection: downloading models (about 288 MB)…");
+				progressCallback?.Invoke("Face detection: downloading InsightFace models (about 288 MB)…");
 				Logger.Log(Logger.Level.Info, $"Downloading buffalo_l.zip from {BuffaloZipUrl}");
 				await DownloadToFileAsync(BuffaloZipUrl, zipTemp, pct =>
-					progressCallback?.Invoke($"Face detection: downloading models… {pct}%"), cancellationToken).ConfigureAwait(false);
+					progressCallback?.Invoke($"Face detection: downloading InsightFace models… {pct}%"), cancellationToken).ConfigureAwait(false);
 
 				progressCallback?.Invoke("Face detection: extracting models…");
 				using (var archive = ZipFile.OpenRead(zipTemp))
@@ -141,7 +145,7 @@ namespace MediaPlayer.FaceAnalysis
 						string? modelName = null;
 						if (!detReady && entry.Name.Equals(BuffaloDetFileName, StringComparison.OrdinalIgnoreCase))
 							modelName = BuffaloDetFileName;
-						else if (includeGenderAge && !gaReady && entry.Name.Equals(BuffaloGenderAgeFileName, StringComparison.OrdinalIgnoreCase))
+						else if (!gaReady && entry.Name.Equals(BuffaloGenderAgeFileName, StringComparison.OrdinalIgnoreCase))
 							modelName = BuffaloGenderAgeFileName;
 						if (modelName == null) continue;
 
@@ -159,7 +163,7 @@ namespace MediaPlayer.FaceAnalysis
 					}
 				}
 
-				var required = includeGenderAge
+				var required = requireGenderAge
 					? new[] { BuffaloDetFileName, BuffaloGenderAgeFileName }
 					: new[] { BuffaloDetFileName };
 				foreach (var name in required)
@@ -177,17 +181,23 @@ namespace MediaPlayer.FaceAnalysis
 		}
 
 		/// <summary>Ensures a standalone model is present and verified, downloading it when needed.</summary>
-		public async Task EnsureModelPresentAsync(string fileName, string downloadUrl, CancellationToken cancellationToken)
+		public async Task EnsureModelPresentAsync(
+			string fileName,
+			string downloadUrl,
+			CancellationToken cancellationToken,
+			Action<string>? progressCallback = null)
 		{
 			Directory.CreateDirectory(GetModelsRootDirectory());
 			var path = GetModelPath(fileName);
 			if (IsVerifiedModel(path, fileName)) return;
 
 			Logger.Log(Logger.Level.Info, $"Downloading model: {fileName} from {downloadUrl}");
+			progressCallback?.Invoke("Face analysis: downloading race/ethnicity model (about 81 MB)…");
 			var temp = $"{path}.{Guid.NewGuid():N}.download";
 			try
 			{
-				await DownloadToFileAsync(downloadUrl, temp, null, cancellationToken).ConfigureAwait(false);
+				await DownloadToFileAsync(downloadUrl, temp, pct =>
+					progressCallback?.Invoke($"Face analysis: downloading race/ethnicity model… {pct}%"), cancellationToken).ConfigureAwait(false);
 				CommitVerifiedFile(temp, path, fileName);
 			}
 			finally

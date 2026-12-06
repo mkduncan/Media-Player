@@ -137,10 +137,10 @@ namespace MediaPlayer.FaceAnalysis
 			base.Dispose(disposing);
 		}
 
-		/// <summary>Builds the short overlay label (<c>#3</c> for detection-only, or <c>#3 25-32F</c> when age/gender estimation is enabled).</summary>
-		public static string BuildLabel(TrackedFace face, bool includeAttributes = false)
+		/// <summary>Builds the short overlay label (<c>#3</c> for detection-only, or <c>#3 28F</c> when age and gender estimation is enabled).</summary>
+		public static string BuildLabel(TrackedFace face, bool includeAgeGender = false)
 		{
-			if (!includeAttributes)
+			if (!includeAgeGender)
 			{
 				return $"#{face.Id}";
 			}

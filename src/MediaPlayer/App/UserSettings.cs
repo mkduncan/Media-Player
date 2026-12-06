@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Windows.Forms;
 
 namespace MediaPlayer
@@ -17,7 +18,7 @@ namespace MediaPlayer
 
 	public sealed class UserSettings
 	{
-		public string SettingsVersion { get; set; } = "2";
+		public string SettingsVersion { get; set; } = "3";
 		public UITheme Theme { get; set; } = UITheme.ModernDark;
 		public int VolumePercent { get; set; } = Constants.DefaultVolumePercent;
 		public bool IsMuted { get; set; }
@@ -33,7 +34,12 @@ namespace MediaPlayer
 		public LoopMode LoopMode { get; set; } = LoopMode.None;
 		public bool FaceAnalysisEnabled { get; set; }
 		public bool FaceAnalysisShowBoxes { get; set; } = true;
-		public bool FaceAnalysisEstimateAttributes { get; set; }
+		public bool FaceAnalysisEstimateAgeGender { get; set; }
+		public bool FaceAnalysisEstimateRace { get; set; }
+
+		/// <summary>Legacy v1.0.0 combined attribute toggle; migrated on load and omitted when saving.</summary>
+		[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+		public bool? FaceAnalysisEstimateAttributes { get; set; }
 		public string? LastScannedDirectory { get; set; }
 		public float PlaybackRate { get; set; } = 1.0f;
 		public bool PlayOnAdd { get; set; } = true;
@@ -69,13 +75,29 @@ namespace MediaPlayer
 			try
 			{
 				var json = File.ReadAllText(path);
-				return JsonSerializer.Deserialize<UserSettings>(json) ?? new UserSettings();
+				var settings = JsonSerializer.Deserialize<UserSettings>(json) ?? new UserSettings();
+				settings.MigrateLegacySettings();
+				return settings;
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
 			{
 				Logger.Log(Logger.Level.Warning, $"Failed to load settings: {ex.Message}");
 				return new UserSettings();
 			}
+		}
+
+		internal void MigrateLegacySettings()
+		{
+			if (FaceAnalysisEstimateAttributes.HasValue)
+			{
+				if (FaceAnalysisEstimateAttributes.Value && !FaceAnalysisEstimateAgeGender && !FaceAnalysisEstimateRace)
+				{
+					FaceAnalysisEstimateAgeGender = true;
+					FaceAnalysisEstimateRace = true;
+				}
+				FaceAnalysisEstimateAttributes = null;
+			}
+			SettingsVersion = "3";
 		}
 
 		public void Save()

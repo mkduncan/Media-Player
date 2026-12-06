@@ -24,8 +24,10 @@ namespace MediaPlayer
 			_lastScannedDirectory = settings.LastScannedDirectory;
 			_faceAnalysisShowBoxes = settings.FaceAnalysisShowBoxes;
 			_faceAnalysisShowBoxesMenuItem.Checked = settings.FaceAnalysisShowBoxes;
-			_faceAnalysisEstimateAttributes = settings.FaceAnalysisEstimateAttributes;
-			_faceAnalysisAttributesMenuItem.Checked = settings.FaceAnalysisEstimateAttributes;
+			_faceAnalysisEstimateAgeGender = settings.FaceAnalysisEstimateAgeGender;
+			_faceAnalysisAgeGenderMenuItem.Checked = settings.FaceAnalysisEstimateAgeGender;
+			_faceAnalysisEstimateRace = settings.FaceAnalysisEstimateRace;
+			_faceAnalysisRaceMenuItem.Checked = settings.FaceAnalysisEstimateRace;
 			_faceAnalysisEnabled = settings.FaceAnalysisEnabled;
 			_faceAnalysisEnableMenuItem.Checked = settings.FaceAnalysisEnabled;
 			_faceAnalysisSummaryBar.Visible = settings.FaceAnalysisEnabled;
@@ -155,7 +157,8 @@ namespace MediaPlayer
 				LoopMode = loopMode,
 				FaceAnalysisEnabled = _faceAnalysisEnabled,
 				FaceAnalysisShowBoxes = _faceAnalysisShowBoxes,
-				FaceAnalysisEstimateAttributes = _faceAnalysisEstimateAttributes,
+				FaceAnalysisEstimateAgeGender = _faceAnalysisEstimateAgeGender,
+				FaceAnalysisEstimateRace = _faceAnalysisEstimateRace,
 				LastScannedDirectory = _lastScannedDirectory,
 				PlaybackRate = _playbackRate,
 				PlayOnAdd = _playOnAdd,

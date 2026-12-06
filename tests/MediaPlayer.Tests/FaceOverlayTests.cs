@@ -59,37 +59,42 @@ namespace MediaPlayer.Tests
 		[Fact]
 		public void BuildLabel_DetectionOnly_ShowsTrackIdOnly()
 		{
-			var face = new TrackedFace { Id = 3, AgeLabel = "25", GenderLabel = "Male" };
+			var face = new TrackedFace { Id = 3, AgeLabel = "28", GenderLabel = "Male", EthnicityLabel = "East Asian" };
 			Assert.Equal("#3", FaceOverlayForm.BuildLabel(face));
-			Assert.Equal("#3", FaceOverlayForm.BuildLabel(face, includeAttributes: false));
+			Assert.Equal("#3", FaceOverlayForm.BuildLabel(face, includeAgeGender: false));
 		}
 
 		[Theory]
-		[InlineData("Male", "#3 25-32M")]
-		[InlineData("Female", "#3 25-32F")]
-		[InlineData("—", "#3 25-32")]
-		public void BuildLabel_WithAttributes_AbbreviatesGender(string gender, string expected)
+		[InlineData("Male", "#3 28M")]
+		[InlineData("Female", "#3 28F")]
+		[InlineData("—", "#3 28")]
+		public void BuildLabel_WithAgeGender_AbbreviatesGender(string gender, string expected)
 		{
-			var face = new TrackedFace { Id = 3, AgeLabel = "25-32", GenderLabel = gender };
-			Assert.Equal(expected, FaceOverlayForm.BuildLabel(face, includeAttributes: true));
+			var face = new TrackedFace { Id = 3, AgeLabel = "28", GenderLabel = gender };
+			Assert.Equal(expected, FaceOverlayForm.BuildLabel(face, includeAgeGender: true));
 		}
 
 		[Fact]
-		public void BuildSummaryLine_DetectionOnly_ReportsFaceCountWithoutAttributes()
+		public void BuildSummaryLine_HandlesAllSwitchCombinations()
 		{
-			Assert.Equal("No faces detected", FacialAnalyzer.BuildSummaryLine(System.Array.Empty<TrackedFace>(), includeAttributes: false));
-			Assert.Equal("1 face tracked", FacialAnalyzer.BuildSummaryLine(new[] { new TrackedFace { Id = 1 } }, includeAttributes: false));
-			Assert.Equal("2 faces tracked", FacialAnalyzer.BuildSummaryLine(new[] { new TrackedFace { Id = 1 }, new TrackedFace { Id = 2 } }, includeAttributes: false));
-		}
+			var single = new[] { new TrackedFace { Id = 1, AgeLabel = "30", GenderLabel = "Female", EthnicityLabel = "East Asian" } };
+			var pair = new[] { new TrackedFace { Id = 1 }, new TrackedFace { Id = 2 } };
 
-		[Fact]
-		public void BuildSummaryLine_WithAttributes_IncludesAgeSexAndRace()
-		{
-			var summary = FacialAnalyzer.BuildSummaryLine(
-				new[] { new TrackedFace { Id = 1, AgeLabel = "30", GenderLabel = "Female", EthnicityLabel = "East Asian" } },
-				includeAttributes: true);
+			Assert.Equal("No faces detected", FacialAnalyzer.BuildSummaryLine(System.Array.Empty<TrackedFace>(), false, false));
+			Assert.Equal("No faces detected", FacialAnalyzer.BuildSummaryLine(System.Array.Empty<TrackedFace>(), true, true));
 
-			Assert.Equal("Ages: { 30 }; Sexes: { Female }; Races: { East Asian }", summary);
+			// Detection only
+			Assert.Equal("1 face tracked", FacialAnalyzer.BuildSummaryLine(single, includeAgeGender: false, includeRace: false));
+			Assert.Equal("2 faces tracked", FacialAnalyzer.BuildSummaryLine(pair, includeAgeGender: false, includeRace: false));
+
+			// Age & gender only (uses "Genders", not "Sexes")
+			Assert.Equal("Ages: { 30 }; Genders: { Female }", FacialAnalyzer.BuildSummaryLine(single, includeAgeGender: true, includeRace: false));
+
+			// Race only
+			Assert.Equal("Races: { East Asian }", FacialAnalyzer.BuildSummaryLine(single, includeAgeGender: false, includeRace: true));
+
+			// Both age & gender and race
+			Assert.Equal("Ages: { 30 }; Genders: { Female }; Races: { East Asian }", FacialAnalyzer.BuildSummaryLine(single, includeAgeGender: true, includeRace: true));
 		}
 
 		[Fact]
