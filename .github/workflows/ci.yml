@@ -141,10 +141,16 @@ jobs:
           path: ${{ env.LOCALAPPDATA }}\MediaPlayer\Models
           key: windows-${{ env.FACE_MODELS_CACHE_KEY }}
 
-      - name: Install FaceEval Python helpers and fetch fast CC-BY-4.0 dataset
+      - name: Ensure FFmpeg, Python helpers, and fast CC-BY-4.0 dataset
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            $env:PATH = "$env:PATH;C:\ProgramData\chocolatey\bin"
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+          ffmpeg -version | Select-Object -First 1
           python -m pip install --quiet requests pillow numpy
           python tools/FaceEval/fetch_eval_data.py --fast
 
