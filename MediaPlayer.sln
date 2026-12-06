@@ -11,6 +11,10 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{0AB3BF05
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MediaPlayer.Tests", "tests\MediaPlayer.Tests\MediaPlayer.Tests.csproj", "{AC325751-BBB9-4F27-8A89-C745F123E77E}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tools", "tools", "{A8D2F02A-5C5B-4B63-8C40-8C6291A3C921}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FaceEval", "tools\FaceEval\FaceEval.csproj", "{7F5B9F2E-8C24-4B98-A472-56D8F41C92E1}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -45,6 +49,18 @@ Global
 		{AC325751-BBB9-4F27-8A89-C745F123E77E}.Release|x64.Build.0 = Release|Any CPU
 		{AC325751-BBB9-4F27-8A89-C745F123E77E}.Release|x86.ActiveCfg = Release|Any CPU
 		{AC325751-BBB9-4F27-8A89-C745F123E77E}.Release|x86.Build.0 = Release|Any CPU
+		{7F5B9F2E-8C24-4B98-A472-56D8F41C92E1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7F5B9F2E-8C24-4B98-A472-56D8F41C92E1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7F5B9F2E-8C24-4B98-A472-56D8F41C92E1}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{7F5B9F2E-8C24-4B98-A472-56D8F41C92E1}.Debug|x64.Build.0 = Debug|Any CPU
+		{7F5B9F2E-8C24-4B98-A472-56D8F41C92E1}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{7F5B9F2E-8C24-4B98-A472-56D8F41C92E1}.Debug|x86.Build.0 = Debug|Any CPU
+		{7F5B9F2E-8C24-4B98-A472-56D8F41C92E1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7F5B9F2E-8C24-4B98-A472-56D8F41C92E1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7F5B9F2E-8C24-4B98-A472-56D8F41C92E1}.Release|x64.ActiveCfg = Release|Any CPU
+		{7F5B9F2E-8C24-4B98-A472-56D8F41C92E1}.Release|x64.Build.0 = Release|Any CPU
+		{7F5B9F2E-8C24-4B98-A472-56D8F41C92E1}.Release|x86.ActiveCfg = Release|Any CPU
+		{7F5B9F2E-8C24-4B98-A472-56D8F41C92E1}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -52,5 +68,6 @@ Global
 	GlobalSection(NestedProjects) = preSolution
 		{ACF0B9A9-2E75-459F-B851-E6016A51CB45} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{AC325751-BBB9-4F27-8A89-C745F123E77E} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{7F5B9F2E-8C24-4B98-A472-56D8F41C92E1} = {A8D2F02A-5C5B-4B63-8C40-8C6291A3C921}
 	EndGlobalSection
 EndGlobal

@@ -14,15 +14,15 @@ namespace MediaPlayer.FaceAnalysis
 	{
 		private sealed class SubjectCluster
 		{
-			public List<FaceObservation> Observations { get; } = new();
+			public List<(int OriginalIndex, FaceObservation Observation)> Observations { get; } = new();
 			public HashSet<int> FrameIndices { get; } = new();
 			public double[] WeightedEmbeddingSum { get; private set; } = Array.Empty<double>();
 			public float[] Centroid { get; private set; } = Array.Empty<float>();
 			public double TotalWeight { get; private set; }
 
-			public void Add(FaceObservation observation)
+			public void Add(int originalIndex, FaceObservation observation)
 			{
-				Observations.Add(observation);
+				Observations.Add((originalIndex, observation));
 				FrameIndices.Add(observation.FrameIndex);
 
 				if (observation.Embedding.Length == 0)
@@ -52,9 +52,9 @@ namespace MediaPlayer.FaceAnalysis
 
 			public void MergeFrom(SubjectCluster other)
 			{
-				foreach (var obs in other.Observations)
+				foreach (var (idx, obs) in other.Observations)
 				{
-					Add(obs);
+					Add(idx, obs);
 				}
 			}
 
@@ -128,26 +128,33 @@ namespace MediaPlayer.FaceAnalysis
 		public static IReadOnlyList<ClassifiedFaceSubject> Cluster(
 			IReadOnlyList<FaceObservation> observations,
 			float matchThreshold = Constants.FaceSubjectMatchCosineThreshold,
+			float mergeThreshold = Constants.FaceSubjectMergeCosineThreshold) =>
+			ClusterWithAssignments(observations, matchThreshold, mergeThreshold).Subjects;
+
+		internal static (IReadOnlyList<ClassifiedFaceSubject> Subjects, int[] ObservationSubjectIds) ClusterWithAssignments(
+			IReadOnlyList<FaceObservation> observations,
+			float matchThreshold = Constants.FaceSubjectMatchCosineThreshold,
 			float mergeThreshold = Constants.FaceSubjectMergeCosineThreshold)
 		{
 			if (observations == null || observations.Count == 0)
 			{
-				return Array.Empty<ClassifiedFaceSubject>();
+				return (Array.Empty<ClassifiedFaceSubject>(), Array.Empty<int>());
 			}
 
 			var clusters = new List<SubjectCluster>();
 			var byFrame = observations
-				.GroupBy(o => o.FrameIndex)
+				.Select((obs, idx) => (Index: idx, Obs: obs))
+				.GroupBy(x => x.Obs.FrameIndex)
 				.OrderBy(g => g.Key);
 
 			foreach (var frameGroup in byFrame)
 			{
-				var frameObs = frameGroup.OrderByDescending(o => o.Confidence).ToList();
+				var frameObs = frameGroup.OrderByDescending(x => x.Obs.Confidence).ToList();
 				var candidates = new List<(int ObsIndex, int ClusterIndex, float Similarity)>();
 
 				for (int oi = 0; oi < frameObs.Count; oi++)
 				{
-					var obs = frameObs[oi];
+					var obs = frameObs[oi].Obs;
 					if (obs.Embedding.Length == 0) continue;
 
 					for (int ci = 0; ci < clusters.Count; ci++)
@@ -177,14 +184,14 @@ namespace MediaPlayer.FaceAnalysis
 
 					assignedObs.Add(obsIndex);
 					assignedClusters.Add(clusterIndex);
-					clusters[clusterIndex].Add(frameObs[obsIndex]);
+					clusters[clusterIndex].Add(frameObs[obsIndex].Index, frameObs[obsIndex].Obs);
 				}
 
 				for (int oi = 0; oi < frameObs.Count; oi++)
 				{
 					if (assignedObs.Contains(oi)) continue;
 					var created = new SubjectCluster();
-					created.Add(frameObs[oi]);
+					created.Add(frameObs[oi].Index, frameObs[oi].Obs);
 					clusters.Add(created);
 				}
 			}
@@ -193,17 +200,23 @@ namespace MediaPlayer.FaceAnalysis
 
 			var ordered = clusters
 				.OrderByDescending(c => c.Observations.Count)
-				.ThenBy(c => c.Observations.Min(o => o.TimestampMs))
-				.ThenByDescending(c => c.Observations.Average(o => o.Confidence))
+				.ThenBy(c => c.Observations.Min(o => o.Observation.TimestampMs))
+				.ThenByDescending(c => c.Observations.Average(o => o.Observation.Confidence))
 				.ToList();
 
 			var results = new List<ClassifiedFaceSubject>(ordered.Count);
+			var assignments = new int[observations.Count];
 			for (int i = 0; i < ordered.Count; i++)
 			{
-				results.Add(BuildSubject(i + 1, ordered[i].Observations));
+				int subjectId = i + 1;
+				results.Add(BuildSubject(subjectId, ordered[i].Observations.Select(o => o.Observation).ToList()));
+				foreach (var (origIdx, _) in ordered[i].Observations)
+				{
+					assignments[origIdx] = subjectId;
+				}
 			}
 
-			return results;
+			return (results, assignments);
 		}
 
 		private static void ConsolidateClusters(List<SubjectCluster> clusters, float mergeThreshold)

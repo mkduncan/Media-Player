@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="MediaPlayer.Tests" />
+    <InternalsVisibleTo Include="FaceEval" />
   </ItemGroup>
 
   <ItemGroup>
