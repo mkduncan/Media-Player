@@ -83,4 +83,23 @@ Architectural and model choices for Media Player, backed by measured data from `
      - Age `>= 0.45` (`90.0%` coverage, selective acc `64.5%`)
 - **Decision:** Use data-driven versioned label sets (`FaceModelLabelSet`, folded into `face_scan_hash`), quality-weighted mean log-probability temporal pooling (`FaceAttributeAggregator`), weighted median + IQR age ranges, calibrated abstention emitting `"uncertain"`, and confident-by-default search supporting `uncertain`, `include:uncertain`, age ranges, and legacy label aliases (`SE Asian`, `Latino/Hispanic`).
 
+---
+
+## ADR-006: CPU Execution Provider Tuning, ONNX Face Batching, Fail-Closed Model Verification, and Partial Content Hashing
+
+- **Date:** 2026-12-06
+- **Status:** Accepted
+- **Context:**
+  1. `Microsoft.ML.OnnxRuntime` (CPU package, v1.31.1) is the sole ONNX Runtime package pinned in `Directory.Packages.props`. `Microsoft.ML.OnnxRuntime.DirectML` is not present in the offline NuGet package cache in this environment and was not added as an unverified dependency.
+  2. Multi-face frames decoded the frame bitmap repeatedly across detector, quality scorer, alignment, and attribute models, and ran separate ONNX Runtime `Run()` calls per face.
+  3. `FaceOnnxModelManager.IsVerifiedModel` previously returned `true` if a caller passed an unknown model filename not listed in `ExpectedSha256`.
+  4. `PlaylistFaceScanner` previously hashed `(FullPath, Length, LastWriteTimeUtc)`, which caused needless re-scans whenever a video file was moved, renamed, or touched without altering its bytes.
+- **Decision:**
+  1. **Execution Provider:** Keep `Microsoft.ML.OnnxRuntime` CPU execution provider honestly documented as CPU-only for v1.2.0, tuned with `GraphOptimizationLevel.ORT_ENABLE_ALL`, `InterOpNumThreads = 1`, and `IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount, 1, 8)`.
+  2. **Per-Frame Conversion & ONNX Batching:** Convert each scanned video frame to `Format32bppArgb` at most once per frame in `FacialAnalyzer.AnalyzeFrameForScan`, and run batched ONNX inference (`[N, 3, H, W]`) for ArcFace (`w600k_r50.onnx`), FairFace (`fairface_ethnicity.onnx`), and `genderage.onnx` whenever `InputMetadata` advertises a dynamic batch dimension (`Dimensions[0] <= 0`) and `N > 1`, with transparent per-face fallback if a model rejects dynamic batches.
+  3. **Fail-Closed Verification:** Reject any model name missing from `FaceOnnxModelManager.ExpectedSha256` (`IsVerifiedModel` returns `false`).
+  4. **Partial Content Hashing:** Compute `FaceScanMetadata.ComputePartialContentHash` (SHA-256 over 8-byte file length + first, middle, and last 64 KB chunks; entire file when `<= 192 KB`) in both `MainForm` Phase 1 and `PlaylistFaceScanner`. Moving, renaming, or touching mtime preserves the scan cache while any content edit or truncation invalidates immediately.
+  5. **Granular Progress:** Report both whole-playlist counts and per-video frame index (`CurrentVideoFrame / CurrentVideoTotalFrames`) via `PlaylistFaceScanProgress`.
+
+
 

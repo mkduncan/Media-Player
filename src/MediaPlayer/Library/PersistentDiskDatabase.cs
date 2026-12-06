@@ -606,6 +606,41 @@ namespace MediaPlayer
 			}).ConfigureAwait(false);
 		}
 
+		/// <summary>
+		/// Looks up a cached entry for face-scan hash verification by <paramref name="filePath"/> or by
+		/// partial content <paramref name="fileHash"/>, independent of file timestamp or path renames.
+		/// Callers validate the returned entry with <see cref="FaceAnalysis.FaceScanMetadata.NeedsScan"/>.
+		/// </summary>
+		public async Task<VideoFileInfo?> GetCachedFileForFaceScanAsync(string filePath, string? fileHash)
+		{
+			if (_disposed) return null;
+			return await WithReadLockAsync(async () =>
+			{
+				if (!string.IsNullOrWhiteSpace(fileHash))
+				{
+					const string byHashSql = "SELECT * FROM MediaCache WHERE FileHash = @FileHash AND IsValid = 1 ORDER BY LastScanned DESC LIMIT 1";
+					using var hashCmd = new SqliteCommand(byHashSql, _connection);
+					hashCmd.Parameters.AddWithValue("@FileHash", fileHash);
+					using var hashReader = await hashCmd.ExecuteReaderAsync().ConfigureAwait(false);
+					if (await hashReader.ReadAsync().ConfigureAwait(false))
+					{
+						return ReadFileFromDatabase(hashReader);
+					}
+				}
+
+				const string byPathSql = "SELECT * FROM MediaCache WHERE FilePath = @FilePath AND IsValid = 1 LIMIT 1";
+				using var pathCmd = new SqliteCommand(byPathSql, _connection);
+				pathCmd.Parameters.AddWithValue("@FilePath", filePath);
+				using var pathReader = await pathCmd.ExecuteReaderAsync().ConfigureAwait(false);
+				if (await pathReader.ReadAsync().ConfigureAwait(false))
+				{
+					return ReadFileFromDatabase(pathReader);
+				}
+
+				return null;
+			}).ConfigureAwait(false);
+		}
+
 		public async Task<bool> UpsertFileAsync(VideoFileInfo info)
 		{
 			if (_disposed) return false;

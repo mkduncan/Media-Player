@@ -40,6 +40,7 @@ namespace MediaPlayer.FaceAnalysis
 	public interface IFaceMetadataStore
 	{
 		Task<VideoFileInfo?> GetCachedFileAsync(string filePath);
+		Task<VideoFileInfo?> GetCachedFileAsync(string filePath, string? fileHash) => GetCachedFileAsync(filePath);
 		Task SaveFileAsync(VideoFileInfo file);
 	}
 
@@ -50,7 +51,9 @@ namespace MediaPlayer.FaceAnalysis
 		int Skipped,
 		int Failed,
 		string CurrentFilename,
-		string Message);
+		string Message,
+		int CurrentVideoFrame = 0,
+		int CurrentVideoTotalFrames = 0);
 
 	public sealed record PlaylistFaceScanSummary(
 		int TotalVideos,
@@ -299,6 +302,12 @@ namespace MediaPlayer.FaceAnalysis
 			return diskDb.GetCachedFileAsync(filePath);
 		}
 
+		public Task<VideoFileInfo?> GetCachedFileAsync(string filePath, string? fileHash)
+		{
+			var diskDb = PersistentDiskDatabase.GetForDisk(filePath);
+			return diskDb.GetCachedFileForFaceScanAsync(filePath, fileHash);
+		}
+
 		public async Task SaveFileAsync(VideoFileInfo file)
 		{
 			var diskDb = PersistentDiskDatabase.GetForDisk(file.FilePath);
@@ -318,7 +327,12 @@ namespace MediaPlayer.FaceAnalysis
 	/// </summary>
 	public sealed class PlaylistFaceScanner
 	{
-		public readonly record struct FileIdentitySnapshot(bool Exists, string FullPath, long Length, DateTime LastWriteUtc);
+		public readonly record struct FileIdentitySnapshot(
+			bool Exists,
+			string FullPath,
+			long Length,
+			DateTime LastWriteUtc,
+			string? ContentHash = null);
 
 		private readonly IVideoFrameExtractor _frameExtractor;
 		private readonly IVideoFrameFaceAnalyzer _analyzer;
@@ -375,7 +389,7 @@ namespace MediaPlayer.FaceAnalysis
 					continue;
 				}
 
-				var fileIdentityHash = FaceScanMetadata.ComputeFileIdentityHash(stat.FullPath, stat.Length, stat.LastWriteUtc);
+				var fileIdentityHash = ResolveFileIdentityHash(stat);
 
 				// Fast path 1: in-memory playlist entry already carries a matching scan hash.
 				if (!FaceScanMetadata.NeedsScan(file.Metadata, fileIdentityHash, options))
@@ -388,8 +402,8 @@ namespace MediaPlayer.FaceAnalysis
 					continue;
 				}
 
-				// Fast path 2: per-volume disk cache carries a matching scan hash — hydrate without re-scanning.
-				var cached = await _store.GetCachedFileAsync(file.FilePath).ConfigureAwait(false);
+				// Fast path 2: per-volume disk cache carries a matching scan hash (by content hash or path) — hydrate without re-scanning.
+				var cached = await _store.GetCachedFileAsync(file.FilePath, fileIdentityHash).ConfigureAwait(false);
 				if (cached != null && !FaceScanMetadata.NeedsScan(cached.Metadata, fileIdentityHash, options))
 				{
 					var hydrated = CloneWithUpdatedMetadata(
@@ -409,12 +423,12 @@ namespace MediaPlayer.FaceAnalysis
 
 				if (!_analyzer.HasWorkingDetector)
 				{
-					throw new InvalidOperationException("Face detector model is not loaded.");
+					throw new InvalidOperationException("Face detector model is not loaded. Enable face detection or verify cached ONNX models before scanning.");
 				}
 
 				progress?.Report(new PlaylistFaceScanProgress(
 					i, total, scanned, skipped, failed, filename,
-					$"Scanning faces ({i + 1}/{total}): {filename}"));
+					$"Scanning faces ({i + 1}/{total}): extracting frames from {filename}"));
 
 				try
 				{
@@ -441,6 +455,16 @@ namespace MediaPlayer.FaceAnalysis
 						{
 							var frame = frames[fi];
 							cancellationToken.ThrowIfCancellationRequested();
+							progress?.Report(new PlaylistFaceScanProgress(
+								i,
+								total,
+								scanned,
+								skipped,
+								failed,
+								filename,
+								$"Scanning faces ({i + 1}/{total}, frame {fi + 1}/{frames.Count}): {filename}",
+								CurrentVideoFrame: fi + 1,
+								CurrentVideoTotalFrames: frames.Count));
 							var detected = _analyzer.AnalyzeFrameForScan(
 								frame.Bitmap,
 								frame.FrameIndex,
@@ -462,8 +486,12 @@ namespace MediaPlayer.FaceAnalysis
 									IsGoodForAttributes = obs.IsGoodForAttributes,
 									Embedding = obs.Embedding,
 									EstimatedAge = obs.EstimatedAge,
+									AgeBucket = obs.AgeBucket,
+									AgeConfidence = obs.AgeConfidence,
 									Gender = obs.Gender,
+									GenderConfidence = obs.GenderConfidence,
 									Race = obs.Race,
+									RaceConfidence = obs.RaceConfidence,
 									RaceLogits = obs.RaceLogits,
 									GenderAgeGenderLogits = obs.GenderAgeGenderLogits,
 									GenderAgePredictedYears = obs.GenderAgePredictedYears,
@@ -533,7 +561,12 @@ namespace MediaPlayer.FaceAnalysis
 			return new PlaylistFaceScanSummary(total, scanned, skipped, failed, missing, totalSubjects);
 		}
 
-		private static FileIdentitySnapshot GetDiskFileIdentity(string filePath)
+		internal static string ResolveFileIdentityHash(FileIdentitySnapshot stat) =>
+			!string.IsNullOrWhiteSpace(stat.ContentHash)
+				? stat.ContentHash!
+				: FaceScanMetadata.ComputeFileIdentityHash(stat.FullPath, stat.Length, stat.LastWriteUtc);
+
+		internal static FileIdentitySnapshot GetDiskFileIdentity(string filePath)
 		{
 			try
 			{
@@ -542,7 +575,18 @@ namespace MediaPlayer.FaceAnalysis
 				{
 					return new FileIdentitySnapshot(false, filePath, 0, DateTime.MinValue);
 				}
-				return new FileIdentitySnapshot(true, info.FullName, info.Length, info.LastWriteTimeUtc);
+
+				string? contentHash = null;
+				try
+				{
+					contentHash = FaceScanMetadata.ComputePartialContentHash(info.FullName);
+				}
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				{
+					Logger.Log(Logger.Level.Debug, $"Partial content hash fallback for {filePath}: {ex.Message}");
+				}
+
+				return new FileIdentitySnapshot(true, info.FullName, info.Length, info.LastWriteTimeUtc, contentHash);
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
 			{

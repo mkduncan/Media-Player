@@ -64,6 +64,23 @@ namespace MediaPlayer.FaceAnalysis
 			Path.Combine(GetModelsRootDirectory(), fileName);
 
 		/// <summary>
+		/// Returns the detector filename expected for cache-key checks: YuNet when verified or not yet downloaded,
+		/// or SCRFD when only a verified SCRFD model is cached locally.
+		/// </summary>
+		public static string GetPreferredCachedDetectorFileName()
+		{
+			if (IsVerifiedModel(GetModelPath(YuNetFileName), YuNetFileName))
+			{
+				return YuNetFileName;
+			}
+			if (IsVerifiedModel(GetModelPath(BuffaloDetFileName), BuffaloDetFileName))
+			{
+				return BuffaloDetFileName;
+			}
+			return YuNetFileName;
+		}
+
+		/// <summary>
 		/// Cheap structural check: the file exists, is larger than 4 KB, and is not a Git-LFS pointer.
 		/// </summary>
 		public static bool IsValidOnnxFile(string? path)
@@ -83,11 +100,19 @@ namespace MediaPlayer.FaceAnalysis
 			}
 		}
 
-		/// <summary>True when <paramref name="path"/> holds the pinned model <paramref name="modelFileName"/>.</summary>
+		/// <summary>
+		/// True when <paramref name="path"/> holds the pinned model <paramref name="modelFileName"/>.
+		/// Fails closed: unknown model names without a pinned SHA-256 digest are always rejected.
+		/// </summary>
 		public static bool IsVerifiedModel(string path, string modelFileName)
 		{
 			if (!IsValidOnnxFile(path)) return false;
-			if (!ExpectedSha256.TryGetValue(modelFileName, out var expected)) return true;
+			if (string.IsNullOrWhiteSpace(modelFileName) ||
+				!ExpectedSha256.TryGetValue(modelFileName, out var expected))
+			{
+				Logger.Log(Logger.Level.Warning, $"Model '{modelFileName}' has no pinned SHA-256 digest; refusing to load.");
+				return false;
+			}
 			try
 			{
 				var info = new FileInfo(path);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -67,8 +68,83 @@ namespace MediaPlayer.FaceAnalysis
 		public static bool IsFaceMetadataKey(string key) =>
 			!string.IsNullOrEmpty(key) && key.StartsWith(KeyPrefix, StringComparison.OrdinalIgnoreCase);
 
+		/// <summary>Number of bytes sampled at start, middle, and end of a file for fast partial content hashing.</summary>
+		public const int PartialHashChunkBytes = 64 * 1024;
+
 		/// <summary>
-		/// Computes the file identity hash matching <see cref="MediaScanner"/> (full path + byte size + UTC write ticks).
+		/// Computes a fast partial content SHA-256 hash over file byte length plus the first, middle, and last
+		/// 64 KB chunks (or the entire file if smaller than 192 KB). Path- and timestamp-independent so moving
+		/// or touching a video never forces a re-scan while content edits invalidate immediately.
+		/// </summary>
+		public static string ComputePartialContentHash(string filePath)
+		{
+			using var fs = new FileStream(
+				filePath,
+				FileMode.Open,
+				FileAccess.Read,
+				FileShare.ReadWrite | FileShare.Delete,
+				bufferSize: PartialHashChunkBytes,
+				useAsync: false);
+			return ComputePartialContentHash(fs);
+		}
+
+		/// <summary>Computes the partial content SHA-256 hash over a seekable stream.</summary>
+		public static string ComputePartialContentHash(Stream stream)
+		{
+			ArgumentNullException.ThrowIfNull(stream);
+			long length = stream.Length;
+			using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+
+			Span<byte> lengthBytes = stackalloc byte[sizeof(long)];
+			System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(lengthBytes, length);
+			hasher.AppendData(lengthBytes);
+
+			var buffer = new byte[PartialHashChunkBytes];
+			if (length <= PartialHashChunkBytes * 3L)
+			{
+				stream.Seek(0, SeekOrigin.Begin);
+				int read;
+				while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+				{
+					hasher.AppendData(buffer, 0, read);
+				}
+			}
+			else
+			{
+				// First 64 KB
+				AppendChunk(stream, hasher, 0, buffer);
+				// Middle 64 KB
+				long midOffset = (length - PartialHashChunkBytes) / 2;
+				AppendChunk(stream, hasher, midOffset, buffer);
+				// Last 64 KB
+				long tailOffset = length - PartialHashChunkBytes;
+				AppendChunk(stream, hasher, tailOffset, buffer);
+			}
+
+			return Convert.ToHexStringLower(hasher.GetHashAndReset());
+		}
+
+		private static void AppendChunk(Stream stream, IncrementalHash hasher, long offset, byte[] buffer)
+		{
+			stream.Seek(offset, SeekOrigin.Begin);
+			int remaining = buffer.Length;
+			int totalRead = 0;
+			while (remaining > 0)
+			{
+				int read = stream.Read(buffer, totalRead, remaining);
+				if (read <= 0) break;
+				totalRead += read;
+				remaining -= read;
+			}
+			if (totalRead > 0)
+			{
+				hasher.AppendData(buffer, 0, totalRead);
+			}
+		}
+
+		/// <summary>
+		/// Fallback identity hash (full path + byte size + UTC write ticks) used when a file stream cannot be
+		/// sampled (for example in synthetic unit tests without a backing file).
 		/// </summary>
 		public static string ComputeFileIdentityHash(string fullPath, long fileSize, DateTime lastModifiedUtc) =>
 			MediaScanner.ComputeQuickHash(fullPath, fileSize, lastModifiedUtc.ToUniversalTime());

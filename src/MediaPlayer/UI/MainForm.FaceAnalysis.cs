@@ -369,7 +369,8 @@ namespace MediaPlayer
 				EstimateRace: _faceAnalysisEstimateRace,
 				MaxFramesPerVideo: Constants.FaceScanDefaultMaxFramesPerVideo,
 				ForceRescan: forceRescan,
-				LinkAcrossVideos: _faceAnalysisLinkAcrossVideos);
+				LinkAcrossVideos: _faceAnalysisLinkAcrossVideos,
+				DetectorModelName: FaceOnnxModelManager.GetPreferredCachedDetectorFileName());
 
 			SetStatus($"Preparing playlist face scan ({options.DescribeEnabledModules()})…");
 
@@ -388,14 +389,14 @@ namespace MediaPlayer
 				{
 					ct.ThrowIfCancellationRequested();
 					var file = snapshot[i];
-					var info = new FileInfo(file.FilePath);
-					if (!info.Exists)
+					var stat = PlaylistFaceScanner.GetDiskFileIdentity(file.FilePath);
+					if (!stat.Exists)
 					{
 						missingCount++;
 						continue;
 					}
 
-					var fileHash = FaceScanMetadata.ComputeFileIdentityHash(info.FullName, info.Length, info.LastWriteTimeUtc);
+					var fileHash = PlaylistFaceScanner.ResolveFileIdentityHash(stat);
 					if (!FaceScanMetadata.NeedsScan(file.Metadata, fileHash, options))
 					{
 						cachedSkipped++;
@@ -403,7 +404,7 @@ namespace MediaPlayer
 						continue;
 					}
 
-					var cached = await store.GetCachedFileAsync(file.FilePath).ConfigureAwait(false);
+					var cached = await store.GetCachedFileAsync(file.FilePath, fileHash).ConfigureAwait(false);
 					if (cached != null && !FaceScanMetadata.NeedsScan(cached.Metadata, fileHash, options))
 					{
 						var mergedMeta = FaceScanMetadata.MergeMetadataPreservingFaceTags(file.Metadata, cached.Metadata);
