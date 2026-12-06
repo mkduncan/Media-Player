@@ -17,7 +17,7 @@ dotnet test MediaPlayer.sln
 ```
 
 - The build must finish with 0 warnings (`TreatWarningsAsErrors` is enabled).
-- All tests must pass (151 test methods / 225 test cases as of 1.0.0; keep coverage growing).
+- All tests must pass (158 test methods / 236 test cases; keep coverage growing).
 - For UI or playback changes, also run the app (`dotnet run --project src/MediaPlayer`) and exercise the change manually, since unit tests do not cover live LibVLC rendering.
 
 ## Core Invariants
@@ -35,9 +35,9 @@ dotnet test MediaPlayer.sln
 ## Testing Patterns
 
 - `InternalsVisibleTo("MediaPlayer.Tests")` exposes internal types to the test project.
-- WinForms control tests run on an STA thread via `StaTestHelper`.
+- WinForms control tests run on an STA thread via `StaTestHelper` and isolate storage via `AppPaths.OverrideDataDirectoryForTests` so no test touches `%LocalAppData%\MediaPlayer`.
 - Database tests use `PersistentDiskDatabase.CreateIsolatedForTests(dbPath, diskRoot)` or a temp `playlist.db` and belong to `[Collection("DiskDatabase")]`.
-- Smoke tests (`Category=Smoke`) launch the built `MediaPlayer.exe` and wait for `MainForm.IsReady`.
+- Smoke tests (`Category=Smoke`) consist of two isolated in-process STA tests (`MainForm` construction defaults and `MainForm.Show()` reaching `IsReady` with `playlist.db` initialized) plus one out-of-process test (`BuiltExecutable_StartsReachesReadyAndShutsDownCleanly`) that launches the built `MediaPlayer.exe` with `MEDIAPLAYER_DATA_DIR`, asserts a visible responsive window, `playlist.db`, and `"MainForm ready"` in `app.log`, and verifies clean shutdown (exit code `0` and `settings.json` saved).
 
 ## Git
 

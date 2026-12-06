@@ -16,7 +16,7 @@ src/MediaPlayer/
   Playlist/                 Column specs, column layout, multi-level sort stack, path index, M3U/XSPF/JSON I/O, SQLite store
   Library/                  Folder scanning, ffprobe/ffmpeg runner, metadata parser, per-volume SQLite cache, thumbnails, path validation
   Infrastructure/           BackgroundWorkCoordinator (serialized cancellable work queue) and ThrottledProgress
-  FaceAnalysis/             ONNX model download/SHA-256 verification, SCRFD detection, opt-in age/gender/race attributes, IoU tracking, overlay window
+  FaceAnalysis/             ONNX model download/SHA-256 verification, SCRFD detection, separate opt-in age/gender and race estimation, IoU tracking, overlay window
 tests/MediaPlayer.Tests/    Unit, integration, database, UI, and smoke tests
 tools/                      Icon generator script (New-AppIcon.ps1)
 docs/                       Architecture documentation and screenshots
@@ -27,7 +27,7 @@ docs/                       Architecture documentation and screenshots
 ## Startup and Shutdown
 
 1. `Program.Main` (`App/Main.cs`) initializes rotating logs under `%LocalAppData%\MediaPlayer\Logs` and registers UI-thread, `AppDomain`, and unobserved-task exception handlers.
-2. It acquires the per-user mutex `Local\MediaPlayer_{SID}`. If another instance already holds it, command-line paths are forwarded over a user-restricted named pipe (`SingleInstanceChannel`, `PipeOptions.CurrentUserOnly`) and the secondary process exits.
+2. It acquires the per-user mutex `Local\MediaPlayer_{SID}` (suffixed with a hash of `MEDIAPLAYER_DATA_DIR` when a custom data directory is configured so isolated profiles never collide with a desktop instance). If another instance already holds it, command-line paths are forwarded over a user-restricted named pipe (`SingleInstanceChannel`, `PipeOptions.CurrentUserOnly`) and the secondary process exits.
 3. `MainForm.InitializeAsync` loads `settings.json`, initializes LibVLC, builds the UI, restores saved window/splitter/column/sort preferences, opens the SQLite stores off the UI thread, and processes any startup or forwarded paths.
 4. On exit, `OnFormClosing`:
    - persists settings synchronously;
@@ -63,7 +63,7 @@ All per-user paths are centralized in `AppPaths` (`%LocalAppData%\MediaPlayer\`,
 | `playlist.db` | SQLite (WAL) | Index of scanned playlist entries upserted in batches after scanning; corrupt files are quarantined and recreated automatically. |
 | `DiskCache\{volume}_cache.db` | SQLite (WAL locally, TRUNCATE on network paths) | Per-volume `ffprobe` and directory-sentinel cache; entries invalidate automatically when file timestamps change, and corrupt files are quarantined and recreated automatically. |
 | `thumbnails\` | PNG files | Keyed by SHA-256 of path and last-write timestamp; written to `.partial.png` before atomic move; LRU-pruned at 2 GB. |
-| `Models\` | ONNX files | Optional face-detection and attribute models (`det_10g.onnx`, and `genderage.onnx` / `fairface_ethnicity.onnx` when enabled), verified by SHA-256 before atomic move. |
+| `Models\` | ONNX files | Optional face-detection and attribute models (`det_10g.onnx`, `genderage.onnx`, and optionally `fairface_ethnicity.onnx`), verified by SHA-256 before atomic move. |
 | `FaceAnalysisSnapshots\` | Temporary PNGs | Per-frame snapshots while face detection is active; deleted immediately after analysis and swept on startup. |
 
 ## Theming and Icons
@@ -76,6 +76,6 @@ All per-user paths are centralized in `AppPaths` (`%LocalAppData%\MediaPlayer\`,
 ## Testing
 
 `InternalsVisibleTo("MediaPlayer.Tests")` exposes internal types to `tests/MediaPlayer.Tests`.
-- WinForms control tests run on an STA thread via `StaTestHelper`.
+- WinForms control tests run on an STA thread via `StaTestHelper` and isolate `AppPaths` via `AppPaths.OverrideDataDirectoryForTests` so no test touches the real user profile.
 - Disk-cache tests use isolated temp databases (`PersistentDiskDatabase.CreateIsolatedForTests`) under the non-parallel `DiskDatabase` xUnit collection.
-- Smoke tests (`Category=Smoke`) verify form startup, initialization, and launching the built `MediaPlayer.exe`.
+- Smoke tests (`Category=Smoke`) verify isolated in-process `MainForm` construction and `IsReady` startup, plus launching the built `MediaPlayer.exe` under `MEDIAPLAYER_DATA_DIR` and verifying it reaches `MainForm ready`, creates `playlist.db`, and shuts down cleanly with exit code `0`.

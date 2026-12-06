@@ -13,21 +13,22 @@ A keyboard-friendly Windows desktop video player and media library browser built
 
 - **OS:** Windows 10 or Windows 11 (x64)
 - **Runtime:** None required for release binaries (the self-contained build bundles .NET 10 and LibVLC). Building from source requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).
-- **Optional — FFmpeg on `PATH`:** Stream metadata (duration, resolution, codecs, frame rate, embedded tags) and video thumbnails use `ffprobe` and `ffmpeg` on `PATH` (for example, `winget install Gyan.FFmpeg`). **If FFmpeg is not installed**, playback, playlist management, filename/extension filtering, themes, and keyboard controls continue to work normally while metadata columns and thumbnail previews remain empty.
+- **Optional — FFmpeg on `PATH`:** Stream metadata (duration, resolution, codecs, frame rate, embedded tags) and video thumbnails use `ffprobe` and `ffmpeg` on `PATH` (for example, `winget install Gyan.FFmpeg`). **If FFmpeg is not installed**, playback, playlist management, filename/extension filtering, themes, and keyboard controls continue to work normally while metadata columns and thumbnail previews remain empty; Media Player shows a single dismissible banner explaining how to install FFmpeg.
 
 ## Install
 
-1. Download `MediaPlayer-<version>-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/mkduncan/Media-Player/releases).
+1. Download `MediaPlayer-1.0.0-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/mkduncan/Media-Player/releases) (substitute the version number for newer releases).
 2. Verify the archive checksum in PowerShell:
 
    ```powershell
-   Get-FileHash .\MediaPlayer-<version>-win-x64.zip -Algorithm SHA256
+   $actual = (Get-FileHash .\MediaPlayer-1.0.0-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+   $expected = (Get-Content .\SHA256SUMS.txt).Split()[0]
+   if ($actual -eq $expected) { "Checksum OK" } else { throw "Checksum mismatch: $actual != $expected" }
    ```
 
-   Compare the output against `SHA256SUMS.txt`.
 3. Extract the archive (containing `MediaPlayer.exe`, `LICENSE`, and `THIRD-PARTY-NOTICES.txt`) and run `MediaPlayer.exe`.
 
-> **Note:** On the first launch of a release build, the self-contained single-file executable extracts LibVLC's native libraries into its local cache, which can take 20–40 seconds. Subsequent launches reuse the extracted cache.
+> **Note:** On the first launch of a release build, the self-contained single-file executable extracts LibVLC's native libraries into its local cache, so initial startup takes noticeably longer than subsequent launches that reuse the extracted cache.
 
 ## Features
 
@@ -53,8 +54,8 @@ A keyboard-friendly Windows desktop video player and media library browser built
 - Single instance per Windows user: opening files from Explorer or "Open with" forwards them to the running window over a current-user named pipe.
 - Five themes (**Dark**, **Light**, **Cyberpunk**, **Retro**, and **Frost**) checked against WCAG contrast targets, with matching Windows title bars, menus, scroll bars, headers, and DPI-crisp procedural vector icons.
 - Persistent window geometry, splitter position, theme, volume, playback preferences, filter, column layout, and multi-column sort order.
-- Keyboard-accessible controls with accessible names and automatic recovery from corrupt SQLite cache or playlist databases.
-- Optional local face detection and tracking overlay, off by default (see [Face Detection](#face-detection)).
+- Keyboard-accessible controls with accessible names (see [docs/accessibility.md](docs/accessibility.md)) and automatic recovery from corrupt SQLite cache or playlist databases.
+- Optional on-device face analysis overlay (off by default): SCRFD face detection and tracking, with separate opt-in switches for age/gender estimation and 7-class race/ethnicity classification (see [Face Analysis](#face-analysis)).
 
 ## Screenshots
 
@@ -103,7 +104,7 @@ Requires Windows 10 or 11 (x64) and the [.NET 10 SDK](https://dotnet.microsoft.c
 # Build (warnings are errors)
 dotnet build MediaPlayer.sln
 
-# Run the full test suite (151 test methods / 225 test cases)
+# Run the full test suite (158 test methods / 236 test cases)
 dotnet test MediaPlayer.sln
 
 # Run the application
@@ -113,7 +114,7 @@ dotnet run --project src/MediaPlayer
 dotnet publish src/MediaPlayer -c Release -p:PublishProfile=win-x64
 ```
 
-The build enforces warnings as errors, central package management with transitive pinning (`Directory.Packages.props`), code-style analyzers (`.editorconfig`), single-file hazard analysis, and NuGet vulnerability auditing at all severities. See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines and [docs/architecture.md](docs/architecture.md) for a technical overview.
+The build enforces warnings as errors, central package management with transitive pinning (`Directory.Packages.props`), code-style analyzers (`.editorconfig`), single-file hazard analysis, and NuGet vulnerability auditing at all severities. See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines, [docs/architecture.md](docs/architecture.md) for a technical overview, and [docs/accessibility.md](docs/accessibility.md) for accessibility coverage.
 
 ## Data Storage and Cache Management
 
@@ -125,21 +126,28 @@ All user data is stored per Windows user under `%LocalAppData%\MediaPlayer\` (wh
 | `playlist.db` | SQLite index of scanned playlist entries (use `Ctrl+S` to export a playlist file for reloading later) |
 | `DiskCache\*_cache.db` | Per-volume media probe and directory scan cache (SQLite) |
 | `thumbnails\` | Cached PNG thumbnails, LRU-capped at 2 GB |
-| `Models\` | Optional face-detection and attribute ONNX models (`det_10g.onnx`, and `genderage.onnx` / `fairface_ethnicity.onnx` if enabled), downloaded on demand |
+| `Models\` | Optional face-analysis ONNX models (`det_10g.onnx`, `genderage.onnx`, and `fairface_ethnicity.onnx` if enabled), downloaded on demand |
 | `FaceAnalysisSnapshots\` | Temporary frame snapshots used while face detection is active; deleted immediately after each frame and cleaned up on startup |
 | `Logs\` | Rotating application logs (**Help > Open Log Folder**) |
 
 Use **Tools > Clean Cache...** to either **Remove invalid entries** (pruning missing files and enforcing the thumbnail cap) or **Delete all cache data** (wiping scan caches across every volume and all cached thumbnails while keeping your settings and downloaded models). Use **Tools > Cache Statistics...** to inspect disk usage. Corrupt SQLite database files are quarantined automatically (`.corrupt.<timestamp>`) and recreated. Deleting `%LocalAppData%\MediaPlayer\` resets the application completely.
 
-## Face Detection
+## Face Analysis
 
-Face detection is **off by default**, and no model files are downloaded unless you enable it:
+All face-analysis features are **off by default**, and no model files are downloaded unless you explicitly enable them in the **View** menu. Every switch is independent:
 
-- **Detection and tracking (`View > Enable Face Detection`):** Uses InsightFace's SCRFD detector (`det_10g.onnx`) and IoU cross-frame tracking to draw tracked face bounding boxes (**View > Show Face Bounding Boxes**) and show a tracked-face count in the summary bar.
-- **Optional attribute estimation (`View > Estimate Face Attributes (Age, Gender, Race)`):** Controlled by a separate setting that is **off by default**. When turned on alongside face detection, it additionally loads InsightFace's `genderage.onnx` (age and gender) and FairFace's `fairface_ethnicity.onnx` (7-class race/ethnicity: White, Black, Latino/Hispanic, East Asian, SE Asian, Indian, Middle Eastern), showing age/gender tags on bounding boxes and an `Ages / Sexes / Races` summary bar.
+- **Detection and tracking (`View > Enable Face Detection`):** Uses InsightFace's SCRFD detector (`det_10g.onnx`) and IoU cross-frame tracking to draw tracked face bounding boxes (**View > Show Face Bounding Boxes**) and show a tracked-face count in the summary bar (`1 face tracked`, `2 faces tracked`).
+- **Optional age and gender estimation (`View > Estimate Age and Gender`, off by default):** Independently loads InsightFace's `genderage.onnx` to add an integer age and M/F tag on bounding boxes (for example `#3 28F`) and `Ages` / `Genders` to the summary bar.
+- **Optional race/ethnicity classification (`View > Estimate Race / Ethnicity`, off by default):** Independently loads FairFace's `fairface_ethnicity.onnx` (7 classes: White, Black, Latino/Hispanic, East Asian, SE Asian, Indian, Middle Eastern) and adds `Races` to the summary bar. If the download or load fails, the option is automatically unchecked and the error is reported in the status bar while detection continues.
 - **Local execution:** All ONNX Runtime inference runs locally on the CPU; no video frames or metadata leave your machine.
-- **Model downloads and verification:** Enabling face detection for the first time downloads InsightFace's `buffalo_l.zip` archive (~288 MB) from InsightFace GitHub Releases and extracts `det_10g.onnx` (plus `genderage.onnx` if attribute estimation is enabled). Enabling attribute estimation also downloads the standalone FairFace ONNX model (`fairface_ethnicity.onnx` from `yakhyo/fairface-onnx`). Every model is verified against a hardcoded SHA-256 digest before moving into `%LocalAppData%\MediaPlayer\Models\`.
-- **Model license terms:** Third-party model licenses apply separately from this repository's MIT license. InsightFace distributes the `buffalo_l` pretrained models for **non-commercial research purposes only** (see https://github.com/deepinsight/insightface), and the FairFace weights are governed by the upstream FairFace project terms (see https://github.com/joojs/fairface and https://github.com/yakhyo/fairface-onnx). Review those terms before using this optional feature commercially or redistributing models.
+- **Model downloads, sizes, and SHA-256 verification:**
+  - Enabling **Enable Face Detection** for the first time downloads InsightFace's `buffalo_l.zip` archive (**~288 MB**) from InsightFace GitHub Releases and extracts both `det_10g.onnx` and `genderage.onnx` once so turning on **Estimate Age and Gender** later does not re-download the archive (`genderage.onnx` is not loaded into memory unless **Estimate Age and Gender** is enabled).
+  - Enabling **Estimate Race / Ethnicity** downloads the standalone FairFace model `fairface_ethnicity.onnx` (**~81 MB**, `85,160,429` bytes) from `yakhyo/fairface-onnx`.
+  - Every extracted or downloaded model is verified against a hardcoded SHA-256 digest before moving atomically into `%LocalAppData%\MediaPlayer\Models\`.
+- **Accuracy and bias:** Age, gender, and race/ethnicity outputs are automated neural-network predictions with known error rates and demographic bias. They are never computed or displayed unless you explicitly turn on the corresponding switch.
+- **Model license terms:** Third-party model licenses apply separately from this repository's MIT license:
+  - **InsightFace `buffalo_l` (`det_10g.onnx`, `genderage.onnx`):** Distributed for **non-commercial research purposes only** (see https://github.com/deepinsight/insightface).
+  - **FairFace (`fairface_ethnicity.onnx`):** Neither upstream repository (https://github.com/joojs/fairface nor https://github.com/yakhyo/fairface-onnx) publishes a license. Under default copyright law, that means no explicit license grant exists—evaluate legal suitability before commercial use or redistribution.
 
 ## Security
 
@@ -147,7 +155,7 @@ See [SECURITY.md](SECURITY.md) for vulnerability reporting instructions and a su
 
 ## Development Approach
 
-The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Every change is validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`), 151 xUnit test methods (225 test cases), CI dependency vulnerability auditing, and manual live testing on Windows.
+The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Every change is validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`), 158 xUnit test methods (236 test cases), CI dependency vulnerability auditing, and manual live testing on Windows.
 
 ## License
 
