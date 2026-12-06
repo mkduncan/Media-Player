@@ -495,27 +495,37 @@ def build_grouping_benchmark(
     edge_canvas.save(edge_frame)
 
     edge_cases = []
-    # 1. Rotation metadata (encoded sideways 90 CCW, display metadata rotate=90 CW to upright)
+    # 1. Rotation metadata (encoded sideways 90 CCW, MP4 Display Matrix display_rotation=-90 -> upright)
     rot_frame = out_dir / "edge_rot_src.png"
     edge_canvas.rotate(90, expand=True).save(rot_frame)
+    rot_raw_mp4 = out_dir / "edge_rotated_90_raw.mp4"
     rot_mp4 = out_dir / "edge_rotated_90.mp4"
     subprocess.run(
         [
-            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
             "-loop", "1", "-t", "2", "-i", str(rot_frame),
             "-c:v", "libx264", "-pix_fmt", "yuv420p",
-            "-metadata:s:v:0", "rotate=90",
+            str(rot_raw_mp4),
+        ],
+        check=True,
+    )
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
+            "-display_rotation:v:0", "-90", "-i", str(rot_raw_mp4),
+            "-c", "copy",
             str(rot_mp4),
         ],
         check=True,
     )
+    rot_raw_mp4.unlink(missing_ok=True)
     edge_cases.append({"name": "rotated_90", "video_file": rot_mp4.name, "expected_subjects": 1, "expected_gender": edge_person["gender"]})
 
     # 2. Anamorphic pixel aspect ratio (SAR 4:3 stored as 720x540 -> displays 960x540)
     anam_mp4 = out_dir / "edge_anamorphic_sar.mp4"
     subprocess.run(
         [
-            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
             "-loop", "1", "-t", "2", "-i", str(edge_frame),
             "-vf", "scale=720:540,setsar=4/3",
             "-c:v", "libx264", "-pix_fmt", "yuv420p",
@@ -529,7 +539,7 @@ def build_grouping_benchmark(
     lb_mp4 = out_dir / "edge_letterboxed.mp4"
     subprocess.run(
         [
-            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
             "-loop", "1", "-t", "2", "-i", str(edge_frame),
             "-vf", "pad=960:720:0:90:black",
             "-c:v", "libx264", "-pix_fmt", "yuv420p",
@@ -543,10 +553,11 @@ def build_grouping_benchmark(
     hdr_mp4 = out_dir / "edge_hdr10.mp4"
     subprocess.run(
         [
-            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
             "-loop", "1", "-t", "2", "-i", str(edge_frame),
             "-vf", "scale=in_range=full:out_range=tv,format=yuv420p10le",
             "-c:v", "libx264", "-profile:v", "high10",
+            "-x264-params", "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:fullrange=off",
             "-colorspace", "bt2020nc", "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-color_range", "tv",
             str(hdr_mp4),
         ],

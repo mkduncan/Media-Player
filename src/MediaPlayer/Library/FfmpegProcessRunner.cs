@@ -159,6 +159,43 @@ namespace MediaPlayer
 		}
 
 		/// <summary>
+		/// Builds the FFmpeg <c>-vf</c> filter chain for face-scan frame extraction:
+		/// handles frame-rate sampling, anamorphic SAR normalization (<c>setsar=1</c>), width clamping,
+		/// 10-bit/HDR PQ/HLG tone-mapping to BT.709 SDR via <c>zscale</c> + <c>tonemap=hable</c>, and
+		/// limited/full-range YUV to full-range <c>rgb24</c> conversion.
+		/// Note: FFmpeg auto-rotates Display Matrix rotation metadata by default before <c>-vf</c>.
+		/// </summary>
+		internal static string BuildSampleFramesFilter(
+			double fps,
+			int maxWidth,
+			MediaProbeResult? probe = null,
+			bool disableHdrToneMap = false)
+		{
+			var clampedWidth = Math.Clamp(maxWidth, 64, 1920);
+			var fpsText = fps.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
+
+			// Normalize anamorphic pixel aspect ratios to square pixels before clamping width.
+			var geometryPrefix = $"fps={fpsText},scale=trunc(iw*sar/2)*2:ih,setsar=1,scale='min({clampedWidth},iw)':-2";
+
+			if (!disableHdrToneMap && probe is { IsHdr: true })
+			{
+				var transferIn = string.Equals(probe.ColorTransfer, "arib-std-b67", StringComparison.OrdinalIgnoreCase)
+					? "arib-std-b67"
+					: "smpte2084";
+				var rangeIn = string.Equals(probe.ColorRange, "pc", StringComparison.OrdinalIgnoreCase)
+					? "pc"
+					: "tv";
+				return $"{geometryPrefix}," +
+					$"zscale=tin={transferIn}:pin=bt2020:min=bt2020nc:rin={rangeIn}:t=linear:npl=100," +
+					"format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0," +
+					"zscale=t=bt709:m=bt709:r=pc,format=rgb24";
+			}
+
+			// Preserve full dynamic range for both limited (tv) and full-range (pc / yuvj*) SDR inputs.
+			return $"{geometryPrefix},scale=in_range=auto:out_range=full,format=rgb24";
+		}
+
+		/// <summary>
 		/// Builds safe <c>ArgumentList</c> tokens for sampling evenly spaced video frames across a file's duration
 		/// without shell interpolation.
 		/// </summary>
@@ -167,10 +204,11 @@ namespace MediaPlayer
 			long durationMs,
 			int maxFrames,
 			int maxWidth,
-			string outputPattern)
+			string outputPattern,
+			MediaProbeResult? probe = null,
+			bool disableHdrToneMap = false)
 		{
 			var clampedFrames = Math.Clamp(maxFrames, 1, 120);
-			var clampedWidth = Math.Clamp(maxWidth, 64, 1920);
 			int targetFrames;
 			double fps;
 
@@ -188,10 +226,8 @@ namespace MediaPlayer
 				fps = 0.5;
 			}
 
-			var fpsText = fps.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
-			var filter = $"fps={fpsText},scale='min({clampedWidth},iw)':-2";
-
-			return new[]
+			var filter = BuildSampleFramesFilter(fps, maxWidth, probe, disableHdrToneMap);
+			var args = new List<string>(16)
 			{
 				"-hide_banner",
 				"-loglevel", "error",
@@ -199,10 +235,18 @@ namespace MediaPlayer
 				"-i", videoPath,
 				"-an", "-sn", "-dn",
 				"-vf", filter,
-				"-frames:v", targetFrames.ToString(System.Globalization.CultureInfo.InvariantCulture),
-				"-q:v", "3",
-				outputPattern
+				"-frames:v", targetFrames.ToString(System.Globalization.CultureInfo.InvariantCulture)
 			};
+
+			if (outputPattern.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+				outputPattern.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase))
+			{
+				args.Add("-q:v");
+				args.Add("3");
+			}
+
+			args.Add(outputPattern);
+			return args;
 		}
 
 		private static void TryKillProcess(int processId)

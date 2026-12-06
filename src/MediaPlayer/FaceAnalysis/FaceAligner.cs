@@ -18,12 +18,22 @@ namespace MediaPlayer.FaceAnalysis
 	}
 
 	/// <summary>
-	/// Aligns detected faces to the canonical 112x112 ArcFace reference geometry using SCRFD 5-point landmarks,
-	/// with a centered square-crop fallback when landmarks are missing or degenerate.
+	/// Aligns detected faces to canonical reference geometries for ArcFace (112×112), FairFace (224×224),
+	/// and InsightFace GenderAge (96×96) using SCRFD 5-point landmarks, with centered square-crop fallbacks
+	/// when landmarks are missing or degenerate.
 	/// </summary>
 	public static class FaceAligner
 	{
 		public const int AlignedSize = 112;
+		public const int FairFaceAlignedSize = 224;
+		public const int GenderAgeAlignedSize = 96;
+
+		/// <summary>
+		/// Default 5-point landmark zoom and vertical offset matching FairFace's 224×224 dlib alignment
+		/// (padding = 0.25 chip geometry, eye span ≈ 36% of chip width; tuned on FairFace calibration_125).
+		/// </summary>
+		public const float DefaultFairFaceZoom = 1.15f;
+		public const float DefaultFairFaceOffsetY = 0.0f;
 
 		/// <summary>
 		/// Standard InsightFace/ArcFace 112x112 reference coordinates:
@@ -37,6 +47,32 @@ namespace MediaPlayer.FaceAnalysis
 			new(41.5493f, 92.3655f),
 			new(70.7299f, 92.2041f)
 		};
+
+		/// <summary>
+		/// Canonical 224×224 5-point reference landmarks for FairFace attribute classification.
+		/// </summary>
+		public static readonly PointF[] FairFaceReference224 = BuildFairFaceReference224(
+			DefaultFairFaceZoom,
+			DefaultFairFaceOffsetY);
+
+		/// <summary>
+		/// Builds scaled 224×224 5-point reference landmarks around canvas center (112, 112) from
+		/// <see cref="ArcFaceReference112"/> so FairFace receives consistent dlib-style framing.
+		/// </summary>
+		public static PointF[] BuildFairFaceReference224(float zoom = DefaultFairFaceZoom, float offsetY = DefaultFairFaceOffsetY)
+		{
+			const float half = FairFaceAlignedSize * 0.5f;
+			const float baseScale = FairFaceAlignedSize / (float)AlignedSize;
+			var points = new PointF[ArcFaceReference112.Length];
+			for (int i = 0; i < points.Length; i++)
+			{
+				float x = half + ((ArcFaceReference112[i].X * baseScale) - half) * zoom;
+				float y = half + ((ArcFaceReference112[i].Y * baseScale) - half) * zoom + offsetY;
+				points[i] = new PointF(x, y);
+			}
+
+			return points;
+		}
 
 		/// <summary>
 		/// Computes the least-squares 2D similarity transform mapping <paramref name="source"/> points to
@@ -111,17 +147,83 @@ namespace MediaPlayer.FaceAnalysis
 		/// <summary>
 		/// Produces a 112x112 32bpp aligned face crop suitable for ArcFace (<c>w600k_r50.onnx</c>) inference.
 		/// </summary>
-		public static Bitmap AlignFace112(Bitmap source, FaceBox face)
+		public static Bitmap AlignFace112(Bitmap source, FaceBox face) =>
+			AlignToReference(source, face, AlignedSize, ArcFaceReference112, fallbackExpandFactor: 1.15f);
+
+		/// <summary>
+		/// Produces a 224x224 32bpp similarity-aligned face crop matching FairFace's dlib-aligned 0.25-margin training framing.
+		/// </summary>
+		public static Bitmap AlignForFairFace224(
+			Bitmap source,
+			FaceBox face,
+			float zoom = DefaultFairFaceZoom,
+			float offsetY = DefaultFairFaceOffsetY)
 		{
-			var aligned = new Bitmap(AlignedSize, AlignedSize, PixelFormat.Format32bppArgb);
+			var reference = MathF.Abs(zoom - DefaultFairFaceZoom) < 1e-5f && MathF.Abs(offsetY - DefaultFairFaceOffsetY) < 1e-5f
+				? FairFaceReference224
+				: BuildFairFaceReference224(zoom, offsetY);
+			return AlignToReference(source, face, FairFaceAlignedSize, reference, fallbackExpandFactor: 1.45f);
+		}
+
+		/// <summary>
+		/// Computes the exact InsightFace <c>Attribute.get()</c> affine transform for <c>genderage.onnx</c>:
+		/// centered on the face bounding box with <c>scale = 96 / (max(w, h) * 1.5)</c> and <c>rotate = 0</c>.
+		/// </summary>
+		public static bool TryComputeGenderAgeTransform(FaceBox box, out SimilarityTransform2D transform)
+		{
+			transform = default;
+			if (box.Width < 4f || box.Height < 4f)
+			{
+				return false;
+			}
+
+			float cx = box.X + box.Width * 0.5f;
+			float cy = box.Y + box.Height * 0.5f;
+			float scale = GenderAgeAlignedSize / (Math.Max(box.Width, box.Height) * 1.5f);
+			float tx = GenderAgeAlignedSize * 0.5f - cx * scale;
+			float ty = GenderAgeAlignedSize * 0.5f - cy * scale;
+			transform = new SimilarityTransform2D(scale, 0f, tx, ty);
+			return true;
+		}
+
+		/// <summary>
+		/// Produces a 96x96 32bpp face crop matching InsightFace <c>attribute.py</c> (<c>genderage.onnx</c>).
+		/// </summary>
+		public static Bitmap? AlignForGenderAge96(Bitmap source, FaceBox face)
+		{
+			if (!TryComputeGenderAgeTransform(face, out var transform))
+			{
+				return null;
+			}
+
+			var cropped = new Bitmap(GenderAgeAlignedSize, GenderAgeAlignedSize, PixelFormat.Format32bppArgb);
+			using var g = Graphics.FromImage(cropped);
+			g.Clear(Color.Black);
+			g.CompositingMode = CompositingMode.SourceCopy;
+			g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+			g.PixelOffsetMode = PixelOffsetMode.Half;
+			using var matrix = transform.ToDrawingMatrix();
+			g.Transform = matrix;
+			g.DrawImage(source, 0, 0, source.Width, source.Height);
+			return cropped;
+		}
+
+		private static Bitmap AlignToReference(
+			Bitmap source,
+			FaceBox face,
+			int outputSize,
+			PointF[] referenceLandmarks,
+			float fallbackExpandFactor)
+		{
+			var aligned = new Bitmap(outputSize, outputSize, PixelFormat.Format32bppArgb);
 			using var g = Graphics.FromImage(aligned);
 			g.Clear(Color.Black);
 			g.CompositingMode = CompositingMode.SourceCopy;
 			g.InterpolationMode = InterpolationMode.HighQualityBilinear;
 			g.PixelOffsetMode = PixelOffsetMode.Half;
 
-			if (face.Keypoints.Length == ArcFaceReference112.Length &&
-				TryEstimateSimilarityTransform(face.Keypoints, ArcFaceReference112, out var transform))
+			if (face.Keypoints.Length == referenceLandmarks.Length &&
+				TryEstimateSimilarityTransform(face.Keypoints, referenceLandmarks, out var transform))
 			{
 				using var matrix = transform.ToDrawingMatrix();
 				g.Transform = matrix;
@@ -129,12 +231,12 @@ namespace MediaPlayer.FaceAnalysis
 				return aligned;
 			}
 
-			// Fallback: centered square crop of the bounding box scaled to 112x112.
-			float side = Math.Max(4f, Math.Max(face.Width, face.Height) * 1.15f);
+			// Fallback: centered square crop of the bounding box scaled to outputSize x outputSize.
+			float side = Math.Max(4f, Math.Max(face.Width, face.Height) * fallbackExpandFactor);
 			float cx = face.X + face.Width * 0.5f;
 			float cy = face.Y + face.Height * 0.5f;
 			var srcRect = new RectangleF(cx - side * 0.5f, cy - side * 0.5f, side, side);
-			g.DrawImage(source, new RectangleF(0, 0, AlignedSize, AlignedSize), srcRect, GraphicsUnit.Pixel);
+			g.DrawImage(source, new RectangleF(0, 0, outputSize, outputSize), srcRect, GraphicsUnit.Pixel);
 			return aligned;
 		}
 

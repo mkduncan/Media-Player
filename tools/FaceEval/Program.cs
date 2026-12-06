@@ -33,6 +33,7 @@ namespace MediaPlayer.FaceEval
 			string? writeDocPath = null;
 			string? floorFile = null;
 			int maxAttrSamples = 0;
+			bool tuneAlign = false;
 
 			for (int i = 0; i < args.Length; i++)
 			{
@@ -55,6 +56,9 @@ namespace MediaPlayer.FaceEval
 						break;
 					case "--max-attr" when i + 1 < args.Length:
 						maxAttrSamples = int.Parse(args[++i], CultureInfo.InvariantCulture);
+						break;
+					case "--tune-align":
+						tuneAlign = true;
 						break;
 				}
 			}
@@ -90,6 +94,12 @@ namespace MediaPlayer.FaceEval
 			analyzer.LoadRecognitionModel(recPath);
 			analyzer.LoadGenderAgeModel(gaPath);
 			analyzer.LoadEthnicityModel(ffPath);
+
+			if (tuneAlign)
+			{
+				RunFairFaceAlignmentSweep(detector, analyzer, datasetDir, maxAttrSamples > 0 ? maxAttrSamples : 300);
+				return 0;
+			}
 
 			var report = new FullEvalReport
 			{
@@ -163,6 +173,87 @@ namespace MediaPlayer.FaceEval
 			}
 
 			return 0;
+		}
+
+		private static void RunFairFaceAlignmentSweep(
+			ScfrdFaceDetector detector,
+			FacialAnalyzer analyzer,
+			string datasetDir,
+			int sampleCount)
+		{
+			var manifestPath = Path.Combine(datasetDir, "attributes_manifest.json");
+			var manifest = JsonSerializer.Deserialize<AttributesManifest>(File.ReadAllText(manifestPath), JsonOptions)
+				?? throw new InvalidDataException("Invalid attributes manifest.");
+			var cal = manifest.Calibration125.Take(sampleCount).ToList();
+			var dir125 = Path.Combine(datasetDir, "fairface_val_125");
+
+			// Detect once per calibration image so the alignment sweep is fast.
+			Console.WriteLine($"[TuneAlign] Detecting {cal.Count} calibration_125 images once...");
+			var detectedItems = new List<(AttributeRecord Rec, string Path, FaceBox Box)>(cal.Count);
+			foreach (var rec in cal)
+			{
+				var path = Path.Combine(dir125, rec.File);
+				using var bmp = LoadBitmap(path);
+				var boxes = detector.Detect(bmp);
+				if (boxes.Count == 0) continue;
+				float cx = bmp.Width * 0.5f;
+				float cy = bmp.Height * 0.5f;
+				var best = boxes.OrderBy(b =>
+				{
+					float dx = (b.X + b.Width * 0.5f) - cx;
+					float dy = (b.Y + b.Height * 0.5f) - cy;
+					return dx * dx + dy * dy;
+				}).First();
+				detectedItems.Add((rec, path, best));
+			}
+
+			Console.WriteLine($"[TuneAlign] Detected {detectedItems.Count}/{cal.Count} calibration faces. Sweeping (zoom, offsetY)...");
+			var configs = new (float Zoom, float OffsetY)[]
+			{
+				(1.15f, 0f), (1.18f, 0f)
+			};
+
+			foreach (var (zoom, offsetY) in configs)
+			{
+				analyzer.FairFaceAlignmentZoom = zoom;
+				analyzer.FairFaceAlignmentOffsetY = offsetY;
+				int raceOk = 0, genderOk = 0, ageOk = 0, ageAdj = 0;
+
+				foreach (var (rec, path, box) in detectedItems)
+				{
+					using var bmp = LoadBitmap(path);
+					var ff = analyzer.InferFairFace(bmp, box);
+					if (ff == null || ff.RaceLogits.Length != 7) continue;
+
+					int rIdx = ArgMax(ff.RaceLogits);
+					int gIdx = ArgMax(ff.GenderLogits);
+					int aIdx = ArgMax(ff.AgeLogits);
+
+					var gtRace = EvalMetricsCalculator.NormalizeRace(rec.Race);
+					var gtGender = EvalMetricsCalculator.NormalizeGender(rec.Gender);
+					var gtAge = EvalMetricsCalculator.NormalizeAgeBucket(rec.Age);
+
+					if (EvalMetricsCalculator.CanonicalRaces[rIdx] == gtRace) raceOk++;
+					if (EvalMetricsCalculator.CanonicalGenders[gIdx] == gtGender) genderOk++;
+					if (EvalMetricsCalculator.CanonicalAges[aIdx] == gtAge) ageOk++;
+					int gtAgeIdx = Array.IndexOf(EvalMetricsCalculator.CanonicalAges, gtAge);
+					if (gtAgeIdx >= 0 && Math.Abs(aIdx - gtAgeIdx) <= 1) ageAdj++;
+				}
+
+				double n = Math.Max(1, detectedItems.Count);
+				Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+					$"  zoom={zoom:F2} offY={offsetY,+5:F1} -> Race={raceOk / n:P1} | FF-Gender={genderOk / n:P1} | FF-Age={ageOk / n:P1} (±1={ageAdj / n:P1})"));
+			}
+		}
+
+		private static int ArgMax(float[] values)
+		{
+			int best = 0;
+			for (int i = 1; i < values.Length; i++)
+			{
+				if (values[i] > values[best]) best = i;
+			}
+			return best;
 		}
 
 		private static (DetectionEvalReport Report, double Fps) EvaluateDetection(
@@ -839,6 +930,8 @@ namespace MediaPlayer.FaceEval
 		private sealed class AttributesManifest
 		{
 			public string Dataset { get; set; } = string.Empty;
+			[JsonPropertyName("calibration_125")]
+			public List<AttributeRecord> Calibration125 { get; set; } = new();
 			[JsonPropertyName("test_125")]
 			public List<AttributeRecord> Test125 { get; set; } = new();
 			[JsonPropertyName("test_025")]

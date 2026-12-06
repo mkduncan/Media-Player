@@ -17,7 +17,7 @@ namespace MediaPlayer
 		public const int ThumbnailHeight = 90;
 		public const int MaxThumbnailCacheEntries = 200;
 		public const int MaxThumbnailDiskCacheMegabytes = 2048;
-		public const int FaceAnalysisMaxDetectWidth = 640;
+		public const int FaceAnalysisMaxDetectWidth = 1280;
 		public const int MaxConcurrentScans = 4;
 		public const int FFmpegRetryAttempts = 3;
 		public const int FFmpegTimeoutSeconds = 30;

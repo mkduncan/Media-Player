@@ -48,6 +48,12 @@ namespace MediaPlayer
 					result.PixelFormat = GetStringProperty(stream, "pix_fmt");
 					result.VideoBitrate = GetLongProperty(stream, "bit_rate");
 					result.AspectRatio = GetStringProperty(stream, "display_aspect_ratio");
+					result.SampleAspectRatio = GetStringProperty(stream, "sample_aspect_ratio");
+					result.ColorSpace = GetStringProperty(stream, "color_space");
+					result.ColorTransfer = GetStringProperty(stream, "color_transfer");
+					result.ColorPrimaries = GetStringProperty(stream, "color_primaries");
+					result.ColorRange = GetStringProperty(stream, "color_range");
+					result.RotationDegrees = ParseRotationDegrees(stream);
 					result.FrameRate = ParseFrameRate(stream);
 					if (result.DurationMs <= 0)
 					{
@@ -183,6 +189,49 @@ namespace MediaPlayer
 
 			span = TimeSpan.Zero;
 			return false;
+		}
+
+		private static int ParseRotationDegrees(JsonElement stream)
+		{
+			if (stream.TryGetProperty("side_data_list", out var sideDataList) &&
+				sideDataList.ValueKind == JsonValueKind.Array)
+			{
+				foreach (var item in sideDataList.EnumerateArray())
+				{
+					if (item.ValueKind != JsonValueKind.Object) continue;
+					if (item.TryGetProperty("rotation", out var rotProp))
+					{
+						var text = ReadScalarString(rotProp).Trim();
+						if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var deg))
+						{
+							return NormalizeRotationDegrees((int)Math.Round(deg));
+						}
+					}
+				}
+			}
+
+			if (stream.TryGetProperty("tags", out var tags) && tags.ValueKind == JsonValueKind.Object)
+			{
+				foreach (var prop in tags.EnumerateObject())
+				{
+					if (string.Equals(prop.Name, "rotate", StringComparison.OrdinalIgnoreCase))
+					{
+						var text = ReadScalarString(prop.Value).Trim();
+						if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var deg))
+						{
+							return NormalizeRotationDegrees((int)Math.Round(deg));
+						}
+					}
+				}
+			}
+
+			return 0;
+		}
+
+		private static int NormalizeRotationDegrees(int rawDegrees)
+		{
+			int mod = ((rawDegrees % 360) + 360) % 360;
+			return mod > 180 ? mod - 360 : mod;
 		}
 
 		private static double ParseFrameRate(JsonElement stream)

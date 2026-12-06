@@ -81,16 +81,32 @@ namespace MediaPlayer.FaceAnalysis
 			Directory.CreateDirectory(rootDir);
 			var workDir = Path.Combine(rootDir, $"scan_{Guid.NewGuid():N}");
 			Directory.CreateDirectory(workDir);
-			var outputPattern = Path.Combine(workDir, "frame_%04d.jpg");
+			var outputPattern = Path.Combine(workDir, "frame_%04d.bmp");
 
 			try
 			{
+				MediaProbeResult? probe = null;
+				try
+				{
+					probe = await FfmpegProcessRunner.AnalyseMediaAsync(videoPath, cancellationToken).ConfigureAwait(false);
+				}
+				catch (OperationCanceledException)
+				{
+					throw;
+				}
+				catch (Exception ex)
+				{
+					Logger.Log(Logger.Level.Debug, $"Face scan ffprobe metadata lookup skipped for {Path.GetFileName(videoPath)}: {ex.Message}");
+				}
+
+				long effectiveDurationMs = durationMs > 0 ? durationMs : (probe?.DurationMs ?? 0);
 				var args = FfmpegProcessRunner.BuildSampleFramesArguments(
 					videoPath,
-					durationMs,
+					effectiveDurationMs,
 					maxFrames,
 					Constants.FaceAnalysisMaxDetectWidth,
-					outputPattern);
+					outputPattern,
+					probe);
 
 				try
 				{
@@ -107,8 +123,25 @@ namespace MediaPlayer.FaceAnalysis
 					}
 					throw;
 				}
+				catch (InvalidOperationException ex) when (probe is { IsHdr: true })
+				{
+					// Fallback if an HDR stream has malformed color tags or FFmpeg lacks zimg tone-mapping.
+					Logger.Log(Logger.Level.Debug, $"HDR tone-map extraction failed ({ex.Message}); retrying SDR decode.");
+					var fallbackArgs = FfmpegProcessRunner.BuildSampleFramesArguments(
+						videoPath,
+						effectiveDurationMs,
+						maxFrames,
+						Constants.FaceAnalysisMaxDetectWidth,
+						outputPattern,
+						probe,
+						disableHdrToneMap: true);
+					await FfmpegProcessRunner.RunFfmpegAsync(
+						fallbackArgs,
+						TimeSpan.FromSeconds(Constants.FaceScanFfmpegTimeoutSeconds),
+						cancellationToken).ConfigureAwait(false);
+				}
 
-				var files = Directory.EnumerateFiles(workDir, "frame_*.jpg")
+				var files = Directory.EnumerateFiles(workDir, "frame_*.bmp")
 					.OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
 					.ToList();
 
@@ -120,8 +153,8 @@ namespace MediaPlayer.FaceAnalysis
 						cancellationToken.ThrowIfCancellationRequested();
 						var bmp = LoadBitmapIntoMemory(files[i]);
 						if (bmp == null) continue;
-						long tsMs = durationMs > 0 && files.Count > 1
-							? (long)Math.Round(i * (durationMs / (double)files.Count))
+						long tsMs = effectiveDurationMs > 0 && files.Count > 1
+							? (long)Math.Round(i * (effectiveDurationMs / (double)files.Count))
 							: 0;
 						frames.Add(new SampledVideoFrame(i, tsMs, bmp));
 					}

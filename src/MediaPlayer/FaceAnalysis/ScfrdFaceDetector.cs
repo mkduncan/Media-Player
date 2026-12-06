@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Drawing.Imaging;
 using System.Linq;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
@@ -30,85 +29,56 @@ namespace MediaPlayer.FaceAnalysis
 		private readonly float _scoreThreshold;
 		private readonly float _nmsThreshold;
 		private readonly int _topK;
+		private readonly int _inputSize;
 		private bool _shapesLogged;
 		private bool _layoutLogged;
 
-		public ScfrdFaceDetector(string modelPath, float scoreThreshold = 0.35f, float nmsThreshold = 0.45f, int topK = 5000)
+		public ScfrdFaceDetector(
+			string modelPath,
+			float scoreThreshold = 0.35f,
+			float nmsThreshold = 0.45f,
+			int topK = 5000,
+			int inputSize = FacePreprocessor.ScfrdDefaultInputSize)
 		{
+			if (inputSize < 32 || inputSize % 32 != 0)
+			{
+				throw new ArgumentOutOfRangeException(nameof(inputSize), "SCRFD input size must be a positive multiple of 32.");
+			}
+
 			using var so = new SessionOptions();
 			so.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
+			so.LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR;
 			_session = new InferenceSession(modelPath, so);
 			_inputName = _session.InputMetadata.Keys.First();
 			_scoreThreshold = scoreThreshold;
 			_nmsThreshold = nmsThreshold;
 			_topK = topK;
+			_inputSize = inputSize;
 		}
+
+		public int InputSize => _inputSize;
 
 		public IReadOnlyList<FaceBox> Detect(Bitmap bitmap)
 		{
-			if (bitmap.PixelFormat != PixelFormat.Format32bppArgb)
-			{
-				using var converted = new Bitmap(bitmap.Width, bitmap.Height, PixelFormat.Format32bppArgb);
-				using (var g = Graphics.FromImage(converted))
-				{
-					g.DrawImage(bitmap, 0, 0);
-				}
-
-				return Detect(converted);
-			}
-
-			int inputW = bitmap.Width;
-			int inputH = bitmap.Height;
-			if (inputW <= 0 || inputH <= 0)
+			if (bitmap == null || bitmap.Width <= 0 || bitmap.Height <= 0)
 			{
 				return Array.Empty<FaceBox>();
 			}
 
-			const int divisor = 32;
-			int padW = ((inputW - 1) / divisor + 1) * divisor;
-			int padH = ((inputH - 1) / divisor + 1) * divisor;
+			var contentRect = FacePreprocessor.DetectLetterboxContentRect(bitmap);
+			return DetectRegion(bitmap, contentRect, _scoreThreshold);
+		}
 
-			var blob = new DenseTensor<float>(new[] { 1, 3, padH, padW });
-			var bmpRect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
-			var bmpData = bitmap.LockBits(bmpRect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-			try
+		internal IReadOnlyList<FaceBox> DetectRegion(Bitmap bitmap, Rectangle sourceRegion, float scoreThreshold)
+		{
+			if (bitmap == null || bitmap.Width <= 0 || bitmap.Height <= 0 || sourceRegion.Width <= 0 || sourceRegion.Height <= 0)
 			{
-				unsafe
-				{
-					byte* basePtr = (byte*)bmpData.Scan0;
-					const float mean = 127.5f;
-					const float scale = 128.0f;
-
-					for (int y = 0; y < padH; y++)
-					{
-						for (int x = 0; x < padW; x++)
-						{
-							float r;
-							float g;
-							float b;
-							if (x < inputW && y < inputH)
-							{
-								byte* px = basePtr + y * bmpData.Stride + x * 4;
-								b = px[0];
-								g = px[1];
-								r = px[2];
-							}
-							else
-							{
-								r = g = b = 127.5f;
-							}
-
-							blob[0, 0, y, x] = (r - mean) / scale;
-							blob[0, 1, y, x] = (g - mean) / scale;
-							blob[0, 2, y, x] = (b - mean) / scale;
-						}
-					}
-				}
+				return Array.Empty<FaceBox>();
 			}
-			finally
-			{
-				bitmap.UnlockBits(bmpData);
-			}
+
+			var blob = FacePreprocessor.BuildScfrdTensorForRegion(bitmap, sourceRegion, _inputSize, out var letterbox);
+			int padW = letterbox.InputSize;
+			int padH = letterbox.InputSize;
 
 			var inputs = new List<NamedOnnxValue> { NamedOnnxValue.CreateFromTensor(_inputName, blob) };
 			using IDisposableReadOnlyCollection<DisposableNamedOnnxValue> rawOutputs = _session.Run(inputs);
@@ -184,7 +154,7 @@ namespace MediaPlayer.FaceAnalysis
 				for (int i = 0; i < scoreRows; i++)
 				{
 					float score = Math.Clamp(scoreGet(i), 0f, 1f);
-					if (score < _scoreThreshold)
+					if (score < scoreThreshold)
 					{
 						continue;
 					}
@@ -197,7 +167,7 @@ namespace MediaPlayer.FaceAnalysis
 					float cy = row * stride;
 
 					// InsightFace SCRFD exports bbox distances in feature-map units.
-					// Convert them back to pixels by multiplying by the current stride.
+					// Convert them back to canvas pixels by multiplying by the current stride.
 					float left = bboxGet(i, 0) * stride;
 					float top = bboxGet(i, 1) * stride;
 					float right = bboxGet(i, 2) * stride;
@@ -221,15 +191,16 @@ namespace MediaPlayer.FaceAnalysis
 
 			var boxes = rawFaces.Select(f => f.rect).ToList();
 			var scores = rawFaces.Select(f => f.score).ToList();
-			var keep = FaceGeometry.NonMaxSuppressionIndices(boxes, scores, _scoreThreshold, _nmsThreshold, _topK);
+			var keep = FaceGeometry.NonMaxSuppressionIndices(boxes, scores, scoreThreshold, _nmsThreshold, _topK);
 
 			var result = new List<FaceBox>(keep.Count);
 			foreach (var idx in keep)
 			{
-				var clipped = Clip(boxes[idx], inputW, inputH);
-				if (clipped.Width >= 4 && clipped.Height >= 4)
+				var unmappedBox = letterbox.UnmapBox(boxes[idx]);
+				if (unmappedBox.Width >= 4 && unmappedBox.Height >= 4)
 				{
-					result.Add(new FaceBox(clipped.X, clipped.Y, clipped.Width, clipped.Height, scores[idx], rawFaces[idx].keypoints));
+					var unmappedKps = letterbox.UnmapKeypoints(rawFaces[idx].keypoints);
+					result.Add(new FaceBox(unmappedBox.X, unmappedBox.Y, unmappedBox.Width, unmappedBox.Height, scores[idx], unmappedKps));
 				}
 			}
 
@@ -426,13 +397,6 @@ namespace MediaPlayer.FaceAnalysis
 
 			return null;
 		}
-
-		private static RectangleF Clip(RectangleF box, int width, int height) =>
-			RectangleF.FromLTRB(
-				Math.Clamp(box.X, 0, width),
-				Math.Clamp(box.Y, 0, height),
-				Math.Clamp(box.Right, 0, width),
-				Math.Clamp(box.Bottom, 0, height));
 
 		private static PointF[] DecodeKeypoints(Func<int, int, float> kpsGet, int rowIndex, float cx, float cy, int stride)
 		{

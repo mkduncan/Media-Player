@@ -50,6 +50,19 @@ namespace MediaPlayer.FaceAnalysis
 	/// <summary>Immutable snapshot of one face for the overlay. <see cref="NormalizedBox"/> is in 0..1 frame units.</summary>
 	public readonly record struct FaceOverlayItem(int Id, RectangleF NormalizedBox, string Label);
 
+	/// <summary>Raw output logits from all three heads of <c>fairface_ethnicity.onnx</c>.</summary>
+	public sealed class FairFacePrediction
+	{
+		/// <summary>7-class race/ethnicity logits: White, Black, Latino/Hispanic, East Asian, Southeast Asian, Indian, Middle Eastern.</summary>
+		public float[] RaceLogits { get; init; } = Array.Empty<float>();
+
+		/// <summary>2-class gender logits normalized to canonical <c>[Female, Male]</c> order (swapped from FairFace's raw <c>[Male, Female]</c>).</summary>
+		public float[] GenderLogits { get; init; } = Array.Empty<float>();
+
+		/// <summary>9-bucket age logits: 0-2, 3-9, 10-19, 20-29, 30-39, 40-49, 50-59, 60-69, 70+.</summary>
+		public float[] AgeLogits { get; init; } = Array.Empty<float>();
+	}
+
 	/// <summary>One face detected in a sampled video frame during an automated playlist face scan.</summary>
 	public sealed class FaceObservation
 	{
@@ -61,6 +74,21 @@ namespace MediaPlayer.FaceAnalysis
 		public int? EstimatedAge { get; init; }
 		public string? Gender { get; init; }
 		public string? Race { get; init; }
+
+		/// <summary>Raw 7-class FairFace race logits when FairFace ran on this observation.</summary>
+		public float[]? RaceLogits { get; init; }
+
+		/// <summary>Raw 2-class gender logits in canonical <c>[Female, Male]</c> order from <c>genderage.onnx</c>.</summary>
+		public float[]? GenderAgeGenderLogits { get; init; }
+
+		/// <summary>Continuous age prediction in years from <c>genderage.onnx</c>.</summary>
+		public float? GenderAgePredictedYears { get; init; }
+
+		/// <summary>Raw 2-class gender logits in canonical <c>[Female, Male]</c> order from FairFace.</summary>
+		public float[]? FairFaceGenderLogits { get; init; }
+
+		/// <summary>Raw 9-bucket age logits from FairFace.</summary>
+		public float[]? FairFaceAgeLogits { get; init; }
 	}
 
 	/// <summary>Aggregated classification for one unique human subject detected across a video.</summary>

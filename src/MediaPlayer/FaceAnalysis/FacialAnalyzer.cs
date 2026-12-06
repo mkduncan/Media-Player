@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
@@ -63,6 +62,12 @@ namespace MediaPlayer.FaceAnalysis
 		public bool HasGenderAgeModel => _genderAgeSession != null;
 		public bool HasEthnicityModel => _fairFaceSession != null;
 
+		/// <summary>5-point alignment zoom for FairFace 224×224 crops (default tuned on FairFace validation calibration split).</summary>
+		public float FairFaceAlignmentZoom { get; set; } = FaceAligner.DefaultFairFaceZoom;
+
+		/// <summary>5-point alignment vertical offset (pixels) for FairFace 224×224 crops.</summary>
+		public float FairFaceAlignmentOffsetY { get; set; } = FaceAligner.DefaultFairFaceOffsetY;
+
 		public void LoadDetector(string? path)
 		{
 			_detector?.Dispose();
@@ -86,6 +91,7 @@ namespace MediaPlayer.FaceAnalysis
 			{
 				using var so = new SessionOptions();
 				so.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
+				so.LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR;
 				_recognitionSession = new InferenceSession(path!, so);
 				_recognitionInput = _recognitionSession.InputMetadata.Keys.First();
 
@@ -122,6 +128,7 @@ namespace MediaPlayer.FaceAnalysis
 			{
 				using var so = new SessionOptions();
 				so.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
+				so.LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR;
 				_genderAgeSession = new InferenceSession(path!, so);
 				_genderAgeInput = _genderAgeSession.InputMetadata.Keys.First();
 
@@ -162,6 +169,7 @@ namespace MediaPlayer.FaceAnalysis
 			{
 				using var so = new SessionOptions();
 				so.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
+				so.LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR;
 				_fairFaceSession = new InferenceSession(path!, so);
 				_fairFaceInput = _fairFaceSession.InputMetadata.Keys.First();
 			}
@@ -243,22 +251,19 @@ namespace MediaPlayer.FaceAnalysis
 
 					if (runRace)
 					{
-						if (!TryCrop(snapshot, track.Box, marginFraction: 0.20f, out var crop))
+						try
 						{
-							continue;
+							var ff = InferFairFace(snapshot, track.Box);
+							if (ff != null && ff.RaceLogits.Length == FairFaceRaceLabels.Length)
+							{
+								int raceIdx = ArgMax(ff.RaceLogits);
+								track.EthnicityLabel = raceIdx >= 0 ? FairFaceRaceLabels[raceIdx] : "—";
+							}
 						}
-
-						using (crop)
+						catch (Exception ex)
 						{
-							try
-							{
-								track.EthnicityLabel = RunFairFaceRace(crop);
-							}
-							catch (Exception ex)
-							{
-								Logger.Log(Logger.Level.Debug,
-									$"Ethnicity inference failed for face {track.Id}: {ex.Message}");
-							}
+							Logger.Log(Logger.Level.Debug,
+								$"Ethnicity inference failed for face {track.Id}: {ex.Message}");
 						}
 					}
 				}
@@ -332,7 +337,9 @@ namespace MediaPlayer.FaceAnalysis
 				}
 
 				int? estimatedAge = null;
+				float? genderAgeContinuousYears = null;
 				string? gender = null;
+				float[]? genderAgeLogits = null;
 				if (runAgeGender)
 				{
 					try
@@ -341,7 +348,9 @@ namespace MediaPlayer.FaceAnalysis
 						if (result.HasValue)
 						{
 							estimatedAge = result.Value.Age;
+							genderAgeContinuousYears = result.Value.ContinuousAge;
 							gender = result.Value.Gender;
+							genderAgeLogits = result.Value.GenderLogits;
 						}
 					}
 					catch (Exception ex)
@@ -351,22 +360,38 @@ namespace MediaPlayer.FaceAnalysis
 				}
 
 				string? race = null;
-				if (runRace && TryCrop(frame, box, marginFraction: 0.20f, out var crop))
+				float[]? raceLogits = null;
+				float[]? fairFaceGenderLogits = null;
+				float[]? fairFaceAgeLogits = null;
+				if (runRace)
 				{
-					using (crop)
+					try
 					{
-						try
+						var ff = InferFairFace(frame, box);
+						if (ff != null)
 						{
-							var label = RunFairFaceRace(crop);
-							if (!string.IsNullOrWhiteSpace(label) && label != "—")
+							if (ff.RaceLogits.Length == FairFaceRaceLabels.Length)
 							{
-								race = label;
+								raceLogits = ff.RaceLogits;
+								int raceIdx = ArgMax(ff.RaceLogits);
+								if (raceIdx >= 0 && raceIdx < FairFaceRaceLabels.Length)
+								{
+									race = FairFaceRaceLabels[raceIdx];
+								}
+							}
+							if (ff.GenderLogits.Length == 2)
+							{
+								fairFaceGenderLogits = ff.GenderLogits;
+							}
+							if (ff.AgeLogits.Length == 9)
+							{
+								fairFaceAgeLogits = ff.AgeLogits;
 							}
 						}
-						catch (Exception ex)
-						{
-							Logger.Log(Logger.Level.Debug, $"Playlist scan race/ethnicity inference failed: {ex.Message}");
-						}
+					}
+					catch (Exception ex)
+					{
+						Logger.Log(Logger.Level.Debug, $"Playlist scan FairFace inference failed: {ex.Message}");
 					}
 				}
 
@@ -379,7 +404,12 @@ namespace MediaPlayer.FaceAnalysis
 					Embedding = embedding,
 					EstimatedAge = estimatedAge,
 					Gender = gender,
-					Race = race
+					Race = race,
+					RaceLogits = raceLogits,
+					GenderAgeGenderLogits = genderAgeLogits,
+					GenderAgePredictedYears = genderAgeContinuousYears,
+					FairFaceGenderLogits = fairFaceGenderLogits,
+					FairFaceAgeLogits = fairFaceAgeLogits
 				});
 			}
 
@@ -394,7 +424,7 @@ namespace MediaPlayer.FaceAnalysis
 				return FaceAligner.ComputeAppearanceDescriptor(aligned);
 			}
 
-			var tensor = BuffaloNormalise(aligned, mean: 127.5f, scale: 127.5f);
+			var tensor = FacePreprocessor.BuildArcFaceTensor(aligned);
 			var inputs = new List<NamedOnnxValue>
 			{
 				NamedOnnxValue.CreateFromTensor(_recognitionInput, tensor)
@@ -419,37 +449,14 @@ namespace MediaPlayer.FaceAnalysis
 			track.AgeLabel = result.Value.Age.ToString();
 		}
 
-		private (int Age, string Gender)? InferGenderAge(Bitmap snapshot, FaceBox box)
+		private (int Age, float ContinuousAge, string Gender, float[] GenderLogits)? InferGenderAge(Bitmap snapshot, FaceBox box)
 		{
 			if (_genderAgeSession == null || _genderAgeInput == null) return null;
 
-			const int targetSize = 96;
-			float bw = box.Width;
-			float bh = box.Height;
-			if (bw < 4 || bh < 4) return null;
+			using var cropped = FaceAligner.AlignForGenderAge96(snapshot, box);
+			if (cropped == null) return null;
 
-			float cx = box.X + bw / 2f;
-			float cy = box.Y + bh / 2f;
-			float scale = targetSize / (Math.Max(bw, bh) * 1.5f);
-			float tx = targetSize / 2f - cx * scale;
-			float ty = targetSize / 2f - cy * scale;
-
-			using var cropped = new Bitmap(targetSize, targetSize, PixelFormat.Format32bppArgb);
-			using (var g = Graphics.FromImage(cropped))
-			{
-				g.Clear(Color.Black);
-				g.CompositingMode = CompositingMode.SourceCopy;
-				g.InterpolationMode = InterpolationMode.Bilinear;
-				g.PixelOffsetMode = PixelOffsetMode.Half;
-				g.DrawImage(
-					snapshot,
-					tx,
-					ty,
-					snapshot.Width * scale,
-					snapshot.Height * scale);
-			}
-
-			var tensor = BuffaloNormalise(cropped, mean: 0.0f, scale: 1.0f);
+			var tensor = FacePreprocessor.BuildGenderAgeTensor(cropped);
 			var inputs = new List<NamedOnnxValue>
 			{
 				NamedOnnxValue.CreateFromTensor(_genderAgeInput, tensor)
@@ -467,49 +474,15 @@ namespace MediaPlayer.FaceAnalysis
 				string stats = DescribeRgbStats(cropped);
 				Logger.Log(Logger.Level.Info,
 					$"GenderAge raw output: [{values[0]:F4}, {values[1]:F4}, {values[2]:F4}] " +
-					$"bbox=({box.X:F0},{box.Y:F0},{bw:F0},{bh:F0}) " +
-					$"scale={scale:F4} tx={tx:F2} ty={ty:F2} stats={stats}");
+					$"bbox=({box.X:F0},{box.Y:F0},{box.Width:F0},{box.Height:F0}) stats={stats}");
 			}
 
+			// genderage.onnx outputs [female_logit, male_logit, age / 100.0].
+			var genderLogits = new[] { values[0], values[1] };
 			int genderIdx = values[0] >= values[1] ? 0 : 1;
-			int age = (int)Math.Round(values[2] * 100.0f);
-			age = Math.Clamp(age, 1, 100);
-			return (age, GenderLabels[genderIdx]);
-		}
-
-		private static DenseTensor<float> BuffaloNormalise(Bitmap rgbBitmap, float mean, float scale)
-		{
-			int w = rgbBitmap.Width;
-			int h = rgbBitmap.Height;
-			var t = new DenseTensor<float>(new[] { 1, 3, h, w });
-			var rect = new Rectangle(0, 0, w, h);
-			var data = rgbBitmap.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-			try
-			{
-				unsafe
-				{
-					byte* basePtr = (byte*)data.Scan0;
-					for (int y = 0; y < h; y++)
-					{
-						for (int x = 0; x < w; x++)
-						{
-							byte* px = basePtr + y * data.Stride + x * 4;
-							float b = px[0];
-							float g = px[1];
-							float r = px[2];
-							t[0, 0, y, x] = (r - mean) / scale;
-							t[0, 1, y, x] = (g - mean) / scale;
-							t[0, 2, y, x] = (b - mean) / scale;
-						}
-					}
-				}
-			}
-			finally
-			{
-				rgbBitmap.UnlockBits(data);
-			}
-
-			return t;
+			float continuousAge = Math.Clamp(values[2] * 100.0f, 1.0f, 100.0f);
+			int age = (int)Math.Round(continuousAge);
+			return (age, continuousAge, GenderLabels[genderIdx], genderLogits);
 		}
 
 		private static string FormatDims(IReadOnlyList<int> dims) =>
@@ -566,100 +539,76 @@ namespace MediaPlayer.FaceAnalysis
 			return $"mean=({meanR:F1},{meanG:F1},{meanB:F1}) std=({stdR:F1},{stdG:F1},{stdB:F1}) nonBlack={nonBlackPct:F1}%";
 		}
 
-		// FairFace: 224×224 RGB, ImageNet normalisation (mean/std per channel).
-		private string RunFairFaceRace(Bitmap crop)
+		/// <summary>
+		/// Runs 5-point similarity alignment to 224×224 and evaluates all three FairFace heads
+		/// (race [7], gender [2], and age [9]) in a single forward pass.
+		/// </summary>
+		internal FairFacePrediction? InferFairFace(Bitmap snapshot, FaceBox box)
 		{
-			if (_fairFaceSession == null || _fairFaceInput == null) return "—";
+			if (_fairFaceSession == null || _fairFaceInput == null) return null;
 
-			using var resized = ResizeRgb(crop, 224, 224);
-			var tensor = FairFacePreprocess(resized);
+			using var aligned = FaceAligner.AlignForFairFace224(
+				snapshot,
+				box,
+				FairFaceAlignmentZoom,
+				FairFaceAlignmentOffsetY);
+			var tensor = FacePreprocessor.BuildFairFaceTensor(aligned);
 			var inputs = new List<NamedOnnxValue>
 			{
 				NamedOnnxValue.CreateFromTensor(_fairFaceInput, tensor)
 			};
 
 			using var outputs = _fairFaceSession.Run(inputs);
-			Tensor<float>? raceTensor = null;
-
+			var namedOutputs = new List<(string Name, float[] Values)>(outputs.Count);
 			foreach (var o in outputs)
 			{
 				var t = o.AsTensor<float>();
-				if (t == null) continue;
-				if (t.Length == FairFaceRaceLabels.Length ||
-				    t.Dimensions[^1] == FairFaceRaceLabels.Length)
+				if (t != null)
 				{
-					raceTensor = t;
-					break;
+					namedOutputs.Add((o.Name, t.ToArray()));
 				}
 			}
 
-			if (raceTensor == null) return "—";
-			int idx = ArgMax(raceTensor.ToArray());
-			return idx >= 0 && idx < FairFaceRaceLabels.Length ? FairFaceRaceLabels[idx] : "—";
+			return DecodeFairFaceOutputs(namedOutputs);
 		}
 
-		private static DenseTensor<float> FairFacePreprocess(Bitmap rgbBitmap)
+		/// <summary>
+		/// Decodes the three output heads of <c>fairface_ethnicity.onnx</c> (<c>race_output</c> [7],
+		/// <c>gender_output</c> [2] with FairFace index 0=Male, 1=Female swapped to canonical [Female, Male],
+		/// and <c>age_output</c> [9]).
+		/// </summary>
+		internal static FairFacePrediction DecodeFairFaceOutputs(IReadOnlyList<(string Name, float[] Values)> outputs)
 		{
-			ReadOnlySpan<float> mean = stackalloc float[] { 0.485f, 0.456f, 0.406f };
-			ReadOnlySpan<float> std = stackalloc float[] { 0.229f, 0.224f, 0.225f };
+			float[] raceLogits = Array.Empty<float>();
+			float[] genderLogits = Array.Empty<float>();
+			float[] ageLogits = Array.Empty<float>();
 
-			var t = new DenseTensor<float>(new[] { 1, 3, 224, 224 });
-			var rect = new Rectangle(0, 0, 224, 224);
-			var data = rgbBitmap.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-			try
+			foreach (var (name, values) in outputs)
 			{
-				unsafe
+				if (values.Length == 7 &&
+					(raceLogits.Length == 0 || name.Contains("race", StringComparison.OrdinalIgnoreCase)))
 				{
-					byte* basePtr = (byte*)data.Scan0;
-					for (int y = 0; y < 224; y++)
-					{
-						for (int x = 0; x < 224; x++)
-						{
-							byte* px = basePtr + y * data.Stride + x * 4;
-							float b = px[0] / 255f;
-							float g = px[1] / 255f;
-							float r = px[2] / 255f;
-							t[0, 0, y, x] = (r - mean[0]) / std[0];
-							t[0, 1, y, x] = (g - mean[1]) / std[1];
-							t[0, 2, y, x] = (b - mean[2]) / std[2];
-						}
-					}
+					raceLogits = values;
+				}
+				else if (values.Length == 2 &&
+					(genderLogits.Length == 0 || name.Contains("gender", StringComparison.OrdinalIgnoreCase)))
+				{
+					// yakhyo/fairface-onnx exports gender_output as [Male, Female]; normalize to canonical [Female, Male].
+					genderLogits = new[] { values[1], values[0] };
+				}
+				else if (values.Length == 9 &&
+					(ageLogits.Length == 0 || name.Contains("age", StringComparison.OrdinalIgnoreCase)))
+				{
+					ageLogits = values;
 				}
 			}
-			finally
+
+			return new FairFacePrediction
 			{
-				rgbBitmap.UnlockBits(data);
-			}
-
-			return t;
-		}
-
-		private static Bitmap ResizeRgb(Bitmap src, int w, int h)
-		{
-			var dst = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-			using var g = Graphics.FromImage(dst);
-			g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-			g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-			g.DrawImage(src, 0, 0, w, h);
-			return dst;
-		}
-
-		private static bool TryCrop(Bitmap src, FaceBox box, float marginFraction, out Bitmap crop)
-		{
-			crop = null!;
-			float mw = box.Width * marginFraction;
-			float mh = box.Height * marginFraction;
-			int x = (int)Math.Floor(box.X - mw);
-			int y = (int)Math.Floor(box.Y - mh);
-			int w = (int)Math.Ceiling(box.Width + mw * 2);
-			int h = (int)Math.Ceiling(box.Height + mh * 2);
-
-			var region = new Rectangle(x, y, w, h);
-			region.Intersect(new Rectangle(0, 0, src.Width, src.Height));
-			if (region.Width < 4 || region.Height < 4) return false;
-
-			crop = src.Clone(region, PixelFormat.Format32bppArgb);
-			return true;
+				RaceLogits = raceLogits,
+				GenderLogits = genderLogits,
+				AgeLogits = ageLogits
+			};
 		}
 
 		private static int ArgMax(ReadOnlySpan<float> v)
