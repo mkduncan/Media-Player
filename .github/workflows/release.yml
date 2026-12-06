@@ -16,9 +16,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
           cache: true
@@ -76,4 +76,5 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = '${{ github.ref_name }}'.TrimStart('v')
-          gh release create '${{ github.ref_name }}' "MediaPlayer-$version-win-x64.zip" 'SHA256SUMS.txt' --title "Media Player $version" --generate-notes
+          pwsh tools/Get-ReleaseNotes.ps1 -Version $version -OutFile release-notes.md
+          gh release create '${{ github.ref_name }}' "MediaPlayer-$version-win-x64.zip" 'SHA256SUMS.txt' --title "Media Player $version" --notes-file release-notes.md

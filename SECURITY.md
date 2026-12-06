@@ -6,20 +6,21 @@ Security fixes are provided for the latest release line:
 
 | Version | Supported |
 | --- | --- |
-| `1.0.x` | Yes |
+| `1.x` | Yes |
 
 ## Reporting a Vulnerability
 
-Please do **not** report security vulnerabilities in public GitHub issues or pull requests.
+Please do **not** post exploit details, proof-of-concept payloads, or unpatched vulnerability specifics in public GitHub issues or pull requests.
 
-Use GitHub Security Advisories to report a vulnerability privately:
+To report a security issue:
 
-- https://github.com/mkduncan/Media-Player/security/advisories/new
+1. **Preferred (when enabled on the repository):** Use GitHub Private Vulnerability Reporting at https://github.com/mkduncan/Media-Player/security/advisories/new.
+2. **Working fallback route today:** If the GitHub advisory form is unavailable, reach out via the contact links on the maintainer's site (https://mkduncan.github.io) or open a minimal issue titled **"Security report — request private contact"** without including vulnerability details so a private channel can be established.
 
-Please include as much of the following as you can:
+Once in a private channel, please share:
 
 - A clear description of the issue and its potential impact.
-- Step-by-step reproduction instructions (or a sanitized proof-of-concept playlist or media file).
+- Step-by-step reproduction instructions (or a sanitized sample playlist/media file).
 - The Media Player version (`Help > About Media Player`) and Windows version.
 
 You can expect an initial acknowledgment on a best-effort basis and coordination before any public disclosure.
@@ -39,8 +40,8 @@ Media Player parses untrusted local playlists and media files, invokes optional 
 - **Safe child-process invocation** ([FfmpegProcessRunner.cs](src/MediaPlayer/Library/FfmpegProcessRunner.cs)):
   - Runs `ffmpeg` and `ffprobe` with `UseShellExecute = false`, `CreateNoWindow = true`, and `ProcessStartInfo.ArgumentList` rather than shell-interpolated command strings, with enforced timeouts and process termination on cancellation or timeout.
 - **SHA-256-pinned model downloads** ([FaceOnnxModelManager.cs](src/MediaPlayer/FaceAnalysis/FaceOnnxModelManager.cs)):
-  - Face detection and attribute estimation are both off by default, and no models are downloaded unless explicitly enabled.
-  - Downloaded ONNX models (`det_10g.onnx`, and optionally `genderage.onnx` and `fairface_ethnicity.onnx`) are extracted or downloaded to temporary files, verified against hardcoded SHA-256 digests, and only then atomically moved into `%LocalAppData%\MediaPlayer\Models\`.
+  - Face detection (`Enable Face Detection`), age/gender estimation (`Estimate Age and Gender`), and race/ethnicity estimation (`Estimate Race / Ethnicity`) are all off by default, and no models are downloaded unless explicitly enabled.
+  - Downloaded ONNX models (`det_10g.onnx`, `genderage.onnx`, and optionally `fairface_ethnicity.onnx`) are extracted or downloaded to temporary files, verified against hardcoded SHA-256 digests, and only then atomically moved into `%LocalAppData%\MediaPlayer\Models\`.
 - **Per-user single-instance IPC** ([SingleInstanceChannel.cs](src/MediaPlayer/App/SingleInstanceChannel.cs)):
   - Restricts the single-instance named pipe to the current Windows user (`PipeOptions.CurrentUserOnly`) and bounds received path counts (`10,000`) and path lengths (`32,767`).
 - **Atomic file writes and corrupt-database recovery**:
