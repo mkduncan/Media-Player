@@ -248,6 +248,43 @@ namespace MediaPlayer.Tests
 							Assert.False(string.IsNullOrWhiteSpace(ctrl.AccessibleName),
 								$"MainForm control {ctrl.GetType().Name} ('{ctrl.Text}') is missing AccessibleName."));
 
+						// Verify all v1.2 face-analysis menu items exist, have labels, and opt-in toggles default OFF.
+						var menuItems = EnumerateMenuItems(form).ToList();
+						var requiredMenuTexts = new[]
+						{
+							"Enable Face Detection",
+							"Estimate Age and Gender",
+							"Estimate Race / Ethnicity",
+							"Auto-Scan Added Videos for Faces",
+							"Link Face Subjects Across Videos",
+							"Scan Playlist for Faces",
+							"Manage Face Subjects",
+							"Clear Face Data"
+						};
+						foreach (var expectedText in requiredMenuTexts)
+						{
+							var match = menuItems.FirstOrDefault(m =>
+								m.Text != null && m.Text.Replace("&", string.Empty, StringComparison.Ordinal)
+									.Contains(expectedText, StringComparison.OrdinalIgnoreCase));
+							Assert.NotNull(match);
+							Assert.False(string.IsNullOrWhiteSpace(match!.Text));
+						}
+
+						foreach (var optInToggle in new[]
+						{
+							"Enable Face Detection",
+							"Estimate Age and Gender",
+							"Estimate Race / Ethnicity",
+							"Auto-Scan Added Videos for Faces",
+							"Link Face Subjects Across Videos"
+						})
+						{
+							var item = menuItems.First(m =>
+								m.Text != null && m.Text.Replace("&", string.Empty, StringComparison.Ordinal)
+									.Contains(optInToggle, StringComparison.OrdinalIgnoreCase));
+							Assert.False(item.Checked, $"Opt-in toggle '{optInToggle}' must default to off.");
+						}
+
 						// Verify dismissible FFmpeg notice lifecycle.
 						Assert.False(form.IsFfmpegNoticeVisible);
 						form.ShowFfmpegMissingNotice();
@@ -305,6 +342,74 @@ namespace MediaPlayer.Tests
 
 			var filtered = sorted.Where(f => PlaylistColumns.MatchesFilter(f, "codec:hevc", PlaylistFilterField.All)).ToList();
 			Assert.Equal(count / 3, filtered.Count);
+		}
+
+		[Fact]
+		public void ManageFaceSubjectsForm_AllInteractiveControlsHaveAccessibleNamesAndContrast()
+		{
+			var tempDir = Path.Combine(Path.GetTempPath(), $"ManageSubjectsA11y_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				var dbPath = Path.Combine(tempDir, "playlist.db");
+				using var db = new PlaylistDatabase(dbPath);
+				StaTestHelper.Run(() =>
+				{
+					foreach (var theme in new[] { UITheme.ModernDark, UITheme.LightMinimal })
+					{
+						var colors = ThemeManager.GetThemeColors(theme);
+						using var form = new ManageFaceSubjectsForm(db, colors);
+						Assert.False(string.IsNullOrWhiteSpace(form.AccessibleName));
+						var interactive = EnumerateControls(form)
+							.Where(c => c is Button or TextBox or ListView or Label)
+							.ToList();
+						Assert.NotEmpty(interactive);
+						Assert.All(interactive, ctrl =>
+							Assert.False(string.IsNullOrWhiteSpace(ctrl.AccessibleName),
+								$"ManageFaceSubjectsForm control {ctrl.GetType().Name} ('{ctrl.Text}') is missing AccessibleName."));
+
+						foreach (var btn in new[] { form.RenameButton, form.MergeButton, form.CloseButton })
+						{
+							Assert.True(ThemeManager.ContrastRatio(btn.ForeColor, btn.BackColor) >= 4.5,
+								$"Button '{btn.Text}' in theme {theme} failed 4.5:1 contrast.");
+						}
+					}
+				});
+			}
+			finally
+			{
+				Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		private static IEnumerable<ToolStripMenuItem> EnumerateMenuItems(Form form)
+		{
+			foreach (var strip in EnumerateControls(form).OfType<MenuStrip>())
+			{
+				foreach (ToolStripItem item in strip.Items)
+				{
+					foreach (var menu in FlattenMenuItems(item))
+					{
+						yield return menu;
+					}
+				}
+			}
+		}
+
+		private static IEnumerable<ToolStripMenuItem> FlattenMenuItems(ToolStripItem item)
+		{
+			if (item is ToolStripMenuItem menu)
+			{
+				yield return menu;
+				foreach (ToolStripItem child in menu.DropDownItems)
+				{
+					foreach (var sub in FlattenMenuItems(child))
+					{
+						yield return sub;
+					}
+				}
+			}
 		}
 
 		private static IEnumerable<Control> EnumerateControls(Control root)
