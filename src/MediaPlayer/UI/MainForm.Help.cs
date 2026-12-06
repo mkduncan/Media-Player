@@ -50,9 +50,17 @@ namespace MediaPlayer
 			return helpMenu;
 		}
 
-		private void ShowKeyboardShortcuts()
+		/// <summary>Computes WCAG AA (&gt;= 4.5:1) foreground and background colors for shortcut group headers.</summary>
+		internal static (Color Foreground, Color Background) GetShortcutGroupHeaderColors(ThemeColors theme)
 		{
-			using var dialog = new Form
+			var background = ThemeManager.Blend(theme.ListBackground, theme.ControlBackground, 0.55f);
+			var foreground = ThemeManager.EnsureContrast(theme.Accent, background, 4.5);
+			return (foreground, background);
+		}
+
+		internal static Form CreateKeyboardShortcutsDialog(ThemeColors theme)
+		{
+			var dialog = new Form
 			{
 				Text = "Keyboard Shortcuts",
 				Icon = AppIcon.Get(),
@@ -61,11 +69,12 @@ namespace MediaPlayer
 				MinimizeBox = false,
 				MaximizeBox = false,
 				ShowInTaskbar = false,
-				ClientSize = new Size(LogicalToDeviceUnits(520), LogicalToDeviceUnits(555)),
-				BackColor = _themeColors.Background,
-				ForeColor = _themeColors.Foreground,
+				BackColor = theme.Background,
+				ForeColor = theme.Foreground,
 				KeyPreview = true
 			};
+			dialog.ClientSize = new Size(dialog.LogicalToDeviceUnits(540), dialog.LogicalToDeviceUnits(590));
+
 			var list = new PlaylistListView
 			{
 				Dock = DockStyle.Fill,
@@ -73,29 +82,55 @@ namespace MediaPlayer
 				FullRowSelect = true,
 				HeaderStyle = ColumnHeaderStyle.Nonclickable,
 				BorderStyle = BorderStyle.None,
-				ShowGroups = true,
+				ShowGroups = false,
 				AccessibleName = "Keyboard shortcuts"
 			};
-			list.Columns.Add("Shortcut", LogicalToDeviceUnits(190));
-			list.Columns.Add("Action", LogicalToDeviceUnits(310));
-			var groups = new Dictionary<string, ListViewGroup>();
+			list.Columns.Add("Shortcut", dialog.LogicalToDeviceUnits(200));
+			list.Columns.Add("Action", dialog.LogicalToDeviceUnits(320));
+
+			// WinForms does not theme native ListViewGroup headers (leaving dark blue text on dark themes),
+			// so render groups as styled section rows with verified theme contrast.
+			var (groupFore, groupBack) = GetShortcutGroupHeaderColors(theme);
+			var groupFont = new Font(list.Font, FontStyle.Bold);
+			string? currentGroup = null;
 			foreach (var shortcut in KeyboardShortcuts)
 			{
-				if (!groups.TryGetValue(shortcut.Group, out var group))
+				if (!string.Equals(currentGroup, shortcut.Group, StringComparison.Ordinal))
 				{
-					group = new ListViewGroup(shortcut.Group);
-					groups[shortcut.Group] = group;
-					list.Groups.Add(group);
+					currentGroup = shortcut.Group;
+					var headerItem = new ListViewItem(new[] { shortcut.Group, string.Empty })
+					{
+						Font = groupFont,
+						ForeColor = groupFore,
+						BackColor = groupBack,
+						UseItemStyleForSubItems = true
+					};
+					list.Items.Add(headerItem);
 				}
-				list.Items.Add(new ListViewItem(new[] { shortcut.Keys, shortcut.Action }, group));
+
+				var item = new ListViewItem(new[] { shortcut.Keys, shortcut.Action })
+				{
+					ForeColor = theme.Foreground,
+					BackColor = theme.ListBackground,
+					UseItemStyleForSubItems = true
+				};
+				list.Items.Add(item);
 			}
-			list.ApplyTheme(_themeColors);
-			dialog.HandleCreated += (_, __) => WindowTheming.ApplyTitleBar(dialog, _themeColors);
+
+			list.ApplyTheme(theme);
+			dialog.HandleCreated += (_, __) => WindowTheming.ApplyTitleBar(dialog, theme);
+			dialog.Disposed += (_, __) => groupFont.Dispose();
 			dialog.KeyDown += (_, e) =>
 			{
 				if (e.KeyCode == Keys.Escape) dialog.Close();
 			};
 			dialog.Controls.Add(list);
+			return dialog;
+		}
+
+		private void ShowKeyboardShortcuts()
+		{
+			using var dialog = CreateKeyboardShortcutsDialog(_themeColors);
 			dialog.ShowDialog(this);
 		}
 

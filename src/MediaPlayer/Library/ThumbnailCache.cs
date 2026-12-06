@@ -15,6 +15,10 @@ namespace MediaPlayer
 		private readonly SemaphoreSlim _semaphore;
 		private readonly CancellationTokenSource _disposeCts = new();
 		private bool _disposed;
+		private int _ffmpegMissingNotified;
+
+		/// <summary>Raised at most once per cache instance when <c>ffmpeg</c> cannot be started.</summary>
+		public event Action? FfmpegMissing;
 
 		public ThumbnailCache(string cacheDirectory)
 		{
@@ -152,6 +156,10 @@ namespace MediaPlayer
 			catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or FileNotFoundException)
 			{
 				Logger.Log(Logger.Level.Debug, $"ffmpeg unavailable for thumbnail generation: {ex.Message}");
+				if (Interlocked.Exchange(ref _ffmpegMissingNotified, 1) == 0)
+				{
+					FfmpegMissing?.Invoke();
+				}
 			}
 			catch (Exception ex)
 			{

@@ -1073,6 +1073,8 @@ namespace MediaPlayer
 			FormBorderStyle = FormBorderStyle.None;
 			WindowState = FormWindowState.Maximized;
 			_menuStrip.Visible = false;
+			_ffmpegNoticeVisibleBeforeFullscreen = _ffmpegNoticeBar.Visible;
+			_ffmpegNoticeBar.Visible = false;
 			_statusStrip.Visible = false;
 			_splitContainer.Panel1Collapsed = true;
 			_isFullscreen = true;
@@ -1088,6 +1090,7 @@ namespace MediaPlayer
 			if (_previousBounds != Rectangle.Empty) Bounds = _previousBounds;
 			if (_windowStateBeforeFullscreen == FormWindowState.Maximized) WindowState = FormWindowState.Maximized;
 			_menuStrip.Visible = true;
+			_ffmpegNoticeBar.Visible = _ffmpegNoticeVisibleBeforeFullscreen && !_ffmpegNoticeDismissed;
 			_statusStrip.Visible = true;
 			_splitContainer.Panel1Collapsed = _playlistViewModeBeforeFullscreen == PlaylistViewMode.Hidden
 				|| _panel1CollapsedBeforeFullscreen;

@@ -31,14 +31,19 @@ namespace MediaPlayer
 			try
 			{
 				var entries = new List<PlaylistEntry>();
+				var unreadableRoots = 0;
+				var unreadableSubdirs = 0;
+				var missingPaths = 0;
 				foreach (var item in items)
 				{
 					if (Directory.Exists(item))
 					{
 						_lastScannedDirectory = item;
 						RequestSaveUserSettings();
-						var dirFiles = await GetVideoFilesRecursiveAsync(item, _formCts.Token);
-						entries.AddRange(dirFiles.Select(f => new PlaylistEntry { FilePath = f }));
+						var scan = await GetVideoFilesRecursiveAsync(item, _formCts.Token);
+						if (scan.RootUnreadable) unreadableRoots++;
+						unreadableSubdirs += scan.UnreadableDirectories;
+						entries.AddRange(scan.Files.Select(f => new PlaylistEntry { FilePath = f }));
 					}
 					else if (File.Exists(item) && PlaylistFiles.IsSupportedExtension(item))
 					{
@@ -48,10 +53,26 @@ namespace MediaPlayer
 					{
 						entries.Add(new PlaylistEntry { FilePath = item });
 					}
+					else
+					{
+						missingPaths++;
+					}
 				}
 				if (entries.Count > 0)
 				{
 					await ProcessPlaylistEntriesAsync(entries, replace: false);
+				}
+				else if (unreadableRoots > 0)
+				{
+					SetStatus("Folder cannot be read (access denied)");
+				}
+				else if (unreadableSubdirs > 0)
+				{
+					SetStatus($"No readable media files found ({unreadableSubdirs} unreadable subfolder{(unreadableSubdirs == 1 ? string.Empty : "s")} skipped)");
+				}
+				else if (missingPaths > 0)
+				{
+					SetStatus("Folder or file not found");
 				}
 			}
 			catch (OperationCanceledException)

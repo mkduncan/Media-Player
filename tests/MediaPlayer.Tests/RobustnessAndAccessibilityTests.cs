@@ -162,6 +162,151 @@ namespace MediaPlayer.Tests
 			Assert.NotEqual("MediaPlayer_SID1", nameA);
 		}
 
+		[Fact]
+		public void KeyboardShortcutsDialog_RendersAllGroupsAndShortcutsWithAccessibleContrast()
+		{
+			StaTestHelper.Run(() =>
+			{
+				foreach (var theme in Enum.GetValues<UITheme>())
+				{
+					var colors = ThemeManager.GetThemeColors(theme);
+					using var dialog = MainForm.CreateKeyboardShortcutsDialog(colors);
+					var list = Assert.IsAssignableFrom<ListView>(Assert.Single(dialog.Controls.OfType<ListView>()));
+					Assert.False(list.ShowGroups);
+					Assert.False(string.IsNullOrWhiteSpace(list.AccessibleName));
+
+					var expectedGroups = MainForm.KeyboardShortcuts.Select(s => s.Group).Distinct().Count();
+					Assert.Equal(expectedGroups + MainForm.KeyboardShortcuts.Count, list.Items.Count);
+					foreach (ListViewItem item in list.Items)
+					{
+						Assert.True(ThemeManager.ContrastRatio(item.ForeColor, item.BackColor) >= 4.5,
+							$"Item '{item.Text}' in theme {theme} failed 4.5:1 contrast ({ThemeManager.ContrastRatio(item.ForeColor, item.BackColor):F2}:1).");
+					}
+				}
+			});
+		}
+
+		[Fact]
+		public async Task MediaScanner_MissingFfmpeg_RaisesEventOnceAcrossMultipleFiles()
+		{
+			var isolatedProfile = Path.Combine(Path.GetTempPath(), $"ScannerMissingFfmpeg_{Guid.NewGuid():N}");
+			var mediaDir = Path.Combine(isolatedProfile, "media");
+			Directory.CreateDirectory(mediaDir);
+			try
+			{
+				var f1 = Path.Combine(mediaDir, "clip1.mp4");
+				var f2 = Path.Combine(mediaDir, "clip2.mp4");
+				await File.WriteAllBytesAsync(f1, new byte[] { 0x00, 0x00, 0x00, 0x18 });
+				await File.WriteAllBytesAsync(f2, new byte[] { 0x00, 0x00, 0x00, 0x18 });
+
+				using var _ = AppPaths.OverrideDataDirectoryForTests(isolatedProfile);
+				var notifications = 0;
+				using var scanner = new MediaScanner(null, (_, _) => throw new FileNotFoundException("ffprobe not found"));
+				scanner.FfmpegMissing += () => System.Threading.Interlocked.Increment(ref notifications);
+
+				var results = await scanner.ScanFilesAsync(new[] { f1, f2 }, progress: null, System.Threading.CancellationToken.None);
+				Assert.Equal(2, results.Count);
+				Assert.All(results, r => Assert.True(r.ProbingError));
+				Assert.Equal(1, notifications);
+			}
+			finally
+			{
+				PersistentDiskDatabase.CloseAllForCacheDirectory(Path.Combine(isolatedProfile, "DiskCache"));
+				Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+				try { Directory.Delete(isolatedProfile, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void MainForm_AllInteractiveControlsHaveAccessibleNames_AndFfmpegNoticeDismisses()
+		{
+			var isolatedProfile = Path.Combine(Path.GetTempPath(), $"MainFormA11y_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(isolatedProfile);
+			try
+			{
+				using var _ = AppPaths.OverrideDataDirectoryForTests(isolatedProfile);
+				StaTestHelper.Run(() =>
+				{
+					using var form = new MainForm();
+					form.Show();
+					try
+					{
+						var deadline = Environment.TickCount64 + 60_000;
+						while (Environment.TickCount64 < deadline && !form.IsDisposed && !form.IsReady)
+						{
+							Application.DoEvents();
+							System.Threading.Thread.Sleep(50);
+						}
+
+						Assert.True(form.IsReady, "MainForm did not become ready.");
+
+						var interactive = EnumerateControls(form)
+							.Where(c => c is Button or TransportButton or TrackBar or ListView or TextBox or ComboBox or ProgressBar or MenuStrip or StatusStrip)
+							.ToList();
+						Assert.NotEmpty(interactive);
+						Assert.All(interactive, ctrl =>
+							Assert.False(string.IsNullOrWhiteSpace(ctrl.AccessibleName),
+								$"MainForm control {ctrl.GetType().Name} ('{ctrl.Text}') is missing AccessibleName."));
+
+						// Verify dismissible FFmpeg notice lifecycle.
+						Assert.False(form.IsFfmpegNoticeVisible);
+						form.ShowFfmpegMissingNotice();
+						Assert.True(form.IsFfmpegNoticeVisible);
+						form.DismissFfmpegMissingNotice();
+						Assert.False(form.IsFfmpegNoticeVisible);
+						// Re-triggering after user dismissal must stay dismissed.
+						form.ShowFfmpegMissingNotice();
+						Assert.False(form.IsFfmpegNoticeVisible);
+					}
+					finally
+					{
+						if (!form.IsDisposed) form.Close();
+					}
+				}, TimeSpan.FromSeconds(90));
+			}
+			finally
+			{
+				PersistentDiskDatabase.CloseAllForCacheDirectory(Path.Combine(isolatedProfile, "DiskCache"));
+				Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+				try { Directory.Delete(isolatedProfile, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void PlaylistOperations_ScaleCleanlyOn25000Items()
+		{
+			const int count = 25_000;
+			var items = new List<VideoFileInfo>(count);
+			for (int i = 0; i < count; i++)
+			{
+				items.Add(new VideoFileInfo
+				{
+					FilePath = $@"C:\Library\Sub{i / 500}\clip_{i:D5}.mp4",
+					Filename = $"clip_{i:D5}.mp4",
+					Extension = ".mp4",
+					Directory = $@"C:\Library\Sub{i / 500}",
+					DurationMs = (i % 600) * 1000L,
+					VideoCodec = (i % 3) switch { 0 => "h264", 1 => "hevc", _ => "vp9" },
+					Width = i % 2 == 0 ? 1920 : 1280,
+					Height = i % 2 == 0 ? 1080 : 720
+				});
+			}
+
+			var stack = new PlaylistSortStack();
+			stack.SetLevel(1, "videoCodec", SortOrder.Ascending);
+			stack.SetLevel(2, "duration", SortOrder.Descending);
+			var sorted = stack.Apply(items, extended: false);
+
+			var pathIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+			PlaylistPathIndex.Rebuild(sorted, pathIndex);
+			Assert.Equal(count, pathIndex.Count);
+			Assert.True(PlaylistPathIndex.TryGetIndex(pathIndex, sorted[count - 1].FilePath, out var lastIdx));
+			Assert.Equal(count - 1, lastIdx);
+
+			var filtered = sorted.Where(f => PlaylistColumns.MatchesFilter(f, "codec:hevc", PlaylistFilterField.All)).ToList();
+			Assert.Equal(count / 3, filtered.Count);
+		}
+
 		private static IEnumerable<Control> EnumerateControls(Control root)
 		{
 			foreach (Control child in root.Controls)

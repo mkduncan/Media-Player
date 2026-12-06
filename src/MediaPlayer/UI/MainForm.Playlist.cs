@@ -159,13 +159,19 @@ namespace MediaPlayer
 
 				AddOrUpdatePlaylistEntries(normalized, replace, refreshView: false);
 
+				var filtered = FilterForActiveSearch(normalized);
 				if (replace)
 				{
-					await RefreshPlaylistViewAsync(FilterForActiveSearch(normalized), clearFirst: true).ConfigureAwait(true);
+					await RefreshPlaylistViewAsync(filtered, clearFirst: true).ConfigureAwait(true);
+				}
+				else if (filtered.Count > Constants.PlaylistUiBatchSize)
+				{
+					// Stream large folder additions in UI batches so tens of thousands of files never freeze the UI thread.
+					await RefreshPlaylistViewAsync(filtered, clearFirst: false).ConfigureAwait(true);
 				}
 				else
 				{
-					UpdatePlaylistViewAppend(FilterForActiveSearch(normalized));
+					UpdatePlaylistViewAppend(filtered);
 				}
 
 				var replaceLocal = replace;
@@ -273,6 +279,8 @@ namespace MediaPlayer
 			}
 		}
 
+		internal readonly record struct DirectoryScanCollection(List<string> Files, int UnreadableDirectories, bool RootUnreadable);
+
 		private async Task ScanDirectoryAsync(string directory)
 		{
 			if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
@@ -293,16 +301,39 @@ namespace MediaPlayer
 				return;
 			}
 			SetStatus("Scanning directory...");
-			var files = await GetVideoFilesRecursiveAsync(directory, _formCts.Token);
-			await ProcessFilesAsync(files);
+			DirectoryScanCollection scan;
+			try
+			{
+				scan = await GetVideoFilesRecursiveAsync(directory, _formCts.Token);
+			}
+			catch (OperationCanceledException)
+			{
+				return;
+			}
+
+			if (scan.RootUnreadable)
+			{
+				SetStatus("Folder cannot be read (access denied)");
+				return;
+			}
+
+			if (scan.Files.Count == 0 && scan.UnreadableDirectories > 0)
+			{
+				SetStatus($"No readable media files found ({scan.UnreadableDirectories} unreadable subfolder{(scan.UnreadableDirectories == 1 ? string.Empty : "s")} skipped)");
+				return;
+			}
+
+			await ProcessFilesAsync(scan.Files);
 		}
 
-		private Task<List<string>> GetVideoFilesRecursiveAsync(string rootDirectory, CancellationToken cancellationToken) =>
+		private Task<DirectoryScanCollection> GetVideoFilesRecursiveAsync(string rootDirectory, CancellationToken cancellationToken) =>
 			Task.Run(() => CollectVideoFilesRecursiveAsync(rootDirectory, cancellationToken), cancellationToken);
 
-		private static async Task<List<string>> CollectVideoFilesRecursiveAsync(string rootDirectory, CancellationToken cancellationToken)
+		internal static async Task<DirectoryScanCollection> CollectVideoFilesRecursiveAsync(string rootDirectory, CancellationToken cancellationToken)
 		{
 			var results = new List<string>();
+			var unreadableDirectories = 0;
+			var rootUnreadable = false;
 			var pending = new Stack<(string path, int depth)>();
 			pending.Push((rootDirectory, 0));
 			while (pending.Count > 0)
@@ -342,12 +373,19 @@ namespace MediaPlayer
 				{
 					throw;
 				}
+				catch (UnauthorizedAccessException ex)
+				{
+					unreadableDirectories++;
+					if (depth == 0) rootUnreadable = true;
+					Logger.Log(Logger.Level.Warning, $"Directory access denied ({current}): {ex.Message}");
+				}
 				catch (Exception ex)
 				{
+					if (depth == 0 && ex is IOException) rootUnreadable = true;
 					Logger.Log(Logger.Level.Warning, $"Directory scan error: {ex.Message}");
 				}
 			}
-			return results;
+			return new DirectoryScanCollection(results, unreadableDirectories, rootUnreadable);
 		}
 
 		private static List<VideoFileInfo> NormalizeEntries(IEnumerable<PlaylistEntry> entries, out int skipped)
@@ -614,7 +652,7 @@ namespace MediaPlayer
 			for (int index = 0; index < rowData.Count; index += batchSize)
 			{
 				if (generation != Volatile.Read(ref _playlistViewGeneration)) return;
-				var batch = rowData.Skip(index).Take(batchSize).ToList();
+				var batch = rowData.GetRange(index, Math.Min(batchSize, rowData.Count - index));
 				var isFirstBatch = index == 0;
 				var isLastBatch = index + batch.Count >= rowData.Count;
 				await UiHelpers.RunOnUiThreadAsync(this, () =>
@@ -725,11 +763,16 @@ namespace MediaPlayer
 
 		private async Task UpdatePlaylistRowsForPathsAsync(IEnumerable<string> filePaths)
 		{
-			var pathSet = new HashSet<string>(filePaths, StringComparer.OrdinalIgnoreCase);
-			List<VideoFileInfo> snapshot;
+			var snapshot = new List<VideoFileInfo>();
 			lock (_stateLock)
 			{
-				snapshot = _playlist.Where(f => pathSet.Contains(f.FilePath)).ToList();
+				foreach (var path in filePaths)
+				{
+					if (TryGetPlaylistIndexLocked(path, out var idx))
+					{
+						snapshot.Add(_playlist[idx]);
+					}
+				}
 			}
 			if (snapshot.Count == 0) return;
 

@@ -89,6 +89,11 @@ namespace MediaPlayer
 		private FaceOverlayForm? _faceOverlayForm;
 		private Panel _faceAnalysisSummaryBar = null!;
 		private Label _faceAnalysisSummaryLabel = null!;
+		private Panel _ffmpegNoticeBar = null!;
+		private Label _ffmpegNoticeLabel = null!;
+		private Button _ffmpegNoticeDismissButton = null!;
+		private bool _ffmpegNoticeDismissed;
+		private bool _ffmpegNoticeVisibleBeforeFullscreen;
 		private PlaylistListView _playlistView = null!;
 		private ImageList _thumbnailImageList = null!;
 		private TrackBar _seekBar = null!;
@@ -317,6 +322,8 @@ namespace MediaPlayer
 				_playlistDatabase = playlistDb;
 				_thumbnailCache = thumbCache;
 				_scanner = scanner;
+				_thumbnailCache.FfmpegMissing += OnFfmpegMissing;
+				_scanner.FfmpegMissing += OnFfmpegMissing;
 				SetScanningEnabled(true);
 			}
 			catch (Exception ex)
@@ -339,10 +346,11 @@ namespace MediaPlayer
 			SetupContextMenus();
 			SetupEventHandlers();
 			ApplyMenuIcons();
-			// Dock order: Fill first, bottom chrome, top menu last — avoids client area overlapping the menu.
+			// Dock order: Fill first, bottom chrome, notice bar, top menu last — avoids client area overlapping the menu.
 			Controls.Add(_splitContainer);
 			Controls.Add(_faceAnalysisSummaryBar);
 			Controls.Add(_statusStrip);
+			Controls.Add(_ffmpegNoticeBar);
 			_menuStrip.Dock = DockStyle.Top;
 			Controls.Add(_menuStrip);
 			MainMenuStrip = _menuStrip;
@@ -832,6 +840,34 @@ namespace MediaPlayer
 
 		private void SetupStatusStrip()
 		{
+			_ffmpegNoticeBar = new Panel
+			{
+				Dock = DockStyle.Top,
+				Height = 32,
+				Padding = new Padding(8, 3, 8, 3),
+				Visible = false,
+				AccessibleName = "FFmpeg unavailable notice"
+			};
+			_ffmpegNoticeDismissButton = new Button
+			{
+				Dock = DockStyle.Right,
+				Width = 76,
+				Text = "Dismiss",
+				FlatStyle = FlatStyle.Flat,
+				AccessibleName = "Dismiss FFmpeg notice"
+			};
+			_ffmpegNoticeDismissButton.Click += (_, __) => DismissFfmpegMissingNotice();
+			_ffmpegNoticeLabel = new Label
+			{
+				Dock = DockStyle.Fill,
+				TextAlign = ContentAlignment.MiddleLeft,
+				AutoEllipsis = true,
+				Text = "FFmpeg was not found on PATH. Video metadata and thumbnails are unavailable — install FFmpeg (e.g. winget install Gyan.FFmpeg) and restart.",
+				AccessibleName = "FFmpeg notice details"
+			};
+			_ffmpegNoticeBar.Controls.Add(_ffmpegNoticeLabel);
+			_ffmpegNoticeBar.Controls.Add(_ffmpegNoticeDismissButton);
+
 			_faceAnalysisSummaryBar = new Panel
 			{
 				Dock = DockStyle.Bottom,
@@ -853,6 +889,26 @@ namespace MediaPlayer
 			_statusLabel = new ToolStripStatusLabel("Ready") { AccessibleName = "Status" };
 			_statusStrip.Items.Add(_statusLabel);
 		}
+
+		private void OnFfmpegMissing() =>
+			UiHelpers.SafeInvoke(this, ShowFfmpegMissingNotice, "FfmpegMissingNotice");
+
+		internal void ShowFfmpegMissingNotice()
+		{
+			if (_ffmpegNoticeDismissed || _ffmpegNoticeBar == null || _ffmpegNoticeBar.IsDisposed) return;
+			_ffmpegNoticeBar.Visible = true;
+		}
+
+		internal void DismissFfmpegMissingNotice()
+		{
+			_ffmpegNoticeDismissed = true;
+			if (_ffmpegNoticeBar != null && !_ffmpegNoticeBar.IsDisposed)
+			{
+				_ffmpegNoticeBar.Visible = false;
+			}
+		}
+
+		internal bool IsFfmpegNoticeVisible => _ffmpegNoticeBar is { IsDisposed: false, Visible: true };
 
 		private void SetScanProgressVisible(bool visible)
 		{
@@ -1106,6 +1162,14 @@ namespace MediaPlayer
 			_faceAnalysisSummaryBar.BackColor = _themeColors.ControlBackground;
 			_faceAnalysisSummaryLabel.ForeColor = _themeColors.Foreground;
 			_faceAnalysisSummaryLabel.BackColor = _themeColors.ControlBackground;
+			var noticeBack = ThemeManager.Blend(_themeColors.ControlBackground, _themeColors.Accent, 0.14f);
+			var noticeFore = ThemeManager.EnsureContrast(_themeColors.Foreground, noticeBack, 4.5);
+			_ffmpegNoticeBar.BackColor = noticeBack;
+			_ffmpegNoticeLabel.BackColor = noticeBack;
+			_ffmpegNoticeLabel.ForeColor = noticeFore;
+			_ffmpegNoticeDismissButton.BackColor = _themeColors.ControlBackground;
+			_ffmpegNoticeDismissButton.ForeColor = ThemeManager.EnsureContrast(_themeColors.Foreground, _themeColors.ControlBackground, 4.5);
+			_ffmpegNoticeDismissButton.FlatAppearance.BorderColor = ThemeManager.EnsureContrast(_themeColors.Accent, _themeColors.ControlBackground, 3.0);
 			_statusStrip.BackColor = _themeColors.MenuBackground;
 			_statusLabel.ForeColor = _themeColors.Foreground;
 			_progressBar.ForeColor = _themeColors.ProgressBar;
@@ -1226,6 +1290,8 @@ namespace MediaPlayer
 			}
 
 			try { _scanGate.Dispose(); } catch { }
+			if (_thumbnailCache != null) _thumbnailCache.FfmpegMissing -= OnFfmpegMissing;
+			if (_scanner != null) _scanner.FfmpegMissing -= OnFfmpegMissing;
 			_searchDebounceCts?.Cancel();
 			_searchDebounceCts?.Dispose();
 			_uiTimer?.Stop();

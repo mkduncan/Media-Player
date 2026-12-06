@@ -102,6 +102,15 @@ namespace MediaPlayer.Tests
 			var emptyHint = ThemeManager.EnsureContrast(ThemeManager.Blend(t.Foreground, t.ListBackground, 0.35f), t.ListBackground, 4.5);
 			Assert.True(ThemeManager.ContrastRatio(emptyHint, t.ListBackground) >= 4.5);
 
+			// Keyboard Shortcuts dialog group headers & FFmpeg missing notice banner: WCAG AA 4.5:1
+			var (groupFore, groupBack) = MainForm.GetShortcutGroupHeaderColors(t);
+			Assert.True(ThemeManager.ContrastRatio(groupFore, groupBack) >= 4.5,
+				$"Theme {theme} shortcut group header contrast too low: {ThemeManager.ContrastRatio(groupFore, groupBack):F2}:1");
+
+			var noticeBack = ThemeManager.Blend(t.ControlBackground, t.Accent, 0.14f);
+			var noticeFore = ThemeManager.EnsureContrast(t.Foreground, noticeBack, 4.5);
+			Assert.True(ThemeManager.ContrastRatio(noticeFore, noticeBack) >= 4.5);
+
 			// Primary transport accent circle and icon glyph: WCAG 1.4.11 asks >= 3.0:1 for non-text icons/UI controls.
 			Assert.True(ThemeManager.ContrastRatio(t.Accent, t.ControlBackground) >= 3.0);
 			Assert.True(ThemeManager.ContrastRatio(ThemeManager.ReadableOn(t.Accent), t.Accent) >= 3.0);

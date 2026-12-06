@@ -20,10 +20,21 @@ namespace MediaPlayer
 		private readonly CancellationTokenSource _disposeCts = new();
 		private bool _disposed;
 		private readonly string? _ffmpegPath;
+		private readonly Func<string, CancellationToken, Task<MediaProbeResult>> _probeFunc;
+		private int _ffmpegMissingNotified;
+
+		/// <summary>Raised at most once per scanner instance when <c>ffprobe</c> cannot be started.</summary>
+		public event Action? FfmpegMissing;
 
 		public MediaScanner(string? ffmpegPath = null)
+			: this(ffmpegPath, FfmpegProcessRunner.AnalyseMediaAsync)
+		{
+		}
+
+		internal MediaScanner(string? ffmpegPath, Func<string, CancellationToken, Task<MediaProbeResult>> probeFunc)
 		{
 			_ffmpegPath = ffmpegPath;
+			_probeFunc = probeFunc ?? FfmpegProcessRunner.AnalyseMediaAsync;
 			ConfigureFFmpegOnce(_ffmpegPath);
 		}
 
@@ -122,7 +133,7 @@ namespace MediaPlayer
 			return Convert.ToHexString(hash);
 		}
 
-		private static async Task ProbeMediaDetailsAsync(VideoFileInfo info, CancellationToken cancellationToken)
+		private async Task ProbeMediaDetailsAsync(VideoFileInfo info, CancellationToken cancellationToken)
 		{
 			MediaProbeResult? result = null;
 			Exception? lastEx = null;
@@ -130,7 +141,7 @@ namespace MediaPlayer
 			{
 				try
 				{
-					result = await FfmpegProcessRunner.AnalyseMediaAsync(info.FilePath, cancellationToken).ConfigureAwait(false);
+					result = await _probeFunc(info.FilePath, cancellationToken).ConfigureAwait(false);
 					break;
 				}
 				catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -141,6 +152,10 @@ namespace MediaPlayer
 				{
 					// ffprobe executable is missing or cannot be started; retrying the same file will not help.
 					lastEx = ex;
+					if (Interlocked.Exchange(ref _ffmpegMissingNotified, 1) == 0)
+					{
+						FfmpegMissing?.Invoke();
+					}
 					break;
 				}
 				catch (Exception ex)
