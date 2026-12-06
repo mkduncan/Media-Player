@@ -57,57 +57,12 @@ jobs:
       - name: Cache verified ONNX models
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ${{ env.LOCALAPPDATA }}\MediaPlayer\Models
+          path: ~/AppData/Local/MediaPlayer/Models
           key: windows-${{ env.FACE_MODELS_CACHE_KEY }}
 
       - name: Ensure SHA-256-verified ONNX models
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $modelsDir = Join-Path $env:LOCALAPPDATA 'MediaPlayer\Models'
-          New-Item -ItemType Directory -Force -Path $modelsDir | Out-Null
-
-          $expected = @{
-            'face_detection_yunet_2023mar.onnx' = '8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4'
-            'det_10g.onnx'                      = '5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91'
-            'w600k_r50.onnx'                    = '4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43'
-            'genderage.onnx'                    = '4fde69b1c810857b88c64a335084f1c3fe8f01246c9a191b48c7bb756d6652fb'
-            'fairface_ethnicity.onnx'           = '9c8c47d437cd310538d233f2465f9ed0524cb7fb51882a37f74e8bc22437fdbf'
-          }
-
-          function Test-ModelHash([string]$name) {
-            $path = Join-Path $modelsDir $name
-            if (-not (Test-Path $path)) { return $false }
-            return ((Get-FileHash -Path $path -Algorithm SHA256).Hash.ToLowerInvariant() -eq $expected[$name])
-          }
-
-          if (-not (Test-ModelHash 'face_detection_yunet_2023mar.onnx')) {
-            Invoke-WebRequest -Uri 'https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx' -OutFile (Join-Path $modelsDir 'face_detection_yunet_2023mar.onnx')
-          }
-
-          if (-not (Test-ModelHash 'det_10g.onnx') -or -not (Test-ModelHash 'w600k_r50.onnx') -or -not (Test-ModelHash 'genderage.onnx')) {
-            $zip = Join-Path $env:TEMP 'buffalo_l.zip'
-            $ext = Join-Path $env:TEMP 'buffalo_l_extract'
-            Invoke-WebRequest -Uri 'https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip' -OutFile $zip
-            if (Test-Path $ext) { Remove-Item $ext -Recurse -Force }
-            Expand-Archive -Path $zip -DestinationPath $ext -Force
-            foreach ($f in @('det_10g.onnx', 'w600k_r50.onnx', 'genderage.onnx')) {
-              $found = Get-ChildItem -Path $ext -Filter $f -Recurse | Select-Object -First 1
-              if (-not $found) { throw "Missing $f in buffalo_l.zip" }
-              Copy-Item -Path $found.FullName -Destination (Join-Path $modelsDir $f) -Force
-            }
-            Remove-Item $zip, $ext -Recurse -Force -ErrorAction SilentlyContinue
-          }
-
-          if (-not (Test-ModelHash 'fairface_ethnicity.onnx')) {
-            Invoke-WebRequest -Uri 'https://github.com/yakhyo/fairface-onnx/releases/download/weights/fairface.onnx' -OutFile (Join-Path $modelsDir 'fairface_ethnicity.onnx')
-          }
-
-          foreach ($name in $expected.Keys) {
-            if (-not (Test-ModelHash $name)) {
-              throw "SHA-256 verification failed for $name"
-            }
-          }
+        run: pwsh tools/Ensure-FaceModels.ps1
 
       - name: Test
         run: dotnet test MediaPlayer.sln -c Release --no-build
