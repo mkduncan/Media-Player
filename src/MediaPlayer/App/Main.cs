@@ -2,7 +2,9 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -20,7 +22,9 @@ namespace MediaPlayer
 			InitializeLogging();
 
 			var launchPaths = args.Where(a => !string.IsNullOrWhiteSpace(a)).ToArray();
-			var instanceName = $"MediaPlayer_{GetUserSuffix()}";
+			var instanceName = BuildSingleInstanceName(
+				GetUserSuffix(),
+				Environment.GetEnvironmentVariable(AppPaths.DataDirectoryEnvVar));
 
 			bool createdNew;
 			try
@@ -103,6 +107,29 @@ namespace MediaPlayer
 			{
 				Volatile.Write(ref _errorDialogOpen, 0);
 			}
+		}
+
+		internal static string BuildSingleInstanceName(string userSuffix, string? customDataDirectory)
+		{
+			if (string.IsNullOrWhiteSpace(customDataDirectory))
+			{
+				return $"MediaPlayer_{userSuffix}";
+			}
+
+			string normalized;
+			try
+			{
+				normalized = Path.GetFullPath(customDataDirectory.Trim())
+					.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+					.ToUpperInvariant();
+			}
+			catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+			{
+				return $"MediaPlayer_{userSuffix}";
+			}
+
+			var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)))[..16];
+			return $"MediaPlayer_{userSuffix}_{hash}";
 		}
 
 		private static bool AcquireSingleInstanceMutex(string name, out Mutex mutex)

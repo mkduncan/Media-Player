@@ -23,6 +23,7 @@ namespace MediaPlayer
 		};
 		private readonly string _dbPath;
 		private readonly string _diskRoot;
+		private readonly string _cacheKey;
 		private SqliteConnection? _connection;
 		// One SqliteConnection is not thread-safe, and the work inside spans awaits, so every use of the
 		// connection is serialized through an async gate (a ReaderWriterLockSlim must be released on the
@@ -32,12 +33,13 @@ namespace MediaPlayer
 		private volatile bool _disposed;
 		private static readonly ConcurrentDictionary<string, Lazy<PersistentDiskDatabase>> DiskDatabases =
 			new(StringComparer.OrdinalIgnoreCase);
-		private static readonly string CacheDirectory = AppPaths.DiskCacheDirectory;
+		private static string CacheDirectory => AppPaths.DiskCacheDirectory;
 
-		private PersistentDiskDatabase(string dbPath, string diskRoot, bool isNetwork)
+		private PersistentDiskDatabase(string dbPath, string diskRoot, bool isNetwork, string? cacheKey = null)
 		{
 			_dbPath = dbPath;
 			_diskRoot = diskRoot;
+			_cacheKey = cacheKey ?? diskRoot;
 			InitializeDatabase(isNetwork);
 		}
 
@@ -49,23 +51,39 @@ namespace MediaPlayer
 		public static PersistentDiskDatabase GetForDisk(string filePath)
 		{
 			var diskRoot = GetDiskRoot(filePath);
-			// Lazy guarantees a single instance per volume even when scan workers race here.
-			return DiskDatabases.GetOrAdd(diskRoot, root => new Lazy<PersistentDiskDatabase>(() =>
+			var cacheDir = CacheDirectory;
+			var key = $"{cacheDir}|{diskRoot}";
+			// Lazy guarantees a single instance per (cache directory, volume) even when scan workers race here.
+			return DiskDatabases.GetOrAdd(key, _ => new Lazy<PersistentDiskDatabase>(() =>
 			{
-				Directory.CreateDirectory(CacheDirectory);
-				var volumeId = GetVolumeIdentifier(root);
-				var dbPath = Path.Combine(CacheDirectory, $"{volumeId}_cache.db");
+				Directory.CreateDirectory(cacheDir);
+				var volumeId = GetVolumeIdentifier(diskRoot);
+				var dbPath = Path.Combine(cacheDir, $"{volumeId}_cache.db");
 
-				var legacyVolumeId = GetLegacyVolumeIdentifier(root);
-				var legacyDbPath = Path.Combine(CacheDirectory, $"{legacyVolumeId}_cache.db");
+				var legacyVolumeId = GetLegacyVolumeIdentifier(diskRoot);
+				var legacyDbPath = Path.Combine(cacheDir, $"{legacyVolumeId}_cache.db");
 				if (File.Exists(legacyDbPath) && !File.Exists(dbPath))
 				{
 					dbPath = legacyDbPath;
 				}
 
-				var isNetwork = IsNetworkPath(root);
-				return new PersistentDiskDatabase(dbPath, root, isNetwork);
+				var isNetwork = IsNetworkPath(diskRoot);
+				return new PersistentDiskDatabase(dbPath, diskRoot, isNetwork, key);
 			}, LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+		}
+
+		internal static void CloseAllForCacheDirectory(string cacheDirectory)
+		{
+			var prefix = Path.GetFullPath(cacheDirectory) + "|";
+			foreach (var pair in DiskDatabases.ToArray())
+			{
+				if (!pair.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+				if (DiskDatabases.TryRemove(pair.Key, out var lazy) && lazy.IsValueCreated)
+				{
+					lazy.Value.Dispose();
+				}
+			}
+			SqliteConnection.ClearAllPools();
 		}
 
 		public static bool DatabaseExistsForDisk(string diskRoot)
@@ -88,11 +106,17 @@ namespace MediaPlayer
 
 		/// <summary>Deletes the scan cache for every volume, including drives that are not connected.
 		/// Returns how many files could not be removed.</summary>
-		public static Task<int> DeleteAllCachesAsync(CancellationToken cancellationToken) =>
-			DeleteAllCachesAsync(
-				CacheDirectory,
-				DiskDatabases.Values.Where(lazy => lazy.IsValueCreated).Select(lazy => lazy.Value).Where(db => !db._disposed).ToList(),
-				cancellationToken);
+		public static Task<int> DeleteAllCachesAsync(CancellationToken cancellationToken)
+		{
+			var cacheDir = CacheDirectory;
+			var prefix = cacheDir + "|";
+			var openForDir = DiskDatabases
+				.Where(kv => kv.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && kv.Value.IsValueCreated)
+				.Select(kv => kv.Value.Value)
+				.Where(db => !db._disposed)
+				.ToList();
+			return DeleteAllCachesAsync(cacheDir, openForDir, cancellationToken);
+		}
 
 		/// <summary>Empties the databases this session has open (their connections stay usable) and deletes
 		/// every other file in <paramref name="directory"/>.</summary>
@@ -169,7 +193,7 @@ namespace MediaPlayer
 				try { _disposeCts.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose token source: {ex.Message}"); }
 				if (gateHeld) _dbGate.Release();
 			}
-			DiskDatabases.TryRemove(_diskRoot, out _);
+			DiskDatabases.TryRemove(_cacheKey, out _);
 		}
 
 		private static bool IsNetworkPath(string root)

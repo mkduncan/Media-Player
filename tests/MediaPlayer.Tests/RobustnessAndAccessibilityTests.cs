@@ -45,18 +45,29 @@ namespace MediaPlayer.Tests
 		[Fact]
 		public void DatabaseViewerForm_AllInteractiveControlsHaveAccessibleNames()
 		{
-			StaTestHelper.Run(() =>
+			var isolatedProfile = Path.Combine(Path.GetTempPath(), $"DbViewerA11y_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(isolatedProfile);
+			try
 			{
-				using var form = new DatabaseViewerForm(ThemeManager.GetThemeColors(UITheme.ModernDark));
-				var interactive = EnumerateControls(form)
-					.Where(c => c is Button or TextBox or ComboBox or DataGridView)
-					.ToList();
+				using var _ = AppPaths.OverrideDataDirectoryForTests(isolatedProfile);
+				StaTestHelper.Run(() =>
+				{
+					using var form = new DatabaseViewerForm(ThemeManager.GetThemeColors(UITheme.ModernDark));
+					var interactive = EnumerateControls(form)
+						.Where(c => c is Button or TextBox or ComboBox or DataGridView)
+						.ToList();
 
-				Assert.NotEmpty(interactive);
-				Assert.All(interactive, ctrl =>
-					Assert.False(string.IsNullOrWhiteSpace(ctrl.AccessibleName),
-						$"Control {ctrl.GetType().Name} ('{ctrl.Text}') is missing AccessibleName."));
-			});
+					Assert.NotEmpty(interactive);
+					Assert.All(interactive, ctrl =>
+						Assert.False(string.IsNullOrWhiteSpace(ctrl.AccessibleName),
+							$"Control {ctrl.GetType().Name} ('{ctrl.Text}') is missing AccessibleName."));
+				});
+			}
+			finally
+			{
+				PersistentDiskDatabase.CloseAllForCacheDirectory(Path.Combine(isolatedProfile, "DiskCache"));
+				try { Directory.Delete(isolatedProfile, recursive: true); } catch { }
+			}
 		}
 
 		[Fact]
@@ -111,6 +122,44 @@ namespace MediaPlayer.Tests
 			Assert.Equal(Path.Combine(localAppData, AppPaths.DataFolderName), AppPaths.ResolveDataDirectory(null, localAppData));
 			Assert.Equal(Path.Combine(localAppData, AppPaths.DataFolderName), AppPaths.ResolveDataDirectory("   ", localAppData));
 			Assert.Equal(Path.GetFullPath(customDir), AppPaths.ResolveDataDirectory($" {customDir} ", localAppData));
+		}
+
+		[Fact]
+		public async Task AppPaths_OverrideDataDirectoryForTests_IsolatesExecutionContextAndRestores()
+		{
+			var defaultDir = AppPaths.DataDirectory;
+			var customDir = Path.Combine(Path.GetTempPath(), $"MediaPlayerOverride_{Guid.NewGuid():N}");
+
+			using (AppPaths.OverrideDataDirectoryForTests(customDir))
+			{
+				Assert.Equal(Path.GetFullPath(customDir), AppPaths.DataDirectory);
+				Assert.StartsWith(Path.GetFullPath(customDir), AppPaths.PlaylistDatabasePath, StringComparison.OrdinalIgnoreCase);
+				Assert.StartsWith(Path.GetFullPath(customDir), AppPaths.DiskCacheDirectory, StringComparison.OrdinalIgnoreCase);
+				var fromWorker = await Task.Run(() => AppPaths.SettingsFilePath);
+				Assert.StartsWith(Path.GetFullPath(customDir), fromWorker, StringComparison.OrdinalIgnoreCase);
+			}
+
+			Assert.Equal(defaultDir, AppPaths.DataDirectory);
+		}
+
+		[Fact]
+		public void Program_BuildSingleInstanceName_ScopesToCustomDataDirectory()
+		{
+			Assert.Equal("MediaPlayer_SID1", Program.BuildSingleInstanceName("SID1", null));
+			Assert.Equal("MediaPlayer_SID1", Program.BuildSingleInstanceName("SID1", "   "));
+
+			var dirA = Path.Combine(Path.GetTempPath(), "ProfileA");
+			var dirATrailing = dirA + Path.DirectorySeparatorChar;
+			var dirB = Path.Combine(Path.GetTempPath(), "ProfileB");
+
+			var nameA = Program.BuildSingleInstanceName("SID1", dirA);
+			var nameATrailing = Program.BuildSingleInstanceName("SID1", dirATrailing.ToLowerInvariant());
+			var nameB = Program.BuildSingleInstanceName("SID1", dirB);
+
+			Assert.StartsWith("MediaPlayer_SID1_", nameA, StringComparison.Ordinal);
+			Assert.Equal(nameA, nameATrailing);
+			Assert.NotEqual(nameA, nameB);
+			Assert.NotEqual("MediaPlayer_SID1", nameA);
 		}
 
 		private static IEnumerable<Control> EnumerateControls(Control root)

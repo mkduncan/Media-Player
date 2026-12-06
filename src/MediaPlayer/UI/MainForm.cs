@@ -207,6 +207,7 @@ namespace MediaPlayer
 			await InitializeDatabaseAsync();
 			SetStatus("Ready");
 			IsReady = true;
+			Logger.Log(Logger.Level.Info, "MainForm ready");
 			OpenPendingExternalPaths();
 		}
 
