@@ -34,6 +34,7 @@ namespace MediaPlayer.FaceEval
 			string? floorFile = null;
 			int maxAttrSamples = 0;
 			bool tuneAlign = false;
+			bool compareDetectors = false;
 
 			for (int i = 0; i < args.Length; i++)
 			{
@@ -60,12 +61,17 @@ namespace MediaPlayer.FaceEval
 					case "--tune-align":
 						tuneAlign = true;
 						break;
+					case "--compare-detectors":
+						compareDetectors = true;
+						break;
 				}
 			}
 
 			Directory.CreateDirectory(outDir);
 
-			var detPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloDetFileName);
+			var yunetPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.YuNetFileName);
+			var scfrdPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloDetFileName);
+			var detPath = File.Exists(yunetPath) ? yunetPath : scfrdPath;
 			var recPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloRecognitionFileName);
 			var gaPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloGenderAgeFileName);
 			var ffPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.FairFaceEthnicityFileName);
@@ -86,9 +92,11 @@ namespace MediaPlayer.FaceEval
 			}
 
 			var gitCommit = GetGitCommitHash();
-			Console.WriteLine($"[FaceEval] Label={runLabel} Commit={gitCommit} Dataset={datasetDir}");
+			Console.WriteLine($"[FaceEval] Label={runLabel} Commit={gitCommit} Dataset={datasetDir} Detector={Path.GetFileName(detPath)}");
 
-			using var detector = new ScfrdFaceDetector(detPath);
+			using IFaceDetector detector = Path.GetFileName(detPath).Contains("yunet", StringComparison.OrdinalIgnoreCase)
+				? new YuNetFaceDetector(detPath)
+				: new ScfrdFaceDetector(detPath);
 			using var analyzer = new FacialAnalyzer();
 			analyzer.LoadDetector(detPath);
 			analyzer.LoadRecognitionModel(recPath);
@@ -101,13 +109,19 @@ namespace MediaPlayer.FaceEval
 				return 0;
 			}
 
+			if (compareDetectors)
+			{
+				RunDetectorComparison(scfrdPath, yunetPath, Path.Combine(datasetDir, "detection"));
+				return 0;
+			}
+
 			var report = new FullEvalReport
 			{
 				RunLabel = runLabel,
 				GitCommit = gitCommit,
 				ModelVersions = new Dictionary<string, string>
 				{
-					[FaceOnnxModelManager.BuffaloDetFileName] = ShortSha256(detPath),
+					[Path.GetFileName(detPath)] = ShortSha256(detPath),
 					[FaceOnnxModelManager.BuffaloRecognitionFileName] = ShortSha256(recPath),
 					[FaceOnnxModelManager.BuffaloGenderAgeFileName] = ShortSha256(gaPath),
 					[FaceOnnxModelManager.FairFaceEthnicityFileName] = ShortSha256(ffPath)
@@ -176,7 +190,7 @@ namespace MediaPlayer.FaceEval
 		}
 
 		private static void RunFairFaceAlignmentSweep(
-			ScfrdFaceDetector detector,
+			IFaceDetector detector,
 			FacialAnalyzer analyzer,
 			string datasetDir,
 			int sampleCount)
@@ -256,8 +270,57 @@ namespace MediaPlayer.FaceEval
 			return best;
 		}
 
+		private static void RunDetectorComparison(string scfrdPath, string yunetPath, string detDir)
+		{
+			Console.WriteLine("===================================================================================");
+			Console.WriteLine("Detector Comparison on Fixed Multi-Scale Detection Benchmark (IoU >= 0.50)");
+			Console.WriteLine("===================================================================================");
+
+			var configs = new List<(string Name, Func<Bitmap, IReadOnlyList<FaceBox>> DetectFn, IDisposable Owner)>();
+
+			if (File.Exists(scfrdPath))
+			{
+				var scfrd640 = new ScfrdFaceDetector(scfrdPath, scoreThreshold: 0.35f, nmsThreshold: 0.45f, inputSize: 640);
+				configs.Add(("SCRFD-640 single (th=0.55)", bmp => scfrd640.Detect(bmp, enableSmallFaceTiling: false, scoreThresholdOverride: 0.55f), scfrd640));
+				configs.Add(("SCRFD-640 tiled  (th=0.55)", bmp => scfrd640.Detect(bmp, enableSmallFaceTiling: true, scoreThresholdOverride: 0.55f), new DummyDisposable()));
+			}
+
+			if (File.Exists(yunetPath))
+			{
+				var yunet = new YuNetFaceDetector(yunetPath, scoreThreshold: 0.65f, nmsThreshold: 0.35f, inputSize: 640);
+				configs.Add(("YuNet-640 single (MIT, th=0.55)", bmp => yunet.Detect(bmp, enableSmallFaceTiling: false, scoreThresholdOverride: 0.55f), yunet));
+				configs.Add(("YuNet-640 tiled  (MIT, th=0.65)", bmp => yunet.Detect(bmp, enableSmallFaceTiling: true, scoreThresholdOverride: 0.65f), new DummyDisposable()));
+				configs.Add(("YuNet-640 tiled  (MIT, th=0.75)", bmp => yunet.Detect(bmp, enableSmallFaceTiling: true, scoreThresholdOverride: 0.75f), new DummyDisposable()));
+			}
+
+			try
+			{
+				foreach (var (name, fn, _) in configs)
+				{
+					var (rep, fps) = EvaluateDetectionFn(fn, detDir);
+					var tiny = rep.BySize.First(b => b.Bucket == "tiny");
+					var small = rep.BySize.First(b => b.Bucket == "small");
+					var med = rep.BySize.First(b => b.Bucket == "medium");
+					var large = rep.BySize.First(b => b.Bucket == "large");
+					Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+						$"  {name,-32} | All P={rep.Overall.Precision:P1} R={rep.Overall.Recall:P1} F1={rep.Overall.F1:P1} NegFP={rep.NegativeFalsePositives} | T={tiny.F1:P1}(R={tiny.Recall:P0}) S={small.F1:P1} M={med.F1:P1} L={large.F1:P1} | {fps:F2} FPS"));
+				}
+			}
+			finally
+			{
+				foreach (var (_, _, owner) in configs) owner.Dispose();
+			}
+		}
+
+		private sealed class DummyDisposable : IDisposable { public void Dispose() { } }
+
 		private static (DetectionEvalReport Report, double Fps) EvaluateDetection(
-			ScfrdFaceDetector detector,
+			IFaceDetector detector,
+			string detDir) =>
+			EvaluateDetectionFn(bmp => detector.Detect(bmp, enableSmallFaceTiling: true, scoreThresholdOverride: Constants.FaceScanMinDetectionScore), detDir);
+
+		private static (DetectionEvalReport Report, double Fps) EvaluateDetectionFn(
+			Func<Bitmap, IReadOnlyList<FaceBox>> detectFn,
 			string detDir)
 		{
 			var manifestPath = Path.Combine(detDir, "detection_manifest.json");
@@ -280,8 +343,7 @@ namespace MediaPlayer.FaceEval
 			foreach (var scene in manifest.Scenes)
 			{
 				using var bmp = LoadBitmap(Path.Combine(detDir, scene.File));
-				var preds = detector.Detect(bmp)
-					.Where(p => p.Score >= Constants.FaceScanMinDetectionScore)
+				var preds = detectFn(bmp)
 					.OrderByDescending(p => p.Score)
 					.ToList();
 

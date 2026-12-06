@@ -28,10 +28,14 @@ namespace MediaPlayer.FaceAnalysis
 	/// </summary>
 	public sealed class FaceOnnxModelManager : IDisposable
 	{
+		public const string YuNetFileName = "face_detection_yunet_2023mar.onnx";
 		public const string BuffaloDetFileName = "det_10g.onnx";
 		public const string BuffaloGenderAgeFileName = "genderage.onnx";
 		public const string BuffaloRecognitionFileName = "w600k_r50.onnx";
 		public const string FairFaceEthnicityFileName = "fairface_ethnicity.onnx";
+
+		public static readonly string YuNetDownloadUrl =
+			"https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx";
 
 		private const string BuffaloZipUrl =
 			"https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip";
@@ -43,6 +47,7 @@ namespace MediaPlayer.FaceAnalysis
 		internal static readonly IReadOnlyDictionary<string, string> ExpectedSha256 =
 			new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
 			{
+				[YuNetFileName] = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
 				[BuffaloDetFileName] = "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
 				[BuffaloGenderAgeFileName] = "4fde69b1c810857b88c64a335084f1c3fe8f01246c9a191b48c7bb756d6652fb",
 				[BuffaloRecognitionFileName] = "4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43",
@@ -112,6 +117,47 @@ namespace MediaPlayer.FaceAnalysis
 		{
 			_httpClient = httpClient ?? new HttpClient { Timeout = TimeSpan.FromMinutes(60) };
 			_ownsHttpClient = httpClient == null;
+		}
+
+		/// <summary>
+		/// Ensures the primary MIT-licensed OpenCV YuNet detector (<c>face_detection_yunet_2023mar.onnx</c>, ~233 KB)
+		/// is cached and SHA-256 verified, returning its path (or falling back to a verified cached SCRFD detector
+		/// if offline and SCRFD is already present).
+		/// </summary>
+		public async Task<string> EnsureDetectorModelPresentAsync(
+			Action<string>? progressCallback,
+			CancellationToken cancellationToken)
+		{
+			var yunetPath = GetModelPath(YuNetFileName);
+			if (IsVerifiedModel(yunetPath, YuNetFileName))
+			{
+				return yunetPath;
+			}
+
+			try
+			{
+				await EnsureModelPresentAsync(
+					YuNetFileName,
+					YuNetDownloadUrl,
+					cancellationToken,
+					progressCallback,
+					statusLabel: "face detector (YuNet, ~233 KB)").ConfigureAwait(false);
+				return yunetPath;
+			}
+			catch (OperationCanceledException)
+			{
+				throw;
+			}
+			catch (Exception ex)
+			{
+				var scfrdPath = GetModelPath(BuffaloDetFileName);
+				if (IsVerifiedModel(scfrdPath, BuffaloDetFileName))
+				{
+					Logger.Log(Logger.Level.Warning, $"YuNet download failed ({ex.Message}); falling back to verified cached SCRFD detector.");
+					return scfrdPath;
+				}
+				throw;
+			}
 		}
 
 		/// <summary>
@@ -192,19 +238,21 @@ namespace MediaPlayer.FaceAnalysis
 			string fileName,
 			string downloadUrl,
 			CancellationToken cancellationToken,
-			Action<string>? progressCallback = null)
+			Action<string>? progressCallback = null,
+			string? statusLabel = null)
 		{
 			Directory.CreateDirectory(GetModelsRootDirectory());
 			var path = GetModelPath(fileName);
 			if (IsVerifiedModel(path, fileName)) return;
 
+			var label = string.IsNullOrWhiteSpace(statusLabel) ? "race/ethnicity model (about 81 MB)" : statusLabel;
 			Logger.Log(Logger.Level.Info, $"Downloading model: {fileName} from {downloadUrl}");
-			progressCallback?.Invoke("Face analysis: downloading race/ethnicity model (about 81 MB)…");
+			progressCallback?.Invoke($"Face analysis: downloading {label}…");
 			var temp = $"{path}.{Guid.NewGuid():N}.download";
 			try
 			{
 				await DownloadToFileAsync(downloadUrl, temp, pct =>
-					progressCallback?.Invoke($"Face analysis: downloading race/ethnicity model… {pct}%"), cancellationToken).ConfigureAwait(false);
+					progressCallback?.Invoke($"Face analysis: downloading {label}… {pct}%"), cancellationToken).ConfigureAwait(false);
 				CommitVerifiedFile(temp, path, fileName);
 			}
 			finally

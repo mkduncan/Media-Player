@@ -1,0 +1,389 @@
+using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+
+namespace MediaPlayer.FaceAnalysis
+{
+	/// <summary>
+	/// Detailed per-face quality assessment used to down-weight blurry, small, occluded, badly lit,
+	/// or extreme-pose detections during grouping and to exclude low-quality faces from attribute votes.
+	/// </summary>
+	public readonly record struct FaceQualityAssessment(
+		float OverallScore,
+		float ConfidenceScore,
+		float SharpnessScore,
+		float SizeScore,
+		float PoseScore,
+		float LightingScore,
+		float OcclusionScore,
+		float LaplacianVariance,
+		float EstimatedYawRatio,
+		float EstimatedRollDegrees,
+		bool IsGoodForAttributes);
+
+	/// <summary>
+	/// Computes a fast, deterministic per-face quality score in <c>[0, 1]</c> from detector confidence,
+	/// Laplacian sharpness variance, face pixel size, 5-point landmark pose geometry (yaw, pitch, roll),
+	/// exposure/contrast checks, and boundary/occlusion heuristics.
+	/// </summary>
+	public static class FaceQualityScorer
+	{
+		/// <summary>Minimum composite quality required to participate in demographic attribute voting.</summary>
+		public const float DefaultAttributeMinQuality = 0.42f;
+
+		/// <summary>Minimum composite quality for strong centroid weighting during subject grouping.</summary>
+		public const float MinGroupingWeight = 0.15f;
+
+		public static FaceQualityAssessment Assess(Bitmap frame, FaceBox face)
+		{
+			ArgumentNullException.ThrowIfNull(frame);
+
+			float confScore = ScoreConfidence(face.Score);
+			float sizeScore = ScoreFaceSize(face.Width, face.Height);
+			var (poseScore, yawRatio, rollDeg) = ScorePose(face);
+
+			var roi = IntersectFaceRoi(frame.Width, frame.Height, face);
+			float lapVar = 0f;
+			float sharpnessScore = 0f;
+			float lightingScore = 0f;
+			float upperLowerBalance = 1f;
+
+			if (roi.Width >= 6 && roi.Height >= 6)
+			{
+				AnalyzeRoiPixels(frame, roi, out lapVar, out lightingScore, out upperLowerBalance);
+				sharpnessScore = ScoreSharpness(lapVar);
+			}
+
+			float occlusionScore = ScoreOcclusion(frame.Width, frame.Height, face, upperLowerBalance);
+
+			float weighted =
+				(0.20f * confScore) +
+				(0.25f * sharpnessScore) +
+				(0.20f * sizeScore) +
+				(0.15f * poseScore) +
+				(0.10f * lightingScore) +
+				(0.10f * occlusionScore);
+
+			// Soft multiplicative gates ensure severe blur, tiny faces, extreme darkness, or severe occlusion
+			// cannot be masked by high detector confidence alone.
+			float blurGate = Math.Clamp(sharpnessScore / 0.25f, 0.20f, 1.0f);
+			float sizeGate = Math.Clamp(sizeScore / 0.20f, 0.20f, 1.0f);
+			float lightGate = Math.Clamp(lightingScore / 0.25f, 0.25f, 1.0f);
+			float occlGate = Math.Clamp(occlusionScore / 0.30f, 0.30f, 1.0f);
+
+			float overall = Math.Clamp(weighted * blurGate * sizeGate * lightGate * occlGate, 0f, 1f);
+
+			bool goodForAttributes =
+				overall >= DefaultAttributeMinQuality &&
+				sharpnessScore >= 0.20f &&
+				sizeScore >= 0.20f &&
+				poseScore >= 0.35f &&
+				lightingScore >= 0.35f &&
+				occlusionScore >= 0.40f;
+
+			return new FaceQualityAssessment(
+				OverallScore: overall,
+				ConfidenceScore: confScore,
+				SharpnessScore: sharpnessScore,
+				SizeScore: sizeScore,
+				PoseScore: poseScore,
+				LightingScore: lightingScore,
+				OcclusionScore: occlusionScore,
+				LaplacianVariance: lapVar,
+				EstimatedYawRatio: yawRatio,
+				EstimatedRollDegrees: rollDeg,
+				IsGoodForAttributes: goodForAttributes);
+		}
+
+		/// <summary>Maps detector confidence in [0.35, 0.90+] smoothly into [0, 1].</summary>
+		public static float ScoreConfidence(float detectorScore) =>
+			Math.Clamp((detectorScore - 0.35f) / 0.55f, 0f, 1f);
+
+		/// <summary>Maps minimum face box dimension in pixels smoothly into [0, 1] (16px -> 0, 112px+ -> 1).</summary>
+		public static float ScoreFaceSize(float width, float height)
+		{
+			float minDim = MathF.Min(width, height);
+			if (minDim <= 16f) return 0f;
+			float linear = Math.Clamp((minDim - 16f) / 96f, 0f, 1f);
+			return MathF.Pow(linear, 0.75f);
+		}
+
+		/// <summary>Maps Laplacian focus variance saturating cleanly into [0, 1] (80 -> 0.50, 320 -> 0.80).</summary>
+		public static float ScoreSharpness(float laplacianVariance)
+		{
+			if (!float.IsFinite(laplacianVariance) || laplacianVariance <= 0f) return 0f;
+			return Math.Clamp(laplacianVariance / (laplacianVariance + 80.0f), 0f, 1f);
+		}
+
+		/// <summary>
+		/// Estimates frontal pose quality from SCRFD 5-point landmarks (left eye, right eye, nose tip,
+		/// left mouth corner, right mouth corner).
+		/// </summary>
+		public static (float PoseScore, float YawRatio, float RollDegrees) ScorePose(FaceBox face)
+		{
+			if (face.Keypoints.Length < 5)
+			{
+				return (0.50f, 0f, 0f);
+			}
+
+			var leftEye = face.Keypoints[0];
+			var rightEye = face.Keypoints[1];
+			var nose = face.Keypoints[2];
+			var leftMouth = face.Keypoints[3];
+			var rightMouth = face.Keypoints[4];
+
+			float eyeDx = rightEye.X - leftEye.X;
+			float eyeDy = rightEye.Y - leftEye.Y;
+			float eyeDist = float.Hypot(eyeDx, eyeDy);
+			if (eyeDist < 2.0f)
+			{
+				return (0.10f, 1.0f, 0f);
+			}
+
+			// In-plane roll angle in degrees (0 = horizontal eyes).
+			float rollRad = MathF.Atan2(eyeDy, eyeDx);
+			float rollDeg = rollRad * (180f / MathF.PI);
+			float absRoll = MathF.Abs(rollDeg);
+			float rollScore = absRoll <= 12f
+				? 1.0f
+				: Math.Clamp(1.0f - (absRoll - 12f) / 48f, 0.15f, 1.0f);
+
+			// Rotate landmarks into eye-aligned coordinate system to estimate yaw and pitch cleanly.
+			float cos = eyeDx / eyeDist;
+			float sin = eyeDy / eyeDist;
+			float eyeMidX = (leftEye.X + rightEye.X) * 0.5f;
+			float eyeMidY = (leftEye.Y + rightEye.Y) * 0.5f;
+			float mouthMidX = (leftMouth.X + rightMouth.X) * 0.5f;
+			float mouthMidY = (leftMouth.Y + rightMouth.Y) * 0.5f;
+
+			float noseRelX = ((nose.X - eyeMidX) * cos) + ((nose.Y - eyeMidY) * sin);
+			float noseRelY = (-(nose.X - eyeMidX) * sin) + ((nose.Y - eyeMidY) * cos);
+			float mouthRelY = (-(mouthMidX - eyeMidX) * sin) + ((mouthMidY - eyeMidY) * cos);
+
+			// Yaw ratio: 0 = nose centered between eyes, >= 1.0 = nose reaches/crosses an eye (profile view).
+			float yawRatio = MathF.Abs(noseRelX) / (eyeDist * 0.5f);
+			float yawScore = yawRatio <= 0.25f
+				? 1.0f
+				: Math.Clamp(1.0f - (yawRatio - 0.25f) / 0.85f, 0.10f, 1.0f);
+
+			// Pitch ratio: canonical ArcFace frontal ratio (noseY / mouthY) is ~0.494.
+			float pitchScore = 0.25f;
+			if (mouthRelY > eyeDist * 0.35f)
+			{
+				float verticalRatio = noseRelY / mouthRelY;
+				float pitchDev = MathF.Abs(verticalRatio - 0.49f);
+				pitchScore = pitchDev <= 0.12f
+					? 1.0f
+					: Math.Clamp(1.0f - (pitchDev - 0.12f) / 0.38f, 0.15f, 1.0f);
+			}
+
+			float combined = Math.Clamp(yawScore * 0.55f + pitchScore * 0.25f + rollScore * 0.20f, 0f, 1f);
+			if (yawRatio > 0.90f)
+			{
+				combined *= 0.55f;
+			}
+
+			return (combined, yawRatio, rollDeg);
+		}
+
+		private static float ScoreOcclusion(int frameWidth, int frameHeight, FaceBox face, float upperLowerBalance)
+		{
+			float score = 1.0f;
+
+			// Penalize faces clipped against the frame edges.
+			float margin = MathF.Max(2f, MathF.Min(face.Width, face.Height) * 0.04f);
+			bool clippedLeft = face.X <= margin;
+			bool clippedTop = face.Y <= margin;
+			bool clippedRight = (face.X + face.Width) >= (frameWidth - margin);
+			bool clippedBottom = (face.Y + face.Height) >= (frameHeight - margin);
+			int clippedSides = (clippedLeft ? 1 : 0) + (clippedTop ? 1 : 0) + (clippedRight ? 1 : 0) + (clippedBottom ? 1 : 0);
+			if (clippedSides == 1) score *= 0.82f;
+			else if (clippedSides >= 2) score *= 0.55f;
+
+			// Validate landmark integrity when 5-point landmarks exist.
+			if (face.Keypoints.Length >= 5)
+			{
+				var leftEye = face.Keypoints[0];
+				var rightEye = face.Keypoints[1];
+				var nose = face.Keypoints[2];
+				var leftMouth = face.Keypoints[3];
+				var rightMouth = face.Keypoints[4];
+
+				float eyeDist = float.Hypot(rightEye.X - leftEye.X, rightEye.Y - leftEye.Y);
+				if (eyeDist < face.Width * 0.14f)
+				{
+					score *= 0.45f;
+				}
+
+				float eyeMidY = (leftEye.Y + rightEye.Y) * 0.5f;
+				float mouthMidY = (leftMouth.Y + rightMouth.Y) * 0.5f;
+				if (mouthMidY <= eyeMidY || nose.Y < eyeMidY - face.Height * 0.10f)
+				{
+					score *= 0.40f;
+				}
+
+				int outsideBox = 0;
+				float tolX = face.Width * 0.12f;
+				float tolY = face.Height * 0.12f;
+				foreach (var kp in face.Keypoints)
+				{
+					if (kp.X < face.X - tolX || kp.X > face.X + face.Width + tolX ||
+						kp.Y < face.Y - tolY || kp.Y > face.Y + face.Height + tolY)
+					{
+						outsideBox++;
+					}
+				}
+				if (outsideBox > 0)
+				{
+					score *= MathF.Max(0.25f, 1.0f - (outsideBox * 0.25f));
+				}
+			}
+
+			// Penalize extreme upper/lower half texture collapse (e.g., hand/mask/heavy shadow covering half the face).
+			score *= Math.Clamp(upperLowerBalance, 0.35f, 1.0f);
+			return Math.Clamp(score, 0f, 1f);
+		}
+
+		private static Rectangle IntersectFaceRoi(int frameWidth, int frameHeight, FaceBox face)
+		{
+			int x1 = Math.Clamp((int)MathF.Floor(face.X), 0, Math.Max(0, frameWidth - 1));
+			int y1 = Math.Clamp((int)MathF.Floor(face.Y), 0, Math.Max(0, frameHeight - 1));
+			int x2 = Math.Clamp((int)MathF.Ceiling(face.X + face.Width), x1, frameWidth);
+			int y2 = Math.Clamp((int)MathF.Ceiling(face.Y + face.Height), y1, frameHeight);
+			return new Rectangle(x1, y1, Math.Max(0, x2 - x1), Math.Max(0, y2 - y1));
+		}
+
+		private static void AnalyzeRoiPixels(
+			Bitmap frame,
+			Rectangle roi,
+			out float laplacianVariance,
+			out float lightingScore,
+			out float upperLowerBalance)
+		{
+			const int maxGrid = 64;
+			int gridW = Math.Clamp(roi.Width, 6, maxGrid);
+			int gridH = Math.Clamp(roi.Height, 6, maxGrid);
+
+			Bitmap? owned = null;
+			Bitmap src = frame;
+			if (frame.PixelFormat != PixelFormat.Format32bppArgb)
+			{
+				owned = FacePreprocessor.ConvertTo32bppArgb(frame);
+				src = owned;
+			}
+
+			var gray = new float[gridH * gridW];
+			double sumL = 0;
+			double sumSqL = 0;
+			int darkClipped = 0;
+			int brightClipped = 0;
+			double upperSum = 0, upperSq = 0;
+			double lowerSum = 0, lowerSq = 0;
+			int upperCount = 0, lowerCount = 0;
+
+			try
+			{
+				var lockRect = new Rectangle(0, 0, src.Width, src.Height);
+				var data = src.LockBits(lockRect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+				try
+				{
+					unsafe
+					{
+						byte* basePtr = (byte*)data.Scan0;
+						int stride = data.Stride;
+						for (int gy = 0; gy < gridH; gy++)
+						{
+							int sy = roi.Y + (gy * roi.Height / gridH);
+							byte* row = basePtr + sy * stride;
+							bool isUpper = gy < gridH / 2;
+
+							for (int gx = 0; gx < gridW; gx++)
+							{
+								int sx = roi.X + (gx * roi.Width / gridW);
+								byte* px = row + sx * 4;
+								// BT.709 luminance
+								float lum = (0.2126f * px[2]) + (0.7152f * px[1]) + (0.0722f * px[0]);
+								gray[gy * gridW + gx] = lum;
+								sumL += lum;
+								sumSqL += lum * lum;
+								if (lum < 15f) darkClipped++;
+								else if (lum > 245f) brightClipped++;
+
+								if (isUpper)
+								{
+									upperSum += lum;
+									upperSq += lum * lum;
+									upperCount++;
+								}
+								else
+								{
+									lowerSum += lum;
+									lowerSq += lum * lum;
+									lowerCount++;
+								}
+							}
+						}
+					}
+				}
+				finally
+				{
+					src.UnlockBits(data);
+				}
+			}
+			finally
+			{
+				owned?.Dispose();
+			}
+
+			int total = gridW * gridH;
+			double meanL = sumL / total;
+			double stdL = Math.Sqrt(Math.Max(0.0, (sumSqL / total) - (meanL * meanL)));
+			double darkFrac = darkClipped / (double)total;
+			double brightFrac = brightClipped / (double)total;
+
+			// Compute discrete 4-neighbor Laplacian variance on interior grid cells.
+			double lapSum = 0;
+			double lapSqSum = 0;
+			int lapCount = 0;
+			for (int y = 1; y < gridH - 1; y++)
+			{
+				int rowIdx = y * gridW;
+				for (int x = 1; x < gridW - 1; x++)
+				{
+					float center = gray[rowIdx + x];
+					float lap = (4f * center) - gray[rowIdx + x - 1] - gray[rowIdx + x + 1] - gray[rowIdx - gridW + x] - gray[rowIdx + gridW + x];
+					lapSum += lap;
+					lapSqSum += lap * lap;
+					lapCount++;
+				}
+			}
+
+			double lapMean = lapCount > 0 ? lapSum / lapCount : 0.0;
+			laplacianVariance = lapCount > 0
+				? (float)Math.Max(0.0, (lapSqSum / lapCount) - (lapMean * lapMean))
+				: 0f;
+
+			// Exposure & contrast quality score
+			float brightnessFactor = meanL switch
+			{
+				< 25.0 => (float)(meanL / 25.0) * 0.35f,
+				< 48.0 => 0.35f + (float)((meanL - 25.0) / 23.0) * 0.65f,
+				<= 215.0 => 1.0f,
+				<= 242.0 => 1.0f - (float)((meanL - 215.0) / 27.0) * 0.70f,
+				_ => 0.20f
+			};
+			float contrastFactor = Math.Clamp((float)(stdL / 24.0), 0.15f, 1.0f);
+			float clipPenalty = 1.0f - (float)Math.Clamp((Math.Max(0.0, darkFrac - 0.30) + Math.Max(0.0, brightFrac - 0.30)) * 1.4, 0.0, 0.75);
+			lightingScore = Math.Clamp(brightnessFactor * contrastFactor * clipPenalty, 0f, 1f);
+
+			// Upper vs lower half local contrast ratio (catches single-half flat occlusion like solid bars/masks).
+			double upperStd = upperCount > 0 ? Math.Sqrt(Math.Max(0.0, (upperSq / upperCount) - Math.Pow(upperSum / upperCount, 2))) : 0;
+			double lowerStd = lowerCount > 0 ? Math.Sqrt(Math.Max(0.0, (lowerSq / lowerCount) - Math.Pow(lowerSum / lowerCount, 2))) : 0;
+			double maxHalfStd = Math.Max(upperStd, lowerStd);
+			double minHalfStd = Math.Min(upperStd, lowerStd);
+			upperLowerBalance = maxHalfStd < 8.0
+				? 0.40f
+				: Math.Clamp((float)((minHalfStd / maxHalfStd) / 0.35), 0.45f, 1.0f);
+		}
+	}
+}

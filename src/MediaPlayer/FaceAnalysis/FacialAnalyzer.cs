@@ -47,7 +47,7 @@ namespace MediaPlayer.FaceAnalysis
 			"East Asian", "SE Asian", "Indian", "Middle Eastern"
 		};
 
-		private ScfrdFaceDetector? _detector;
+		private IFaceDetector? _detector;
 		private InferenceSession? _recognitionSession;
 		private string? _recognitionInput;
 		private InferenceSession? _genderAgeSession;
@@ -58,6 +58,7 @@ namespace MediaPlayer.FaceAnalysis
 		private int _attributeFrameCounter;
 
 		public bool HasWorkingDetector => _detector != null;
+		public string DetectorModelName => _detector?.ModelName ?? string.Empty;
 		public bool HasRecognitionModel => _recognitionSession != null;
 		public bool HasGenderAgeModel => _genderAgeSession != null;
 		public bool HasEthnicityModel => _fairFaceSession != null;
@@ -68,18 +69,35 @@ namespace MediaPlayer.FaceAnalysis
 		/// <summary>5-point alignment vertical offset (pixels) for FairFace 224×224 crops.</summary>
 		public float FairFaceAlignmentOffsetY { get; set; } = FaceAligner.DefaultFairFaceOffsetY;
 
-		public void LoadDetector(string? path)
+		/// <summary>Minimum detection confidence for offline playlist face scanning.</summary>
+		public float ScanDetectionScoreThreshold { get; set; } = Constants.FaceScanMinDetectionScore;
+
+		/// <summary>Minimum face box size (px) for offline playlist face scanning.</summary>
+		public float ScanMinFaceSizePx { get; set; } = Constants.FaceScanMinFaceSizePx;
+
+		/// <summary>Enables the 2×2 overlapping tiled pass on high-resolution frames for small/distant faces.</summary>
+		public bool EnableSmallFaceTiling { get; set; } = true;
+
+		/// <summary>When true, skips expensive attribute models on blurry, tiny, dark, or extreme-pose detections.</summary>
+		public bool SkipAttributesOnLowQualityFaces { get; set; }
+
+		public void LoadDetector(string? path, int inputSize = FacePreprocessor.ScfrdDefaultInputSize)
 		{
 			_detector?.Dispose();
 			_detector = null;
 			if (!IsUsable(path)) return;
 			try
 			{
-				_detector = new ScfrdFaceDetector(path!);
+				var fileName = Path.GetFileName(path!);
+				bool isYuNet = fileName.Contains("yunet", StringComparison.OrdinalIgnoreCase);
+				_detector = isYuNet
+					? new YuNetFaceDetector(path!, scoreThreshold: ScanDetectionScoreThreshold, inputSize: inputSize)
+					: new ScfrdFaceDetector(path!, inputSize: inputSize);
+				Logger.Log(Logger.Level.Info, $"Loaded face detector '{fileName}' ({_detector.GetType().Name}, input={inputSize}x{inputSize})");
 			}
 			catch (Exception ex)
 			{
-				Logger.Log(Logger.Level.Error, $"Failed to load SCRFD detector: {ex.Message}");
+				Logger.Log(Logger.Level.Error, $"Failed to load face detector '{Path.GetFileName(path)}': {ex.Message}");
 			}
 		}
 
@@ -297,7 +315,10 @@ namespace MediaPlayer.FaceAnalysis
 			IReadOnlyList<FaceBox> detections;
 			try
 			{
-				detections = _detector.Detect(frame);
+				detections = _detector.Detect(
+					frame,
+					enableSmallFaceTiling: EnableSmallFaceTiling,
+					scoreThresholdOverride: ScanDetectionScoreThreshold);
 			}
 			catch (Exception ex)
 			{
@@ -316,12 +337,15 @@ namespace MediaPlayer.FaceAnalysis
 
 			foreach (var box in detections)
 			{
-				if (box.Score < Constants.FaceScanMinDetectionScore ||
-					box.Width < Constants.FaceScanMinFaceSizePx ||
-					box.Height < Constants.FaceScanMinFaceSizePx)
+				if (box.Score < ScanDetectionScoreThreshold ||
+					box.Width < ScanMinFaceSizePx ||
+					box.Height < ScanMinFaceSizePx)
 				{
 					continue;
 				}
+
+				var quality = FaceQualityScorer.Assess(frame, box);
+				bool allowAttributes = !SkipAttributesOnLowQualityFaces || quality.IsGoodForAttributes;
 
 				float[] embedding = Array.Empty<float>();
 				if (extractEmbedding)
@@ -340,7 +364,7 @@ namespace MediaPlayer.FaceAnalysis
 				float? genderAgeContinuousYears = null;
 				string? gender = null;
 				float[]? genderAgeLogits = null;
-				if (runAgeGender)
+				if (runAgeGender && allowAttributes)
 				{
 					try
 					{
@@ -363,7 +387,7 @@ namespace MediaPlayer.FaceAnalysis
 				float[]? raceLogits = null;
 				float[]? fairFaceGenderLogits = null;
 				float[]? fairFaceAgeLogits = null;
-				if (runRace)
+				if (runRace && allowAttributes)
 				{
 					try
 					{
@@ -401,6 +425,8 @@ namespace MediaPlayer.FaceAnalysis
 					TimestampMs = timestampMs,
 					Confidence = box.Score,
 					Box = box,
+					QualityScore = quality.OverallScore,
+					IsGoodForAttributes = quality.IsGoodForAttributes,
 					Embedding = embedding,
 					EstimatedAge = estimatedAge,
 					Gender = gender,

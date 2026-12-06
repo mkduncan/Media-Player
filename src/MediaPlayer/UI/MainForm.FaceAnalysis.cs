@@ -264,6 +264,10 @@ namespace MediaPlayer
 					void ReportModelProgress(string msg) =>
 						progress.Report(new BackgroundWorkProgress(0, snapshot.Count, msg));
 
+					var detectorPath = await modelManager.EnsureDetectorModelPresentAsync(
+						ReportModelProgress,
+						ct).ConfigureAwait(false);
+
 					await modelManager.EnsureBuffaloModelsPresentAsync(
 						options.EstimateAgeGender,
 						ReportModelProgress,
@@ -293,7 +297,8 @@ namespace MediaPlayer
 						}
 					}
 
-					batchAnalyzer.LoadDetector(FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloDetFileName));
+					batchAnalyzer.SkipAttributesOnLowQualityFaces = true;
+					batchAnalyzer.LoadDetector(detectorPath);
 					batchAnalyzer.LoadRecognitionModel(FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloRecognitionFileName));
 					if (options.EstimateAgeGender)
 					{
@@ -605,13 +610,23 @@ namespace MediaPlayer
 
 			_faceModelManager ??= new FaceOnnxModelManager();
 
-			// buffalo_l comes as a single ZIP; extract both det_10g and genderage on first download so
-			// enabling age/gender later never re-downloads the ~288 MB archive.
+			// Primary detector is MIT-licensed OpenCV YuNet (~233 KB); buffalo_l (~288 MB) is only fetched
+			// when age/gender estimation (or playlist recognition scanning) is explicitly enabled.
 			void Progress(string msg) =>
 				UiHelpers.SafeInvoke(this, () => SetStatus(msg), "FaceModelProgress");
 
-			await _faceModelManager.EnsureBuffaloModelsPresentAsync(needAgeGender, Progress, cancellationToken)
-				.ConfigureAwait(false);
+			string? detectorPath = null;
+			if (!detectorReady)
+			{
+				detectorPath = await _faceModelManager.EnsureDetectorModelPresentAsync(Progress, cancellationToken)
+					.ConfigureAwait(false);
+			}
+
+			if (needAgeGender && !ageGenderReady)
+			{
+				await _faceModelManager.EnsureBuffaloModelsPresentAsync(requireGenderAge: true, Progress, cancellationToken)
+					.ConfigureAwait(false);
+			}
 
 			bool raceDownloadFailed = false;
 			if (needRace && !raceReady)
@@ -640,8 +655,7 @@ namespace MediaPlayer
 			{
 				_facialAnalyzer?.Dispose();
 				_facialAnalyzer = new FacialAnalyzer();
-				_facialAnalyzer.LoadDetector(
-					FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloDetFileName));
+				_facialAnalyzer.LoadDetector(detectorPath);
 			}
 
 			bool ageGenderFailed = false;

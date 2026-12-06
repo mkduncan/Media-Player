@@ -20,7 +20,7 @@ namespace MediaPlayer.FaceAnalysis
 	/// The current buffalo_l det_10g model also uses 1 anchor per cell, not 2, so
 	/// anchors-per-cell are inferred from the tensor row counts instead of hardcoded.
 	/// </summary>
-	public sealed class ScfrdFaceDetector : IDisposable
+	public sealed class ScfrdFaceDetector : IFaceDetector
 	{
 		private readonly int[] _strides = { 8, 16, 32 };
 
@@ -56,17 +56,113 @@ namespace MediaPlayer.FaceAnalysis
 			_inputSize = inputSize;
 		}
 
+		public string ModelName => FaceOnnxModelManager.BuffaloDetFileName;
 		public int InputSize => _inputSize;
 
-		public IReadOnlyList<FaceBox> Detect(Bitmap bitmap)
+		public IReadOnlyList<FaceBox> Detect(Bitmap bitmap) =>
+			Detect(bitmap, enableSmallFaceTiling: false, scoreThresholdOverride: null);
+
+		/// <summary>
+		/// Detects faces in <paramref name="bitmap"/> using a letterbox-stripped base pass at <see cref="InputSize"/>
+		/// plus an optional 2×2 overlapping tiled pass on high-resolution frames for small/distant faces.
+		/// </summary>
+		public IReadOnlyList<FaceBox> Detect(
+			Bitmap bitmap,
+			bool enableSmallFaceTiling,
+			float? scoreThresholdOverride = null)
 		{
 			if (bitmap == null || bitmap.Width <= 0 || bitmap.Height <= 0)
 			{
 				return Array.Empty<FaceBox>();
 			}
 
+			float effectiveScore = scoreThresholdOverride ?? _scoreThreshold;
 			var contentRect = FacePreprocessor.DetectLetterboxContentRect(bitmap);
-			return DetectRegion(bitmap, contentRect, _scoreThreshold);
+			var baseDetections = DetectRegion(bitmap, contentRect, effectiveScore);
+
+			if (!enableSmallFaceTiling ||
+				(contentRect.Width <= _inputSize && contentRect.Height <= _inputSize))
+			{
+				return baseDetections;
+			}
+
+			var merged = new List<FaceBox>(baseDetections.Count + 16);
+			merged.AddRange(baseDetections);
+
+			var tiles = ComputeOverlapTiles(contentRect, overlapFraction: 0.18f);
+			// Tiled passes specialize in small/medium faces missed after full-frame downscaling.
+			float maxTileFacePx = MathF.Max(140f, MathF.Min(contentRect.Width, contentRect.Height) * 0.28f);
+
+			foreach (var tile in tiles)
+			{
+				var tileDetections = DetectRegion(bitmap, tile, effectiveScore);
+				foreach (var face in tileDetections)
+				{
+					if (MathF.Min(face.Width, face.Height) > maxTileFacePx)
+					{
+						continue;
+					}
+
+					if (IsClippedOnInternalTileSeam(face, tile, contentRect))
+					{
+						continue;
+					}
+
+					merged.Add(face);
+				}
+			}
+
+			if (merged.Count <= 1)
+			{
+				return merged;
+			}
+
+			var boxes = merged.Select(f => f.ToRectangleF()).ToList();
+			var scores = merged.Select(f => f.Score).ToList();
+			var keep = FaceGeometry.NonMaxSuppressionIndices(boxes, scores, effectiveScore, _nmsThreshold, _topK);
+			var finalList = new List<FaceBox>(keep.Count);
+			foreach (var idx in keep)
+			{
+				finalList.Add(merged[idx]);
+			}
+
+			return finalList;
+		}
+
+		/// <summary>Computes a 2×2 overlapping tile grid covering <paramref name="contentRect"/>.</summary>
+		internal static IReadOnlyList<Rectangle> ComputeOverlapTiles(Rectangle contentRect, float overlapFraction = 0.18f)
+		{
+			if (contentRect.Width <= 0 || contentRect.Height <= 0)
+			{
+				return Array.Empty<Rectangle>();
+			}
+
+			float frac = Math.Clamp(overlapFraction, 0.05f, 0.35f);
+			int tileW = Math.Clamp((int)MathF.Ceiling(contentRect.Width * (0.5f + frac * 0.5f)), 32, contentRect.Width);
+			int tileH = Math.Clamp((int)MathF.Ceiling(contentRect.Height * (0.5f + frac * 0.5f)), 32, contentRect.Height);
+
+			int x0 = contentRect.X;
+			int x1 = contentRect.Right - tileW;
+			int y0 = contentRect.Y;
+			int y1 = contentRect.Bottom - tileH;
+
+			return new[]
+			{
+				new Rectangle(x0, y0, tileW, tileH),
+				new Rectangle(x1, y0, tileW, tileH),
+				new Rectangle(x0, y1, tileW, tileH),
+				new Rectangle(x1, y1, tileW, tileH)
+			};
+		}
+
+		private static bool IsClippedOnInternalTileSeam(FaceBox face, Rectangle tile, Rectangle contentRect)
+		{
+			const float edgeTol = 2.5f;
+			bool internalLeft = tile.Left > contentRect.Left && face.X <= tile.Left + edgeTol;
+			bool internalRight = tile.Right < contentRect.Right && (face.X + face.Width) >= tile.Right - edgeTol;
+			bool internalTop = tile.Top > contentRect.Top && face.Y <= tile.Top + edgeTol;
+			bool internalBottom = tile.Bottom < contentRect.Bottom && (face.Y + face.Height) >= tile.Bottom - edgeTol;
+			return internalLeft || internalRight || internalTop || internalBottom;
 		}
 
 		internal IReadOnlyList<FaceBox> DetectRegion(Bitmap bitmap, Rectangle sourceRegion, float scoreThreshold)

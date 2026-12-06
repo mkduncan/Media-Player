@@ -133,12 +133,13 @@ namespace MediaPlayer
 		}
 
 		public static Task RunFfmpegAsync(IEnumerable<string> arguments, CancellationToken cancellationToken) =>
-			RunFfmpegAsync(arguments, TimeSpan.FromSeconds(Constants.FFmpegTimeoutSeconds), cancellationToken);
+			RunFfmpegAsync(arguments, TimeSpan.FromSeconds(Constants.FFmpegTimeoutSeconds), cancellationToken, workingDirectory: null);
 
 		public static async Task RunFfmpegAsync(
 			IEnumerable<string> arguments,
 			TimeSpan timeout,
-			CancellationToken cancellationToken)
+			CancellationToken cancellationToken,
+			string? workingDirectory = null)
 		{
 			var options = GlobalFFOptions.Current;
 			var binary = GlobalFFOptions.GetFFMpegBinaryPath(options);
@@ -147,7 +148,7 @@ namespace MediaPlayer
 				arguments,
 				timeout,
 				cancellationToken,
-				options.WorkingDirectory).ConfigureAwait(false);
+				workingDirectory ?? options.WorkingDirectory).ConfigureAwait(false);
 
 			if (result.ExitCode != 0)
 			{
@@ -193,6 +194,106 @@ namespace MediaPlayer
 
 			// Preserve full dynamic range for both limited (tv) and full-range (pc / yuvj*) SDR inputs.
 			return $"{geometryPrefix},scale=in_range=auto:out_range=full,format=rgb24";
+		}
+
+		/// <summary>
+		/// Builds an adaptive FFmpeg <c>-vf</c> filter chain that samples around scene changes
+		/// (<c>scene &gt; 0.22</c>, spaced at least 0.35s apart) and at a sparse periodic floor in static scenes,
+		/// recording exact frame presentation timestamps (<c>pts_time</c>) to <paramref name="metadataFileName"/>.
+		/// </summary>
+		internal static string BuildAdaptiveSampleFramesFilter(
+			double baseIntervalSeconds,
+			int maxWidth,
+			string metadataFileName,
+			MediaProbeResult? probe = null,
+			bool disableHdrToneMap = false)
+		{
+			var clampedWidth = Math.Clamp(maxWidth, 64, 1920);
+			var intervalText = Math.Clamp(baseIntervalSeconds, 0.5, 30.0)
+				.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+
+			var geometryAndSelect =
+				$"scale=trunc(iw*sar/2)*2:ih,setsar=1,scale='min({clampedWidth},iw)':-2," +
+				$"select='eq(n,0)+gt(scene,0.22)*gte(t-prev_selected_t,0.35)+gte(t-prev_selected_t,{intervalText})'," +
+				$"metadata=print:file={metadataFileName}";
+
+			if (!disableHdrToneMap && probe is { IsHdr: true })
+			{
+				var transferIn = string.Equals(probe.ColorTransfer, "arib-std-b67", StringComparison.OrdinalIgnoreCase)
+					? "arib-std-b67"
+					: "smpte2084";
+				var rangeIn = string.Equals(probe.ColorRange, "pc", StringComparison.OrdinalIgnoreCase)
+					? "pc"
+					: "tv";
+				return $"{geometryAndSelect}," +
+					$"zscale=tin={transferIn}:pin=bt2020:min=bt2020nc:rin={rangeIn}:t=linear:npl=100," +
+					"format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0," +
+					"zscale=t=bt709:m=bt709:r=pc,format=rgb24";
+			}
+
+			return $"{geometryAndSelect},scale=in_range=auto:out_range=full,format=rgb24";
+		}
+
+		/// <summary>
+		/// Builds safe <c>ArgumentList</c> tokens for adaptive scene-change + sparse-static frame sampling.
+		/// Run with the working directory set to the temp folder so <paramref name="metadataFileName"/> needs no escaping.
+		/// </summary>
+		internal static IReadOnlyList<string> BuildAdaptiveSampleFramesArguments(
+			string videoPath,
+			long durationMs,
+			int maxCandidateFrames,
+			int maxWidth,
+			string outputPattern,
+			string metadataFileName,
+			MediaProbeResult? probe = null,
+			bool disableHdrToneMap = false)
+		{
+			var clampedFrames = Math.Clamp(maxCandidateFrames, 1, 160);
+			double baseInterval = durationMs > 0
+				? Math.Clamp((durationMs / 1000.0) / Math.Max(4.0, clampedFrames * 0.55), 0.75, 12.0)
+				: 3.0;
+
+			var filter = BuildAdaptiveSampleFramesFilter(baseInterval, maxWidth, metadataFileName, probe, disableHdrToneMap);
+			return new[]
+			{
+				"-hide_banner",
+				"-loglevel", "error",
+				"-nostdin",
+				"-i", videoPath,
+				"-an", "-sn", "-dn",
+				"-vf", filter,
+				"-fps_mode", "vfr",
+				"-frames:v", clampedFrames.ToString(System.Globalization.CultureInfo.InvariantCulture),
+				outputPattern
+			};
+		}
+
+		/// <summary>Parses <c>pts_time:&lt;seconds&gt;</c> lines emitted by FFmpeg's <c>metadata=print</c> filter into milliseconds.</summary>
+		internal static IReadOnlyList<long> ParseMetadataPtsTimesMs(string metadataContent)
+		{
+			if (string.IsNullOrWhiteSpace(metadataContent))
+			{
+				return Array.Empty<long>();
+			}
+
+			var result = new List<long>();
+			using var reader = new StringReader(metadataContent);
+			string? line;
+			while ((line = reader.ReadLine()) != null)
+			{
+				int idx = line.IndexOf("pts_time:", StringComparison.OrdinalIgnoreCase);
+				if (idx < 0) continue;
+				var span = line.AsSpan(idx + "pts_time:".Length).Trim();
+				int space = span.IndexOfAny(' ', '\t');
+				if (space > 0) span = span[..space];
+				if (double.TryParse(span, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var seconds) &&
+					double.IsFinite(seconds) && seconds >= 0)
+				{
+					result.Add((long)Math.Round(seconds * 1000.0));
+				}
+			}
+
+			return result;
 		}
 
 		/// <summary>

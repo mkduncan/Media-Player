@@ -305,6 +305,69 @@ namespace MediaPlayer.FaceAnalysis
 		}
 
 		/// <summary>
+		/// Builds a YuNet (<c>face_detection_yunet_2023mar.onnx</c>) <c>[1, 3, targetSize, targetSize]</c>
+		/// raw BGR float32 <c>[0, 255]</c> NCHW tensor matching OpenCV <c>FaceDetectorYN</c>.
+		/// </summary>
+		public static DenseTensor<float> BuildYuNetTensorForRegion(
+			Bitmap source,
+			Rectangle sourceRegion,
+			int targetSize,
+			out ScfrdLetterboxInfo info)
+		{
+			ArgumentNullException.ThrowIfNull(source);
+			info = ComputeScfrdLetterbox(source.Width, source.Height, targetSize, sourceRegion);
+
+			using var canvas = new Bitmap(targetSize, targetSize, PixelFormat.Format32bppArgb);
+			using (var g = Graphics.FromImage(canvas))
+			{
+				g.Clear(Color.Black);
+				g.CompositingMode = CompositingMode.SourceCopy;
+				g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+				g.PixelOffsetMode = PixelOffsetMode.Half;
+
+				using var wrap = new ImageAttributes();
+				wrap.SetWrapMode(WrapMode.TileFlipXY);
+				g.DrawImage(
+					source,
+					new Rectangle(0, 0, info.ResizedWidth, info.ResizedHeight),
+					info.OffsetX,
+					info.OffsetY,
+					info.ContentWidth,
+					info.ContentHeight,
+					GraphicsUnit.Pixel,
+					wrap);
+			}
+
+			var tensor = new DenseTensor<float>(new[] { 1, 3, targetSize, targetSize });
+			var data = canvas.LockBits(new Rectangle(0, 0, targetSize, targetSize), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+			try
+			{
+				unsafe
+				{
+					byte* basePtr = (byte*)data.Scan0;
+					int stride = data.Stride;
+					for (int y = 0; y < targetSize; y++)
+					{
+						byte* row = basePtr + y * stride;
+						for (int x = 0; x < targetSize; x++)
+						{
+							byte* px = row + x * 4;
+							tensor[0, 0, y, x] = px[0]; // B
+							tensor[0, 1, y, x] = px[1]; // G
+							tensor[0, 2, y, x] = px[2]; // R
+						}
+					}
+				}
+			}
+			finally
+			{
+				canvas.UnlockBits(data);
+			}
+
+			return tensor;
+		}
+
+		/// <summary>
 		/// Builds a <c>[1, 3, H, W]</c> RGB NCHW float32 tensor normalized as <c>(px - mean) / std</c>.
 		/// </summary>
 		public static DenseTensor<float> BuildRgbNormalizedTensor(Bitmap bitmap, float mean, float std)

@@ -70,6 +70,8 @@ namespace MediaPlayer.FaceAnalysis
 		public long TimestampMs { get; init; }
 		public float Confidence { get; init; }
 		public FaceBox Box { get; init; }
+		public float QualityScore { get; init; } = 1.0f;
+		public bool IsGoodForAttributes { get; init; } = true;
 		public float[] Embedding { get; init; } = Array.Empty<float>();
 		public int? EstimatedAge { get; init; }
 		public string? Gender { get; init; }

@@ -37,6 +37,10 @@ namespace MediaPlayer
 		public bool FaceAnalysisEstimateAgeGender { get; set; }
 		public bool FaceAnalysisEstimateRace { get; set; }
 		public bool FaceAnalysisAutoScanPlaylist { get; set; }
+		public int FaceDetectionInputSize { get; set; } = FaceAnalysis.FacePreprocessor.ScfrdDefaultInputSize;
+		public float FaceDetectionScoreThreshold { get; set; } = Constants.FaceScanMinDetectionScore;
+		public float FaceScanMinFaceSizePx { get; set; } = Constants.FaceScanMinFaceSizePx;
+		public bool FaceDetectionEnableSmallFaceTiling { get; set; } = true;
 
 		/// <summary>Legacy v1.0.0 combined attribute toggle; migrated on load and omitted when saving.</summary>
 		[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -98,6 +102,17 @@ namespace MediaPlayer
 				}
 				FaceAnalysisEstimateAttributes = null;
 			}
+
+			FaceDetectionInputSize = FaceDetectionInputSize is 320 or 480 or 640 or 960
+				? FaceDetectionInputSize
+				: FaceAnalysis.FacePreprocessor.ScfrdDefaultInputSize;
+			FaceDetectionScoreThreshold = float.IsFinite(FaceDetectionScoreThreshold)
+				? Math.Clamp(FaceDetectionScoreThreshold, 0.25f, 0.90f)
+				: Constants.FaceScanMinDetectionScore;
+			FaceScanMinFaceSizePx = float.IsFinite(FaceScanMinFaceSizePx)
+				? Math.Clamp(FaceScanMinFaceSizePx, 12f, 256f)
+				: Constants.FaceScanMinFaceSizePx;
+
 			SettingsVersion = "3";
 		}
 

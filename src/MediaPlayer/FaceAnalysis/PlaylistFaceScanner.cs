@@ -77,18 +77,20 @@ namespace MediaPlayer.FaceAnalysis
 			int maxFrames,
 			CancellationToken cancellationToken)
 		{
+			var fullVideoPath = Path.GetFullPath(videoPath);
 			var rootDir = AppPaths.FaceSnapshotsDirectory;
 			Directory.CreateDirectory(rootDir);
 			var workDir = Path.Combine(rootDir, $"scan_{Guid.NewGuid():N}");
 			Directory.CreateDirectory(workDir);
-			var outputPattern = Path.Combine(workDir, "frame_%04d.bmp");
+			const string outputPatternRelative = "frame_%04d.bmp";
+			const string metadataFileName = "pts.txt";
 
 			try
 			{
 				MediaProbeResult? probe = null;
 				try
 				{
-					probe = await FfmpegProcessRunner.AnalyseMediaAsync(videoPath, cancellationToken).ConfigureAwait(false);
+					probe = await FfmpegProcessRunner.AnalyseMediaAsync(fullVideoPath, cancellationToken).ConfigureAwait(false);
 				}
 				catch (OperationCanceledException)
 				{
@@ -96,56 +98,34 @@ namespace MediaPlayer.FaceAnalysis
 				}
 				catch (Exception ex)
 				{
-					Logger.Log(Logger.Level.Debug, $"Face scan ffprobe metadata lookup skipped for {Path.GetFileName(videoPath)}: {ex.Message}");
+					Logger.Log(Logger.Level.Debug, $"Face scan ffprobe metadata lookup skipped for {Path.GetFileName(fullVideoPath)}: {ex.Message}");
 				}
 
 				long effectiveDurationMs = durationMs > 0 ? durationMs : (probe?.DurationMs ?? 0);
-				var args = FfmpegProcessRunner.BuildSampleFramesArguments(
-					videoPath,
-					effectiveDurationMs,
-					maxFrames,
-					Constants.FaceAnalysisMaxDetectWidth,
-					outputPattern,
-					probe);
+				int candidateBudget = Math.Clamp(maxFrames * 2, maxFrames, 96);
 
-				try
-				{
-					await FfmpegProcessRunner.RunFfmpegAsync(
-						args,
-						TimeSpan.FromSeconds(Constants.FaceScanFfmpegTimeoutSeconds),
-						cancellationToken).ConfigureAwait(false);
-				}
-				catch (Exception ex) when (ex is Win32Exception or FileNotFoundException)
-				{
-					if (Interlocked.Exchange(ref _ffmpegMissingNotified, 1) == 0)
-					{
-						FfmpegMissing?.Invoke();
-					}
-					throw;
-				}
-				catch (InvalidOperationException ex) when (probe is { IsHdr: true })
-				{
-					// Fallback if an HDR stream has malformed color tags or FFmpeg lacks zimg tone-mapping.
-					Logger.Log(Logger.Level.Debug, $"HDR tone-map extraction failed ({ex.Message}); retrying SDR decode.");
-					var fallbackArgs = FfmpegProcessRunner.BuildSampleFramesArguments(
-						videoPath,
-						effectiveDurationMs,
-						maxFrames,
-						Constants.FaceAnalysisMaxDetectWidth,
-						outputPattern,
-						probe,
-						disableHdrToneMap: true);
-					await FfmpegProcessRunner.RunFfmpegAsync(
-						fallbackArgs,
-						TimeSpan.FromSeconds(Constants.FaceScanFfmpegTimeoutSeconds),
-						cancellationToken).ConfigureAwait(false);
-				}
+				// Pass 1: adaptive scene-change + sparse static sampling (falls back to uniform fps if empty/unsupported).
+				await ExtractWithFallbackAsync(
+					fullVideoPath,
+					effectiveDurationMs,
+					candidateBudget,
+					maxFrames,
+					workDir,
+					outputPatternRelative,
+					metadataFileName,
+					probe,
+					cancellationToken).ConfigureAwait(false);
 
 				var files = Directory.EnumerateFiles(workDir, "frame_*.bmp")
 					.OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
 					.ToList();
 
-				var frames = new List<SampledVideoFrame>(files.Count);
+				var ptsFile = Path.Combine(workDir, metadataFileName);
+				IReadOnlyList<long> parsedPts = File.Exists(ptsFile)
+					? FfmpegProcessRunner.ParseMetadataPtsTimesMs(await File.ReadAllTextAsync(ptsFile, cancellationToken).ConfigureAwait(false))
+					: Array.Empty<long>();
+
+				var loadedBitmaps = new List<(Bitmap Bitmap, long TimestampMs)>(files.Count);
 				try
 				{
 					for (int i = 0; i < files.Count; i++)
@@ -153,16 +133,52 @@ namespace MediaPlayer.FaceAnalysis
 						cancellationToken.ThrowIfCancellationRequested();
 						var bmp = LoadBitmapIntoMemory(files[i]);
 						if (bmp == null) continue;
-						long tsMs = effectiveDurationMs > 0 && files.Count > 1
-							? (long)Math.Round(i * (effectiveDurationMs / (double)files.Count))
-							: 0;
-						frames.Add(new SampledVideoFrame(i, tsMs, bmp));
+						long tsMs = i < parsedPts.Count
+							? parsedPts[i]
+							: (effectiveDurationMs > 0 && files.Count > 1
+								? (long)Math.Round(i * (effectiveDurationMs / (double)files.Count))
+								: 0);
+						loadedBitmaps.Add((bmp, tsMs));
 					}
+
+					// Pass 2: adaptive motion/scene-change thinning when candidate frames exceed maxFrames.
+					IReadOnlyList<int> keepIndices;
+					if (loadedBitmaps.Count > maxFrames)
+					{
+						var sigs = new List<FrameVisualSignature>(loadedBitmaps.Count);
+						var timestamps = new List<long>(loadedBitmaps.Count);
+						foreach (var item in loadedBitmaps)
+						{
+							sigs.Add(FrameVisualSignature.Compute(item.Bitmap));
+							timestamps.Add(item.TimestampMs);
+						}
+						keepIndices = AdaptiveFrameSelector.SelectIndices(sigs, timestamps, maxFrames);
+					}
+					else
+					{
+						keepIndices = Enumerable.Range(0, loadedBitmaps.Count).ToArray();
+					}
+
+					var keptSet = new HashSet<int>(keepIndices);
+					var frames = new List<SampledVideoFrame>(keepIndices.Count);
+					int outIdx = 0;
+					for (int i = 0; i < loadedBitmaps.Count; i++)
+					{
+						if (keptSet.Contains(i))
+						{
+							frames.Add(new SampledVideoFrame(outIdx++, loadedBitmaps[i].TimestampMs, loadedBitmaps[i].Bitmap));
+						}
+						else
+						{
+							loadedBitmaps[i].Bitmap.Dispose();
+						}
+					}
+
 					return frames;
 				}
 				catch
 				{
-					foreach (var f in frames) f.Dispose();
+					foreach (var item in loadedBitmaps) item.Bitmap.Dispose();
 					throw;
 				}
 			}
@@ -170,6 +186,67 @@ namespace MediaPlayer.FaceAnalysis
 			{
 				TryDeleteDirectory(workDir);
 			}
+		}
+
+		private async Task ExtractWithFallbackAsync(
+			string videoPath,
+			long effectiveDurationMs,
+			int candidateBudget,
+			int maxFrames,
+			string workDir,
+			string outputPatternRelative,
+			string metadataFileName,
+			MediaProbeResult? probe,
+			CancellationToken cancellationToken)
+		{
+			var adaptiveArgs = FfmpegProcessRunner.BuildAdaptiveSampleFramesArguments(
+				videoPath,
+				effectiveDurationMs,
+				candidateBudget,
+				Constants.FaceAnalysisMaxDetectWidth,
+				outputPatternRelative,
+				metadataFileName,
+				probe);
+
+			bool extracted = false;
+			try
+			{
+				await FfmpegProcessRunner.RunFfmpegAsync(
+					adaptiveArgs,
+					TimeSpan.FromSeconds(Constants.FaceScanFfmpegTimeoutSeconds),
+					cancellationToken,
+					workingDirectory: workDir).ConfigureAwait(false);
+				extracted = Directory.EnumerateFiles(workDir, "frame_*.bmp").Any();
+			}
+			catch (Exception ex) when (ex is Win32Exception or FileNotFoundException)
+			{
+				if (Interlocked.Exchange(ref _ffmpegMissingNotified, 1) == 0)
+				{
+					FfmpegMissing?.Invoke();
+				}
+				throw;
+			}
+			catch (InvalidOperationException ex)
+			{
+				Logger.Log(Logger.Level.Debug, $"Adaptive frame extraction failed ({ex.Message}); falling back to uniform SDR decode.");
+			}
+
+			if (extracted) return;
+
+			// Fallback: uniform SDR frame sampling (also handles malformed HDR tags or single-frame clips).
+			var uniformArgs = FfmpegProcessRunner.BuildSampleFramesArguments(
+				videoPath,
+				effectiveDurationMs,
+				maxFrames,
+				Constants.FaceAnalysisMaxDetectWidth,
+				Path.Combine(workDir, outputPatternRelative),
+				probe,
+				disableHdrToneMap: true);
+			await FfmpegProcessRunner.RunFfmpegAsync(
+				uniformArgs,
+				TimeSpan.FromSeconds(Constants.FaceScanFfmpegTimeoutSeconds),
+				cancellationToken,
+				workingDirectory: workDir).ConfigureAwait(false);
 		}
 
 		private static Bitmap? LoadBitmapIntoMemory(string path)
