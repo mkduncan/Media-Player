@@ -54,18 +54,18 @@ namespace MediaPlayer
 
 			SetTheme(settings.Theme);
 			_volumeBar.Value = Math.Max(_volumeBar.Minimum, Math.Min(_volumeBar.Maximum, settings.VolumePercent));
-			if (_mediaPlayer != null)
+			if (_playbackBackend != null)
 			{
 				if (settings.IsMuted)
 				{
 					_isMuted = true;
 					_volumeBeforeMute = settings.VolumePercent;
-					_mediaPlayer.Volume = 0;
+					_playbackBackend.Volume = 0;
 				}
 				else
 				{
 					_isMuted = false;
-					_mediaPlayer.Volume = _volumeBar.Value;
+					_playbackBackend.Volume = _volumeBar.Value;
 				}
 			}
 

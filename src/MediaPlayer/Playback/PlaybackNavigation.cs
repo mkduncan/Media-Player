@@ -85,5 +85,106 @@ namespace MediaPlayer
 				return loopMode == LoopMode.All ? count - 1 : -1;
 			return next;
 		}
+
+		/// <summary>
+		/// Computes the next playlist index strictly within <paramref name="visibleIndices"/> so
+		/// play order always matches the visible (possibly filtered) list.
+		/// </summary>
+		internal static int GetNextVisibleIndex(
+			IReadOnlyList<int> visibleIndices,
+			ShuffleMode shuffleMode,
+			LoopMode loopMode,
+			int currentPlaylistIndex,
+			IList<int> shuffledIndices,
+			ref int shuffledPosition,
+			bool forward)
+		{
+			if (visibleIndices == null || visibleIndices.Count == 0) return -1;
+
+			int visibleCount = visibleIndices.Count;
+			int currentPos = -1;
+			for (int i = 0; i < visibleCount; i++)
+			{
+				if (visibleIndices[i] == currentPlaylistIndex)
+				{
+					currentPos = i;
+					break;
+				}
+			}
+
+			if (shuffleMode == ShuffleMode.Random)
+			{
+				if (visibleCount == 1) return visibleIndices[0];
+				int candidatePos;
+				do
+				{
+					candidatePos = Random.Shared.Next(visibleCount);
+				} while (candidatePos == currentPos && visibleCount > 1);
+				return visibleIndices[candidatePos];
+			}
+
+			if (shuffleMode == ShuffleMode.All)
+			{
+				var visibleSet = new HashSet<int>(visibleIndices);
+				if (shuffledIndices.Count > 0)
+				{
+					int start = shuffledPosition;
+					int total = shuffledIndices.Count;
+					int step = forward ? 1 : -1;
+					if (start < 0 || start >= total)
+					{
+						start = forward ? -1 : total;
+					}
+					for (int offset = 1; offset <= total; offset++)
+					{
+						int rawPos = start + (step * offset);
+						if (rawPos >= total || rawPos < 0)
+						{
+							if (loopMode != LoopMode.All) return -1;
+							rawPos = ((rawPos % total) + total) % total;
+						}
+						int idx = shuffledIndices[rawPos];
+						if (visibleSet.Contains(idx))
+						{
+							shuffledPosition = rawPos;
+							return idx;
+						}
+					}
+				}
+				return visibleIndices[0];
+			}
+
+			if (currentPos < 0)
+			{
+				if (currentPlaylistIndex < 0)
+				{
+					return forward ? visibleIndices[0] : visibleIndices[visibleCount - 1];
+				}
+				// Current playing row was filtered out: move to the next/previous visible row relative to its playlist index.
+				if (forward)
+				{
+					for (int i = 0; i < visibleCount; i++)
+					{
+						if (visibleIndices[i] > currentPlaylistIndex) return visibleIndices[i];
+					}
+					return loopMode == LoopMode.All ? visibleIndices[0] : -1;
+				}
+				else
+				{
+					for (int i = visibleCount - 1; i >= 0; i--)
+					{
+						if (visibleIndices[i] < currentPlaylistIndex) return visibleIndices[i];
+					}
+					return loopMode == LoopMode.All ? visibleIndices[visibleCount - 1] : -1;
+				}
+			}
+
+			int nextPos = forward ? currentPos + 1 : currentPos - 1;
+			if (nextPos >= visibleCount)
+				return loopMode == LoopMode.All ? visibleIndices[0] : -1;
+			if (nextPos < 0)
+				return loopMode == LoopMode.All ? visibleIndices[visibleCount - 1] : -1;
+			return visibleIndices[nextPos];
+		}
 	}
 }

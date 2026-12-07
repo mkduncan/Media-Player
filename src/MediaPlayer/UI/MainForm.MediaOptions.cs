@@ -15,14 +15,14 @@ namespace MediaPlayer
 					return;
 				}
 
-				var wasPlaying = _mediaPlayer?.IsPlaying == true;
-				var position = _mediaPlayer?.Position ?? 0f;
+				var wasPlaying = _playbackBackend?.IsPlaying == true;
+				var position = _playbackBackend?.Position ?? 0f;
 				int index;
 				bool hadMedia;
 				lock (_stateLock)
 				{
 					index = _currentIndex;
-					hadMedia = _currentMedia != null;
+					hadMedia = _playbackBackend?.HasMedia == true;
 				}
 
 				_audioNormalization = mode;
@@ -31,14 +31,14 @@ namespace MediaPlayer
 				if (index >= 0 && hadMedia)
 				{
 					await PlayCurrentInternalAsync(index).ConfigureAwait(true);
-					if (_mediaPlayer != null)
+					if (_playbackBackend != null)
 					{
-						_mediaPlayer.Position = position;
-						if (!wasPlaying) _mediaPlayer.Pause();
+						_playbackBackend.Position = position;
+						if (!wasPlaying) _playbackBackend.Pause();
 					}
 				}
 
-				SetStatus($"Audio normalization: {mode}");
+				SetStatus($"Audio normalization: {VlcMediaOptions.DescribeAudioNormalization(mode)}");
 				SyncMenuCheckedStates();
 				RequestSaveUserSettings();
 			});
@@ -77,17 +77,17 @@ namespace MediaPlayer
 			lock (_stateLock)
 			{
 				index = _currentIndex;
-				hasMedia = _currentMedia != null;
+				hasMedia = _playbackBackend?.HasMedia == true;
 			}
 			if (index < 0 || !hasMedia) return;
-			if (_mediaPlayer == null) return;
-			var wasPlaying = _mediaPlayer.IsPlaying;
-			var position = _mediaPlayer.Position;
+			if (_playbackBackend == null) return;
+			var wasPlaying = _playbackBackend.IsPlaying;
+			var position = _playbackBackend.Position;
 			await PlayCurrentInternalAsync(index);
-			if (_mediaPlayer != null)
+			if (_playbackBackend != null)
 			{
-				_mediaPlayer.Position = position;
-				if (!wasPlaying) _mediaPlayer.Pause();
+				_playbackBackend.Position = position;
+				if (!wasPlaying) _playbackBackend.Pause();
 			}
 		}
 	}

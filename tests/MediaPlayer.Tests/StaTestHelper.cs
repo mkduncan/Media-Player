@@ -46,5 +46,22 @@ namespace MediaPlayer.Tests
 				}
 			}
 		}
+
+		/// <summary>Pumps WinForms messages on the current STA thread until <paramref name="task"/> finishes,
+		/// preventing SynchronizationContext deadlocks when awaiting UI-thread methods inside STA tests.</summary>
+		public static void WaitPumping(System.Threading.Tasks.Task task, TimeSpan? timeout = null)
+		{
+			var deadline = Environment.TickCount64 + (long)(timeout ?? TimeSpan.FromSeconds(15)).TotalMilliseconds;
+			while (!task.IsCompleted)
+			{
+				if (Environment.TickCount64 > deadline)
+				{
+					throw new TimeoutException("STA task did not complete in time.");
+				}
+				Application.DoEvents();
+				Thread.Sleep(5);
+			}
+			task.GetAwaiter().GetResult();
+		}
 	}
 }

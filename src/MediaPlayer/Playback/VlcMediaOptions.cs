@@ -43,26 +43,12 @@ namespace MediaPlayer
 			return args.ToArray();
 		}
 
-		/// <summary>
-		/// Legacy media-level options (kept for tests). Prefer LibVLC instance args + runtime filters.
-		/// </summary>
-		public static string[] GetAudioNormalizationOptions(AudioNormalizationMode mode)
+		public static string DescribeAudioNormalization(AudioNormalizationMode mode) => mode switch
 		{
-			return mode switch
-			{
-				AudioNormalizationMode.Peak => new[]
-				{
-					":audio-filter=normvol",
-					":audio-replay-gain-mode=none"
-				},
-				AudioNormalizationMode.Loudness => new[]
-				{
-					":audio-replay-gain-mode=track",
-					":audio-replay-gain-peak-protection"
-				},
-				_ => Array.Empty<string>()
-			};
-		}
+			AudioNormalizationMode.Peak => "Volume normalizer",
+			AudioNormalizationMode.Loudness => "ReplayGain",
+			_ => "None"
+		};
 
 		public static string[] GetVideoRotationOptions(VideoRotation rotation)
 		{

@@ -13,10 +13,10 @@ Status values:
 
 | Scope | Total Items | Closed (Code) | Closed (Doc) | In Progress / Pending High-Resource Run | Owner / External | Open |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Appendix 1 (Player, Library, UI, Security) | 40 | 7 | 0 | 2 | 0 | 31 |
+| Appendix 1 (Player, Library, UI, Security) | 40 | 19 | 0 | 1 | 0 | 20 |
 | Appendix 2 (Face Analysis, Eval, Privacy, Models) | 46 | 4 | 0 | 0 | 0 | 42 |
 | Part A (CI, Licensing, Features, Release Hygiene) | 10 | 0 | 0 | 1 | 0 | 9 |
-| **Total** | **96** | **11** | **0** | **3** | **0** | **82** |
+| **Total** | **96** | **23** | **0** | **2** | **0** | **71** |
 
 ## Overlaps Reconciled
 
@@ -37,35 +37,35 @@ Status values:
 | --- | --- | --- | --- | --- | --- |
 | App1-B1 | F1 / SEC-R5 | Reject UNC, `file://host`, device/extended paths in playlists; check extension before `File.Exists` | CLOSED_CODE | `a391ff4` | `PlaylistFilesTests.Parse_RejectsUncDeviceExtendedAndRemoteFileUriPathsInAllFormats`, `NormalizeEntries_RejectsNonLocalPathsAndClampsExtremeDuration` |
 | App1-B2 | F2 / RD-R3 | Resolve `ffprobe`/`ffmpeg` explicitly from `PATH` (no CWD / `ffmpeg.config.json`) | CLOSED_CODE | `efb8d9a` | `FfmpegProcessRunnerTests.FfmpegBinaryResolver_IgnoresCurrentWorkingDirectoryAndConfigFile`, `FfmpegBinaryResolver_ReturnsNullWhenPathHasNoMatch` |
-| App1-B3 | F3 / RD-R39 | Play order follows visible filtered playlist | OPEN | — | — |
-| App1-B4 | F5 / RD-R50 | Queue additions / Explorer forwards during active scan | OPEN | — | — |
-| App1-B5 | F8 / ARCH-R14 | LibVLC callbacks post to UI thread before reading `IsPlaying` | OPEN | — | — |
-| App1-B6 | F15 / ARCH-R15 | Serialize drag seeks through `_playbackSemaphore` | OPEN | — | — |
-| App1-B7 | F9 / RD-R18 | Honest audio normalization labels ("Volume normalizer", "ReplayGain") | OPEN | — | — |
-| App1-B8 | F14 / RD-R33, ARCH-R29 | Report `MaxEntries` truncation on import and bound export | CLOSED_CODE | phase1-privacy-erasure | `PlaylistFilesTests.ParseM3uWithReport_FlagsTruncationAboveMaxEntries`, `Save_RejectsMoreThanMaxEntries` |
+| App1-B3 | F3 / RD-R39 | Play order follows visible filtered playlist | CLOSED_CODE | phase4-playback-core | `PlaybackBackendAndConformanceTests.PlaybackNavigation_GetNextVisibleIndex_FollowsFilteredVisibleOrder`, `MainForm_PlaybackSeam_CoversTransportRepeatErrorsSeekSpeedAndTracks` |
+| App1-B4 | F5 / RD-R50 | Queue additions / Explorer forwards during active scan | CLOSED_CODE | phase4-playback-core | `PlaybackBackendAndConformanceTests.ProcessPlaylistEntries_QueuesSecondBatchWhileFirstScanIsRunning` |
+| App1-B5 | F8 / ARCH-R14 | LibVLC callbacks post to UI thread before reading `IsPlaying` | CLOSED_CODE | phase4-playback-core | `PlaybackBackendAndConformanceTests.LibVlcCallbacks_NeverCallBackendIsPlayingOnCallbackThread` |
+| App1-B6 | F15 / ARCH-R15 | Serialize drag seeks through `_playbackSemaphore` | CLOSED_CODE | phase4-playback-core | `PlaybackBackendAndConformanceTests.DragSeek_RespectsPlaybackSemaphore_AndProgrammaticSeekBarChangeSeeksWithTimeAccessibleValue` |
+| App1-B7 | F9 / RD-R18 | Honest audio normalization labels ("Volume normalizer", "ReplayGain") | CLOSED_CODE | phase4-playback-core | `AudioNormalizationTests.DescribeAudioNormalization_UsesHonestNonLufsLabels` |
+| App1-B8 | F14 / RD-R33, ARCH-R29 | Report `MaxEntries` truncation on import and bound export | CLOSED_CODE | `f149e9a` | `PlaylistFilesTests.ParseM3uWithReport_FlagsTruncationAboveMaxEntries`, `Save_RejectsMoreThanMaxEntries` |
 | App1-B9 | F7 / A11Y-R7, A11Y-R11 | Filter `ComboBox` keeps arrow/typing keys; `WM_CONTEXTMENU` supports `lParam = -1`; Thumbnails `Left`/`Right` | OPEN | — | — |
 | App1-B10 | F17 / RD-R1 | Target Windows 10/11 only (`TargetFramework`, `SupportedOSPlatformVersion`, `app.manifest`) | OPEN | — | — |
 | App1-B11 | F29 / CON-R5 | Ellipses on dialog menu items (`Keyboard Shortcuts...`, `About Media Player...`, `Clear Playlist...`) | OPEN | — | — |
-| App1-B12 | F28 / SEC-R10 | Fixed-buffer bounded pipe read and catch-all callback guard | OPEN | — | — |
+| App1-B12 | F28 / SEC-R10 | Fixed-buffer bounded pipe read and catch-all callback guard | CLOSED_CODE | phase4-playback-core | `SingleInstanceChannelTests.OversizedPayloadAndThrowingCallback_DoNotCrashPipeServer` |
 
 ### (A) Missing Functionality
 
 | ID | Finding / Req | Area | Status | Commit | Guarding Test / Notes |
 | --- | --- | --- | --- | --- | --- |
 | App1-A1 | F7 / A11Y-R7 | Main-menu keyboard access: `View > Sort By`, `View > Columns`, `Playlist > Clear Playlist...`, `Open File Location` | OPEN | — | — |
-| App1-A2 | F18 / A11Y-R15 | Seek slider operable via keyboard/UIA (`Scroll` / `ValueChanged`) with time-formatted accessible value & min width | OPEN | — | — |
-| App1-A3 | F4 / RD-R83 | Restore playlist from `playlist.db` on startup; delete rows on Remove/Clear; visible clear option | CLOSED_CODE | phase1-privacy-erasure | `FaceSubjectTrackingAndRegistryTests.DeleteFileAsync_RemovesMediaRowAndVideoFaceSubjectsAndOrphans`; `MainForm.RestoreSavedPlaylistAsync` |
+| App1-A2 | F18 / A11Y-R15 | Seek slider operable via keyboard/UIA (`Scroll` / `ValueChanged`) with time-formatted accessible value & min width | CLOSED_CODE | phase4-playback-core | `SeekTrackBar` + `PlaybackBackendAndConformanceTests.DragSeek_RespectsPlaybackSemaphore_AndProgrammaticSeekBarChangeSeeksWithTimeAccessibleValue` |
+| App1-A3 | F4 / RD-R83 | Restore playlist from `playlist.db` on startup; delete rows on Remove/Clear; visible clear option | CLOSED_CODE | `f149e9a` | `FaceSubjectTrackingAndRegistryTests.DeleteFileAsync_RemovesMediaRowAndVideoFaceSubjectsAndOrphans`; `MainForm.RestoreSavedPlaylistAsync` |
 | App1-A4 | F6 / RD-R45 | Reload evicted thumbnails for visible rows on scroll / visible-first generation | OPEN | — | — |
-| App1-A5 | F13 / RD-R28, RD-R29, ARCH-R18 | Folder enumeration runs as cancellable `BackgroundWorkKind.MediaScan` job with live count | OPEN | — | — |
-| App1-A6 | F16 / RD-R55, SEC-R12 | Notify user on DB quarantine and recover from post-open corruption (codes 11 & 26) | OPEN | — | — |
+| App1-A5 | F13 / RD-R28, RD-R29, ARCH-R18 | Folder enumeration runs as cancellable `BackgroundWorkKind.MediaScan` job with live count | CLOSED_CODE | phase4-playback-core | `PlaybackBackendAndConformanceTests.FolderEnumeration_RunsThroughBackgroundWorkCoordinatorAndSupportsCancellation` |
+| App1-A6 | F16 / RD-R55, SEC-R12 | Notify user on DB quarantine and recover from post-open corruption (codes 11 & 26) | CLOSED_CODE | phase4-playback-core | `PlaybackBackendAndConformanceTests.Databases_RecoverFromPostOpenCode11PageCorruption_AndNetworkCacheUsesTruncateJournal` |
 
 ### (C) Stubs & (D) Unreachable Code
 
 | ID | Finding / Req | Area | Status | Commit | Guarding Test / Notes |
 | --- | --- | --- | --- | --- | --- |
 | App1-C1 | F12 | Remove 4 unwired face-detection settings; handle `SettingsVersion` cleanly | OPEN | — | — |
-| App1-C2 | F30 | Remove unreferenced string-args `RunAsync`, legacy `GetAudioNormalizationOptions`, unused `IsValidMediaPath`, unused `_disposeCts` | IN_PROGRESS | `efb8d9a` | Removed `RunAsync(string, string, ...)`, `IsValidMediaPath`, unused `_disposeCts`; legacy `GetAudioNormalizationOptions` pending Phase 4 |
-| App1-D1 | F4 / F30 | Wire `PlaylistDatabase.DeleteFileAsync` and `SearchFilesAsync` (or remove dead callers) | CLOSED_CODE | phase1-privacy-erasure | `DeleteFileAsync` wired in `RemoveSelectedFromPlaylistAsync`; `ClearAllMediaFilesAsync` wired in `ClearPlaylistAsync`; `GetAllFilesAsync` restores playlist |
+| App1-C2 | F30 | Remove unreferenced string-args `RunAsync`, legacy `GetAudioNormalizationOptions`, unused `IsValidMediaPath`, unused `_disposeCts` | CLOSED_CODE | phase4-playback-core | Removed `RunAsync(string, string, ...)`, `IsValidMediaPath`, unused `_disposeCts`, and legacy `GetAudioNormalizationOptions` |
+| App1-D1 | F4 / F30 | Wire `PlaylistDatabase.DeleteFileAsync` and `SearchFilesAsync` (or remove dead callers) | CLOSED_CODE | `f149e9a` | `DeleteFileAsync` wired in `RemoveSelectedFromPlaylistAsync`; `ClearAllMediaFilesAsync` wired in `ClearPlaylistAsync`; `GetAllFilesAsync` restores playlist |
 | App1-D2 | F30 | Drop unused `-show_chapters` flag (or expose chapters) | CLOSED_CODE | `efb8d9a` | Dropped unused `-show_chapters` in `FfmpegProcessRunner.AnalyseMediaAsync` |
 
 ### (E) Tests & CI Verification
@@ -75,11 +75,11 @@ Status values:
 | App1-E1 | F11 | Real `PlaylistListView` + DB scaling test (plus honestly named in-memory sort test) | OPEN | — | — |
 | App1-E2 | F11 | Remove fixed `Task.Delay` waits from coordinator, lifecycle, and cache-clearing tests; assert non-overlap | OPEN | — | — |
 | App1-E3 | F11 / ARCH-R32 | Rebuild `v1.0.0`/`v1.1.0` migration fixtures from real released schemas + `UpsertFileAsync` | OPEN | — | — |
-| App1-E4 | F11 | Add playback backend seam + unit tests (play/pause/stop/next/prev/repeat-one/retries/seek/speed) | OPEN | — | — |
+| App1-E4 | F11 | Add playback backend seam + unit tests (play/pause/stop/next/prev/repeat-one/retries/seek/speed) | CLOSED_CODE | phase4-playback-core | `IPlaybackBackend` + `PlaybackBackendAndConformanceTests.MainForm_PlaybackSeam_CoversTransportRepeatErrorsSeekSpeedAndTracks` |
 | App1-E5 | F11 / RD-R75 | Key-handler tests for all documented shortcuts + README table sync test | OPEN | — | — |
 | App1-E6 | F11 / ARCH-R34 | `ThumbnailCache` fake-runner tests (mtime key, `.partial.png` cleanup, LRU eviction) | CLOSED_CODE | `efb8d9a` | `FfmpegProcessRunnerTests.ThumbnailCache_KeyTracksMtime_CleansPartialOnFailure_AndEvictsLru` |
 | App1-E7 | F11 / SEC-R2, SEC-R4 | Playlist format tests (100k limit, JSON depth 9, `$type`, UTF-16 M3U, metadata round-trip, atomic save failure) | OPEN | — | — |
-| App1-E8 | F11 / SEC-R12, ARCH-R33 | SQLite code-11 page-corruption test (both DBs) and network `TRUNCATE` journal test | OPEN | — | — |
+| App1-E8 | F11 / SEC-R12, ARCH-R33 | SQLite code-11 page-corruption test (both DBs) and network `TRUNCATE` journal test | CLOSED_CODE | phase4-playback-core | `PlaybackBackendAndConformanceTests.Databases_RecoverFromPostOpenCode11PageCorruption_AndNetworkCacheUsesTruncateJournal` |
 | App1-E9 | F11 / ARCH-R21 | Assert killed PID exited in timeout test; synchronous `IProgress<T>` in `NegativeTests` | IN_PROGRESS | `efb8d9a` | PID exit assertion added in `FfmpegProcessRunnerTests.RunAsync_TimesOutAndKillsProcess`; `NegativeTests` pending Phase 4 |
 | App1-E10 | F11 / A11Y-R1, A11Y-R3 | Live-control contrast test, `Panel` accessible-name check, and tab-order assertion | OPEN | — | — |
 | App1-E11 | CI | Parse `results.trx` in `ci.yml` and fail when `skipped != 0` | OPEN | — | — |
@@ -109,7 +109,7 @@ Status values:
 | App2-A3 | GRP-R13 | Add `--fit-grouping` genuine/impostor cosine distributions & F1 surface mode | OPEN | — | — |
 | App2-A4 | ALN-R6, NUM-R5 | Restore parameterized `--tune-align` CLI sweep (zoom, offsetX, offsetY, vertical stretch) | OPEN | — | — |
 | App2-A5 | EVL-R6, ATT-R6 | Subject-level attribute evaluation (accuracy, coverage, ECE) in `FaceEval` | OPEN | — | — |
-| App2-A6 | Behaviour 13 | First-enable in-app consent dialog before any model download or scan | CLOSED_CODE | phase1-privacy-erasure | `FaceSubjectTrackingAndRegistryTests.FaceConsent_BlocksEnableAndScanUntilConfirmed` |
+| App2-A6 | Behaviour 13 | First-enable in-app consent dialog before any model download or scan | CLOSED_CODE | `f149e9a` | `FaceSubjectTrackingAndRegistryTests.FaceConsent_BlocksEnableAndScanUntilConfirmed` |
 
 ### (B) Deviations
 
@@ -126,9 +126,9 @@ Status values:
 | App2-B9 | DET-R5, DET-R6 | In-memory live frame analysis (no PNG disk round-trip), per-track pooling/smoothing, logged FPS | OPEN | — | — |
 | App2-B10 | DET-R10 | Use `CreateOptimizedSessionOptions` in both `YuNetFaceDetector` and `ScfrdFaceDetector` | OPEN | — | — |
 | App2-B11 | SMP-R2 | Handle `TimeoutException` in `PlaylistFaceScanner` extraction fallback | OPEN | — | — |
-| App2-B12 | GRP-R11 | Never reuse `vid:<hash>:<n>` across non-matching embeddings; 1-to-1 match; no `SampleCount` inflation | CLOSED_CODE | phase1-privacy-erasure | `FaceSubjectTrackingAndRegistryTests.RescanIdentity_DoesNotReuseOrdinalKeyOrInheritNameForDifferentPerson_AndDoesNotInflateSampleCount` |
-| App2-B13 | PRV-R4 | Real "Clear Face Data": `secure_delete` + `VACUUM` + WAL truncate, `*.corrupt.*` delete, error propagation, DPAPI embeddings, video removal cleanup, export opt-in | CLOSED_CODE | phase1-privacy-erasure | `ClearAllFaceData_ErasesBytesFromDbAndWal_DeletesCorruptCopies_AndSurfacesErrors`, `EmbeddingSerialization_EncryptsWithDpapiAndReadsLegacyPlaintext`, `SaveJson_OmitsFaceMetadataByDefault_AndIncludesWhenOptedIn` |
-| App2-B14 | PRV-R5 | Unconditional startup sweep of `FaceAnalysisSnapshots` | CLOSED_CODE | phase1-privacy-erasure | `FaceSubjectTrackingAndRegistryTests.StartupSweep_DeletesLeftoverScanDirsAndSnapshotsWithoutEnablingFaceFeatures` |
+| App2-B12 | GRP-R11 | Never reuse `vid:<hash>:<n>` across non-matching embeddings; 1-to-1 match; no `SampleCount` inflation | CLOSED_CODE | `f149e9a` | `FaceSubjectTrackingAndRegistryTests.RescanIdentity_DoesNotReuseOrdinalKeyOrInheritNameForDifferentPerson_AndDoesNotInflateSampleCount` |
+| App2-B13 | PRV-R4 | Real "Clear Face Data": `secure_delete` + `VACUUM` + WAL truncate, `*.corrupt.*` delete, error propagation, DPAPI embeddings, video removal cleanup, export opt-in | CLOSED_CODE | `f149e9a` | `ClearAllFaceData_ErasesBytesFromDbAndWal_DeletesCorruptCopies_AndSurfacesErrors`, `EmbeddingSerialization_EncryptsWithDpapiAndReadsLegacyPlaintext`, `SaveJson_OmitsFaceMetadataByDefault_AndIncludesWhenOptedIn` |
+| App2-B14 | PRV-R5 | Unconditional startup sweep of `FaceAnalysisSnapshots` | CLOSED_CODE | `f149e9a` | `FaceSubjectTrackingAndRegistryTests.StartupSweep_DeletesLeftoverScanDirsAndSnapshotsWithoutEnablingFaceFeatures` |
 | App2-B15 | ATT-R12 | Map `"uncertain"` to `"?"` in `FaceOverlayForm` | OPEN | — | — |
 | App2-B16 | GRP-R9 | Match documented subject ordering (`screen time desc, then first appearance`) | OPEN | — | — |
 | App2-B17 | MOD-R3 | Fail-closed `IsVerifiedModel` enforcement inside `FacialAnalyzer.Load*` and `FaceEval` | OPEN | — | — |
@@ -186,4 +186,4 @@ Status values:
 | PartA-7 | A.7 | Release hygiene: v1.1.0 notes draft, workflow checks, `gh api` branch protection commands | OPEN | — | — |
 | PartA-8 | A.8 | README accuracy summary, Privacy & Legal section (EU AI Act Art. 5(1)(g), BIPA), exact counts | OPEN | — | — |
 | PartA-9 | A.9 | v1.3.0 version bump, changelog, repo description proposal | OPEN | — | — |
-| PartA-10 | A.10 | Subtitle & audio-track selection, seek bar min-width & time value, `playlist.db` `user_version`, structured subject storage, CodeQL, pinned CI tools | IN_PROGRESS | phase1-privacy-erasure | `playlist.db` `user_version = 3` and structured subject columns done; UI features & CI files next |
+| PartA-10 | A.10 | Subtitle & audio-track selection, seek bar min-width & time value, `playlist.db` `user_version`, structured subject storage, CodeQL, pinned CI tools | IN_PROGRESS | phase4-playback-core | `playlist.db` `user_version = 3`, structured subject columns, subtitle/audio track menus, `SeekTrackBar` min width & formatted time value done; CodeQL & pinned CI tools next |

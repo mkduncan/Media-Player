@@ -113,6 +113,34 @@ namespace MediaPlayer
 			await ProcessPlaylistEntriesAsync(entries, replace: false);
 		}
 
+		private readonly object _pendingPlaylistAddsLock = new();
+		private readonly Queue<(List<PlaylistEntry> Entries, bool Replace)> _pendingPlaylistAdds = new();
+
+		internal void AttachScannerForTests(MediaScanner scanner) => _scanner = scanner;
+		internal List<VideoFileInfo> GetPlaylistSnapshotForTests() => GetPlaylistSnapshot();
+		internal Task ProcessPlaylistEntriesForTestsAsync(IEnumerable<PlaylistEntry> entries, bool replace) =>
+			ProcessPlaylistEntriesAsync(entries, replace);
+
+		internal async Task DrainPendingPlaylistAddsAsync()
+		{
+			if (_isClosing || _formCts.IsCancellationRequested) return;
+			List<PlaylistEntry>? nextEntries = null;
+			bool nextReplace = false;
+			lock (_pendingPlaylistAddsLock)
+			{
+				if (_pendingPlaylistAdds.Count == 0) return;
+				var next = _pendingPlaylistAdds.Dequeue();
+				nextEntries = next.Entries;
+				nextReplace = next.Replace;
+				// Coalesce consecutive append batches into one scan pass.
+				while (!nextReplace && _pendingPlaylistAdds.Count > 0 && !_pendingPlaylistAdds.Peek().Replace)
+				{
+					nextEntries.AddRange(_pendingPlaylistAdds.Dequeue().Entries);
+				}
+			}
+			await ProcessPlaylistEntriesAsync(nextEntries, nextReplace).ConfigureAwait(true);
+		}
+
 		private async Task ProcessPlaylistEntriesAsync(IEnumerable<PlaylistEntry> entries, bool replace)
 		{
 			if (_scanner == null)
@@ -121,9 +149,17 @@ namespace MediaPlayer
 				return;
 			}
 
+			var entryList = entries as List<PlaylistEntry> ?? entries.ToList();
+			if (entryList.Count == 0) return;
+
 			if (_backgroundWork.IsBusy(BackgroundWorkKind.MediaScan) || !await _scanGate.WaitAsync(0, _formCts.Token).ConfigureAwait(true))
 			{
-				SetStatus("A scan or import is already in progress");
+				lock (_pendingPlaylistAddsLock)
+				{
+					if (replace) _pendingPlaylistAdds.Clear();
+					_pendingPlaylistAdds.Enqueue((entryList, replace));
+				}
+				SetStatus($"Queued {entryList.Count:N0} {(entryList.Count == 1 ? "file" : "files")} (scan in progress)...");
 				return;
 			}
 
@@ -140,7 +176,7 @@ namespace MediaPlayer
 			{
 				var normalizeResult = await Task.Run(() =>
 				{
-					var n = NormalizeEntries(entries, out var s);
+					var n = NormalizeEntries(entryList, out var s);
 					return (Files: n, Skipped: s);
 				}, _formCts.Token).ConfigureAwait(true);
 				var normalized = normalizeResult.Files;
@@ -150,6 +186,7 @@ namespace MediaPlayer
 				{
 					SetStatus("No valid media files selected");
 					ReleaseScanGateIfOpen();
+					_ = DrainPendingPlaylistAddsAsync();
 					return;
 				}
 
@@ -289,12 +326,15 @@ namespace MediaPlayer
 
 		private async Task ScanDirectoryAsync(string directory)
 		{
-			if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+			var validDir = await Task.Run(() =>
+				!string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory), _formCts.Token).ConfigureAwait(true);
+			if (!validDir)
 			{
 				SetStatus("Folder not found");
 				return;
 			}
-			if (!PathValidator.IsDirectorySafeToScan(directory))
+			var safeDir = await Task.Run(() => PathValidator.IsDirectorySafeToScan(directory), _formCts.Token).ConfigureAwait(true);
+			if (!safeDir)
 			{
 				SetStatus("Directory not safe to scan");
 				return;
@@ -306,36 +346,50 @@ namespace MediaPlayer
 				SetStatus("Scanner unavailable");
 				return;
 			}
+
 			SetStatus("Scanning directory...");
-			DirectoryScanCollection scan;
-			try
+			_backgroundWork.Enqueue(BackgroundWorkKind.MediaScan, async (progress, ct) =>
 			{
-				scan = await GetVideoFilesRecursiveAsync(directory, _formCts.Token);
-			}
-			catch (OperationCanceledException)
-			{
-				return;
-			}
+				progress.Report(new BackgroundWorkProgress(0, 1, "Scanning folder (0 files found)..."));
+				var scan = await CollectVideoFilesRecursiveAsync(
+					directory,
+					ct,
+					onDiscoveredCount: count => progress.Report(new BackgroundWorkProgress(0, 1, $"Scanning folder ({count:N0} files found)..."))).ConfigureAwait(false);
 
-			if (scan.RootUnreadable)
-			{
-				SetStatus("Folder cannot be read (access denied)");
-				return;
-			}
+				if (scan.RootUnreadable)
+				{
+					UiHelpers.SafeInvoke(this, () => SetStatus("Folder cannot be read (access denied)"), "ScanRootUnreadable");
+					return;
+				}
 
-			if (scan.Files.Count == 0 && scan.UnreadableDirectories > 0)
-			{
-				SetStatus($"No readable media files found ({scan.UnreadableDirectories} unreadable subfolder{(scan.UnreadableDirectories == 1 ? string.Empty : "s")} skipped)");
-				return;
-			}
+				if (scan.Files.Count == 0 && scan.UnreadableDirectories > 0)
+				{
+					UiHelpers.SafeInvoke(this, () =>
+						SetStatus($"No readable media files found ({scan.UnreadableDirectories} unreadable subfolder{(scan.UnreadableDirectories == 1 ? string.Empty : "s")} skipped)"),
+						"ScanEmptyUnreadable");
+					return;
+				}
 
-			await ProcessFilesAsync(scan.Files);
+				if (scan.Files.Count == 0)
+				{
+					UiHelpers.SafeInvoke(this, () => SetStatus("No supported media files found in folder"), "ScanEmpty");
+					return;
+				}
+
+				lock (_pendingPlaylistAddsLock)
+				{
+					_pendingPlaylistAdds.Enqueue((scan.Files.Select(f => new PlaylistEntry { FilePath = f }).ToList(), Replace: false));
+				}
+			});
 		}
 
 		private Task<DirectoryScanCollection> GetVideoFilesRecursiveAsync(string rootDirectory, CancellationToken cancellationToken) =>
 			Task.Run(() => CollectVideoFilesRecursiveAsync(rootDirectory, cancellationToken), cancellationToken);
 
-		internal static async Task<DirectoryScanCollection> CollectVideoFilesRecursiveAsync(string rootDirectory, CancellationToken cancellationToken)
+		internal static async Task<DirectoryScanCollection> CollectVideoFilesRecursiveAsync(
+			string rootDirectory,
+			CancellationToken cancellationToken,
+			Action<int>? onDiscoveredCount = null)
 		{
 			var results = new List<string>();
 			var unreadableDirectories = 0;
@@ -361,11 +415,13 @@ namespace MediaPlayer
 					if (cached.HasValue && cached.Value.isComplete)
 					{
 						results.AddRange(cached.Value.files.Where(f => PathValidator.IsVideoFile(Path.GetExtension(f))));
+						onDiscoveredCount?.Invoke(results.Count);
 					}
 					else
 					{
 						var files = Directory.EnumerateFiles(current).Where(f => PathValidator.IsVideoFile(Path.GetExtension(f))).ToList();
 						results.AddRange(files);
+						onDiscoveredCount?.Invoke(results.Count);
 						long totalBytes = 0;
 						foreach (var f in files)
 						{
@@ -1015,8 +1071,7 @@ namespace MediaPlayer
 		/// adding files should not override.</summary>
 		private async Task StartPlaybackIfIdleAsync(IReadOnlyList<string> addedPaths)
 		{
-			var state = _mediaPlayer?.State;
-			if (state is VLCState.Playing or VLCState.Paused or VLCState.Opening or VLCState.Buffering) return;
+			if (_playbackBackend?.IsActive == true) return;
 
 			var index = int.MaxValue;
 			lock (_stateLock)

@@ -1085,8 +1085,8 @@ namespace MediaPlayer
 
 				if (!_faceAnalysisEnabled || _isClosing) break;
 
-				VlcMediaPlayer? mp = _mediaPlayer;
-				if (mp == null || !mp.IsPlaying)
+				var backend = _playbackBackend;
+				if (backend == null || !backend.IsPlaying)
 				{
 					if (!_faceOverlayClearedWhileIdle)
 					{
@@ -1138,18 +1138,16 @@ namespace MediaPlayer
 
 		private async Task ProcessOneFaceAnalysisFrameAsync(CancellationToken ct)
 		{
-			var player = _mediaPlayer;
-			if (player == null || ct.IsCancellationRequested) return;
+			var backend = _playbackBackend;
+			if (backend == null || ct.IsCancellationRequested) return;
 
 			string snapPath = Path.Combine(_faceSnapshotDirectory, $"{Guid.NewGuid():N}.png");
 			try
 			{
-				// libVLC 3 takes snapshots synchronously (it waits for the next frame and encodes the PNG), so this
-				// runs on the worker rather than the UI thread. Code that disposes the player stops this worker first.
 				uint nativeWidth = 0, nativeHeight = 0;
-				if (!player.IsPlaying || _currentMedia == null) return;
-				player.Size(0, ref nativeWidth, ref nativeHeight);
-				var taken = await Task.Run(() => player.TakeSnapshot(0u, snapPath, 1280u, 0u), ct).ConfigureAwait(false);
+				if (!backend.IsPlaying || !backend.HasMedia) return;
+				backend.TryGetVideoSize(out nativeWidth, out nativeHeight);
+				var taken = await Task.Run(() => backend.TakeSnapshot(snapPath, 1280u, 0u), ct).ConfigureAwait(false);
 				if (!taken || !File.Exists(snapPath)) return;
 				ct.ThrowIfCancellationRequested();
 

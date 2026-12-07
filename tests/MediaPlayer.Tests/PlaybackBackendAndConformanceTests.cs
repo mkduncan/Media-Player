@@ -1,0 +1,607 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using MediaPlayer;
+using Microsoft.Data.Sqlite;
+using Xunit;
+using VlcMediaPlayer = LibVLCSharp.Shared.MediaPlayer;
+
+namespace MediaPlayer.Tests
+{
+	internal sealed class FakePlaybackBackend : IPlaybackBackend
+	{
+		public VlcMediaPlayer? NativePlayer => null;
+		public bool IsPlaying { get; set; }
+		public bool IsActive => IsPlaying;
+		public bool IsSeekable { get; set; } = true;
+		public bool HasMedia { get; set; }
+		public long Length { get; set; } = 120_000;
+		public long CurrentMediaDuration => Length;
+		public long Time { get; set; }
+		public float Position
+		{
+			get => _position;
+			set
+			{
+				_position = value;
+				PositionWrites.Add(value);
+				if (Length > 0)
+				{
+					Time = (long)(Length * Math.Clamp(value, 0f, 1f));
+				}
+			}
+		}
+		private float _position;
+		public int Volume { get; set; } = 80;
+		public float Scale { get; set; }
+		public string? AspectRatio { get; set; }
+		public int SubtitleTrackId { get; set; } = -1;
+		public int AudioTrackId { get; set; } = 1;
+
+		public List<MediaTrackInfo> SubtitleTracks { get; } = new()
+		{
+			new(-1, "Disable"),
+			new(2, "English"),
+			new(3, "Spanish")
+		};
+		public List<MediaTrackInfo> AudioTracks { get; } = new()
+		{
+			new(1, "English Stereo"),
+			new(2, "Director Commentary")
+		};
+
+		public List<string> PlayedFiles { get; } = new();
+		public List<float> PositionWrites { get; } = new();
+		public List<float> RatesSet { get; } = new();
+		public List<int> IsPlayingCallerThreads { get; } = new();
+		public int PauseCalls { get; private set; }
+		public int StopCalls { get; private set; }
+		public Func<string, bool>? OpenShouldSucceed { get; set; }
+
+		bool IPlaybackBackend.IsPlaying
+		{
+			get
+			{
+				IsPlayingCallerThreads.Add(Environment.CurrentManagedThreadId);
+				return IsPlaying;
+			}
+		}
+
+		public IReadOnlyList<MediaTrackInfo> GetSubtitleTracks() => SubtitleTracks;
+		public IReadOnlyList<MediaTrackInfo> GetAudioTracks() => AudioTracks;
+
+		public bool Play()
+		{
+			IsPlaying = true;
+			return true;
+		}
+
+		public void Pause()
+		{
+			PauseCalls++;
+			IsPlaying = false;
+		}
+
+		public void Stop()
+		{
+			StopCalls++;
+			IsPlaying = false;
+		}
+
+		public int SetRate(float rate)
+		{
+			RatesSet.Add(rate);
+			return 0;
+		}
+
+		public bool OpenAndPlay(string filePath, IEnumerable<string> mediaOptions, float rate, int volume)
+		{
+			PlayedFiles.Add(filePath);
+			RatesSet.Add(rate);
+			Volume = volume;
+			if (OpenShouldSucceed != null && !OpenShouldSucceed(filePath))
+			{
+				HasMedia = false;
+				IsPlaying = false;
+				return false;
+			}
+			HasMedia = true;
+			IsPlaying = true;
+			return true;
+		}
+
+		public void DetachAndDisposeMedia()
+		{
+			HasMedia = false;
+			IsPlaying = false;
+		}
+
+		public bool TryGetVideoSize(out uint width, out uint height)
+		{
+			width = 1280;
+			height = 720;
+			return true;
+		}
+
+		public bool TakeSnapshot(string filePath, uint width, uint height) => false;
+
+		public void RaisePlaying() => Playing?.Invoke(this, EventArgs.Empty);
+		public void RaisePaused() => Paused?.Invoke(this, EventArgs.Empty);
+		public void RaiseStopped() => Stopped?.Invoke(this, EventArgs.Empty);
+		public void RaiseBuffering() => Buffering?.Invoke(this, EventArgs.Empty);
+		public void RaiseLengthChanged() => LengthChanged?.Invoke(this, EventArgs.Empty);
+		public void RaiseTimeChanged(long ms) => TimeChanged?.Invoke(this, ms);
+		public void RaiseEndReached() => EndReached?.Invoke(this, EventArgs.Empty);
+		public void RaiseEncounteredError() => EncounteredError?.Invoke(this, EventArgs.Empty);
+
+		public event EventHandler? EndReached;
+		public event EventHandler? Playing;
+		public event EventHandler? Paused;
+		public event EventHandler? Stopped;
+		public event EventHandler? EncounteredError;
+		public event EventHandler? Buffering;
+		public event EventHandler? LengthChanged;
+		public event EventHandler<long>? TimeChanged;
+
+		public void Dispose() { }
+	}
+
+	[Collection("DiskDatabase")]
+	public sealed class PlaybackBackendAndConformanceTests
+	{
+		private static VideoFileInfo MakeClip(string name, string codec = "h264", long durationMs = 60_000) => new()
+		{
+			FilePath = $@"C:\Videos\{name}",
+			Filename = name,
+			Extension = Path.GetExtension(name),
+			Directory = @"C:\Videos",
+			VideoCodec = codec,
+			DurationMs = durationMs
+		};
+
+		[Fact]
+		public void PlaybackNavigation_GetNextVisibleIndex_FollowsFilteredVisibleOrder()
+		{
+			// 6 items where filter hides every second item -> visible indices are [0, 2, 4].
+			var visible = new[] { 0, 2, 4 };
+			var shuffled = new List<int>();
+			int pos = -1;
+
+			Assert.Equal(2, PlaybackNavigation.GetNextVisibleIndex(visible, ShuffleMode.None, LoopMode.None, 0, shuffled, ref pos, forward: true));
+			Assert.Equal(4, PlaybackNavigation.GetNextVisibleIndex(visible, ShuffleMode.None, LoopMode.None, 2, shuffled, ref pos, forward: true));
+			Assert.Equal(-1, PlaybackNavigation.GetNextVisibleIndex(visible, ShuffleMode.None, LoopMode.None, 4, shuffled, ref pos, forward: true));
+			Assert.Equal(0, PlaybackNavigation.GetNextVisibleIndex(visible, ShuffleMode.None, LoopMode.All, 4, shuffled, ref pos, forward: true));
+			Assert.Equal(2, PlaybackNavigation.GetNextVisibleIndex(visible, ShuffleMode.None, LoopMode.None, 4, shuffled, ref pos, forward: false));
+			Assert.Equal(4, PlaybackNavigation.GetNextVisibleIndex(visible, ShuffleMode.None, LoopMode.All, 0, shuffled, ref pos, forward: false));
+		}
+
+		[Fact]
+		public void MainForm_PlaybackSeam_CoversTransportRepeatErrorsSeekSpeedAndTracks()
+		{
+			StaTestHelper.Run(() =>
+			{
+				var tempDir = Path.Combine(Path.GetTempPath(), $"mp_pb_seam_{Guid.NewGuid():N}");
+				Directory.CreateDirectory(tempDir);
+				try
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					using var backend = new FakePlaybackBackend { Length = 100_000, Time = 50_000 };
+					using var form = new MainForm { SkipFileExistenceCheckForTests = true };
+					form.InitializeForTestsWithBackend(backend);
+
+					var clips = new[]
+					{
+						MakeClip("a.mp4", "h264"),
+						MakeClip("b.mp4", "hevc"),
+						MakeClip("c.mp4", "h264"),
+						MakeClip("d.mp4", "hevc")
+					};
+					form.SetPlaylistForTests(clips);
+
+					// Play -> Pause -> Resume -> Next -> Previous -> Stop.
+					StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
+					Assert.Equal(0, form.CurrentPlaylistIndexForTests);
+					Assert.True(backend.IsPlaying);
+
+					StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
+					Assert.Equal(1, backend.PauseCalls);
+					Assert.False(backend.IsPlaying);
+
+					StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
+					Assert.True(backend.IsPlaying);
+
+					StaTestHelper.WaitPumping(form.PlayNextForTestsAsync());
+					Assert.Equal(1, form.CurrentPlaylistIndexForTests);
+
+					StaTestHelper.WaitPumping(form.PlayPreviousForTestsAsync());
+					Assert.Equal(0, form.CurrentPlaylistIndexForTests);
+
+					// Repeat One replays the same index on EndReached.
+					form.SetLoopModeForTests(LoopMode.One);
+					int beforeRepeatCount = backend.PlayedFiles.Count;
+					StaTestHelper.WaitPumping(form.TriggerEndReachedForTestsAsync());
+					Assert.Equal(0, form.CurrentPlaylistIndexForTests);
+					Assert.Equal(beforeRepeatCount + 1, backend.PlayedFiles.Count);
+
+					// Filtered play order: filter to codec:h264 -> indices [0, 2]; Next jumps directly to 2!
+					StaTestHelper.WaitPumping(form.StopPlaybackForTestsAsync());
+					form.SetLoopModeForTests(LoopMode.None);
+					form.SetPlaylistForTests(clips, searchTerm: "codec:h264");
+					StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
+					Assert.Equal(0, form.CurrentPlaylistIndexForTests);
+					StaTestHelper.WaitPumping(form.PlayNextForTestsAsync());
+					Assert.Equal(2, form.CurrentPlaylistIndexForTests);
+
+					// Seek clamping (0..Length) and unknown length (Length == 0 must not clamp to 0).
+					backend.Length = 100_000;
+					backend.Time = 95_000;
+					StaTestHelper.WaitPumping(form.SeekRelativeForTestsAsync(30));
+					Assert.Equal(100_000, backend.Time);
+					StaTestHelper.WaitPumping(form.SeekRelativeForTestsAsync(-200));
+					Assert.Equal(0, backend.Time);
+					backend.Length = 0;
+					backend.Time = 10_000;
+					StaTestHelper.WaitPumping(form.SeekRelativeForTestsAsync(5));
+					Assert.Equal(15_000, backend.Time);
+
+					// Speed stepping via '[' and ']'.
+					form.InvokeKeyDownForTests(new KeyEventArgs(Keys.OemCloseBrackets));
+					Assert.Equal(1.25f, form.PlaybackRateForTests);
+					form.InvokeKeyDownForTests(new KeyEventArgs(Keys.OemOpenBrackets));
+					Assert.Equal(1.0f, form.PlaybackRateForTests);
+
+					// Subtitle and audio track selection menus.
+					form.SelectSubtitleTrack(2);
+					Assert.Equal(2, backend.SubtitleTrackId);
+					form.SelectAudioTrack(2);
+					Assert.Equal(2, backend.AudioTrackId);
+
+					// Error skipping & stopping after Min(count, MaxPlaybackRetries) errors.
+					StaTestHelper.WaitPumping(form.StopPlaybackForTestsAsync());
+					form.SetPlaylistForTests(new[] { MakeClip("e1.mp4"), MakeClip("e2.mp4") });
+					StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
+					StaTestHelper.WaitPumping(form.TriggerEncounteredErrorForTestsAsync());
+					Assert.Equal(1, form.CurrentPlaylistIndexForTests); // skipped to second file
+					StaTestHelper.WaitPumping(form.TriggerEncounteredErrorForTestsAsync()); // hit Min(2, 5) -> stops
+					Assert.False(backend.HasMedia);
+
+					StaTestHelper.WaitPumping(form.StopPlaybackForTestsAsync());
+					Assert.False(backend.IsPlaying);
+				}
+				finally
+				{
+					try { Directory.Delete(tempDir, recursive: true); } catch { }
+				}
+			});
+		}
+
+		[Fact]
+		public void LibVlcCallbacks_NeverCallBackendIsPlayingOnCallbackThread()
+		{
+			StaTestHelper.Run(() =>
+			{
+				var tempDir = Path.Combine(Path.GetTempPath(), $"mp_cb_thread_{Guid.NewGuid():N}");
+				Directory.CreateDirectory(tempDir);
+				try
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					using var backend = new FakePlaybackBackend { IsPlaying = true };
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+					_ = form.Handle; // Create HWND so SafeInvoke posts asynchronously onto UI thread.
+
+					backend.IsPlayingCallerThreads.Clear();
+					int callbackThreadId = -1;
+					var done = new ManualResetEventSlim(false);
+					var worker = new Thread(() =>
+					{
+						callbackThreadId = Environment.CurrentManagedThreadId;
+						backend.RaisePlaying();
+						backend.RaisePaused();
+						backend.RaiseStopped();
+						backend.RaiseBuffering();
+						backend.RaiseLengthChanged();
+						backend.RaiseTimeChanged(3000);
+						done.Set();
+					});
+					worker.Start();
+					Assert.True(done.Wait(TimeSpan.FromSeconds(5)));
+
+					// Pump message loop briefly so posted UI delegates execute on the STA thread.
+					Application.DoEvents();
+					Assert.NotEqual(-1, callbackThreadId);
+					Assert.DoesNotContain(callbackThreadId, backend.IsPlayingCallerThreads);
+				}
+				finally
+				{
+					try { Directory.Delete(tempDir, recursive: true); } catch { }
+				}
+			});
+		}
+
+		[Fact]
+		public void DragSeek_RespectsPlaybackSemaphore_AndProgrammaticSeekBarChangeSeeksWithTimeAccessibleValue()
+		{
+			StaTestHelper.Run(() =>
+			{
+				var tempDir = Path.Combine(Path.GetTempPath(), $"mp_seek_sem_{Guid.NewGuid():N}");
+				Directory.CreateDirectory(tempDir);
+				try
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					using var backend = new FakePlaybackBackend { Length = 100_000, HasMedia = true };
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+
+					// Hold semaphore: drag seek MUST NOT write Position.
+					form.PlaybackSemaphoreForTests.Wait();
+					try
+					{
+						form.SetSeekBarDraggingForTests(true);
+						form.SeekBarForTests.Value = 5000;
+						bool applied = form.ApplySeekFromTrackBarForTests(force: true);
+						Assert.False(applied);
+						Assert.Empty(backend.PositionWrites);
+					}
+					finally
+					{
+						form.PlaybackSemaphoreForTests.Release();
+					}
+
+					// Once released, drag seek acquires semaphore and writes Position.
+					Assert.True(form.ApplySeekFromTrackBarForTests(force: true));
+					Assert.Single(backend.PositionWrites);
+					Assert.Equal(0.5f, backend.PositionWrites[0], precision: 3);
+					form.SetSeekBarDraggingForTests(false);
+
+					// Programmatic / UIA seek slider value change triggers seek and exposes formatted time value.
+					backend.PositionWrites.Clear();
+					form.SeekBarForTests.Value = 2500;
+					var seekDeadline = Environment.TickCount64 + 3000;
+					while (Environment.TickCount64 < seekDeadline && backend.PositionWrites.Count == 0)
+					{
+						Application.DoEvents();
+						Thread.Sleep(5);
+					}
+					Assert.Single(backend.PositionWrites);
+					Assert.Equal(0.25f, backend.PositionWrites[0], precision: 3);
+					Assert.Equal("00:25 / 01:40", form.SeekBarForTests.AccessibilityObject.Value);
+				}
+				finally
+				{
+					try { Directory.Delete(tempDir, recursive: true); } catch { }
+				}
+			});
+		}
+
+		[Fact]
+		public void ProcessPlaylistEntries_QueuesSecondBatchWhileFirstScanIsRunning()
+		{
+			StaTestHelper.Run(() =>
+			{
+				var tempDir = Path.Combine(Path.GetTempPath(), $"mp_queue_add_{Guid.NewGuid():N}");
+				Directory.CreateDirectory(tempDir);
+				try
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					var clip1 = Path.Combine(tempDir, "first.mp4");
+					var clip2 = Path.Combine(tempDir, "second.mp4");
+					File.WriteAllBytes(clip1, new byte[16]);
+					File.WriteAllBytes(clip2, new byte[16]);
+
+					var firstProbeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+					var releaseFirstProbe = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+					int probeCalls = 0;
+
+					using var scanner = new MediaScanner(null, async (path, ct) =>
+					{
+						int call = Interlocked.Increment(ref probeCalls);
+						if (call == 1)
+						{
+							firstProbeEntered.TrySetResult();
+							await releaseFirstProbe.Task.WaitAsync(ct);
+						}
+						return new MediaProbeResult { DurationMs = 5000, VideoCodec = "h264" };
+					});
+
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+					_ = form.Handle;
+					form.AttachScannerForTests(scanner);
+
+					// Start first scan, wait until probe is in-flight, then add second file immediately.
+					StaTestHelper.WaitPumping(form.ProcessPlaylistEntriesForTestsAsync(new[] { new PlaylistEntry { FilePath = clip1 } }, replace: false));
+					StaTestHelper.WaitPumping(firstProbeEntered.Task, TimeSpan.FromSeconds(5));
+
+					StaTestHelper.WaitPumping(form.ProcessPlaylistEntriesForTestsAsync(new[] { new PlaylistEntry { FilePath = clip2 } }, replace: false));
+
+					// Release first scan and pump STA loop until second queued batch finishes.
+					releaseFirstProbe.TrySetResult();
+					var deadline = Environment.TickCount64 + 8000;
+					while (Environment.TickCount64 < deadline && form.GetPlaylistSnapshotForTests().Count < 2)
+					{
+						Application.DoEvents();
+						Thread.Sleep(15);
+					}
+
+					var snapshot = form.GetPlaylistSnapshotForTests();
+					Assert.Equal(2, snapshot.Count);
+					Assert.Contains(snapshot, f => f.FilePath.Equals(clip1, StringComparison.OrdinalIgnoreCase));
+					Assert.Contains(snapshot, f => f.FilePath.Equals(clip2, StringComparison.OrdinalIgnoreCase));
+				}
+				finally
+				{
+					try { Directory.Delete(tempDir, recursive: true); } catch { }
+				}
+			});
+		}
+
+		[Fact]
+		public async Task FolderEnumeration_CancelsViaBackgroundWorkCoordinator()
+		{
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_cancel_enum_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				for (int i = 0; i < 40; i++)
+				{
+					var sub = Path.Combine(tempDir, $"dir_{i:D2}");
+					Directory.CreateDirectory(sub);
+					await File.WriteAllBytesAsync(Path.Combine(sub, $"v_{i:D2}.mp4"), new byte[8]);
+				}
+
+				using var coordinator = new BackgroundWorkCoordinator();
+				var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+				var completed = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+				coordinator.WorkCompleted += (_, err) => completed.TrySetResult(err);
+
+				coordinator.Enqueue(BackgroundWorkKind.MediaScan, async (progress, ct) =>
+				{
+					await MainForm.CollectVideoFilesRecursiveAsync(tempDir, ct, count =>
+					{
+						if (count >= 1)
+						{
+							started.TrySetResult();
+							coordinator.CancelAll();
+						}
+					});
+				});
+
+				await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+				var err = await completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+				Assert.IsAssignableFrom<OperationCanceledException>(err);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public async Task Databases_RecoverFromPostOpenCode11PageCorruption_AndNetworkCacheUsesTruncateJournal()
+		{
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_code11_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				// 1. Network cache uses TRUNCATE journal mode (App1-E8).
+				var netDbPath = Path.Combine(tempDir, "net_cache.db");
+				using (var netDb = PersistentDiskDatabase.CreateIsolatedForTests(netDbPath, tempDir, isNetwork: true))
+				{
+					var mode = await netDb.GetJournalModeAsync();
+					Assert.Equal("truncate", mode, ignoreCase: true);
+				}
+
+				// 2. Valid header + damaged B-tree pages (SQLITE_CORRUPT code 11) after open on PlaylistDatabase.
+				var plPath = Path.Combine(tempDir, "playlist.db");
+				using (var seed = new PlaylistDatabase(plPath))
+				{
+					for (int i = 0; i < 60; i++)
+					{
+						await seed.UpsertFileAsync(new VideoFileInfo
+						{
+							FilePath = $@"C:\Videos\clip_{i:D3}.mp4",
+							Filename = $"clip_{i:D3}.mp4",
+							Directory = @"C:\Videos",
+							Metadata = new Dictionary<string, string> { ["pad"] = new string('X', 300) }
+						});
+					}
+				}
+				// Checkpoint WAL into main DB file, then corrupt data pages after page 1 (keeps SQLite header + schema page intact -> open succeeds, read throws code 11).
+				using (var chk = new SqliteConnection($"Data Source={plPath};Pooling=False"))
+				{
+					chk.Open();
+					using var c = new SqliteCommand("PRAGMA wal_checkpoint(TRUNCATE);", chk);
+					c.ExecuteNonQuery();
+				}
+				using (var fs = new FileStream(plPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+				{
+					Assert.True(fs.Length >= 12288, $"Expected multi-page DB, got {fs.Length} bytes.");
+					fs.Seek(4096, SeekOrigin.Begin);
+					var garbage = new byte[fs.Length - 4096];
+					Array.Fill(garbage, (byte)0xFF);
+					fs.Write(garbage, 0, garbage.Length);
+					fs.Flush();
+				}
+
+				string? playlistNotice = null;
+				using (var db = new PlaylistDatabase(plPath))
+				{
+					// Open succeeded because page 1 (header + schema) is intact; no quarantine yet.
+					Assert.Empty(Directory.GetFiles(tempDir, "playlist.db*.corrupt.*"));
+					db.DatabaseQuarantined += msg => playlistNotice = msg;
+
+					// Post-open read hits damaged B-tree pages -> SQLITE_CORRUPT (11) -> quarantine + rebuild + retry.
+					var files = await db.GetAllFilesAsync();
+					Assert.Empty(files);
+					Assert.NotNull(playlistNotice);
+					Assert.NotEmpty(Directory.GetFiles(tempDir, "playlist.db*.corrupt.*"));
+
+					// Fresh DB accepts new writes.
+					Assert.True(await db.UpsertFileAsync(new VideoFileInfo
+					{
+						FilePath = @"C:\Videos\fresh.mp4",
+						Filename = "fresh.mp4",
+						Directory = @"C:\Videos"
+					}));
+					Assert.Single(await db.GetAllFilesAsync());
+				}
+
+				// 3. Valid header + damaged B-tree pages (SQLITE_CORRUPT code 11) after open on PersistentDiskDatabase.
+				var diskDbPath = Path.Combine(tempDir, "disk_cache.db");
+				using (var seedDisk = PersistentDiskDatabase.CreateIsolatedForTests(diskDbPath, tempDir))
+				{
+					for (int i = 0; i < 80; i++)
+					{
+						await seedDisk.UpsertFileAsync(new VideoFileInfo
+						{
+							FilePath = Path.Combine(tempDir, $"v_{i:D3}.mp4"),
+							Filename = $"v_{i:D3}.mp4",
+							Extension = ".mp4",
+							Directory = tempDir,
+							FileSize = 1024 + i,
+							DurationMs = 10_000,
+							Metadata = new Dictionary<string, string> { ["pad"] = new string('Y', 300) }
+						});
+					}
+				}
+				using (var chk = new SqliteConnection($"Data Source={diskDbPath};Pooling=False"))
+				{
+					chk.Open();
+					using var c = new SqliteCommand("PRAGMA wal_checkpoint(TRUNCATE);", chk);
+					c.ExecuteNonQuery();
+				}
+				using (var fs = new FileStream(diskDbPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+				{
+					Assert.True(fs.Length >= 12288, $"Expected multi-page disk cache DB, got {fs.Length} bytes.");
+					fs.Seek(4096, SeekOrigin.Begin);
+					var garbage = new byte[fs.Length - 4096];
+					Array.Fill(garbage, (byte)0xFF);
+					fs.Write(garbage, 0, garbage.Length);
+					fs.Flush();
+				}
+
+				string? diskNotice = null;
+				using (var diskDb = PersistentDiskDatabase.CreateIsolatedForTests(diskDbPath, tempDir))
+				{
+					Assert.Empty(Directory.GetFiles(tempDir, "disk_cache.db*.corrupt.*"));
+					diskDb.DatabaseQuarantined += msg => diskNotice = msg;
+
+					var loaded = await diskDb.GetCachedFileForFaceScanAsync(Path.Combine(tempDir, "v_040.mp4"), null);
+					Assert.Null(loaded);
+					Assert.NotNull(diskNotice);
+					Assert.NotEmpty(Directory.GetFiles(tempDir, "disk_cache.db*.corrupt.*"));
+				}
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+	}
+}

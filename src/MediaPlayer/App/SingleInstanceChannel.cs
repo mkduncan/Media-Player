@@ -64,17 +64,16 @@ namespace MediaPlayer
 						PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 					await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
 
-					using var reader = new StreamReader(server, Encoding.UTF8);
-					var paths = new List<string>();
-					string? line;
-					while (paths.Count < MaxPaths && (line = await reader.ReadLineAsync(ct).ConfigureAwait(false)) != null)
+					using var reader = new StreamReader(server, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 4096, leaveOpen: true);
+					var paths = await ReadBoundedLinesAsync(reader, MaxPaths, MaxPathLength, ct).ConfigureAwait(false);
+					try
 					{
-						if (line.Length > 0 && line.Length <= MaxPathLength)
-						{
-							paths.Add(line);
-						}
+						onPaths(paths);
 					}
-					onPaths(paths);
+					catch (Exception ex) when (ex is not OperationCanceledException)
+					{
+						Logger.Log(Logger.Level.Warning, $"Single-instance callback error: {ex.Message}");
+					}
 				}
 				catch (OperationCanceledException)
 				{
@@ -84,7 +83,65 @@ namespace MediaPlayer
 				{
 					Logger.Log(Logger.Level.Warning, $"Single-instance pipe error: {ex.Message}");
 				}
+				catch (Exception ex)
+				{
+					Logger.Log(Logger.Level.Warning, $"Single-instance listener unexpected error: {ex.Message}");
+				}
 			}
+		}
+
+		/// <summary>
+		/// Reads newline-delimited strings using a fixed character buffer so an attacker sending a multi-megabyte
+		/// line without newlines cannot force unbounded memory allocation. Overlong lines are discarded.
+		/// </summary>
+		internal static async Task<List<string>> ReadBoundedLinesAsync(
+			TextReader reader,
+			int maxLines,
+			int maxLineLength,
+			CancellationToken ct)
+		{
+			var results = new List<string>();
+			var chunk = new char[4096];
+			var current = new StringBuilder(256);
+			bool discardingLine = false;
+
+			int read;
+			while ((read = await reader.ReadAsync(chunk.AsMemory(0, chunk.Length), ct).ConfigureAwait(false)) > 0)
+			{
+				for (int i = 0; i < read; i++)
+				{
+					char ch = chunk[i];
+					if (ch == '\r') continue;
+					if (ch == '\n')
+					{
+						if (!discardingLine && current.Length > 0 && results.Count < maxLines)
+						{
+							results.Add(current.ToString());
+						}
+						current.Clear();
+						discardingLine = false;
+						if (results.Count >= maxLines) return results;
+						continue;
+					}
+
+					if (discardingLine) continue;
+					if (current.Length >= maxLineLength)
+					{
+						current.Clear();
+						discardingLine = true;
+					}
+					else
+					{
+						current.Append(ch);
+					}
+				}
+			}
+
+			if (!discardingLine && current.Length > 0 && results.Count < maxLines)
+			{
+				results.Add(current.ToString());
+			}
+			return results;
 		}
 
 		private static bool TryGetFullPath(string path, out string fullPath)

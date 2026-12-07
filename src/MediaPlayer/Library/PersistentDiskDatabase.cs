@@ -24,6 +24,7 @@ namespace MediaPlayer
 		private readonly string _dbPath;
 		private readonly string _diskRoot;
 		private readonly string _cacheKey;
+		private readonly bool _isNetwork;
 		private SqliteConnection? _connection;
 		// One SqliteConnection is not thread-safe, and the work inside spans awaits, so every use of the
 		// connection is serialized through an async gate (a ReaderWriterLockSlim must be released on the
@@ -31,6 +32,12 @@ namespace MediaPlayer
 		private readonly SemaphoreSlim _dbGate = new(1, 1);
 		private readonly CancellationTokenSource _disposeCts = new();
 		private volatile bool _disposed;
+
+		/// <summary>Raised whenever any volume cache database is quarantined and recreated.</summary>
+		public static event Action<string>? AnyDatabaseQuarantined;
+		/// <summary>Raised when this volume cache database is quarantined and recreated.</summary>
+		public event Action<string>? DatabaseQuarantined;
+
 		private static readonly ConcurrentDictionary<string, Lazy<PersistentDiskDatabase>> DiskDatabases =
 			new(StringComparer.OrdinalIgnoreCase);
 		private static string CacheDirectory => AppPaths.DiskCacheDirectory;
@@ -40,6 +47,7 @@ namespace MediaPlayer
 			_dbPath = dbPath;
 			_diskRoot = diskRoot;
 			_cacheKey = cacheKey ?? diskRoot;
+			_isNetwork = isNetwork;
 			InitializeDatabase(isNetwork);
 		}
 
@@ -47,6 +55,14 @@ namespace MediaPlayer
 		{
 			return new PersistentDiskDatabase(dbPath, diskRoot, isNetwork);
 		}
+
+		internal Task<string> GetJournalModeAsync() =>
+			WithReadLockAsync(async () =>
+			{
+				using var cmd = new SqliteCommand("PRAGMA journal_mode;", _connection);
+				var val = await cmd.ExecuteScalarAsync().ConfigureAwait(false);
+				return val?.ToString() ?? string.Empty;
+			}, string.Empty);
 
 		public static PersistentDiskDatabase GetForDisk(string filePath)
 		{
@@ -458,6 +474,9 @@ namespace MediaPlayer
 				_connection = null;
 				QuarantineCorruptFiles(_dbPath);
 				OpenAndInitializeDatabase(isNetwork);
+				var notice = $"Disk cache database was corrupted and recreated ({Path.GetFileName(_dbPath)})";
+				DatabaseQuarantined?.Invoke(notice);
+				AnyDatabaseQuarantined?.Invoke(notice);
 			}
 		}
 
@@ -1269,8 +1288,27 @@ namespace MediaPlayer
 
 			try
 			{
-				if (_disposed || _connection == null) return defaultValue;
-				return await action().ConfigureAwait(false);
+				for (int attempt = 0; attempt < 2; attempt++)
+				{
+					if (_disposed || _connection == null) return defaultValue;
+					try
+					{
+						return await action().ConfigureAwait(false);
+					}
+					catch (SqliteException ex) when (attempt == 0 && ex.SqliteErrorCode is 11 or 26)
+					{
+						Logger.Log(Logger.Level.Warning, $"Disk cache corruption detected after open ({ex.Message}); quarantining and recreating {_dbPath}");
+						try { _connection?.Close(); } catch { }
+						try { _connection?.Dispose(); } catch { }
+						_connection = null;
+						QuarantineCorruptFiles(_dbPath);
+						OpenAndInitializeDatabase(_isNetwork);
+						var notice = $"Disk cache database was corrupted and recreated ({Path.GetFileName(_dbPath)})";
+						DatabaseQuarantined?.Invoke(notice);
+						AnyDatabaseQuarantined?.Invoke(notice);
+					}
+				}
+				return defaultValue;
 			}
 			catch (Exception ex) when (!rethrow)
 			{

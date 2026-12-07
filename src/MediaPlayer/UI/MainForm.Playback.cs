@@ -11,32 +11,165 @@ namespace MediaPlayer
 	public sealed partial class MainForm
 	{
 		private bool _isSeekBarDragging;
+		private bool _isUpdatingSeekBarFromTimer;
 		private bool _isVolumeBarDragging;
 		private int _lastSeekDragClientX;
 		private int _lastVolumeDragClientX;
 		private long _lastSeekApplyTick;
 
+		/// <summary>Initializes the form's UI with an injected <see cref="IPlaybackBackend"/> for deterministic STA tests.</summary>
+		internal void InitializeForTestsWithBackend(IPlaybackBackend backend)
+		{
+			_playbackBackend = backend ?? throw new ArgumentNullException(nameof(backend));
+			_mediaPlayer = backend.NativePlayer;
+			WireMediaPlayerEvents();
+			_ = Handle;
+			if (_menuStrip == null)
+			{
+				SetupUI();
+			}
+			_uiReady = true;
+			IsReady = true;
+		}
+
+		internal SemaphoreSlim PlaybackSemaphoreForTests => _playbackSemaphore;
+		internal SeekTrackBar SeekBarForTests => _seekBar;
+		internal ToolStripMenuItem SubtitleTrackMenuForTests => _subtitleTrackMenu;
+		internal ToolStripMenuItem AudioTrackMenuForTests => _audioTrackMenu;
+		internal float PlaybackRateForTests => _playbackRate;
+		internal int CurrentPlaylistIndexForTests { get { lock (_stateLock) return _currentIndex; } }
+
+		internal void SetPlaylistForTests(IEnumerable<VideoFileInfo> files, string? searchTerm = null)
+		{
+			lock (_stateLock)
+			{
+				_playlist.Clear();
+				_playlist.AddRange(files);
+				RebuildPlaylistPathIndexLocked();
+				_currentIndex = -1;
+				_shuffledIndices.Clear();
+				_shuffledPosition = -1;
+			}
+			_activePlaylistSearchTerm = (searchTerm ?? string.Empty).Trim();
+		}
+
+		internal void SetLoopModeForTests(LoopMode mode) => SetLoopMode(mode);
+		internal void SetShuffleModeForTests(ShuffleMode mode) => SetShuffleMode(mode);
+		internal Task TogglePlayPauseForTestsAsync() => TogglePlayPauseAsync();
+		internal Task StopPlaybackForTestsAsync() => StopPlaybackAsync();
+		internal Task PlayNextForTestsAsync() => PlayNextAsync();
+		internal Task PlayPreviousForTestsAsync() => PlayPreviousAsync();
+		internal Task TriggerEndReachedForTestsAsync() => MediaPlayer_EndReachedAsync();
+		internal Task TriggerEncounteredErrorForTestsAsync() => MediaPlayer_EncounteredErrorAsync();
+		internal bool ApplySeekFromTrackBarForTests(bool force) => ApplySeekFromTrackBar(force);
+		internal void SetSeekBarDraggingForTests(bool dragging) => _isSeekBarDragging = dragging;
+		internal void InvokeKeyDownForTests(KeyEventArgs e) => OnMainFormKeyDown(this, e);
+		internal Task SeekRelativeForTestsAsync(int seconds) => SeekRelativeCoreAsync(seconds);
+
+		private void PopulateSubtitleTrackMenu()
+		{
+			_subtitleTrackMenu.DropDownItems.Clear();
+			var backend = _playbackBackend;
+			if (backend == null || !backend.HasMedia)
+			{
+				_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem("(No active media)") { Enabled = false });
+				return;
+			}
+
+			var tracks = backend.GetSubtitleTracks();
+			var currentId = backend.SubtitleTrackId;
+			if (tracks.Count == 0)
+			{
+				_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem("(No subtitle tracks)") { Enabled = false });
+				return;
+			}
+
+			bool hasDisableEntry = tracks.Any(t => t.Id < 0);
+			if (!hasDisableEntry)
+			{
+				_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem("Disable", null, (_, __) => SelectSubtitleTrack(-1))
+				{
+					Checked = currentId < 0
+				});
+			}
+
+			foreach (var track in tracks)
+			{
+				int id = track.Id;
+				string name = track.Name;
+				_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, __) => SelectSubtitleTrack(id))
+				{
+					Checked = id == currentId
+				});
+			}
+		}
+
+		internal void SelectSubtitleTrack(int trackId)
+		{
+			if (_playbackBackend == null || !_playbackBackend.HasMedia) return;
+			_playbackBackend.SubtitleTrackId = trackId;
+			SetStatus(trackId < 0 ? "Subtitles: Off" : $"Subtitle track selected (#{trackId})");
+		}
+
+		private void PopulateAudioTrackMenu()
+		{
+			_audioTrackMenu.DropDownItems.Clear();
+			var backend = _playbackBackend;
+			if (backend == null || !backend.HasMedia)
+			{
+				_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem("(No active media)") { Enabled = false });
+				return;
+			}
+
+			var tracks = backend.GetAudioTracks();
+			var currentId = backend.AudioTrackId;
+			if (tracks.Count == 0)
+			{
+				_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem("(No audio tracks)") { Enabled = false });
+				return;
+			}
+
+			foreach (var track in tracks)
+			{
+				int id = track.Id;
+				string name = track.Name;
+				_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, __) => SelectAudioTrack(id))
+				{
+					Checked = id == currentId
+				});
+			}
+		}
+
+		internal void SelectAudioTrack(int trackId)
+		{
+			if (_playbackBackend == null || !_playbackBackend.HasMedia) return;
+			_playbackBackend.AudioTrackId = trackId;
+			SetStatus(trackId < 0 ? "Audio track: Disabled" : $"Audio track selected (#{trackId})");
+		}
+
 		private async Task TogglePlayPauseAsync()
 		{
 			await RunPlaybackActionAsync(async () =>
 			{
-				if (_mediaPlayer == null) return;
-				if (_mediaPlayer.IsPlaying)
+				if (_playbackBackend == null) return;
+				if (_playbackBackend.IsPlaying)
 				{
-					_mediaPlayer.Pause();
+					_playbackBackend.Pause();
 					UpdatePlayerState(PlayerState.Paused);
 					SetStatus("Paused");
 					return;
 				}
 
 				// After Stop the media is released, so Play restarts the current entry instead of resuming.
-				if (_currentIndex < 0 || _currentMedia == null)
+				int curIndex;
+				lock (_stateLock) curIndex = _currentIndex;
+				if (curIndex < 0 || !_playbackBackend.HasMedia)
 				{
 					await PlayCurrentInternalAsync();
 					return;
 				}
 
-				var result = _mediaPlayer.Play();
+				var result = _playbackBackend.Play();
 				if (result)
 				{
 					UpdatePlayerState(PlayerState.Playing);
@@ -107,14 +240,40 @@ namespace MediaPlayer
 			}
 		}
 
+		private List<int> GetVisiblePlaylistIndicesLocked()
+		{
+			var indices = new List<int>(_playlist.Count);
+			if (string.IsNullOrWhiteSpace(_activePlaylistSearchTerm))
+			{
+				for (int i = 0; i < _playlist.Count; i++) indices.Add(i);
+				return indices;
+			}
+			for (int i = 0; i < _playlist.Count; i++)
+			{
+				if (PlaylistColumns.MatchesFilter(_playlist[i], _activePlaylistSearchTerm, _playlistFilterField))
+				{
+					indices.Add(i);
+				}
+			}
+			return indices;
+		}
+
 		private async Task<bool> PlayCurrentInternalAsync(int? forcedIndex = null)
 		{
-			if (_mediaPlayer == null) return false;
+			if (_playbackBackend == null) return false;
 			int index;
+			List<int> visibleIndices;
 			lock (_stateLock)
 			{
-				if (forcedIndex.HasValue) _currentIndex = forcedIndex.Value;
-				if (_currentIndex < 0) _currentIndex = 0;
+				visibleIndices = GetVisiblePlaylistIndicesLocked();
+				if (forcedIndex.HasValue)
+				{
+					_currentIndex = forcedIndex.Value;
+				}
+				else if (_currentIndex < 0 && visibleIndices.Count > 0)
+				{
+					_currentIndex = visibleIndices[0];
+				}
 				index = _currentIndex;
 			}
 
@@ -122,15 +281,19 @@ namespace MediaPlayer
 			while (attempts < Constants.MaxPlaybackRetries)
 			{
 				int count;
-				lock (_stateLock) count = _playlist.Count;
-				if (count == 0)
+				lock (_stateLock)
+				{
+					count = _playlist.Count;
+					visibleIndices = GetVisiblePlaylistIndicesLocked();
+				}
+				if (count == 0 || visibleIndices.Count == 0)
 				{
 					SetStatus("Playlist is empty");
 					return false;
 				}
 				if (index < 0 || index >= count)
 				{
-					index = 0;
+					index = visibleIndices[0];
 				}
 				if (await TryPlayIndexAsync(index).ConfigureAwait(true))
 				{
@@ -147,20 +310,22 @@ namespace MediaPlayer
 
 		private async Task PlayNextInternalAsync()
 		{
-			VideoFileInfo[] snapshot;
+			int count;
+			int visibleCount;
 			int currentIndex;
 			lock (_stateLock)
 			{
-				snapshot = _playlist.ToArray();
+				count = _playlist.Count;
+				visibleCount = GetVisiblePlaylistIndicesLocked().Count;
 				currentIndex = _currentIndex;
 			}
-			if (snapshot.Length == 0)
+			if (count == 0 || visibleCount == 0)
 			{
 				SetStatus("Playlist is empty");
 				return;
 			}
 
-			var nextIndex = GetNextIndex(currentIndex, forward: true, snapshot.Length);
+			var nextIndex = GetNextIndex(currentIndex, forward: true, count);
 			if (nextIndex < 0)
 			{
 				SetStatus("End of playlist");
@@ -172,16 +337,18 @@ namespace MediaPlayer
 
 		private async Task PlayPreviousInternalAsync()
 		{
-			VideoFileInfo[] snapshot;
+			int count;
+			List<int> visibleIndices;
 			int currentIndex;
 			ShuffleMode shuffleMode;
 			lock (_stateLock)
 			{
-				snapshot = _playlist.ToArray();
+				count = _playlist.Count;
+				visibleIndices = GetVisiblePlaylistIndicesLocked();
 				currentIndex = _currentIndex;
 				shuffleMode = _shuffleMode;
 			}
-			if (snapshot.Length == 0)
+			if (count == 0 || visibleIndices.Count == 0)
 			{
 				SetStatus("Playlist is empty");
 				return;
@@ -189,11 +356,11 @@ namespace MediaPlayer
 
 			if (currentIndex < 0 && shuffleMode == ShuffleMode.None)
 			{
-				await PlayCurrentInternalAsync(0).ConfigureAwait(true);
+				await PlayCurrentInternalAsync(visibleIndices[0]).ConfigureAwait(true);
 				return;
 			}
 
-			var prevIndex = GetNextIndex(currentIndex, forward: false, snapshot.Length);
+			var prevIndex = GetNextIndex(currentIndex, forward: false, count);
 			if (prevIndex < 0)
 			{
 				SetStatus("Start of playlist");
@@ -210,6 +377,19 @@ namespace MediaPlayer
 				if (_shuffleMode == ShuffleMode.All && _shuffledIndices.Count != count)
 					BuildShuffledPlaylistLocked();
 
+				if (!string.IsNullOrWhiteSpace(_activePlaylistSearchTerm))
+				{
+					var visible = GetVisiblePlaylistIndicesLocked();
+					return PlaybackNavigation.GetNextVisibleIndex(
+						visible,
+						_shuffleMode,
+						_loopMode,
+						currentIndex,
+						_shuffledIndices,
+						ref _shuffledPosition,
+						forward);
+				}
+
 				return PlaybackNavigation.GetNextIndex(
 					_shuffleMode,
 					_loopMode,
@@ -223,45 +403,37 @@ namespace MediaPlayer
 
 		private async Task<bool> TryPlayIndexAsync(int index)
 		{
-			if (_mediaPlayer == null || _libVLC == null) return false;
+			if (_playbackBackend == null) return false;
 			VideoFileInfo? file;
 			lock (_stateLock)
 			{
 				if (index < 0 || index >= _playlist.Count) return false;
 				file = _playlist[index];
 			}
-			if (file == null || !System.IO.File.Exists(file.FilePath))
+			if (file == null || (!SkipFileExistenceCheckForTests && !System.IO.File.Exists(file.FilePath)))
 			{
 				SetStatus("File missing");
 				return false;
 			}
 
 			await StopAndDisposeCurrentMediaAsync().ConfigureAwait(true);
-			Media? media = null;
 			try
 			{
-				media = CreateMedia(file.FilePath);
-				_mediaPlayer.Media = media;
-				var rateResult = _mediaPlayer.SetRate(_playbackRate);
-				if (rateResult < 0)
-				{
-					Logger.Log(Logger.Level.Debug, "Failed to apply playback rate");
-				}
-				_mediaPlayer.Volume = _isMuted ? 0 : _volumeBar.Value;
-				
-				// Run Play() on background thread to avoid UI freezing on unmanaged I/O
-				var started = await Task.Run(() => _mediaPlayer.Play()).ConfigureAwait(true);
+				var options = VlcMediaOptions.GetVideoRotationOptions(_videoRotation);
+				var volume = _isMuted ? 0 : _volumeBar.Value;
+				var rate = _playbackRate;
+				var backend = _playbackBackend;
+
+				// Run OpenAndPlay on a background thread to avoid UI freezing on unmanaged I/O.
+				var started = await Task.Run(() => backend.OpenAndPlay(file.FilePath, options, rate, volume)).ConfigureAwait(true);
 				if (!started)
 				{
-					try { _mediaPlayer.Media = null; } catch { }
-					media.Dispose();
 					return false;
 				}
 
 				lock (_stateLock)
 				{
 					_currentIndex = index;
-					_currentMedia = media;
 					_currentlyPlayingVideoName = file.Filename;
 					if (_shuffleMode == ShuffleMode.All && _shuffledIndices.Count > 0)
 					{
@@ -279,62 +451,28 @@ namespace MediaPlayer
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Error, $"Play failed: {ex.Message}");
-				bool adopted;
-				lock (_stateLock)
-				{
-					adopted = media != null && ReferenceEquals(_currentMedia, media);
-				}
-				// Once the media is the current media, StopAndDisposeCurrentMediaAsync owns it; disposing it here
-				// would leave the player holding a freed native object.
-				if (!adopted && media != null)
-				{
-					try { _mediaPlayer.Media = null; } catch (Exception detachEx) { Logger.Log(Logger.Level.Debug, $"Detach media after error: {detachEx.Message}"); }
-					try { media.Dispose(); } catch (Exception disposeEx) { Logger.Log(Logger.Level.Warning, $"Failed to dispose media after error: {disposeEx.Message}"); }
-				}
 				return false;
 			}
 		}
 
-		private Media CreateMedia(string filePath)
-		{
-			if (_libVLC == null) throw new InvalidOperationException("LibVLC not initialized");
-			Media media;
-			if (PathValidator.TryCreateFileUri(filePath, out var uri) && uri != null)
-			{
-				media = new Media(_libVLC, uri);
-			}
-			else
-			{
-				media = new Media(_libVLC, filePath, FromType.FromPath);
-			}
-			ApplyMediaOptions(media);
-			return media;
-		}
-
-		private void ApplyMediaOptions(Media media)
-		{
-			foreach (var option in VlcMediaOptions.GetVideoRotationOptions(_videoRotation))
-			{
-				media.AddOption(option);
-			}
-		}
+		[System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+		internal bool SkipFileExistenceCheckForTests { get; set; }
 
 		private async Task StopAndDisposeCurrentMediaAsync()
 		{
-			if (_mediaPlayer == null) return;
-			Media? mediaToDispose = null;
+			var backend = _playbackBackend;
+			if (backend == null) return;
+			bool hadMedia = backend.HasMedia;
 			PlayerState playerState;
 			lock (_stateLock)
 			{
-				mediaToDispose = _currentMedia;
-				_currentMedia = null;
 				_currentlyPlayingVideoName = null;
 				playerState = _playerState;
 			}
-			if (mediaToDispose == null) return;
+			if (!hadMedia) return;
 
 			var shouldStop =
-				_mediaPlayer.IsPlaying ||
+				backend.IsPlaying ||
 				playerState == PlayerState.Playing ||
 				playerState == PlayerState.Paused ||
 				playerState == PlayerState.Buffering ||
@@ -347,10 +485,9 @@ namespace MediaPlayer
 			{
 				if (shouldStop)
 				{
-					// libvlc_media_player_stop is synchronous in LibVLC 3, so no settle delay is needed.
 					await Task.Run(() =>
 					{
-						try { _mediaPlayer.Stop(); } catch (Exception ex) { Logger.Log(Logger.Level.Debug, $"Media stop: {ex.Message}"); }
+						try { backend.Stop(); } catch (Exception ex) { Logger.Log(Logger.Level.Debug, $"Media stop: {ex.Message}"); }
 					}).ConfigureAwait(false);
 				}
 			}
@@ -359,11 +496,9 @@ namespace MediaPlayer
 				Logger.Log(Logger.Level.Warning, $"Stop media failed: {ex.Message}");
 			}
 
-			var player = _mediaPlayer;
 			await Task.Run(() =>
 			{
-				try { player.Media = null; } catch { }
-				try { mediaToDispose.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose media: {ex.Message}"); }
+				try { backend.DetachAndDisposeMedia(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose media: {ex.Message}"); }
 			}).ConfigureAwait(false);
 
 			UiHelpers.SafeInvoke(this, () =>
@@ -389,9 +524,11 @@ namespace MediaPlayer
 
 		private bool IsTransportPlaying()
 		{
-			var player = _mediaPlayer;
-			if (player == null) return false;
-			return TransportButtonState.ShouldShowPauseIcon(player.IsPlaying, _playerState);
+			var backend = _playbackBackend;
+			if (backend == null) return false;
+			PlayerState state;
+			lock (_stateLock) state = _playerState;
+			return TransportButtonState.ShouldShowPauseIcon(backend.IsPlaying, state);
 		}
 
 		private void SyncPlayPauseButtonIcon()
@@ -416,17 +553,12 @@ namespace MediaPlayer
 
 		private long GetPlaybackLengthMs()
 		{
-			var player = _mediaPlayer;
-			if (player != null)
+			var backend = _playbackBackend;
+			if (backend != null)
 			{
-				var length = player.Length;
+				var length = backend.Length;
 				if (length > 0) return length;
-			}
-
-			var media = _currentMedia;
-			if (media != null)
-			{
-				var mediaDuration = media.Duration;
+				var mediaDuration = backend.CurrentMediaDuration;
 				if (mediaDuration > 0) return mediaDuration;
 			}
 
@@ -444,9 +576,9 @@ namespace MediaPlayer
 
 		private long GetPlaybackTimeMs()
 		{
-			var player = _mediaPlayer;
-			if (player == null) return 0;
-			var time = player.Time;
+			var backend = _playbackBackend;
+			if (backend == null) return 0;
+			var time = backend.Time;
 			return time > 0 ? time : 0;
 		}
 
@@ -473,11 +605,18 @@ namespace MediaPlayer
 			_lastDurationLabelText = string.Empty;
 		}
 
+		private void UpdateSeekBarAccessibleValue(long timeMs, long lengthMs)
+		{
+			var formatted = $"{VideoFileInfo.FormatTime(timeMs)} / {VideoFileInfo.FormatTime(lengthMs)}";
+			_seekBar.AccessibleTimeValue = formatted;
+			_seekBar.AccessibleDescription = formatted;
+		}
+
 		private void UpdatePlaybackUi()
 		{
 			UiHelpers.SafeInvoke(this, () =>
 			{
-				if (_mediaPlayer == null) return;
+				if (_playbackBackend == null) return;
 				var length = GetPlaybackLengthMs();
 				var time = GetPlaybackTimeMs();
 				if (!_isSeekBarDragging && length > 0)
@@ -486,18 +625,35 @@ namespace MediaPlayer
 					var newSeek = (int)(percent * Constants.SeekBarMaxValue);
 					if (newSeek != _lastSeekBarValue)
 					{
-						_seekBar.Value = newSeek;
-						_lastSeekBarValue = newSeek;
+						_isUpdatingSeekBarFromTimer = true;
+						try
+						{
+							_seekBar.Value = newSeek;
+							_lastSeekBarValue = newSeek;
+						}
+						finally
+						{
+							_isUpdatingSeekBarFromTimer = false;
+						}
 					}
 				}
 				else if (!_isSeekBarDragging && _lastSeekBarValue != 0 && length <= 0 && !IsTransportPlaying())
 				{
-					_seekBar.Value = 0;
-					_lastSeekBarValue = 0;
+					_isUpdatingSeekBarFromTimer = true;
+					try
+					{
+						_seekBar.Value = 0;
+						_lastSeekBarValue = 0;
+					}
+					finally
+					{
+						_isUpdatingSeekBarFromTimer = false;
+					}
 				}
 
 				SetElapsedTimeLabel(time);
 				SetDurationLabel(length);
+				UpdateSeekBarAccessibleValue(time, length);
 				var desiredPlayIcon = IsTransportPlaying() ? IconType.Pause : IconType.Play;
 				if (_currentPlayIcon != desiredPlayIcon)
 				{
@@ -565,7 +721,7 @@ namespace MediaPlayer
 
 		private void SeekBar_MouseDown(object? sender, MouseEventArgs e)
 		{
-			if (_mediaPlayer == null) return;
+			if (_playbackBackend == null) return;
 			_isSeekBarDragging = true;
 			_seekBar.Capture = true;
 			_lastSeekDragClientX = e.X;
@@ -585,7 +741,7 @@ namespace MediaPlayer
 
 		private void SeekBar_MouseUp(object? sender, MouseEventArgs e)
 		{
-			if (_mediaPlayer == null) return;
+			if (_playbackBackend == null) return;
 			UpdateSeekBarValueFromMouse(e.X);
 			var appliedDirectly = ApplySeekFromTrackBar(force: true);
 			var finalPercent = _seekBar.Value / (float)Constants.SeekBarMaxValue;
@@ -594,22 +750,47 @@ namespace MediaPlayer
 			_seekDragToolTip.Hide(_seekBar);
 			if (!appliedDirectly)
 			{
-				_ = RunPlaybackActionAsync(async () =>
-				{
-					if (_mediaPlayer == null) return;
-					_mediaPlayer.Position = finalPercent;
-					UpdatePlaybackUi();
-					await Task.CompletedTask;
-				});
+				_ = SeekToPercentAsync(finalPercent);
 			}
 		}
 
 		private void SeekBar_Scroll(object? sender, EventArgs e)
 		{
-			if (_mediaPlayer == null || !_isSeekBarDragging) return;
-			ApplySeekFromTrackBar(force: false);
-			ShowSeekDragTooltip(_lastSeekDragClientX);
+			if (_playbackBackend == null) return;
+			if (_isSeekBarDragging)
+			{
+				ApplySeekFromTrackBar(force: false);
+				ShowSeekDragTooltip(_lastSeekDragClientX);
+				return;
+			}
+			// Keyboard navigation (PageUp/PageDown/Home/End) or wheel scroll on the seek slider.
+			if (_isUpdatingSeekBarFromTimer) return;
+			var percent = _seekBar.Value / (float)Constants.SeekBarMaxValue;
+			_lastSeekBarValue = _seekBar.Value;
+			_ = SeekToPercentAsync(percent);
 		}
+
+		private void SeekBar_ValueChanged(object? sender, EventArgs e)
+		{
+			if (_playbackBackend == null || _isSeekBarDragging || _isUpdatingSeekBarFromTimer) return;
+			if (_seekBar.Value == _lastSeekBarValue) return;
+			var percent = _seekBar.Value / (float)Constants.SeekBarMaxValue;
+			_lastSeekBarValue = _seekBar.Value;
+			var length = GetPlaybackLengthMs();
+			var previewTime = length > 0 ? (long)(length * percent) : 0;
+			SetElapsedTimeLabel(previewTime);
+			UpdateSeekBarAccessibleValue(previewTime, length);
+			_ = SeekToPercentAsync(percent);
+		}
+
+		private Task SeekToPercentAsync(float percent) =>
+			RunPlaybackActionAsync(async () =>
+			{
+				if (_playbackBackend == null) return;
+				_playbackBackend.Position = Math.Clamp(percent, 0f, 1f);
+				UpdatePlaybackUi();
+				await Task.CompletedTask;
+			});
 
 		private void UpdateSeekBarValueFromMouse(int clientX)
 		{
@@ -627,27 +808,49 @@ namespace MediaPlayer
 
 		private bool ApplySeekFromTrackBar(bool force)
 		{
-			var player = _mediaPlayer;
-			if (player == null || !_isSeekBarDragging) return false;
+			var backend = _playbackBackend;
+			if (backend == null || !_isSeekBarDragging) return false;
 
 			var percent = _seekBar.Value / (float)Constants.SeekBarMaxValue;
 			var length = GetPlaybackLengthMs();
 			var previewTime = length > 0 ? (long)(length * percent) : 0;
 			SetElapsedTimeLabel(previewTime);
+			UpdateSeekBarAccessibleValue(previewTime, length);
 			_lastSeekBarValue = _seekBar.Value;
 
-			if (!SeekGate.ShouldAllowDirectSeek(_isClosing, playerIsNull: false, IsPlaybackActionInProgress)) return false;
+			if (_isClosing) return false;
 
 			var now = Environment.TickCount64;
 			if (!force && now - _lastSeekApplyTick < Constants.SeekDragApplyIntervalMs) return false;
-			_lastSeekApplyTick = now;
-			player.Position = percent;
-			return true;
+
+			// Acquire the playback semaphore without blocking the UI thread so drag seeks are strictly
+			// serialized with transport actions (ARCH-R15 / App1-B6).
+			bool acquired = false;
+			try
+			{
+				acquired = _playbackSemaphore.Wait(0);
+			}
+			catch (ObjectDisposedException)
+			{
+				return false;
+			}
+			if (!acquired) return false;
+
+			try
+			{
+				_lastSeekApplyTick = now;
+				backend.Position = percent;
+				return true;
+			}
+			finally
+			{
+				try { _playbackSemaphore.Release(); } catch (ObjectDisposedException) { }
+			}
 		}
 
 		private void ShowSeekDragTooltip(int clientX)
 		{
-			if (_mediaPlayer == null) return;
+			if (_playbackBackend == null) return;
 			var length = GetPlaybackLengthMs();
 			var percent = _seekBar.Value / (float)Constants.SeekBarMaxValue;
 			var timeMs = length > 0 ? (long)(length * percent) : 0;
@@ -704,7 +907,7 @@ namespace MediaPlayer
 
 		private void VolumeBar_ValueChanged(object? sender, EventArgs e)
 		{
-			if (_mediaPlayer == null) return;
+			if (_playbackBackend == null) return;
 			if (_isMuted)
 			{
 				_volumeBeforeMute = _volumeBar.Value;
@@ -715,7 +918,7 @@ namespace MediaPlayer
 				}
 				return;
 			}
-			_mediaPlayer.Volume = _volumeBar.Value;
+			_playbackBackend.Volume = _volumeBar.Value;
 			if (GetVolumeIconType(false, _volumeBar.Value) != _currentMuteIcon)
 			{
 				SyncMuteButtonImage();
@@ -729,25 +932,25 @@ namespace MediaPlayer
 
 		private void ToggleMute()
 		{
-			if (_mediaPlayer == null) return;
+			if (_playbackBackend == null) return;
 			SetMuted(!_isMuted);
 		}
 
 		private void SetMuted(bool muted)
 		{
-			if (_mediaPlayer == null) return;
+			if (_playbackBackend == null) return;
 			if (_isMuted == muted) return;
 			if (muted)
 			{
 				_volumeBeforeMute = _volumeBar.Value;
 				_isMuted = true;
-				_mediaPlayer.Volume = 0;
+				_playbackBackend.Volume = 0;
 				SetStatus("Muted");
 			}
 			else
 			{
 				_isMuted = false;
-				_mediaPlayer.Volume = _volumeBeforeMute;
+				_playbackBackend.Volume = _volumeBeforeMute;
 				_volumeBar.Value = Math.Max(_volumeBar.Minimum, Math.Min(_volumeBar.Maximum, _volumeBeforeMute));
 				SetStatus("Unmuted");
 			}
@@ -805,7 +1008,7 @@ namespace MediaPlayer
 					_shuffledPosition = -1;
 				}
 			}
-			SetStatus($"Shuffle: {DescribeShuffleMode(_shuffleMode)}");
+			SetStatus($"Shuffle: {DescribeShuffleMode(mode)}");
 			UpdateShuffleButtonImage();
 			RequestSaveUserSettings();
 		}
@@ -833,10 +1036,12 @@ namespace MediaPlayer
 		/// <summary>Off shows the plain icon; on shows it in the accent color with a dot underneath.</summary>
 		private void UpdateShuffleButtonImage()
 		{
-			var on = _shuffleMode != ShuffleMode.None;
+			ShuffleMode mode;
+			lock (_stateLock) mode = _shuffleMode;
+			var on = mode != ShuffleMode.None;
 			_shuffleButton.ShowIndicator = on;
-			ApplyButtonIcon(_shuffleButton, GetShuffleIconType(_shuffleMode), on ? ActiveModeColor : null);
-			var state = on ? DescribeShuffleMode(_shuffleMode) : "Shuffle: Off";
+			ApplyButtonIcon(_shuffleButton, GetShuffleIconType(mode), on ? ActiveModeColor : null);
+			var state = on ? DescribeShuffleMode(mode) : "Shuffle: Off";
 			_shuffleButton.AccessibleDescription = state;
 			_toolTip.SetToolTip(_shuffleButton, $"{state}{Environment.NewLine}Click to change, right-click to choose");
 		}
@@ -846,17 +1051,21 @@ namespace MediaPlayer
 
 		private void SyncLoopButtonImage()
 		{
-			var on = _loopMode != LoopMode.None;
+			LoopMode mode;
+			lock (_stateLock) mode = _loopMode;
+			var on = mode != LoopMode.None;
 			_loopButton.ShowIndicator = on;
-			ApplyButtonIcon(_loopButton, GetLoopIconType(_loopMode), on ? ActiveModeColor : null);
-			var state = on ? DescribeLoopMode(_loopMode) : "Repeat: Off";
+			ApplyButtonIcon(_loopButton, GetLoopIconType(mode), on ? ActiveModeColor : null);
+			var state = on ? DescribeLoopMode(mode) : "Repeat: Off";
 			_loopButton.AccessibleDescription = state;
 			_toolTip.SetToolTip(_loopButton, $"{state}{Environment.NewLine}Click to change, right-click to choose");
 		}
 
 		private void CycleLoopMode()
 		{
-			var next = _loopMode switch
+			LoopMode current;
+			lock (_stateLock) current = _loopMode;
+			var next = current switch
 			{
 				LoopMode.None => LoopMode.All,
 				LoopMode.All => LoopMode.One,
@@ -873,7 +1082,7 @@ namespace MediaPlayer
 				_loopMode = mode;
 			}
 			SyncLoopButtonImage();
-			SetStatus($"Repeat: {DescribeLoopMode(_loopMode)}");
+			SetStatus($"Repeat: {DescribeLoopMode(mode)}");
 			RequestSaveUserSettings();
 		}
 
@@ -959,9 +1168,9 @@ namespace MediaPlayer
 			rate = Math.Clamp(rate, Constants.MinPlaybackRate, Constants.MaxPlaybackRate);
 			_playbackRate = rate;
 			SyncSpeedMenuChecks();
-			if (_mediaPlayer != null && _currentMedia != null)
+			if (_playbackBackend != null && _playbackBackend.HasMedia)
 			{
-				_mediaPlayer.SetRate(_playbackRate);
+				_playbackBackend.SetRate(_playbackRate);
 			}
 			SetStatus($"Speed: {rate:0.##}×");
 			RequestSaveUserSettings();
@@ -1008,7 +1217,7 @@ namespace MediaPlayer
 				ToggleFullscreen();
 				return;
 			}
-			if (_mediaPlayer == null) return;
+			if (_playbackBackend == null) return;
 			ApplyVideoScaling();
 			SetStatus(DescribeDisplayMode(_displayMode));
 			SyncMenuCheckedStates();
@@ -1020,21 +1229,21 @@ namespace MediaPlayer
 		/// re-applied whenever the video view is resized.</summary>
 		private void ApplyVideoScaling()
 		{
-			var player = _mediaPlayer;
-			if (player == null) return;
+			var backend = _playbackBackend;
+			if (backend == null) return;
 			switch (_displayMode)
 			{
 				case VideoDisplayMode.Stretch when _videoView.Width > 0 && _videoView.Height > 0:
-					player.AspectRatio = $"{_videoView.Width}:{_videoView.Height}";
-					player.Scale = 0;
+					backend.AspectRatio = $"{_videoView.Width}:{_videoView.Height}";
+					backend.Scale = 0;
 					break;
 				case VideoDisplayMode.Native:
-					player.AspectRatio = null;
-					player.Scale = 1;
+					backend.AspectRatio = null;
+					backend.Scale = 1;
 					break;
 				default:
-					player.AspectRatio = null;
-					player.Scale = 0;
+					backend.AspectRatio = null;
+					backend.Scale = 0;
 					break;
 			}
 		}
@@ -1193,6 +1402,7 @@ namespace MediaPlayer
 			if (e.Alt) return;
 
 			var playlistFocused = _playlistView != null && _playlistView.Focused;
+			var thumbnailsFocused = playlistFocused && _playlistViewMode == PlaylistViewMode.Thumbnails;
 			bool handled = true;
 			switch (e.KeyData)
 			{
@@ -1205,10 +1415,10 @@ namespace MediaPlayer
 				case Keys.Delete when playlistFocused:
 					_ = RemoveSelectedFromPlaylistAsync();
 					break;
-				case Keys.Right:
+				case Keys.Right when !thumbnailsFocused:
 					SeekRelative(5);
 					break;
-				case Keys.Left:
+				case Keys.Left when !thumbnailsFocused:
 					SeekRelative(-5);
 					break;
 				case Keys.Shift | Keys.Right:
@@ -1262,20 +1472,20 @@ namespace MediaPlayer
 			}
 		}
 
-		private void SeekRelative(int seconds)
-		{
-			_ = RunPlaybackActionAsync(async () =>
+		private void SeekRelative(int seconds) => _ = SeekRelativeCoreAsync(seconds);
+
+		private Task SeekRelativeCoreAsync(int seconds) =>
+			RunPlaybackActionAsync(async () =>
 			{
-				if (_mediaPlayer == null || !_mediaPlayer.IsSeekable) return;
-				var length = _mediaPlayer.Length;
-				var newTime = Math.Max(0, _mediaPlayer.Time + seconds * 1000L);
+				if (_playbackBackend == null || !_playbackBackend.IsSeekable) return;
+				var length = _playbackBackend.Length;
+				var newTime = Math.Max(0, _playbackBackend.Time + seconds * 1000L);
 				// An unknown length (0 or -1) must not clamp every seek back to the start.
 				if (length > 0) newTime = Math.Min(length, newTime);
-				_mediaPlayer.Time = newTime;
+				_playbackBackend.Time = newTime;
 				UpdatePlaybackUi();
 				await Task.CompletedTask;
 			});
-		}
 
 		private void ChangeVolume(int delta)
 		{

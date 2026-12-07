@@ -36,7 +36,7 @@ namespace MediaPlayer
 
 		private LibVLC? _libVLC;
 		private VlcMediaPlayer? _mediaPlayer;
-		private Media? _currentMedia;
+		private IPlaybackBackend? _playbackBackend;
 		private MediaScanner? _scanner;
 		private ThumbnailCache? _thumbnailCache;
 		private PlaylistDatabase? _playlistDatabase;
@@ -102,7 +102,7 @@ namespace MediaPlayer
 		private bool _ffmpegNoticeVisibleBeforeFullscreen;
 		private PlaylistListView _playlistView = null!;
 		private ImageList _thumbnailImageList = null!;
-		private TrackBar _seekBar = null!;
+		private SeekTrackBar _seekBar = null!;
 		private TrackBar _volumeBar = null!;
 		private Label _timeLabel = null!;
 		private Label _durationLabel = null!;
@@ -149,6 +149,8 @@ namespace MediaPlayer
 		private ToolStripMenuItem _audioNormNoneItem = null!;
 		private ToolStripMenuItem _audioNormPeakItem = null!;
 		private ToolStripMenuItem _audioNormLoudnessItem = null!;
+		private ToolStripMenuItem _subtitleTrackMenu = null!;
+		private ToolStripMenuItem _audioTrackMenu = null!;
 		private ToolStripMenuItem _rotation0Item = null!;
 		private ToolStripMenuItem _rotation90Item = null!;
 		private ToolStripMenuItem _rotation180Item = null!;
@@ -334,9 +336,10 @@ namespace MediaPlayer
 						new ThumbnailCache(AppPaths.ThumbnailsDirectory),
 						new MediaScanner());
 				}).ConfigureAwait(true);
-				_playlistDatabase = playlistDb;
-				_playlistDatabase.DatabaseQuarantined += msg => UiHelpers.SafeInvoke(this, () => SetStatus(msg), "PlaylistDbQuarantined");
-				_thumbnailCache = thumbCache;
+			_playlistDatabase = playlistDb;
+			_playlistDatabase.DatabaseQuarantined += msg => UiHelpers.SafeInvoke(this, () => SetStatus(msg), "PlaylistDbQuarantined");
+			PersistentDiskDatabase.AnyDatabaseQuarantined += OnDiskDatabaseQuarantined;
+			_thumbnailCache = thumbCache;
 				_scanner = scanner;
 				_thumbnailCache.FfmpegMissing += OnFfmpegMissing;
 				_scanner.FfmpegMissing += OnFfmpegMissing;
@@ -431,9 +434,15 @@ namespace MediaPlayer
 			}, IconType.Previous));
 			var audioMenu = WithIcon(new ToolStripMenuItem("Audio Normalization"), IconType.AudioLevels);
 			_audioNormNoneItem = new ToolStripMenuItem("None", null, async (_, __) => await ApplyAudioNormalizationAsync(AudioNormalizationMode.None));
-			_audioNormPeakItem = new ToolStripMenuItem("Peak", null, async (_, __) => await ApplyAudioNormalizationAsync(AudioNormalizationMode.Peak));
-			_audioNormLoudnessItem = new ToolStripMenuItem("Loudness", null, async (_, __) => await ApplyAudioNormalizationAsync(AudioNormalizationMode.Loudness));
+			_audioNormPeakItem = new ToolStripMenuItem("Volume normalizer", null, async (_, __) => await ApplyAudioNormalizationAsync(AudioNormalizationMode.Peak));
+			_audioNormLoudnessItem = new ToolStripMenuItem("ReplayGain", null, async (_, __) => await ApplyAudioNormalizationAsync(AudioNormalizationMode.Loudness));
 			audioMenu.DropDownItems.AddRange(new ToolStripItem[] { _audioNormNoneItem, _audioNormPeakItem, _audioNormLoudnessItem });
+			_subtitleTrackMenu = new ToolStripMenuItem("Subtitles");
+			_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem("(No active media)") { Enabled = false });
+			_subtitleTrackMenu.DropDownOpening += (_, __) => PopulateSubtitleTrackMenu();
+			_audioTrackMenu = new ToolStripMenuItem("Audio Track");
+			_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem("(No active media)") { Enabled = false });
+			_audioTrackMenu.DropDownOpening += (_, __) => PopulateAudioTrackMenu();
 			var rotationMenu = WithIcon(new ToolStripMenuItem("Rotation"), IconType.Rotate);
 			_rotation0Item = new ToolStripMenuItem("0°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate0));
 			_rotation90Item = new ToolStripMenuItem("90°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate90));
@@ -441,6 +450,8 @@ namespace MediaPlayer
 			_rotation270Item = new ToolStripMenuItem("270°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate270));
 			rotationMenu.DropDownItems.AddRange(new ToolStripItem[] { _rotation0Item, _rotation90Item, _rotation180Item, _rotation270Item });
 			playbackMenu.DropDownItems.Add(new ToolStripSeparator());
+			playbackMenu.DropDownItems.Add(_subtitleTrackMenu);
+			playbackMenu.DropDownItems.Add(_audioTrackMenu);
 			playbackMenu.DropDownItems.Add(audioMenu);
 			playbackMenu.DropDownItems.Add(rotationMenu);
 			playbackMenu.DropDownItems.Add(new ToolStripSeparator());
@@ -735,7 +746,7 @@ namespace MediaPlayer
 			_splitContainer.Panel2.Controls.Add(_videoHostPanel);
 
 			ApplySplitContainerConstraints();
-			BeginInvoke((Action)(() => ApplySplitContainerConstraints()));
+			if (IsHandleCreated) BeginInvoke((Action)(() => ApplySplitContainerConstraints()));
 		}
 
 		private void ApplySplitContainerConstraints(int? requestedDistance = null)
@@ -752,8 +763,8 @@ namespace MediaPlayer
 				return;
 			}
 
-			const int desiredPanel1Min = 280;
-			const int desiredPanel2Min = 400;
+			const int desiredPanel1Min = 240;
+			const int desiredPanel2Min = 680;
 
 			var panel1Min = desiredPanel1Min;
 			var panel2Min = desiredPanel2Min;
@@ -803,17 +814,17 @@ namespace MediaPlayer
 				ColumnCount = 11,
 				RowCount = 1
 			};
-			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
-			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
-			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
-			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
 			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
-			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
-			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
-			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
-			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
-			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
 
 			_toolTip = new ToolTip { AutoPopDelay = 8000 };
 			_seekDragToolTip = new ToolTip { AutoPopDelay = 60000, ShowAlways = true };
@@ -833,18 +844,20 @@ namespace MediaPlayer
 			_loopButton.MouseUp += LoopButton_MouseUp;
 			_loopButton.KeyUp += (_, e) => { if (IsContextMenuKey(e)) ShowLoopContextMenu(_loopButton, new Point(0, _loopButton.Height)); };
 
-			_seekBar = new TrackBar
+			_seekBar = new SeekTrackBar
 			{
 				Minimum = 0,
 				Maximum = Constants.SeekBarMaxValue,
 				TickStyle = TickStyle.None,
 				Dock = DockStyle.Fill,
+				MinimumSize = new Size(120, 0),
 				AccessibleName = "Seek"
 			};
 			_seekBar.MouseDown += SeekBar_MouseDown;
 			_seekBar.MouseUp += SeekBar_MouseUp;
 			_seekBar.MouseMove += SeekBar_MouseMove;
 			_seekBar.Scroll += SeekBar_Scroll;
+			_seekBar.ValueChanged += SeekBar_ValueChanged;
 
 			_timeLabel = new Label
 			{
@@ -876,9 +889,9 @@ namespace MediaPlayer
 			_volumeBar.MouseMove += VolumeBar_MouseMove;
 			_volumeBar.MouseUp += VolumeBar_MouseUp;
 			_volumeBar.Scroll += VolumeBar_Scroll;
-			if (_mediaPlayer != null)
+			if (_playbackBackend != null)
 			{
-				_mediaPlayer.Volume = _volumeBar.Value;
+				_playbackBackend.Volume = _volumeBar.Value;
 			}
 
 			layout.Controls.Add(_prevButton, 0, 0);
@@ -1088,24 +1101,30 @@ namespace MediaPlayer
 			SyncMuteButtonImage();
 		}
 
-		/// <summary>Records the player state. LibVLC raises this from its own threads, so the UI work
-		/// (including the WinForms timer, which belongs to the UI thread) is posted to the UI thread.</summary>
-		private void UpdatePlayerState(PlayerState state)
+		/// <summary>Records the player state on the UI thread. LibVLC callbacks post here first via
+		/// <see cref="PostPlayerStateFromCallback"/> so LibVLC is never re-entered on a callback thread.</summary>
+		internal void UpdatePlayerState(PlayerState state)
 		{
-			state = TransportButtonState.ReconcileIncomingState(state, _mediaPlayer?.IsPlaying == true);
+			if (InvokeRequired)
+			{
+				UiHelpers.SafeInvoke(this, () => UpdatePlayerState(state), "UpdatePlayerState");
+				return;
+			}
+
+			state = TransportButtonState.ReconcileIncomingState(state, _playbackBackend?.IsPlaying == true);
 
 			lock (_stateLock)
 			{
 				_playerState = state;
 			}
 
-			UiHelpers.SafeInvoke(this, () =>
-			{
-				SyncPlaybackUiTimer();
-				SyncPlayPauseButtonIcon();
-				UpdatePlaybackUi();
-			}, "UpdatePlayerState");
+			SyncPlaybackUiTimer();
+			SyncPlayPauseButtonIcon();
+			UpdatePlaybackUi();
 		}
+
+		private void OnDiskDatabaseQuarantined(string message) =>
+			UiHelpers.SafeInvoke(this, () => SetStatus(message), "DiskDbQuarantined");
 
 		private void SyncPlaybackUiTimer()
 		{
@@ -1114,7 +1133,7 @@ namespace MediaPlayer
 			PlayerState state;
 			lock (_stateLock) { state = _playerState; }
 
-			if (TransportButtonState.ShouldRunPlaybackUiTimer(state, _mediaPlayer?.IsPlaying == true))
+			if (TransportButtonState.ShouldRunPlaybackUiTimer(state, _playbackBackend?.IsPlaying == true))
 			{
 				if (!_uiTimer.Enabled) _uiTimer.Start();
 			}
@@ -1346,13 +1365,7 @@ namespace MediaPlayer
 			DisposeFaceAnalysisResources();
 			_backgroundWork?.WaitForIdle(TimeSpan.FromSeconds(2));
 
-			Media? mediaToDispose;
-			lock (_stateLock)
-			{
-				mediaToDispose = _currentMedia;
-				_currentMedia = null;
-			}
-
+			PersistentDiskDatabase.AnyDatabaseQuarantined -= OnDiskDatabaseQuarantined;
 			try { _scanGate.Dispose(); } catch { }
 			if (_thumbnailCache != null) _thumbnailCache.FfmpegMissing -= OnFfmpegMissing;
 			if (_scanner != null) _scanner.FfmpegMissing -= OnFfmpegMissing;
@@ -1361,11 +1374,11 @@ namespace MediaPlayer
 			_uiTimer?.Stop();
 			_uiTimer?.Dispose();
 
-			var playerToStop = _mediaPlayer;
-			var playerToDispose = _mediaPlayer;
+			var backendToDispose = _playbackBackend;
 			var libToDispose = _libVLC;
-			_mediaPlayer = null!;
-			_libVLC = null!;
+			_playbackBackend = null;
+			_mediaPlayer = null;
+			_libVLC = null;
 			if (_videoView != null)
 			{
 				_videoView.MediaPlayer = null;
@@ -1375,9 +1388,8 @@ namespace MediaPlayer
 			// a fire-and-forget teardown races process exit and can crash inside libvlc on the way out.
 			var vlcTeardown = Task.Run(() =>
 			{
-				try { playerToStop?.Stop(); } catch (Exception ex) { Logger.Log(Logger.Level.Debug, $"Form close stop: {ex.Message}"); }
-				try { mediaToDispose?.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose current media: {ex.Message}"); }
-				try { playerToDispose?.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose media player: {ex.Message}"); }
+				try { backendToDispose?.Stop(); } catch (Exception ex) { Logger.Log(Logger.Level.Debug, $"Form close stop: {ex.Message}"); }
+				try { backendToDispose?.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose media player: {ex.Message}"); }
 				try { libToDispose?.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose LibVLC: {ex.Message}"); }
 			});
 			if (!vlcTeardown.Wait(TimeSpan.FromSeconds(3)))

@@ -62,6 +62,7 @@ namespace MediaPlayer
 			if (handle.Kind == BackgroundWorkKind.MediaScan)
 			{
 				ReleaseScanGateIfOpen();
+				UiHelpers.SafeInvoke(this, () => _ = DrainPendingPlaylistAddsAsync(), "DrainPendingAdds");
 			}
 			UiHelpers.SafeInvoke(this, () =>
 			{
