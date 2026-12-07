@@ -44,12 +44,12 @@ included in Section 5 below.
   Source:  https://github.com/dotnet/runtime
            https://github.com/dotnet/windowsdesktop
 
-- Microsoft.Data.Sqlite (10.0.14) and Microsoft.Data.Sqlite.Core (10.0.14)
+- Microsoft.Data.Sqlite (11.0.0) and Microsoft.Data.Sqlite.Core (11.0.0)
   Copyright (c) Microsoft Corporation. All rights reserved.
   License: MIT
   Source:  https://github.com/dotnet/efcore
 
-- Microsoft.ML.OnnxRuntime (1.31.1) and Microsoft.ML.OnnxRuntime.Managed (1.31.1)
+- Microsoft.ML.OnnxRuntime (1.32.0) and Microsoft.ML.OnnxRuntime.Managed (1.32.0)
   Copyright (c) Microsoft Corporation. All rights reserved.
   License: MIT
   Source:  https://github.com/microsoft/onnxruntime
@@ -64,12 +64,12 @@ included in Section 5 below.
   License: MIT
   Source:  https://github.com/JamesNK/Newtonsoft.Json
 
-- SQLitePCLRaw (2.1.13: bundle_e_sqlite3, core, lib.e_sqlite3, provider.e_sqlite3)
-  Copyright 2014-2024 SourceGear, LLC (Eric Sink)
+- SQLitePCLRaw (3.0.5: bundle_e_sqlite3, config.e_sqlite3, core, provider.e_sqlite3)
+  Copyright 2014-2026 SourceGear, LLC (Eric Sink)
   License: Apache-2.0
   Source:  https://github.com/ericsink/SQLitePCL.raw
 
-- SQLite (native e_sqlite3 library bundled via SQLitePCLRaw.lib.e_sqlite3)
+- SQLite (3.53.4 native sqlite3 library bundled via SQLite / SQLitePCLRaw)
   License: Public Domain
   Notice:  https://www.sqlite.org/copyright.html
 

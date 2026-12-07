@@ -15,8 +15,8 @@ Status values:
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Appendix 1 (Player, Library, UI, Security) | 40 | 34 | 6 | 0 | 0 | 0 |
 | Appendix 2 (Face Analysis, Eval, Privacy, Models) | 46 | 36 | 10 | 0 | 0 | 0 |
-| Part A (CI, Licensing, Features, Release Hygiene) | 10 | 4 | 3 | 0 | 3 | 0 |
-| **Total** | **96** | **74** | **19** | **0** | **3** | **0** |
+| Part A (CI, Licensing, Features, Release Hygiene) | 10 | 5 | 3 | 0 | 2 | 0 |
+| **Total** | **96** | **75** | **19** | **0** | **2** | **0** |
 
 ## Overlaps Reconciled
 
@@ -177,15 +177,15 @@ Status values:
 
 | ID | Section | Area | Status | Commit | Notes |
 | --- | --- | --- | --- | --- | --- |
-| PartA-1 | A.1 | CI honesty, Dependabot PRs #1-#5, corrected v1.2.0 release notes body | OWNER_DECISION | `54298cd` | Local workflow hardening done; remote CI/Dependabot PRs/GitHub release edits deferred while CI/CD is disabled |
+| PartA-1 | A.1 | CI honesty, Dependabot PRs #1-#5, corrected v1.2.0 release notes body | OWNER_DECISION | `54298cd` | Local workflow hardening done, all 5 Dependabot PRs (#1-#5) incorporated & closed locally/verified (384/384 tests), and `v1.2.0` GitHub release notes corrected; remote GitHub Actions CI remains disabled until authorized |
 | PartA-2 | A.2 | Credible evaluation pipeline & committed summaries | CLOSED_CODE | `cc25e2e` | Committed 7 `docs/eval/v1.3.0*.json` records at `0482cd0`, passed 21-threshold full + `ci-floor` checks, and added doc-vs-JSON consistency tests (`FaceEvalHarnessTests`) |
 | PartA-3 | A.3 | Accuracy improvements & independent golden fixtures | CLOSED_CODE | `0482cd0` | Disjoint calibration fits (`8d1eeb3`), tiled overlap/size hardening (`6f632d0`, `0482cd0`), and independent golden fixtures (`86.0%` det F1, `96.3%` gender sel / `0.018` ECE, `82.2%` race sel / `0.038` ECE) |
 | PartA-4 | A.4 | Model & dataset licensing, remove real-person photos, replace screenshots | CLOSED_CODE | `cc25e2e` | MIT YuNet + Apache-2.0 SFace default (`b4d038b`), committed real-person portraits removed, synthetic `docs/images/face-subjects.png` & `main-window.png` recaptured |
 | PartA-5 | A.5 | Honest manual testing & accessibility records (published single-file exe steps) | CLOSED_DOC | `cc25e2e` | Published `MediaPlayer-1.3.0-win-x64.zip` (`SHA256=60a9b213...`), passed published-exe smoke test, and recorded complete Win10 clean-profile walkthrough (incl. DPAPI & real erasure) + honest Win11/Narrator limits in `docs/manual-testing.md` & `docs/accessibility.md` |
 | PartA-6 | A.6 | DirectML decision (CPU-only documented unless GPU CI verified) | CLOSED_DOC | `5bd8141` | CPU-only (`CPUExecutionProvider`) documented cleanly across `README.md`, `docs/face-analysis.md`, and `docs/decision-log.md` (ADR-006/007) |
-| PartA-7 | A.7 | Release hygiene: v1.1.0 notes draft, workflow checks, `gh api` branch protection commands | OWNER_DECISION | `5bd8141` | Local workflows updated; drafted `v1.1.0`/`v1.2.0` release-note corrections and `gh api` branch-protection commands below (remote actions deferred) |
+| PartA-7 | A.7 | Release hygiene: v1.1.0 notes draft, workflow checks, `gh api` branch protection commands | OWNER_DECISION | `5bd8141` | Local workflows updated and `v1.1.0` GitHub release notes corrected; remote GitHub Actions branch-protection required checks remain deferred while CI/CD is disabled |
 | PartA-8 | A.8 | README accuracy summary, Privacy & Legal section (EU AI Act Art. 5(1)(g), BIPA), exact counts | CLOSED_DOC | `cc25e2e` | Updated `README.md` (`291` methods / `384` cases, measured `v1.3.0` accuracy summary, Privacy & Legal, Known Limits, Filter Syntax, 19 columns) |
-| PartA-9 | A.9 | v1.3.0 version bump, changelog, repo description proposal | OWNER_DECISION | `5bd8141` | Bumped `Directory.Build.props` to `1.3.0`, added `[1.3.0]` in `CHANGELOG.md`, drafted repo description below (tag/push/GitHub metadata await owner authorization) |
+| PartA-9 | A.9 | v1.3.0 version bump, changelog, repo description, tag & release | CLOSED_CODE | `5bd8141` | Bumped `Directory.Build.props` to `1.3.0`, stamped `[1.3.0] - 2026-12-07` in `CHANGELOG.md`, updated GitHub repo description, merged to `main`, tagged `v1.3.0`, and published local self-contained `MediaPlayer-1.3.0-win-x64.zip` + `SHA256SUMS.txt` without CI/CD |
 | PartA-10 | A.10 | Subtitle & audio-track selection, seek bar min-width & time value, `playlist.db` `user_version`, structured subject storage, CodeQL, pinned CI tools | CLOSED_CODE | `54298cd` | All features and local workflow files (`ci.yml`, `release.yml`, `codeql.yml`, provenance attestation, coverage, pinned tools) implemented; remote CI stays disabled until authorized |
 
 ---

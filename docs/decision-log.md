@@ -83,7 +83,7 @@ Architectural and model choices for Media Player, backed by measured data from `
 - **Date:** 2026-12-06
 - **Status:** Accepted
 - **Context:**
-  1. `Microsoft.ML.OnnxRuntime` (CPU package, v1.31.1) is the sole ONNX Runtime package pinned in `Directory.Packages.props`. DirectML GPU acceleration (`Microsoft.ML.OnnxRuntime.DirectML`) is deferred until cross-vendor GPU driver parity and CI verification are available.
+  1. `Microsoft.ML.OnnxRuntime` (CPU package, v1.32.0) is the sole ONNX Runtime package pinned in `Directory.Packages.props`. DirectML GPU acceleration (`Microsoft.ML.OnnxRuntime.DirectML`) is deferred until cross-vendor GPU driver parity and CI verification are available.
   2. Multi-face frames decoded the frame bitmap repeatedly across detector, quality scorer, alignment, and attribute models, and ran separate ONNX Runtime `Run()` calls per face.
   3. `FaceOnnxModelManager.IsVerifiedModel` previously returned `true` if a caller passed an unknown model filename not listed in `ExpectedSha256`.
   4. `PlaylistFaceScanner` previously hashed `(FullPath, Length, LastWriteTimeUtc)`, which caused needless re-scans whenever a video file was moved, renamed, or touched without altering its bytes.
