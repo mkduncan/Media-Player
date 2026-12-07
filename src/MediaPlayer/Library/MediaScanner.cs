@@ -8,16 +8,11 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using FFMpegCore;
-using FFMpegCore.Enums;
 
 namespace MediaPlayer
 {
 	public sealed class MediaScanner : IDisposable
 	{
-		private static readonly object FfmpegLock = new();
-		private bool _ffmpegConfigured;
-		private readonly CancellationTokenSource _disposeCts = new();
 		private bool _disposed;
 		private readonly string? _ffmpegPath;
 		private readonly Func<string, CancellationToken, Task<MediaProbeResult>> _probeFunc;
@@ -35,7 +30,7 @@ namespace MediaPlayer
 		{
 			_ffmpegPath = ffmpegPath;
 			_probeFunc = probeFunc ?? FfmpegProcessRunner.AnalyseMediaAsync;
-			ConfigureFFmpegOnce(_ffmpegPath);
+			FfmpegBinaryResolver.Initialize(_ffmpegPath);
 		}
 
 		public async Task<List<VideoFileInfo>> ScanFilesAsync(
@@ -200,34 +195,10 @@ namespace MediaPlayer
 			info.LastScanned = DateTime.UtcNow;
 		}
 
-		private void ConfigureFFmpegOnce(string? ffmpegPath)
-		{
-			if (_ffmpegConfigured) return;
-			lock (FfmpegLock)
-			{
-				if (_ffmpegConfigured) return;
-				try
-				{
-					if (!string.IsNullOrWhiteSpace(ffmpegPath) && Directory.Exists(ffmpegPath))
-					{
-						GlobalFFOptions.Configure(new FFOptions { BinaryFolder = ffmpegPath });
-					}
-					_ffmpegConfigured = true;
-				}
-				catch (Exception ex)
-				{
-					Logger.Log(Logger.Level.Warning, $"FFmpeg configuration failed: {ex.Message}");
-					_ffmpegConfigured = true;
-				}
-			}
-		}
-
 		public void Dispose()
 		{
 			if (_disposed) return;
 			_disposed = true;
-			try { _disposeCts.Cancel(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to cancel dispose token: {ex.Message}"); }
-			try { _disposeCts.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose token source: {ex.Message}"); }
 		}
 	}
 }

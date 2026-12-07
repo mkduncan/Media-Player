@@ -7,7 +7,6 @@
   </PropertyGroup>
 
   <ItemGroup Label="Application">
-    <PackageVersion Include="FFMpegCore" Version="6.0.0" />
     <PackageVersion Include="LibVLCSharp.WinForms" Version="3.10.2" />
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.14" />
     <PackageVersion Include="Microsoft.ML.OnnxRuntime" Version="1.31.1" />

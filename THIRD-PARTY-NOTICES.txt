@@ -59,12 +59,6 @@ included in Section 5 below.
   License: MIT
   Source:  https://github.com/dotnet/runtime
 
-- FFMpegCore (6.0.0) and Instances (3.1.0)
-  Copyright (c) Malte Rosenbjerg, Vlad Jerca, Max Bagryantsev / Rosenbjerg Softworks
-  License: MIT
-  Source:  https://github.com/rosenbjerg/FFMpegCore
-           https://github.com/rosenbjerg/Instances
-
 - Newtonsoft.Json (13.0.4)
   Copyright (c) James Newton-King 2008
   License: MIT

@@ -5,10 +5,129 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using FFMpegCore;
 
 namespace MediaPlayer
 {
+	/// <summary>
+	/// Resolves absolute <c>ffprobe.exe</c> and <c>ffmpeg.exe</c> paths explicitly from absolute local
+	/// directories on <c>PATH</c> (or an explicitly configured local directory). Never searches the
+	/// current working directory and never reads <c>ffmpeg.config.json</c>.
+	/// </summary>
+	internal static class FfmpegBinaryResolver
+	{
+		private static readonly object Sync = new();
+		private static bool _initialized;
+		private static string? _explicitDirectory;
+		private static string? _ffprobePath;
+		private static string? _ffmpegPath;
+
+		public static void Initialize(string? explicitDirectory = null)
+		{
+			lock (Sync)
+			{
+				if (!string.IsNullOrWhiteSpace(explicitDirectory))
+				{
+					var fullDir = PathValidator.TryNormalizePath(explicitDirectory, out var norm) &&
+						PathValidator.IsLocalAbsolutePath(norm) &&
+						Directory.Exists(norm)
+						? norm
+						: null;
+					_explicitDirectory = fullDir;
+					_ffprobePath = ResolveBinary("ffprobe.exe", fullDir, Environment.GetEnvironmentVariable("PATH"));
+					_ffmpegPath = ResolveBinary("ffmpeg.exe", fullDir, Environment.GetEnvironmentVariable("PATH"));
+					_initialized = true;
+					return;
+				}
+
+				if (_initialized) return;
+				var pathEnv = Environment.GetEnvironmentVariable("PATH");
+				_ffprobePath = ResolveFromPath("ffprobe.exe", pathEnv);
+				_ffmpegPath = ResolveFromPath("ffmpeg.exe", pathEnv);
+				_initialized = true;
+			}
+		}
+
+		public static string? GetFfprobePath()
+		{
+			Initialize();
+			lock (Sync)
+			{
+				return _ffprobePath;
+			}
+		}
+
+		public static string? GetFfmpegPath()
+		{
+			Initialize();
+			lock (Sync)
+			{
+				return _ffmpegPath;
+			}
+		}
+
+		internal static void ResetForTests()
+		{
+			lock (Sync)
+			{
+				_initialized = false;
+				_explicitDirectory = null;
+				_ffprobePath = null;
+				_ffmpegPath = null;
+			}
+		}
+
+		internal static string? ResolveBinary(string executableName, string? explicitDirectory, string? pathEnvironmentValue)
+		{
+			if (!string.IsNullOrWhiteSpace(explicitDirectory) &&
+				PathValidator.TryNormalizePath(explicitDirectory, out var normDir) &&
+				PathValidator.IsLocalAbsolutePath(normDir))
+			{
+				var explicitCandidate = Path.Combine(normDir, executableName);
+				if (File.Exists(explicitCandidate))
+				{
+					return Path.GetFullPath(explicitCandidate);
+				}
+			}
+
+			return ResolveFromPath(executableName, pathEnvironmentValue);
+		}
+
+		/// <summary>
+		/// Searches only absolute local directory entries in <paramref name="pathEnvironmentValue"/> for
+		/// <paramref name="executableName"/>. Relative entries (including <c>.</c>) and UNC paths are ignored,
+		/// and the current working directory is never consulted.
+		/// </summary>
+		public static string? ResolveFromPath(string executableName, string? pathEnvironmentValue = null)
+		{
+			if (string.IsNullOrWhiteSpace(executableName)) return null;
+			var pathValue = pathEnvironmentValue ?? Environment.GetEnvironmentVariable("PATH");
+			if (string.IsNullOrWhiteSpace(pathValue)) return null;
+
+			foreach (var rawSegment in pathValue.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+			{
+				var segment = rawSegment.Trim().Trim('"').Trim();
+				if (segment.Length == 0) continue;
+				if (!Path.IsPathFullyQualified(segment)) continue;
+				if (!PathValidator.IsLocalAbsolutePath(segment)) continue;
+
+				try
+				{
+					var candidate = Path.Combine(segment, executableName);
+					if (File.Exists(candidate))
+					{
+						return Path.GetFullPath(candidate);
+					}
+				}
+				catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or IOException or UnauthorizedAccessException)
+				{
+					// Skip malformed or inaccessible PATH segments.
+				}
+			}
+
+			return null;
+		}
+	}
+
 	internal static class FfmpegProcessRunner
 	{
 		public sealed class ProcessRunResult
@@ -21,29 +140,26 @@ namespace MediaPlayer
 
 		public static Task<ProcessRunResult> RunAsync(
 			string executablePath,
-			string arguments,
+			IEnumerable<string> arguments,
 			TimeSpan timeout,
 			CancellationToken cancellationToken,
-			string? workingDirectory = null)
-		{
-			var startInfo = CreateStartInfo(executablePath, workingDirectory);
-			startInfo.Arguments = arguments;
-			return RunCoreAsync(startInfo, timeout, cancellationToken);
-		}
+			string? workingDirectory = null) =>
+			RunAsync(executablePath, arguments, timeout, cancellationToken, workingDirectory, onProcessStarted: null);
 
-		public static Task<ProcessRunResult> RunAsync(
+		internal static Task<ProcessRunResult> RunAsync(
 			string executablePath,
 			IEnumerable<string> arguments,
 			TimeSpan timeout,
 			CancellationToken cancellationToken,
-			string? workingDirectory = null)
+			string? workingDirectory,
+			Action<int>? onProcessStarted)
 		{
 			var startInfo = CreateStartInfo(executablePath, workingDirectory);
 			foreach (var argument in arguments)
 			{
 				startInfo.ArgumentList.Add(argument);
 			}
-			return RunCoreAsync(startInfo, timeout, cancellationToken);
+			return RunCoreAsync(startInfo, timeout, cancellationToken, onProcessStarted);
 		}
 
 		private static ProcessStartInfo CreateStartInfo(string executablePath, string? workingDirectory) => new()
@@ -61,7 +177,8 @@ namespace MediaPlayer
 		private static async Task<ProcessRunResult> RunCoreAsync(
 			ProcessStartInfo startInfo,
 			TimeSpan timeout,
-			CancellationToken cancellationToken)
+			CancellationToken cancellationToken,
+			Action<int>? onProcessStarted = null)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
 			using var process = new Process { StartInfo = startInfo };
@@ -72,6 +189,7 @@ namespace MediaPlayer
 			}
 
 			int pid = process.Id;
+			onProcessStarted?.Invoke(pid);
 			var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
 			var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
 
@@ -103,15 +221,18 @@ namespace MediaPlayer
 
 		public static async Task<MediaProbeResult> AnalyseMediaAsync(string filePath, CancellationToken cancellationToken)
 		{
-			var options = GlobalFFOptions.Current;
-			var binary = GlobalFFOptions.GetFFProbeBinaryPath(options);
+			var binary = FfmpegBinaryResolver.GetFfprobePath();
+			if (string.IsNullOrWhiteSpace(binary) || !File.Exists(binary))
+			{
+				throw new FileNotFoundException("ffprobe.exe was not found on PATH.", "ffprobe.exe");
+			}
+
 			var arguments = new[]
 			{
 				"-loglevel", "error",
 				"-print_format", "json",
 				"-show_format",
 				"-show_streams",
-				"-show_chapters",
 				filePath
 			};
 			var result = await RunAsync(
@@ -119,7 +240,7 @@ namespace MediaPlayer
 				arguments,
 				TimeSpan.FromSeconds(Constants.FFmpegTimeoutSeconds),
 				cancellationToken,
-				options.WorkingDirectory).ConfigureAwait(false);
+				workingDirectory: null).ConfigureAwait(false);
 
 			if (result.ExitCode != 0)
 			{
@@ -141,14 +262,18 @@ namespace MediaPlayer
 			CancellationToken cancellationToken,
 			string? workingDirectory = null)
 		{
-			var options = GlobalFFOptions.Current;
-			var binary = GlobalFFOptions.GetFFMpegBinaryPath(options);
+			var binary = FfmpegBinaryResolver.GetFfmpegPath();
+			if (string.IsNullOrWhiteSpace(binary) || !File.Exists(binary))
+			{
+				throw new FileNotFoundException("ffmpeg.exe was not found on PATH.", "ffmpeg.exe");
+			}
+
 			var result = await RunAsync(
 				binary,
 				arguments,
 				timeout,
 				cancellationToken,
-				workingDirectory ?? options.WorkingDirectory).ConfigureAwait(false);
+				workingDirectory).ConfigureAwait(false);
 
 			if (result.ExitCode != 0)
 			{

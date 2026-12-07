@@ -13,7 +13,8 @@ namespace MediaPlayer
 	{
 		private readonly string _cacheDirectory;
 		private readonly SemaphoreSlim _semaphore;
-		private readonly CancellationTokenSource _disposeCts = new();
+		private readonly Func<IEnumerable<string>, CancellationToken, Task> _runFfmpegAsync;
+		private readonly long _maxDiskBytes;
 		private bool _disposed;
 		private int _ffmpegMissingNotified;
 
@@ -21,10 +22,20 @@ namespace MediaPlayer
 		public event Action? FfmpegMissing;
 
 		public ThumbnailCache(string cacheDirectory)
+			: this(cacheDirectory, FfmpegProcessRunner.RunFfmpegAsync, (long)Constants.MaxThumbnailDiskCacheMegabytes * 1024L * 1024L)
+		{
+		}
+
+		internal ThumbnailCache(
+			string cacheDirectory,
+			Func<IEnumerable<string>, CancellationToken, Task> runFfmpegAsync,
+			long? maxDiskBytes = null)
 		{
 			_cacheDirectory = cacheDirectory;
 			Directory.CreateDirectory(_cacheDirectory);
 			_semaphore = new SemaphoreSlim(Math.Max(1, Constants.MaxConcurrentScans));
+			_runFfmpegAsync = runFfmpegAsync ?? FfmpegProcessRunner.RunFfmpegAsync;
+			_maxDiskBytes = maxDiskBytes ?? (long)Constants.MaxThumbnailDiskCacheMegabytes * 1024L * 1024L;
 		}
 
 		public string CacheDirectory => _cacheDirectory;
@@ -44,7 +55,7 @@ namespace MediaPlayer
 					TouchThumbnailFile(thumbPath);
 					return thumbPath;
 				}
-				await GenerateAndCacheThumbnailAsync(info.FilePath, thumbPath, cancellationToken).ConfigureAwait(false);
+				await GenerateAndCacheThumbnailAsync(info.FilePath, info.DurationMs, thumbPath, cancellationToken).ConfigureAwait(false);
 				if (File.Exists(thumbPath))
 				{
 					await EnforceDiskCapAsync(cancellationToken).ConfigureAwait(false);
@@ -113,7 +124,7 @@ namespace MediaPlayer
 			}, cancellationToken).ConfigureAwait(false);
 		}
 
-		private async Task GenerateAndCacheThumbnailAsync(string filePath, string outputPath, CancellationToken cancellationToken)
+		private async Task GenerateAndCacheThumbnailAsync(string filePath, long durationMs, string outputPath, CancellationToken cancellationToken)
 		{
 			bool acquired = false;
 			try
@@ -125,11 +136,12 @@ namespace MediaPlayer
 
 				// Write to a temporary file so a killed ffmpeg never leaves a truncated PNG that looks cached.
 				var tempPath = outputPath + ".partial.png";
+				var seekSeconds = durationMs is > 0 and < 1500 ? "0" : "1";
 				var args = new[]
 				{
 					"-loglevel", "error",
 					"-y",
-					"-ss", "1",
+					"-ss", seekSeconds,
 					"-i", filePath,
 					"-frames:v", "1",
 					"-vf", $"scale={Constants.ThumbnailWidth}:{Constants.ThumbnailHeight}",
@@ -138,7 +150,7 @@ namespace MediaPlayer
 				};
 				try
 				{
-					await FfmpegProcessRunner.RunFfmpegAsync(args, cancellationToken).ConfigureAwait(false);
+					await _runFfmpegAsync(args, cancellationToken).ConfigureAwait(false);
 					if (File.Exists(tempPath) && new FileInfo(tempPath).Length > 0)
 					{
 						File.Move(tempPath, outputPath, overwrite: true);
@@ -179,7 +191,7 @@ namespace MediaPlayer
 		private void EnforceDiskCapCore()
 		{
 			if (!Directory.Exists(_cacheDirectory)) return;
-			long maxBytes = (long)Constants.MaxThumbnailDiskCacheMegabytes * 1024L * 1024L;
+			long maxBytes = _maxDiskBytes;
 			var files = Directory.EnumerateFiles(_cacheDirectory, "*.png")
 				.Select(path =>
 				{
@@ -230,8 +242,6 @@ namespace MediaPlayer
 		{
 			if (_disposed) return;
 			_disposed = true;
-			try { _disposeCts.Cancel(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to cancel dispose token: {ex.Message}"); }
-			try { _disposeCts.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose token source: {ex.Message}"); }
 			try { _semaphore.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose semaphore: {ex.Message}"); }
 		}
 	}

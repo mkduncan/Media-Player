@@ -13,10 +13,10 @@ Status values:
 
 | Scope | Total Items | Closed (Code) | Closed (Doc) | In Progress / Pending High-Resource Run | Owner / External | Open |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Appendix 1 (Player, Library, UI, Security) | 40 | 1 | 0 | 0 | 0 | 39 |
+| Appendix 1 (Player, Library, UI, Security) | 40 | 4 | 0 | 2 | 0 | 34 |
 | Appendix 2 (Face Analysis, Eval, Privacy, Models) | 46 | 0 | 0 | 0 | 0 | 46 |
 | Part A (CI, Licensing, Features, Release Hygiene) | 10 | 0 | 0 | 0 | 0 | 10 |
-| **Total** | **96** | **1** | **0** | **0** | **0** | **95** |
+| **Total** | **96** | **4** | **0** | **2** | **0** | **90** |
 
 ## Overlaps Reconciled
 
@@ -35,8 +35,8 @@ Status values:
 
 | ID | Finding / Req | Area | Status | Commit | Guarding Test / Notes |
 | --- | --- | --- | --- | --- | --- |
-| App1-B1 | F1 / SEC-R5 | Reject UNC, `file://host`, device/extended paths in playlists; check extension before `File.Exists` | CLOSED_CODE | phase1-playlist-paths | `PlaylistFilesTests.Parse_RejectsUncDeviceExtendedAndRemoteFileUriPathsInAllFormats`, `NormalizeEntries_RejectsNonLocalPathsAndClampsExtremeDuration` |
-| App1-B2 | F2 / RD-R3 | Resolve `ffprobe`/`ffmpeg` explicitly from `PATH` (no CWD / `ffmpeg.config.json`) | OPEN | — | — |
+| App1-B1 | F1 / SEC-R5 | Reject UNC, `file://host`, device/extended paths in playlists; check extension before `File.Exists` | CLOSED_CODE | `a391ff4` | `PlaylistFilesTests.Parse_RejectsUncDeviceExtendedAndRemoteFileUriPathsInAllFormats`, `NormalizeEntries_RejectsNonLocalPathsAndClampsExtremeDuration` |
+| App1-B2 | F2 / RD-R3 | Resolve `ffprobe`/`ffmpeg` explicitly from `PATH` (no CWD / `ffmpeg.config.json`) | CLOSED_CODE | phase1-ffmpeg-path | `FfmpegProcessRunnerTests.FfmpegBinaryResolver_IgnoresCurrentWorkingDirectoryAndConfigFile`, `FfmpegBinaryResolver_ReturnsNullWhenPathHasNoMatch` |
 | App1-B3 | F3 / RD-R39 | Play order follows visible filtered playlist | OPEN | — | — |
 | App1-B4 | F5 / RD-R50 | Queue additions / Explorer forwards during active scan | OPEN | — | — |
 | App1-B5 | F8 / ARCH-R14 | LibVLC callbacks post to UI thread before reading `IsPlaying` | OPEN | — | — |
@@ -64,9 +64,9 @@ Status values:
 | ID | Finding / Req | Area | Status | Commit | Guarding Test / Notes |
 | --- | --- | --- | --- | --- | --- |
 | App1-C1 | F12 | Remove 4 unwired face-detection settings; handle `SettingsVersion` cleanly | OPEN | — | — |
-| App1-C2 | F30 | Remove unreferenced string-args `RunAsync`, legacy `GetAudioNormalizationOptions`, unused `IsValidMediaPath`, unused `_disposeCts` | OPEN | — | — |
+| App1-C2 | F30 | Remove unreferenced string-args `RunAsync`, legacy `GetAudioNormalizationOptions`, unused `IsValidMediaPath`, unused `_disposeCts` | IN_PROGRESS | phase1-ffmpeg-path | Removed `RunAsync(string, string, ...)`, `IsValidMediaPath`, unused `_disposeCts`; legacy `GetAudioNormalizationOptions` pending Phase 4 |
 | App1-D1 | F4 / F30 | Wire `PlaylistDatabase.DeleteFileAsync` and `SearchFilesAsync` (or remove dead callers) | OPEN | — | — |
-| App1-D2 | F30 | Drop unused `-show_chapters` flag (or expose chapters) | OPEN | — | — |
+| App1-D2 | F30 | Drop unused `-show_chapters` flag (or expose chapters) | CLOSED_CODE | phase1-ffmpeg-path | Dropped unused `-show_chapters` in `FfmpegProcessRunner.AnalyseMediaAsync` |
 
 ### (E) Tests & CI Verification
 
@@ -77,10 +77,10 @@ Status values:
 | App1-E3 | F11 / ARCH-R32 | Rebuild `v1.0.0`/`v1.1.0` migration fixtures from real released schemas + `UpsertFileAsync` | OPEN | — | — |
 | App1-E4 | F11 | Add playback backend seam + unit tests (play/pause/stop/next/prev/repeat-one/retries/seek/speed) | OPEN | — | — |
 | App1-E5 | F11 / RD-R75 | Key-handler tests for all documented shortcuts + README table sync test | OPEN | — | — |
-| App1-E6 | F11 / ARCH-R34 | `ThumbnailCache` fake-runner tests (mtime key, `.partial.png` cleanup, LRU eviction) | OPEN | — | — |
+| App1-E6 | F11 / ARCH-R34 | `ThumbnailCache` fake-runner tests (mtime key, `.partial.png` cleanup, LRU eviction) | CLOSED_CODE | phase1-ffmpeg-path | `FfmpegProcessRunnerTests.ThumbnailCache_KeyTracksMtime_CleansPartialOnFailure_AndEvictsLru` |
 | App1-E7 | F11 / SEC-R2, SEC-R4 | Playlist format tests (100k limit, JSON depth 9, `$type`, UTF-16 M3U, metadata round-trip, atomic save failure) | OPEN | — | — |
 | App1-E8 | F11 / SEC-R12, ARCH-R33 | SQLite code-11 page-corruption test (both DBs) and network `TRUNCATE` journal test | OPEN | — | — |
-| App1-E9 | F11 / ARCH-R21 | Assert killed PID exited in timeout test; synchronous `IProgress<T>` in `NegativeTests` | OPEN | — | — |
+| App1-E9 | F11 / ARCH-R21 | Assert killed PID exited in timeout test; synchronous `IProgress<T>` in `NegativeTests` | IN_PROGRESS | phase1-ffmpeg-path | PID exit assertion added in `FfmpegProcessRunnerTests.RunAsync_TimesOutAndKillsProcess`; `NegativeTests` pending Phase 4 |
 | App1-E10 | F11 / A11Y-R1, A11Y-R3 | Live-control contrast test, `Panel` accessible-name check, and tab-order assertion | OPEN | — | — |
 | App1-E11 | CI | Parse `results.trx` in `ci.yml` and fail when `skipped != 0` | OPEN | — | — |
 | App1-E12 | CI | Add published single-file executable smoke test job in `ci.yml` | OPEN | — | — |

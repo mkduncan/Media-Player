@@ -33,12 +33,13 @@ Media Player parses untrusted local playlists and media files, invokes optional 
   - Enforces a 16 MB file-size limit (`MaxFileBytes`) and a 100,000-entry limit (`MaxEntries`) across M3U/M3U8, XSPF, and JSON playlists.
   - Parses XSPF XML with `DtdProcessing.Prohibit`, `XmlResolver = null`, and `MaxCharactersFromEntities = 0` to block XXE and entity-expansion attacks.
   - Parses JSON playlists with `TypeNameHandling.None` and `MaxDepth = 8`.
-  - Resolves playlist locations to local filesystem paths only, rejecting network stream schemes and non-`file:` URIs.
+  - Resolves playlist locations to local drive-letter filesystem paths only, rejecting UNC paths (`\\server\share`, `//server/share`), `file://host` URIs, device/extended namespaces (`\\.\`, `\\?\`), network stream schemes, and non-`file:` URIs before any filesystem probe.
 - **Path and scan validation** ([PathValidator.cs](src/MediaPlayer/Library/PathValidator.cs)):
   - Restricts media discovery to an explicit allowlist of 47 video and animated-image extensions.
   - Refuses to scan reparse points (symlinks/junctions) and protected OS roots (`Windows`, `Program Files`, `Program Files (x86)`) using segment-boundary path checks.
 - **Safe child-process invocation** ([FfmpegProcessRunner.cs](src/MediaPlayer/Library/FfmpegProcessRunner.cs)):
-  - Runs `ffmpeg` and `ffprobe` with `UseShellExecute = false`, `CreateNoWindow = true`, and `ProcessStartInfo.ArgumentList` rather than shell-interpolated command strings, with enforced timeouts and process termination on cancellation or timeout.
+  - Resolves `ffprobe.exe` and `ffmpeg.exe` explicitly to absolute paths from absolute local directories on `PATH` once at startup (ignoring the current working directory, relative/UNC `PATH` segments, and `ffmpeg.config.json`).
+  - Runs `ffmpeg` and `ffprobe` with `UseShellExecute = false`, `CreateNoWindow = true`, and `ProcessStartInfo.ArgumentList` rather than shell-interpolated command strings, with enforced timeouts and process-tree termination on cancellation or timeout.
 - **Fail-closed SHA-256-pinned model downloads** ([FaceOnnxModelManager.cs](src/MediaPlayer/FaceAnalysis/FaceOnnxModelManager.cs)):
   - Live face detection (`Enable Face Detection`), age/gender estimation (`Estimate Age and Gender`), race/ethnicity estimation (`Estimate Race / Ethnicity`), automatic playlist face scanning (`Auto-Scan Added Videos for Faces`), and cross-video subject linking (`Link Face Subjects Across Videos`) are all **off by default**; no models are downloaded unless explicitly enabled or invoked via **Tools > Scan Playlist for Faces**.
   - Every downloaded ONNX model (`face_detection_yunet_2023mar.onnx`, `det_10g.onnx`, `w600k_r50.onnx`, `genderage.onnx`, `fairface_ethnicity.onnx`) is extracted or written to a temporary file, verified against a hardcoded SHA-256 digest (failing closed for any unknown filename or digest mismatch), and only then atomically moved into `%LocalAppData%\MediaPlayer\Models\`.
