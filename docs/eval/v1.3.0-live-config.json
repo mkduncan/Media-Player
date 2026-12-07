@@ -1,8 +1,8 @@
 {
   "SchemaVersion": "1.3.0",
   "RunLabel": "v1.3.0-live",
-  "GitCommit": "8d1eeb3",
-  "TimestampUtc": "2026-12-07T20:26:28.4748554Z",
+  "GitCommit": "0482cd0",
+  "TimestampUtc": "2026-12-07T22:23:57.0917050Z",
   "OperatingSystem": "Microsoft Windows NT 10.0.19045.0",
   "ModelVersions": {
     "face_detection_yunet_2023mar.onnx": "8f2383e4dd3cfbb4",
@@ -1396,16 +1396,16 @@
     "ExecutionProvider": "CPUExecutionProvider",
     "HardwareDescription": "8-core X64 (Microsoft Windows 10.0.19045)",
     "WarmRepetitions": 5,
-    "DecodeMsMedian": 19.902549999999998,
-    "DecodeMsMin": 16.4541,
-    "DecodeMsMax": 98.8387,
-    "DetectionFps": 3.811541094873565,
-    "DetectionFpsMin": 3.752960616806583,
-    "DetectionFpsMax": 4.186030496236812,
-    "EmbeddingFps": 1.438418802596323,
-    "AttributeFps": 1.5513441543303939,
-    "EndToEndFrameFps": 1.0823858424990134,
-    "PeakWorkingSetMb": 469.6171875,
-    "PeakManagedHeapMb": 8.799476623535156
+    "DecodeMsMedian": 15.4839,
+    "DecodeMsMin": 13.0316,
+    "DecodeMsMax": 29.8824,
+    "DetectionFps": 9.474894831374485,
+    "DetectionFpsMin": 8.93070830557531,
+    "DetectionFpsMax": 10.391030355717776,
+    "EmbeddingFps": 1.7792457979007097,
+    "AttributeFps": 1.8210528262125258,
+    "EndToEndFrameFps": 1.1457592017847007,
+    "PeakWorkingSetMb": 469.53125,
+    "PeakManagedHeapMb": 9.180702209472656
   }
 }

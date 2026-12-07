@@ -1,8 +1,8 @@
 {
   "SchemaVersion": "1.3.0",
   "RunLabel": "v1.3.0",
-  "GitCommit": "8d1eeb3",
-  "TimestampUtc": "2026-12-07T20:04:59.3852168Z",
+  "GitCommit": "0482cd0",
+  "TimestampUtc": "2026-12-07T22:10:34.0027749Z",
   "OperatingSystem": "Microsoft Windows NT 10.0.19045.0",
   "ModelVersions": {
     "face_detection_yunet_2023mar.onnx": "8f2383e4dd3cfbb4",
@@ -20,29 +20,29 @@
     "TotalScenes": 70,
     "NegativeScenes": 10,
     "NegativeFalsePositives": 0,
-    "FalsePositivesPerFrame": 0.38571428571428573,
+    "FalsePositivesPerFrame": 0.35714285714285715,
     "Overall": {
       "Bucket": "overall",
       "GroundTruthCount": 150,
-      "PredictedCount": 158,
-      "TruePositives": 131,
-      "FalsePositives": 27,
+      "PredictedCount": 157,
+      "TruePositives": 132,
+      "FalsePositives": 25,
       "DuplicateDetections": 0,
-      "FalseNegatives": 19,
-      "Precision": 0.8291139240506329,
-      "Recall": 0.8733333333333333,
-      "F1": 0.8506493506493507,
+      "FalseNegatives": 18,
+      "Precision": 0.8407643312101911,
+      "Recall": 0.88,
+      "F1": 0.8599348534201954,
       "PrecisionCi": {
-        "Lower": 0.7627869028449865,
-        "Upper": 0.8798172899114733
+        "Lower": 0.7754964057893506,
+        "Upper": 0.8897549590299866
       },
       "RecallCi": {
-        "Lower": 0.8106335124178631,
-        "Upper": 0.9173887051206396
+        "Lower": 0.818291645158672,
+        "Upper": 0.9227309691215898
       },
       "F1Ci": {
-        "Lower": 0.8053691275167785,
-        "Upper": 0.8976897689768978
+        "Lower": 0.817910447761194,
+        "Upper": 0.9067524115755626
       }
     },
     "BySize": [
@@ -70,60 +70,60 @@
         "Bucket": "small",
         "GroundTruthCount": 45,
         "PredictedCount": 46,
-        "TruePositives": 44,
-        "FalsePositives": 2,
+        "TruePositives": 43,
+        "FalsePositives": 3,
         "DuplicateDetections": 0,
-        "FalseNegatives": 1,
-        "Precision": 0.9565217391304348,
-        "Recall": 0.9777777777777777,
-        "F1": 0.967032967032967,
+        "FalseNegatives": 2,
+        "Precision": 0.9347826086956522,
+        "Recall": 0.9555555555555556,
+        "F1": 0.945054945054945,
         "PrecisionCi": {
-          "Lower": 0.8546774097378094,
-          "Upper": 0.9879945544014435
+          "Lower": 0.8249725891809578,
+          "Upper": 0.9775721385707115
         },
         "RecallCi": {
-          "Lower": 0.8843331823158513,
-          "Upper": 0.9960664011171667
+          "Lower": 0.8517248923056439,
+          "Upper": 0.9877258732932802
         }
       },
       {
         "Bucket": "medium",
         "GroundTruthCount": 30,
         "PredictedCount": 33,
-        "TruePositives": 27,
-        "FalsePositives": 6,
+        "TruePositives": 28,
+        "FalsePositives": 5,
         "DuplicateDetections": 0,
-        "FalseNegatives": 3,
-        "Precision": 0.8181818181818182,
-        "Recall": 0.9,
-        "F1": 0.8571428571428572,
+        "FalseNegatives": 2,
+        "Precision": 0.8484848484848485,
+        "Recall": 0.9333333333333333,
+        "F1": 0.888888888888889,
         "PrecisionCi": {
-          "Lower": 0.6561176836533009,
-          "Upper": 0.9138923179105933
+          "Lower": 0.6908012411955788,
+          "Upper": 0.9334954271839244
         },
         "RecallCi": {
-          "Lower": 0.7437891742081593,
-          "Upper": 0.9654001112526658
+          "Lower": 0.7867654163738308,
+          "Upper": 0.9815229762087295
         }
       },
       {
         "Bucket": "large",
         "GroundTruthCount": 30,
-        "PredictedCount": 39,
-        "TruePositives": 25,
-        "FalsePositives": 14,
+        "PredictedCount": 38,
+        "TruePositives": 26,
+        "FalsePositives": 12,
         "DuplicateDetections": 0,
-        "FalseNegatives": 5,
-        "Precision": 0.6410256410256411,
-        "Recall": 0.8333333333333334,
-        "F1": 0.7246376811594204,
+        "FalseNegatives": 4,
+        "Precision": 0.6842105263157895,
+        "Recall": 0.8666666666666667,
+        "F1": 0.7647058823529413,
         "PrecisionCi": {
-          "Lower": 0.4841814855954854,
-          "Upper": 0.7725791454100714
+          "Lower": 0.5254424010939046,
+          "Upper": 0.8091539632440382
         },
         "RecallCi": {
-          "Lower": 0.6643564949358397,
-          "Upper": 0.9266345762815146
+          "Lower": 0.703186733179637,
+          "Upper": 0.9469034451594526
         }
       }
     ]
@@ -1014,40 +1014,40 @@
       "Race": {
         "Name": "race",
         "TotalEvaluated": 12,
-        "QualityEligibleCount": 10,
-        "ConfidentCount": 10,
-        "UncertainCount": 2,
-        "Coverage": 0.8333333333333334,
+        "QualityEligibleCount": 11,
+        "ConfidentCount": 11,
+        "UncertainCount": 1,
+        "Coverage": 0.9166666666666666,
         "CoverageCi": {
+          "Lower": 0.646120088858883,
+          "Upper": 0.9851349055950829
+        },
+        "OverallAccuracy": 0.8333333333333334,
+        "Top1Accuracy": 0.8333333333333334,
+        "Top1AccuracyCi": {
           "Lower": 0.5519691377470266,
           "Upper": 0.9530348578161463
         },
-        "OverallAccuracy": 0.75,
-        "Top1Accuracy": 0.75,
-        "Top1AccuracyCi": {
-          "Lower": 0.46769466506643426,
-          "Upper": 0.9110583316059453
-        },
-        "QualityEligibleTop1Accuracy": 0.9,
+        "QualityEligibleTop1Accuracy": 0.9090909090909091,
         "QualityEligibleTop1AccuracyCi": {
-          "Lower": 0.5958499732047615,
-          "Upper": 0.9821237869049271
+          "Lower": 0.6226415635484043,
+          "Upper": 0.9837678271141151
         },
-        "Top1MacroF1": 0.8873015873015873,
+        "Top1MacroF1": 0.9206349206349206,
         "Top1MacroF1Ci": {
-          "Lower": 0.6428571428571429,
-          "Upper": 0.9848484848484849
+          "Lower": 0.7142857142857143,
+          "Upper": 1
         },
-        "SelectiveAccuracy": 0.9,
+        "SelectiveAccuracy": 0.9090909090909091,
         "SelectiveAccuracyCi": {
-          "Lower": 0.5958499732047615,
-          "Upper": 0.9821237869049271
+          "Lower": 0.6226415635484043,
+          "Upper": 0.9837678271141151
         },
-        "MacroF1": 0.8873015873015873,
-        "ExpectedCalibrationError": 0.17323824221437628,
+        "MacroF1": 0.9206349206349206,
+        "ExpectedCalibrationError": 0.15576744621450253,
         "EceCi": {
-          "Lower": 0.11833520640026442,
-          "Upper": 0.3279883075844158
+          "Lower": 0.08812263337048622,
+          "Upper": 0.32289368456060236
         },
         "PerGroupAccuracy": {
           "Black": 1,
@@ -1062,7 +1062,7 @@
           "East Asian": 1,
           "Indian": 0.75,
           "Middle Eastern": 1,
-          "Southeast Asian": 0.6666666666666666,
+          "Southeast Asian": 1,
           "White": 0.5
         },
         "ConfusionMatrix": {
@@ -1111,10 +1111,10 @@
             "Black": 0,
             "Latino/Hispanic": 0,
             "East Asian": 0,
-            "Southeast Asian": 2,
+            "Southeast Asian": 3,
             "Indian": 0,
             "Middle Eastern": 0,
-            "uncertain": 1
+            "uncertain": 0
           },
           "Indian": {
             "White": 0,
@@ -1171,10 +1171,10 @@
           "Upper": 0.9433178485456247
         },
         "MacroF1": 0.7272727272727272,
-        "ExpectedCalibrationError": 0.18801900473507968,
+        "ExpectedCalibrationError": 0.17387036843733356,
         "EceCi": {
-          "Lower": 0.049265671860088026,
-          "Upper": 0.3931225104765459
+          "Lower": 0.0572650811888955,
+          "Upper": 0.4116629307920282
         },
         "PerGroupAccuracy": {
           "Black": 0,
@@ -1238,18 +1238,18 @@
           "Upper": 0.8631557141764026
         },
         "MacroF1": 0.36666666666666664,
-        "ExpectedCalibrationError": 0.281750730492852,
+        "ExpectedCalibrationError": 0.2843153937296434,
         "EceCi": {
-          "Lower": 0.10208381847901782,
-          "Upper": 0.503956052390012
+          "Lower": 0.1060670289126309,
+          "Upper": 0.5073593258857727
         },
         "AdjacentBucketAccuracy": 1,
         "Top1AdjacentBucketAccuracy": 0.6666666666666666,
         "QualityEligibleAdjacentBucketAccuracy": 1,
         "MidpointMaeYears": 4.2727272727272725,
         "MidpointMaeCi": {
-          "Lower": 2.227272727272727,
-          "Upper": 6.590909090909091
+          "Lower": 2.272727272727273,
+          "Upper": 6.409090909090909
         },
         "AgeIntervalCoverage": 1,
         "PerGroupAccuracy": {
@@ -1396,16 +1396,16 @@
     "ExecutionProvider": "CPUExecutionProvider",
     "HardwareDescription": "8-core X64 (Microsoft Windows 10.0.19045)",
     "WarmRepetitions": 5,
-    "DecodeMsMedian": 106.73115,
-    "DecodeMsMin": 16.891,
-    "DecodeMsMax": 382.2306,
-    "DetectionFps": 1.0321627760096894,
-    "DetectionFpsMin": 0.7860862862098505,
-    "DetectionFpsMax": 1.378129856443481,
-    "EmbeddingFps": 0.8969330368159417,
-    "AttributeFps": 1.3184626778593704,
-    "EndToEndFrameFps": 0.34032536222660703,
-    "PeakWorkingSetMb": 508.59375,
-    "PeakManagedHeapMb": 6.503990173339844
+    "DecodeMsMedian": 15.9637,
+    "DecodeMsMin": 9.9165,
+    "DecodeMsMax": 57.8761,
+    "DetectionFps": 1.9917086817850196,
+    "DetectionFpsMin": 1.6138559511648296,
+    "DetectionFpsMax": 2.1125634656316348,
+    "EmbeddingFps": 1.1723501017479723,
+    "AttributeFps": 1.8215337928697743,
+    "EndToEndFrameFps": 0.749917305993737,
+    "PeakWorkingSetMb": 506.359375,
+    "PeakManagedHeapMb": 9.084304809570312
   }
 }
