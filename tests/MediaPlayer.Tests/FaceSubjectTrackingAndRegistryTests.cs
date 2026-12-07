@@ -200,6 +200,278 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public void EmbeddingSerialization_EncryptsWithDpapiAndReadsLegacyPlaintext()
+		{
+			var emb = Enumerable.Range(0, 16).Select(i => (i + 1) * 0.12345f).ToArray();
+			var plainBytes = FaceSubjectRegistry.SerializeEmbedding(emb, protectWithDpapi: false);
+			var protectedBytes = FaceSubjectRegistry.SerializeEmbedding(emb, protectWithDpapi: true);
+
+			Assert.True(FaceSubjectRegistry.IsProtectedEmbeddingBlob(protectedBytes));
+			Assert.False(FaceSubjectRegistry.IsProtectedEmbeddingBlob(plainBytes));
+			// Raw little-endian float bytes must not appear verbatim inside the DPAPI-protected blob.
+			Assert.True(protectedBytes.AsSpan().IndexOf(plainBytes) < 0);
+
+			// Both DPAPI and legacy v1.0-v1.2 plaintext blobs deserialize accurately.
+			Assert.Equal(emb, FaceSubjectRegistry.DeserializeEmbedding(protectedBytes));
+			Assert.Equal(emb, FaceSubjectRegistry.DeserializeEmbedding(plainBytes));
+		}
+
+		[Fact]
+		public async Task RescanIdentity_DoesNotReuseOrdinalKeyOrInheritNameForDifferentPerson_AndDoesNotInflateSampleCount()
+		{
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_rescan_id_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			var dbPath = Path.Combine(tempDir, "playlist.db");
+			try
+			{
+				using var db = new PlaylistDatabase(dbPath);
+				var embAlice = MakeBasis(0);
+				var embBob = MakeBasis(1);
+
+				var firstScan = await db.ResolveAndSaveVideoSubjectsAsync(
+					@"C:\Videos\interview.mp4",
+					new[] { new ClassifiedFaceSubject { SubjectId = 1, AppearanceCount = 4, ScreenTimeMs = 4000, CentroidEmbedding = embAlice, EstimatedAge = 30, Gender = "Female" } },
+					linkAcrossVideos: false);
+				await db.RenameFaceSubjectAsync(firstScan[0].SubjectKey!, "Alice");
+
+				// Re-scan with a completely different person landing on SubjectId = 1.
+				var secondScan = await db.ResolveAndSaveVideoSubjectsAsync(
+					@"C:\Videos\interview.mp4",
+					new[] { new ClassifiedFaceSubject { SubjectId = 1, AppearanceCount = 5, ScreenTimeMs = 5000, CentroidEmbedding = embBob, EstimatedAge = 45, Gender = "Male" } },
+					linkAcrossVideos: false);
+
+				Assert.NotEqual(firstScan[0].SubjectKey, secondScan[0].SubjectKey);
+				Assert.NotEqual("Alice", secondScan[0].DisplayName);
+
+				// Re-scanning the same person twice must not inflate SampleCount across re-scans.
+				var thirdScan = await db.ResolveAndSaveVideoSubjectsAsync(
+					@"C:\Videos\interview.mp4",
+					new[] { new ClassifiedFaceSubject { SubjectId = 1, AppearanceCount = 5, ScreenTimeMs = 5000, CentroidEmbedding = Perturb(embBob, 0.02f, 2) } },
+					linkAcrossVideos: false);
+				var all = await db.GetAllFaceSubjectsAsync();
+				var bobRecord = Assert.Single(all, s => s.SubjectKey == thirdScan[0].SubjectKey);
+				Assert.Equal(5, bobRecord.SampleCount);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public async Task ClearAllFaceData_ErasesBytesFromDbAndWal_DeletesCorruptCopies_AndSurfacesErrors()
+		{
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_real_erase_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			var dbPath = Path.Combine(tempDir, "playlist.db");
+			var corruptCopy = dbPath + ".corrupt.20260101000000";
+			const string sentinelName = "UniqueSentinelPerson_998877";
+			try
+			{
+				await File.WriteAllTextAsync(corruptCopy, "stale-corrupt-copy-with-embeddings");
+				using (var db = new PlaylistDatabase(dbPath))
+				{
+					Assert.Equal(PlaylistDatabase.CurrentSchemaVersion, db.GetSchemaVersion());
+					var saved = await db.ResolveAndSaveVideoSubjectsAsync(
+						@"C:\Videos\secret.mp4",
+						new[] { new ClassifiedFaceSubject { SubjectId = 1, AppearanceCount = 3, ScreenTimeMs = 3000, CentroidEmbedding = MakeBasis(0), EstimatedAge = 35, Gender = "Female" } },
+						linkAcrossVideos: false);
+					await db.RenameFaceSubjectAsync(saved[0].SubjectKey!, sentinelName);
+					await db.UpsertFileAsync(new VideoFileInfo
+					{
+						FilePath = @"C:\Videos\secret.mp4",
+						Filename = "secret.mp4",
+						Directory = @"C:\Videos",
+						Metadata = new Dictionary<string, string>
+						{
+							["encoder"] = "KeepEncoder",
+							[FaceScanMetadata.SubjectsSummaryKey] = sentinelName
+						}
+					});
+
+					int cleaned = await db.ClearAllFaceDataAsync();
+					Assert.Equal(1, cleaned);
+					Assert.False(File.Exists(corruptCopy), "Quarantined corrupt DB copy must be deleted.");
+				}
+
+				var sentinelBytes = System.Text.Encoding.UTF8.GetBytes(sentinelName);
+				var dbBytes = await File.ReadAllBytesAsync(dbPath);
+				Assert.True(dbBytes.AsSpan().IndexOf(sentinelBytes) < 0, "Cleared sentinel name must not remain in playlist.db free pages.");
+				var walPath = dbPath + "-wal";
+				if (File.Exists(walPath))
+				{
+					var walBytes = await File.ReadAllBytesAsync(walPath);
+					Assert.True(walBytes.AsSpan().IndexOf(sentinelBytes) < 0, "Cleared sentinel name must not remain in playlist.db-wal.");
+				}
+
+				// Failing delete must throw / surface an error rather than returning 0 silently.
+				var disposedDb = new PlaylistDatabase(dbPath);
+				disposedDb.Dispose();
+				await Assert.ThrowsAsync<ObjectDisposedException>(() => disposedDb.ClearAllFaceDataAsync());
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public async Task DeleteFileAsync_RemovesMediaRowAndVideoFaceSubjectsAndOrphans()
+		{
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_del_video_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			var dbPath = Path.Combine(tempDir, "playlist.db");
+			try
+			{
+				using (var db = new PlaylistDatabase(dbPath))
+				{
+					await db.UpsertFileAsync(new VideoFileInfo { FilePath = @"C:\Videos\a.mp4", Filename = "a.mp4", Directory = @"C:\Videos" });
+					await db.UpsertFileAsync(new VideoFileInfo { FilePath = @"C:\Videos\b.mp4", Filename = "b.mp4", Directory = @"C:\Videos" });
+					await db.ResolveAndSaveVideoSubjectsAsync(@"C:\Videos\a.mp4",
+						new[] { new ClassifiedFaceSubject { SubjectId = 1, AppearanceCount = 2, ScreenTimeMs = 2000, CentroidEmbedding = MakeBasis(0) } },
+						linkAcrossVideos: false);
+					await db.ResolveAndSaveVideoSubjectsAsync(@"C:\Videos\b.mp4",
+						new[] { new ClassifiedFaceSubject { SubjectId = 1, AppearanceCount = 2, ScreenTimeMs = 2000, CentroidEmbedding = MakeBasis(1) } },
+						linkAcrossVideos: false);
+
+					Assert.True(await db.DeleteFileAsync(@"C:\Videos\a.mp4"));
+				}
+
+				using var reopened = new PlaylistDatabase(dbPath);
+				var files = await reopened.GetAllFilesAsync();
+				var remaining = Assert.Single(files);
+				Assert.Equal(@"C:\Videos\b.mp4", remaining.FilePath);
+				Assert.Empty(await reopened.GetVideoFaceSubjectsAsync(@"C:\Videos\a.mp4"));
+				var subjects = await reopened.GetAllFaceSubjectsAsync();
+				Assert.Single(subjects);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public async Task StructuredSubjectStorage_HandlesPunctuationInCustomNamesWithoutCorruptingMetadata()
+		{
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_struct_name_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			var dbPath = Path.Combine(tempDir, "playlist.db");
+			try
+			{
+				using var db = new PlaylistDatabase(dbPath);
+				var saved = await db.ResolveAndSaveVideoSubjectsAsync(
+					@"C:\Videos\punct.mp4",
+					new[]
+					{
+						new ClassifiedFaceSubject
+						{
+							SubjectId = 1,
+							AppearanceCount = 4,
+							ScreenTimeMs = 4000,
+							FirstSeenMs = 1000,
+							LastSeenMs = 5000,
+							CentroidEmbedding = MakeBasis(0),
+							EstimatedAge = 34,
+							AgeMin = 30,
+							AgeMax = 39,
+							AgeConfidence = 0.85f,
+							Gender = "Female",
+							GenderConfidence = 0.94f,
+							Race = "East Asian",
+							RaceConfidence = 0.80f
+						}
+					},
+					linkAcrossVideos: false);
+
+				const string trickyName = "Alice; Bob | (Director)\r\nLead";
+				await db.RenameFaceSubjectAsync(saved[0].SubjectKey!, trickyName);
+				var links = await db.GetVideoFaceSubjectsAsync(@"C:\Videos\punct.mp4");
+				Assert.Single(links);
+				Assert.Equal("Alice; Bob | (Director) Lead", links[0].DisplayName);
+				Assert.Equal(34, links[0].EstimatedAge);
+				Assert.Equal("Female", links[0].Gender);
+				Assert.Equal("East Asian", links[0].Race);
+
+				var rebuilt = FaceScanMetadata.RebuildMetadataFromStructuredRecords(
+					new Dictionary<string, string> { ["encoder"] = "Lavf", [FaceScanMetadata.ScanHashKey] = "h1" },
+					links);
+
+				Assert.Equal("1", rebuilt[FaceScanMetadata.SubjectsCountKey]);
+				Assert.Equal("Female", rebuilt[FaceScanMetadata.GendersKey]);
+				Assert.Equal("East Asian", rebuilt[FaceScanMetadata.RacesKey]);
+				Assert.Contains("Alice; Bob | (Director) Lead", rebuilt[FaceScanMetadata.SubjectsSummaryKey]);
+				Assert.Contains("30-39", rebuilt[FaceScanMetadata.AgeRangesKey]);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void StartupSweep_DeletesLeftoverScanDirsAndSnapshotsWithoutEnablingFaceFeatures()
+		{
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_sweep_{Guid.NewGuid():N}");
+			var scanSubDir = Path.Combine(tempDir, "scan_deadbeef");
+			Directory.CreateDirectory(scanSubDir);
+			File.WriteAllBytes(Path.Combine(scanSubDir, "frame_001.bmp"), new byte[16]);
+			var snapPng = Path.Combine(tempDir, "leftover.png");
+			File.WriteAllBytes(snapPng, new byte[16]);
+			try
+			{
+				MainForm.CleanUpFaceAnalysisArtifacts(tempDir);
+				Assert.False(Directory.Exists(scanSubDir));
+				Assert.False(File.Exists(snapPng));
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void FaceConsent_BlocksEnableAndScanUntilConfirmed()
+		{
+			StaTestHelper.Run(() =>
+			{
+				var tempDir = Path.Combine(Path.GetTempPath(), $"mp_consent_{Guid.NewGuid():N}");
+				Directory.CreateDirectory(tempDir);
+				try
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					using var form = new MainForm();
+					int promptCalls = 0;
+					form.FaceConsentPromptOverride = msg =>
+					{
+						promptCalls++;
+						Assert.Contains("DPAPI", msg, StringComparison.OrdinalIgnoreCase);
+						Assert.Contains("Clear Face Data", msg, StringComparison.OrdinalIgnoreCase);
+						return false;
+					};
+
+					Assert.False(form.EnsureFaceAnalysisConsent("Test Enable"));
+					Assert.Equal(1, promptCalls);
+					Assert.False(form.FaceConsentAccepted);
+
+					// Confirming once grants consent and persists state.
+					form.FaceConsentPromptOverride = _ => { promptCalls++; return true; };
+					Assert.True(form.EnsureFaceAnalysisConsent("Test Enable"));
+					Assert.Equal(2, promptCalls);
+					Assert.True(form.FaceConsentAccepted);
+
+					// Second check does not re-prompt.
+					Assert.True(form.EnsureFaceAnalysisConsent("Second Action"));
+					Assert.Equal(2, promptCalls);
+				}
+				finally
+				{
+					try { Directory.Delete(tempDir, recursive: true); } catch { }
+				}
+			});
+		}
+
+		[Fact]
 		public async Task PersistentDiskDatabase_ClearFaceMetadata_StripsFaceTagsAndKeepsContainerMetadata()
 		{
 			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_disk_clear_{Guid.NewGuid():N}");

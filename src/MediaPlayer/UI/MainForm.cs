@@ -56,6 +56,7 @@ namespace MediaPlayer
 		private bool _faceAnalysisEstimateRace;
 		private bool _faceAnalysisAutoScanPlaylist;
 		private bool _faceAnalysisLinkAcrossVideos;
+		private bool _faceAnalysisConsentAccepted;
 		private Rectangle _previousBounds;
 		private FormWindowState _windowStateBeforeFullscreen = FormWindowState.Normal;
 		private PlaylistViewMode _playlistViewMode = PlaylistViewMode.Details;
@@ -222,6 +223,8 @@ namespace MediaPlayer
 			BeginInvoke((Action)StoreOriginalBounds);
 
 			await InitializeDatabaseAsync();
+			await Task.Run(() => CleanUpFaceAnalysisArtifacts(AppPaths.FaceSnapshotsDirectory)).ConfigureAwait(true);
+			await RestoreSavedPlaylistAsync();
 			SetStatus("Ready");
 			IsReady = true;
 			Logger.Log(Logger.Level.Info, "MainForm ready");
@@ -332,6 +335,7 @@ namespace MediaPlayer
 						new MediaScanner());
 				}).ConfigureAwait(true);
 				_playlistDatabase = playlistDb;
+				_playlistDatabase.DatabaseQuarantined += msg => UiHelpers.SafeInvoke(this, () => SetStatus(msg), "PlaylistDbQuarantined");
 				_thumbnailCache = thumbCache;
 				_scanner = scanner;
 				_thumbnailCache.FfmpegMissing += OnFfmpegMissing;

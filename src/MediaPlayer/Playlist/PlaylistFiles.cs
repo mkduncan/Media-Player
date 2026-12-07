@@ -20,6 +20,8 @@ namespace MediaPlayer
 		public Dictionary<string, string>? Metadata { get; set; }
 	}
 
+	internal readonly record struct PlaylistLoadResult(List<PlaylistEntry> Entries, bool Truncated);
+
 	/// <summary>Reads and writes M3U/M3U8, XSPF, and JSON playlists.</summary>
 	internal static class PlaylistFiles
 	{
@@ -40,7 +42,10 @@ namespace MediaPlayer
 
 		/// <summary>Loads a playlist. Throws <see cref="NotSupportedException"/> for unknown formats and
 		/// <see cref="InvalidDataException"/> for files over <see cref="MaxFileBytes"/>.</summary>
-		public static List<PlaylistEntry> Load(string filePath)
+		public static List<PlaylistEntry> Load(string filePath) => LoadWithReport(filePath).Entries;
+
+		/// <summary>Loads a playlist and reports whether reading stopped at <see cref="MaxEntries"/>.</summary>
+		public static PlaylistLoadResult LoadWithReport(string filePath)
 		{
 			var info = new FileInfo(filePath);
 			if (!info.Exists) throw new FileNotFoundException("Playlist file not found.", filePath);
@@ -54,23 +59,32 @@ namespace MediaPlayer
 			var bytes = File.ReadAllBytes(filePath);
 			return Path.GetExtension(filePath).ToLowerInvariant() switch
 			{
-				".m3u" or ".m3u8" => ParseM3u(DecodeText(bytes), baseDir),
-				".xspf" => ParseXspf(bytes, baseDir),
-				".json" => ParseJson(DecodeText(bytes), baseDir),
-				_ when LooksLikeM3u(bytes) => ParseM3u(DecodeText(bytes), baseDir),
+				".m3u" or ".m3u8" => ParseM3uWithReport(DecodeText(bytes), baseDir),
+				".xspf" => ParseXspfWithReport(bytes, baseDir),
+				".json" => ParseJsonWithReport(DecodeText(bytes), baseDir),
+				_ when LooksLikeM3u(bytes) => ParseM3uWithReport(DecodeText(bytes), baseDir),
 				var ext => throw new NotSupportedException(
 					$"\"{ext}\" is not a supported playlist format. Use M3U, M3U8, XSPF, or JSON.")
 			};
 		}
 
 		/// <summary>Writes the playlist in the format named by the extension. The file is written to a temp
-		/// sibling first and moved into place, so a failed save never destroys an existing playlist.</summary>
-		public static void Save(string filePath, IReadOnlyList<VideoFileInfo> files)
+		/// sibling first and moved into place, so a failed save never destroys an existing playlist.
+		/// Enforces <see cref="MaxEntries"/> and <see cref="MaxFileBytes"/> so saved files can always be reopened,
+		/// and omits <c>face_*</c> metadata tags unless <paramref name="includeFaceMetadata"/> is explicitly true.</summary>
+		public static void Save(string filePath, IReadOnlyList<VideoFileInfo> files, bool includeFaceMetadata = false)
 		{
+			if (files.Count > MaxEntries)
+			{
+				throw new InvalidDataException(
+					$"The playlist has {files.Count:N0} entries; the maximum supported count is {MaxEntries:N0}.");
+			}
+
 			var tempPath = filePath + ".tmp";
 			try
 			{
-				switch (Path.GetExtension(filePath).ToLowerInvariant())
+				var ext = Path.GetExtension(filePath).ToLowerInvariant();
+				switch (ext)
 				{
 					case ".xspf":
 						using (var stream = File.Create(tempPath))
@@ -79,12 +93,27 @@ namespace MediaPlayer
 						}
 						break;
 					case ".json":
-						File.WriteAllText(tempPath, BuildJson(files), new UTF8Encoding(false));
+						var json = BuildJson(files, includeFaceMetadata, indented: files.Count <= 2_000);
+						File.WriteAllText(tempPath, json, new UTF8Encoding(false));
+						if (new FileInfo(tempPath).Length > MaxFileBytes)
+						{
+							// Compact JSON without per-entry metadata dictionary if full export exceeds 16 MB.
+							var compactNoMeta = BuildJson(files, includeFaceMetadata: false, indented: false, includeMetadata: false);
+							File.WriteAllText(tempPath, compactNoMeta, new UTF8Encoding(false));
+						}
 						break;
 					default:
 						File.WriteAllText(tempPath, BuildM3u(files), new UTF8Encoding(false));
 						break;
 				}
+
+				var writtenBytes = new FileInfo(tempPath).Length;
+				if (writtenBytes > MaxFileBytes)
+				{
+					throw new InvalidDataException(
+						$"The exported playlist would be {writtenBytes / (1024 * 1024.0):F1} MB, exceeding the {MaxFileBytes / (1024 * 1024)} MB limit.");
+				}
+
 				File.Move(tempPath, filePath, overwrite: true);
 			}
 			finally
@@ -93,9 +122,13 @@ namespace MediaPlayer
 			}
 		}
 
-		internal static List<PlaylistEntry> ParseM3u(string text, string baseDir)
+		internal static List<PlaylistEntry> ParseM3u(string text, string baseDir) =>
+			ParseM3uWithReport(text, baseDir).Entries;
+
+		internal static PlaylistLoadResult ParseM3uWithReport(string text, string baseDir)
 		{
 			var entries = new List<PlaylistEntry>();
+			bool truncated = false;
 			string? pendingTitle = null;
 			long pendingDurationMs = 0;
 			foreach (var rawLine in text.Split('\n'))
@@ -119,21 +152,28 @@ namespace MediaPlayer
 
 				if (TryResolveLocation(line, baseDir, out var path))
 				{
+					if (entries.Count >= MaxEntries)
+					{
+						truncated = true;
+						break;
+					}
 					entries.Add(new PlaylistEntry
 					{
 						FilePath = path,
 						Title = pendingTitle ?? string.Empty,
 						DurationMs = pendingDurationMs
 					});
-					if (entries.Count >= MaxEntries) break;
 				}
 				pendingTitle = null;
 				pendingDurationMs = 0;
 			}
-			return entries;
+			return new PlaylistLoadResult(entries, truncated);
 		}
 
-		internal static List<PlaylistEntry> ParseXspf(byte[] content, string baseDir)
+		internal static List<PlaylistEntry> ParseXspf(byte[] content, string baseDir) =>
+			ParseXspfWithReport(content, baseDir).Entries;
+
+		internal static PlaylistLoadResult ParseXspfWithReport(byte[] content, string baseDir)
 		{
 			var settings = new XmlReaderSettings
 			{
@@ -151,10 +191,16 @@ namespace MediaPlayer
 
 			var ns = doc.Root?.Name.Namespace ?? XNamespace.None;
 			var entries = new List<PlaylistEntry>();
+			bool truncated = false;
 			foreach (var track in doc.Descendants(ns + "track"))
 			{
 				var location = track.Element(ns + "location")?.Value;
 				if (location == null || !TryResolveLocation(location, baseDir, out var path, uriEscaped: true)) continue;
+				if (entries.Count >= MaxEntries)
+				{
+					truncated = true;
+					break;
+				}
 
 				long.TryParse(track.Element(ns + "duration")?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var durationMs);
 				entries.Add(new PlaylistEntry
@@ -166,12 +212,14 @@ namespace MediaPlayer
 					Comment = track.Element(ns + "annotation")?.Value ?? string.Empty,
 					DurationMs = Math.Clamp(durationMs, 0, VideoFileInfo.MaxSafeDurationMs)
 				});
-				if (entries.Count >= MaxEntries) break;
 			}
-			return entries;
+			return new PlaylistLoadResult(entries, truncated);
 		}
 
-		internal static List<PlaylistEntry> ParseJson(string json, string baseDir)
+		internal static List<PlaylistEntry> ParseJson(string json, string baseDir) =>
+			ParseJsonWithReport(json, baseDir).Entries;
+
+		internal static PlaylistLoadResult ParseJsonWithReport(string json, string baseDir)
 		{
 			var parsed = JsonConvert.DeserializeObject<List<PlaylistEntry?>>(json, new JsonSerializerSettings
 			{
@@ -180,9 +228,15 @@ namespace MediaPlayer
 			}) ?? new List<PlaylistEntry?>();
 
 			var entries = new List<PlaylistEntry>();
+			bool truncated = false;
 			foreach (var entry in parsed)
 			{
 				if (entry == null || !TryResolveLocation(entry.FilePath ?? string.Empty, baseDir, out var path)) continue;
+				if (entries.Count >= MaxEntries)
+				{
+					truncated = true;
+					break;
+				}
 				entries.Add(new PlaylistEntry
 				{
 					FilePath = path,
@@ -194,9 +248,8 @@ namespace MediaPlayer
 					DurationMs = Math.Clamp(entry.DurationMs, 0, VideoFileInfo.MaxSafeDurationMs),
 					Metadata = entry.Metadata is { Count: > 0 } ? new Dictionary<string, string>(entry.Metadata) : null
 				});
-				if (entries.Count >= MaxEntries) break;
 			}
-			return entries;
+			return new PlaylistLoadResult(entries, truncated);
 		}
 
 		internal static string BuildM3u(IReadOnlyList<VideoFileInfo> files)
@@ -257,18 +310,35 @@ namespace MediaPlayer
 			return sb.ToString();
 		}
 
-		internal static string BuildJson(IReadOnlyList<VideoFileInfo> files) =>
-			JsonConvert.SerializeObject(files.Select(f => new PlaylistEntry
+		internal static string BuildJson(
+			IReadOnlyList<VideoFileInfo> files,
+			bool includeFaceMetadata = false,
+			bool indented = true,
+			bool includeMetadata = true) =>
+			JsonConvert.SerializeObject(files.Select(f =>
 			{
-				FilePath = f.FilePath,
-				Title = string.IsNullOrWhiteSpace(f.Title) ? f.Filename : f.Title,
-				Artist = f.Artist,
-				Album = f.Album,
-				Genre = f.Genre,
-				Comment = f.Comment,
-				DurationMs = f.DurationMs,
-				Metadata = f.Metadata.Count > 0 ? new Dictionary<string, string>(f.Metadata) : null
-			}), Newtonsoft.Json.Formatting.Indented);
+				Dictionary<string, string>? exportedMeta = null;
+				if (includeMetadata && f.Metadata.Count > 0)
+				{
+					var filtered = includeFaceMetadata
+						? new Dictionary<string, string>(f.Metadata)
+						: f.Metadata
+							.Where(kv => !FaceAnalysis.FaceScanMetadata.IsFaceMetadataKey(kv.Key))
+							.ToDictionary(kv => kv.Key, kv => kv.Value);
+					if (filtered.Count > 0) exportedMeta = filtered;
+				}
+				return new PlaylistEntry
+				{
+					FilePath = f.FilePath,
+					Title = string.IsNullOrWhiteSpace(f.Title) ? f.Filename : f.Title,
+					Artist = f.Artist,
+					Album = f.Album,
+					Genre = f.Genre,
+					Comment = f.Comment,
+					DurationMs = f.DurationMs,
+					Metadata = exportedMeta
+				};
+			}), indented ? Newtonsoft.Json.Formatting.Indented : Newtonsoft.Json.Formatting.None);
 
 		/// <summary>Resolves a playlist location (absolute local path, relative path, or hostless file:/// URI)
 		/// to an absolute local filesystem path. UNC paths, <c>file://host</c> URIs, device/extended paths

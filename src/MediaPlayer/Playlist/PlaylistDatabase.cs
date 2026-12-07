@@ -12,11 +12,16 @@ namespace MediaPlayer
 {
 	public sealed class PlaylistDatabase : IDisposable
 	{
+		public const int CurrentSchemaVersion = 3;
+
 		private readonly string _dbPath;
 		private SqliteConnection? _connection;
 		private readonly SemaphoreSlim _semaphore = new(1, 1);
 		private readonly CancellationTokenSource _disposeCts = new();
 		private bool _disposed;
+
+		/// <summary>Raised whenever a corrupt playlist database is quarantined and recreated.</summary>
+		public event Action<string>? DatabaseQuarantined;
 
 		public PlaylistDatabase(string dbPath)
 		{
@@ -37,6 +42,32 @@ namespace MediaPlayer
 				CloseConnection();
 				QuarantineCorruptDatabaseFiles(_dbPath);
 				OpenAndInitializeSchema();
+				DatabaseQuarantined?.Invoke($"Playlist database was corrupted and recreated ({Path.GetFileName(_dbPath)})");
+			}
+		}
+
+		private void RecoverFromPostOpenCorruption(SqliteException ex)
+		{
+			Logger.Log(Logger.Level.Warning, $"Playlist database corruption detected after open ({ex.Message}); quarantining and recreating {_dbPath}");
+			CloseConnection();
+			QuarantineCorruptDatabaseFiles(_dbPath);
+			OpenAndInitializeSchema();
+			DatabaseQuarantined?.Invoke($"Playlist database was corrupted and recreated ({Path.GetFileName(_dbPath)})");
+		}
+
+		public int GetSchemaVersion()
+		{
+			if (_disposed || _connection == null) return 0;
+			_semaphore.Wait(_disposeCts.Token);
+			try
+			{
+				using var cmd = new SqliteCommand("PRAGMA user_version;", _connection);
+				var val = cmd.ExecuteScalar();
+				return val != null && val != DBNull.Value ? Convert.ToInt32(val) : 0;
+			}
+			finally
+			{
+				_semaphore.Release();
 			}
 		}
 
@@ -69,6 +100,7 @@ namespace MediaPlayer
 					);";
 				using var cmd = new SqliteCommand(createTable, _connection, txn);
 				cmd.ExecuteNonQuery();
+				EnsureColumnExists("MediaFiles", "LastPlayed", "TEXT", txn);
 				EnsureColumnExists("MediaFiles", "FaceScanHash", "TEXT", txn);
 				EnsureColumnExists("MediaFiles", "FaceSubjectsSummary", "TEXT", txn);
 				EnsureColumnExists("MediaFiles", "Metadata", "TEXT", txn);
@@ -99,11 +131,36 @@ namespace MediaPlayer
 						ScreenTimeMs INTEGER NOT NULL DEFAULT 0,
 						FirstSeenMs INTEGER NOT NULL DEFAULT 0,
 						LastSeenMs INTEGER NOT NULL DEFAULT 0,
+						EstimatedAge INTEGER,
+						AgeMin INTEGER,
+						AgeMax INTEGER,
+						AgeBucket TEXT NOT NULL DEFAULT '',
+						AgeConfidence REAL NOT NULL DEFAULT 0,
+						AgeUncertain INTEGER NOT NULL DEFAULT 0,
+						Gender TEXT NOT NULL DEFAULT '',
+						GenderConfidence REAL NOT NULL DEFAULT 0,
+						GenderUncertain INTEGER NOT NULL DEFAULT 0,
+						Race TEXT NOT NULL DEFAULT '',
+						RaceConfidence REAL NOT NULL DEFAULT 0,
+						RaceUncertain INTEGER NOT NULL DEFAULT 0,
 						PRIMARY KEY (FilePath, LocalSubjectId)
 					);
 					CREATE INDEX IF NOT EXISTS idx_vfs_subjectkey ON VideoFaceSubjects(SubjectKey);";
 				using (var faceCmd = new SqliteCommand(createFaceTables, _connection, txn)) faceCmd.ExecuteNonQuery();
 				EnsureColumnExists("FaceSubjects", "AttributesSummary", "TEXT NOT NULL DEFAULT ''", txn);
+				EnsureColumnExists("VideoFaceSubjects", "EstimatedAge", "INTEGER", txn);
+				EnsureColumnExists("VideoFaceSubjects", "AgeMin", "INTEGER", txn);
+				EnsureColumnExists("VideoFaceSubjects", "AgeMax", "INTEGER", txn);
+				EnsureColumnExists("VideoFaceSubjects", "AgeBucket", "TEXT NOT NULL DEFAULT ''", txn);
+				EnsureColumnExists("VideoFaceSubjects", "AgeConfidence", "REAL NOT NULL DEFAULT 0", txn);
+				EnsureColumnExists("VideoFaceSubjects", "AgeUncertain", "INTEGER NOT NULL DEFAULT 0", txn);
+				EnsureColumnExists("VideoFaceSubjects", "Gender", "TEXT NOT NULL DEFAULT ''", txn);
+				EnsureColumnExists("VideoFaceSubjects", "GenderConfidence", "REAL NOT NULL DEFAULT 0", txn);
+				EnsureColumnExists("VideoFaceSubjects", "GenderUncertain", "INTEGER NOT NULL DEFAULT 0", txn);
+				EnsureColumnExists("VideoFaceSubjects", "Race", "TEXT NOT NULL DEFAULT ''", txn);
+				EnsureColumnExists("VideoFaceSubjects", "RaceConfidence", "REAL NOT NULL DEFAULT 0", txn);
+				EnsureColumnExists("VideoFaceSubjects", "RaceUncertain", "INTEGER NOT NULL DEFAULT 0", txn);
+				using (var verCmd = new SqliteCommand($"PRAGMA user_version = {CurrentSchemaVersion};", _connection, txn)) verCmd.ExecuteNonQuery();
 				txn.Commit();
 			}
 			catch (Exception ex)
@@ -173,68 +230,123 @@ namespace MediaPlayer
 			if (_disposed) return (0, files.Count);
 			if (files.Count == 0) return (0, 0);
 			bool acquired = false;
-			int succeeded = 0;
-			int failed = 0;
 			try
 			{
 				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
 				acquired = true;
-				using var txn = _connection!.BeginTransaction();
-				const string sql = @"
-					INSERT OR REPLACE INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata)
-					VALUES (@FilePath, @Filename, @Directory, @DurationMs, @LastPlayed, @FaceScanHash, @FaceSubjectsSummary, @Metadata);";
-				using var cmd = new SqliteCommand(sql, _connection, txn);
-				var filePathParam = cmd.Parameters.Add("@FilePath", SqliteType.Text);
-				var filenameParam = cmd.Parameters.Add("@Filename", SqliteType.Text);
-				var directoryParam = cmd.Parameters.Add("@Directory", SqliteType.Text);
-				var durationParam = cmd.Parameters.Add("@DurationMs", SqliteType.Integer);
-				var lastPlayedParam = cmd.Parameters.Add("@LastPlayed", SqliteType.Text);
-				var faceScanHashParam = cmd.Parameters.Add("@FaceScanHash", SqliteType.Text);
-				var faceSubjectsSummaryParam = cmd.Parameters.Add("@FaceSubjectsSummary", SqliteType.Text);
-				var metadataParam = cmd.Parameters.Add("@Metadata", SqliteType.Text);
-				var lastPlayed = DateTime.UtcNow.ToString("O");
-				foreach (var info in files)
+				for (int attempt = 0; attempt < 2; attempt++)
 				{
+					int succeeded = 0;
+					int failed = 0;
 					try
 					{
-						filePathParam.Value = info.FilePath;
-						filenameParam.Value = info.Filename;
-						directoryParam.Value = info.Directory;
-						durationParam.Value = info.DurationMs;
-						lastPlayedParam.Value = lastPlayed;
-						faceScanHashParam.Value = FaceScanMetadata.GetScanHash(info);
-						faceSubjectsSummaryParam.Value = FaceScanMetadata.GetSubjectsDisplay(info);
-						metadataParam.Value = info.Metadata.Count > 0
-							? JsonSerializer.Serialize(info.Metadata)
-							: string.Empty;
-						cmd.ExecuteNonQuery();
-						succeeded++;
+						using var txn = _connection!.BeginTransaction();
+						const string sql = @"
+							INSERT OR REPLACE INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata)
+							VALUES (@FilePath, @Filename, @Directory, @DurationMs, @LastPlayed, @FaceScanHash, @FaceSubjectsSummary, @Metadata);";
+						using var cmd = new SqliteCommand(sql, _connection, txn);
+						var filePathParam = cmd.Parameters.Add("@FilePath", SqliteType.Text);
+						var filenameParam = cmd.Parameters.Add("@Filename", SqliteType.Text);
+						var directoryParam = cmd.Parameters.Add("@Directory", SqliteType.Text);
+						var durationParam = cmd.Parameters.Add("@DurationMs", SqliteType.Integer);
+						var lastPlayedParam = cmd.Parameters.Add("@LastPlayed", SqliteType.Text);
+						var faceScanHashParam = cmd.Parameters.Add("@FaceScanHash", SqliteType.Text);
+						var faceSubjectsSummaryParam = cmd.Parameters.Add("@FaceSubjectsSummary", SqliteType.Text);
+						var metadataParam = cmd.Parameters.Add("@Metadata", SqliteType.Text);
+						var lastPlayed = DateTime.UtcNow.ToString("O");
+						foreach (var info in files)
+						{
+							try
+							{
+								filePathParam.Value = info.FilePath;
+								filenameParam.Value = info.Filename;
+								directoryParam.Value = info.Directory;
+								durationParam.Value = info.DurationMs;
+								lastPlayedParam.Value = lastPlayed;
+								faceScanHashParam.Value = FaceScanMetadata.GetScanHash(info);
+								faceSubjectsSummaryParam.Value = FaceScanMetadata.GetSubjectsDisplay(info);
+								metadataParam.Value = info.Metadata.Count > 0
+									? JsonSerializer.Serialize(info.Metadata)
+									: string.Empty;
+								cmd.ExecuteNonQuery();
+								succeeded++;
+							}
+							catch (SqliteException ex) when (IsCorruptionError(ex))
+							{
+								throw;
+							}
+							catch (Exception ex)
+							{
+								Logger.Log(Logger.Level.Warning, $"UpsertFile failed for {info.FilePath}: {ex.Message}");
+								failed++;
+							}
+						}
+						if (failed == files.Count)
+						{
+							txn.Rollback();
+						}
+						else
+						{
+							txn.Commit();
+						}
+						return (succeeded, failed);
 					}
-					catch (Exception ex)
+					catch (SqliteException ex) when (attempt == 0 && IsCorruptionError(ex))
 					{
-						Logger.Log(Logger.Level.Warning, $"UpsertFile failed for {info.FilePath}: {ex.Message}");
-						failed++;
+						RecoverFromPostOpenCorruption(ex);
 					}
 				}
-				if (failed == files.Count)
-				{
-					txn.Rollback();
-				}
-				else
-				{
-					txn.Commit();
-				}
-				return (succeeded, failed);
+				return (0, files.Count);
 			}
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Warning, $"UpsertFiles batch failed: {ex.Message}");
-				return (succeeded, files.Count - succeeded);
+				return (0, files.Count);
 			}
 			finally
 			{
 				if (acquired) _semaphore.Release();
 			}
+		}
+
+		public async Task<List<VideoFileInfo>> GetAllFilesAsync()
+		{
+			var results = new List<VideoFileInfo>();
+			if (_disposed) return results;
+			bool acquired = false;
+			try
+			{
+				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
+				acquired = true;
+				for (int attempt = 0; attempt < 2; attempt++)
+				{
+					results.Clear();
+					try
+					{
+						const string sql = "SELECT FilePath, Filename, Directory, DurationMs, Metadata FROM MediaFiles ORDER BY rowid ASC;";
+						using var cmd = new SqliteCommand(sql, _connection);
+						using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
+						while (await reader.ReadAsync().ConfigureAwait(false))
+						{
+							results.Add(ReadVideoFileInfo(reader));
+						}
+						return results;
+					}
+					catch (SqliteException ex) when (attempt == 0 && IsCorruptionError(ex))
+					{
+						RecoverFromPostOpenCorruption(ex);
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Warning, $"GetAllFiles failed: {ex.Message}");
+			}
+			finally
+			{
+				if (acquired) _semaphore.Release();
+			}
+			return results;
 		}
 
 		public async Task<VideoFileInfo?> GetFileAsync(string filePath)
@@ -245,14 +357,24 @@ namespace MediaPlayer
 			{
 				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
 				acquired = true;
-				const string sql = "SELECT FilePath, Filename, Directory, DurationMs, Metadata FROM MediaFiles WHERE FilePath = @FilePath";
-				using var cmd = new SqliteCommand(sql, _connection);
-
-				cmd.Parameters.AddWithValue("@FilePath", filePath);
-				using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
-				if (await reader.ReadAsync().ConfigureAwait(false))
+				for (int attempt = 0; attempt < 2; attempt++)
 				{
-					return ReadVideoFileInfo(reader);
+					try
+					{
+						const string sql = "SELECT FilePath, Filename, Directory, DurationMs, Metadata FROM MediaFiles WHERE FilePath = @FilePath";
+						using var cmd = new SqliteCommand(sql, _connection);
+						cmd.Parameters.AddWithValue("@FilePath", filePath);
+						using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
+						if (await reader.ReadAsync().ConfigureAwait(false))
+						{
+							return ReadVideoFileInfo(reader);
+						}
+						return null;
+					}
+					catch (SqliteException ex) when (attempt == 0 && IsCorruptionError(ex))
+					{
+						RecoverFromPostOpenCorruption(ex);
+					}
 				}
 			}
 			catch
@@ -299,10 +421,11 @@ namespace MediaPlayer
 		}
 
 		/// <summary>
-		/// Deletes a file from the playlist database by its file path.
+		/// Deletes a file from the playlist database along with its per-video face subject links
+		/// and any orphaned face subject records no longer linked to any video.
 		/// </summary>
 		/// <param name="filePath">Path to the file to delete</param>
-		/// <returns>True if a record was deleted, false if the file was not found or an error occurred.</returns>
+		/// <returns>True if any playlist or face-link record was deleted.</returns>
 		public async Task<bool> DeleteFileAsync(string filePath)
 		{
 			if (_disposed) return false;
@@ -312,11 +435,29 @@ namespace MediaPlayer
 			{
 				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
 				acquired = true;
-				const string sql = "DELETE FROM MediaFiles WHERE FilePath = @FilePath";
-				using var cmd = new SqliteCommand(sql, _connection);
-				cmd.Parameters.AddWithValue("@FilePath", filePath);
-				var rowsAffected = await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
-				return rowsAffected > 0;
+				using (var sec = new SqliteCommand("PRAGMA secure_delete = ON;", _connection))
+				{
+					sec.ExecuteNonQuery();
+				}
+				using var txn = _connection!.BeginTransaction();
+				int mediaDeleted;
+				using (var cmd = new SqliteCommand("DELETE FROM MediaFiles WHERE FilePath = @FilePath;", _connection, txn))
+				{
+					cmd.Parameters.AddWithValue("@FilePath", filePath);
+					mediaDeleted = cmd.ExecuteNonQuery();
+				}
+				int vfsDeleted;
+				using (var cmdVfs = new SqliteCommand("DELETE FROM VideoFaceSubjects WHERE FilePath = @FilePath;", _connection, txn))
+				{
+					cmdVfs.Parameters.AddWithValue("@FilePath", filePath);
+					vfsDeleted = cmdVfs.ExecuteNonQuery();
+				}
+				if (vfsDeleted > 0)
+				{
+					PruneOrphanedFaceSubjectsCore(txn, includeUserEdited: true);
+				}
+				txn.Commit();
+				return mediaDeleted > 0 || vfsDeleted > 0;
 			}
 			catch (Exception ex)
 			{
@@ -326,6 +467,78 @@ namespace MediaPlayer
 			finally
 			{
 				if (acquired) _semaphore.Release();
+			}
+		}
+
+		/// <summary>Removes all saved playlist rows (and their per-video face links and orphaned face subjects).</summary>
+		public async Task<int> ClearAllMediaFilesAsync()
+		{
+			if (_disposed) return 0;
+			bool acquired = false;
+			try
+			{
+				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
+				acquired = true;
+				using (var sec = new SqliteCommand("PRAGMA secure_delete = ON;", _connection))
+				{
+					sec.ExecuteNonQuery();
+				}
+				using var txn = _connection!.BeginTransaction();
+				int deleted;
+				using (var delMedia = new SqliteCommand("DELETE FROM MediaFiles;", _connection, txn))
+				{
+					deleted = delMedia.ExecuteNonQuery();
+				}
+				using (var delVfs = new SqliteCommand("DELETE FROM VideoFaceSubjects;", _connection, txn))
+				{
+					delVfs.ExecuteNonQuery();
+				}
+				PruneOrphanedFaceSubjectsCore(txn, includeUserEdited: true);
+				txn.Commit();
+				return deleted;
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Warning, $"ClearAllMediaFiles failed: {ex.Message}");
+				return 0;
+			}
+			finally
+			{
+				if (acquired) _semaphore.Release();
+			}
+		}
+
+		private void PruneOrphanedFaceSubjectsCore(SqliteTransaction txn, bool includeUserEdited, HashSet<string>? candidateKeys = null)
+		{
+			var sql = includeUserEdited
+				? @"DELETE FROM FaceSubjects
+					WHERE SubjectKey NOT IN (SELECT DISTINCT SubjectKey FROM VideoFaceSubjects)
+					  AND SubjectKey NOT IN (SELECT DISTINCT MergedIntoKey FROM FaceSubjects WHERE MergedIntoKey IS NOT NULL AND MergedIntoKey != '');"
+				: @"DELETE FROM FaceSubjects
+					WHERE IsUserEdited = 0 AND (DisplayName IS NULL OR DisplayName = '')
+					  AND SubjectKey NOT IN (SELECT DISTINCT SubjectKey FROM VideoFaceSubjects)
+					  AND SubjectKey NOT IN (SELECT DISTINCT MergedIntoKey FROM FaceSubjects WHERE MergedIntoKey IS NOT NULL AND MergedIntoKey != '');";
+
+			if (candidateKeys == null)
+			{
+				using var cmd = new SqliteCommand(sql, _connection, txn);
+				cmd.ExecuteNonQuery();
+				return;
+			}
+
+			if (candidateKeys.Count == 0) return;
+			using var perKey = new SqliteCommand(
+				@"DELETE FROM FaceSubjects
+				  WHERE SubjectKey = @Key
+				    AND IsUserEdited = 0 AND (DisplayName IS NULL OR DisplayName = '')
+				    AND SubjectKey NOT IN (SELECT DISTINCT SubjectKey FROM VideoFaceSubjects)
+				    AND SubjectKey NOT IN (SELECT DISTINCT MergedIntoKey FROM FaceSubjects WHERE MergedIntoKey IS NOT NULL AND MergedIntoKey != '');",
+				_connection, txn);
+			var pKey = perKey.Parameters.Add("@Key", SqliteType.Text);
+			foreach (var key in candidateKeys)
+			{
+				pKey.Value = key;
+				perKey.ExecuteNonQuery();
 			}
 		}
 
@@ -358,33 +571,53 @@ namespace MediaPlayer
 				using var txn = _connection!.BeginTransaction();
 				var allSubjects = LoadAllFaceSubjectsCore(txn);
 				var priorVideoRows = LoadVideoFaceSubjectsCore(filePath, txn);
+				var priorVideoKeys = new HashSet<string>(priorVideoRows.Select(r => r.SubjectKey), StringComparer.OrdinalIgnoreCase);
+				var priorVideoSamplesByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+				foreach (var prior in priorVideoRows)
+				{
+					var canonical = FaceSubjectRegistry.ResolveCanonicalKey(prior.SubjectKey, allSubjects);
+					priorVideoSamplesByKey.TryGetValue(canonical, out var sum);
+					priorVideoSamplesByKey[canonical] = sum + Math.Max(1, prior.AppearanceCount);
+				}
 
 				var resolved = new List<ClassifiedFaceSubject>(subjects.Count);
 				var usedCanonicalKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-				for (int i = 0; i < subjects.Count; i++)
+				// 1. Greedy optimal one-to-one same-video matching by embedding similarity (preserves names & merges without stealing).
+				var sameVideoMatches = new Dictionary<int, string>();
+				if (priorVideoRows.Count > 0 && subjects.Count > 0)
 				{
-					var subj = subjects[i];
-					string? matchedKey = null;
-
-					// 1. Try to re-match prior subjects from this same video (preserves user names & merges on re-scan).
-					if (subj.CentroidEmbedding.Length > 0 && priorVideoRows.Count > 0)
+					var candidates = new List<(int SubjIdx, string CanonicalKey, float Sim)>();
+					for (int i = 0; i < subjects.Count; i++)
 					{
-						float bestSim = FaceSubjectRegistry.SameVideoRelinkCosineThreshold;
+						var subj = subjects[i];
+						if (subj.CentroidEmbedding.Length == 0) continue;
 						foreach (var prior in priorVideoRows)
 						{
 							if (prior.Embedding.Length != subj.CentroidEmbedding.Length) continue;
 							float sim = FaceSubjectClusterer.CosineSimilarity(subj.CentroidEmbedding, prior.Embedding);
-							if (sim >= bestSim)
+							if (sim >= FaceSubjectRegistry.SameVideoRelinkCosineThreshold)
 							{
-								bestSim = sim;
-								matchedKey = FaceSubjectRegistry.ResolveCanonicalKey(prior.SubjectKey, allSubjects);
+								var canonical = FaceSubjectRegistry.ResolveCanonicalKey(prior.SubjectKey, allSubjects);
+								candidates.Add((i, canonical, sim));
 							}
 						}
 					}
+					candidates.Sort((a, b) => b.Sim.CompareTo(a.Sim));
+					foreach (var cand in candidates)
+					{
+						if (sameVideoMatches.ContainsKey(cand.SubjIdx)) continue;
+						if (!usedCanonicalKeys.Add(cand.CanonicalKey)) continue;
+						sameVideoMatches[cand.SubjIdx] = cand.CanonicalKey;
+					}
+				}
 
-					// 2. If opted in to cross-video linking, try matching against all active subjects in the registry,
-					// preferring user-named / user-edited canonical subjects when embeddings match closely.
+				for (int i = 0; i < subjects.Count; i++)
+				{
+					var subj = subjects[i];
+					bool matchedSameVideo = sameVideoMatches.TryGetValue(i, out var matchedKey);
+
+					// 2. If opted in to cross-video linking, try matching against active canonical subjects in the registry.
 					if (matchedKey == null && linkAcrossVideos && subj.CentroidEmbedding.Length > 0)
 					{
 						float bestScore = FaceSubjectRegistry.CrossVideoLinkCosineThreshold;
@@ -404,29 +637,58 @@ namespace MediaPlayer
 								matchedKey = rec.SubjectKey;
 							}
 						}
-					}
-
-					// 3. Fallback: deterministic video-scoped key.
-					if (string.IsNullOrWhiteSpace(matchedKey))
-					{
-						matchedKey = FaceSubjectRegistry.CreateVideoScopedKey(filePath, subj.SubjectId);
-						if (allSubjects.ContainsKey(matchedKey))
+						if (matchedKey != null)
 						{
-							matchedKey = FaceSubjectRegistry.ResolveCanonicalKey(matchedKey, allSubjects);
+							usedCanonicalKeys.Add(matchedKey);
 						}
 					}
 
-					usedCanonicalKeys.Add(matchedKey);
+					// 3. Unmatched subject: NEVER reuse an existing vid:<hash>:<n> record from another identity.
+					if (string.IsNullOrWhiteSpace(matchedKey))
+					{
+						var ordinalKey = FaceSubjectRegistry.CreateVideoScopedKey(filePath, subj.SubjectId);
+						if (!allSubjects.ContainsKey(ordinalKey) && !usedCanonicalKeys.Contains(ordinalKey))
+						{
+							matchedKey = ordinalKey;
+						}
+						else
+						{
+							do
+							{
+								matchedKey = FaceSubjectRegistry.CreateUniqueVideoScopedKey(filePath);
+							}
+							while (allSubjects.ContainsKey(matchedKey) || usedCanonicalKeys.Contains(matchedKey));
+						}
+						usedCanonicalKeys.Add(matchedKey);
+					}
+
 					allSubjects.TryGetValue(matchedKey, out var existing);
 
 					string displayName = existing != null && !string.IsNullOrWhiteSpace(existing.DisplayName)
 						? existing.DisplayName
-						: (subj.DisplayName ?? string.Empty);
+						: FaceScanMetadata.SanitizeDisplayName(subj.DisplayName);
 
-					float[] updatedEmbedding = existing != null && existing.Embedding.Length == subj.CentroidEmbedding.Length
-						? FaceSubjectRegistry.BlendEmbeddings(existing.Embedding, existing.SampleCount, subj.CentroidEmbedding, subj.AppearanceCount)
-						: subj.CentroidEmbedding;
-					int updatedSamples = (existing?.SampleCount ?? 0) + Math.Max(1, subj.AppearanceCount);
+					int newSamples = Math.Max(1, subj.AppearanceCount);
+					int priorSamplesThisVideo = matchedSameVideo && priorVideoSamplesByKey.TryGetValue(matchedKey, out var pCount)
+						? pCount
+						: 0;
+					int otherVideoSamples = existing != null
+						? Math.Max(0, existing.SampleCount - priorSamplesThisVideo)
+						: 0;
+
+					float[] updatedEmbedding;
+					int updatedSamples;
+					if (existing != null && existing.Embedding.Length == subj.CentroidEmbedding.Length && otherVideoSamples > 0)
+					{
+						updatedEmbedding = FaceSubjectRegistry.BlendEmbeddings(existing.Embedding, otherVideoSamples, subj.CentroidEmbedding, newSamples);
+						updatedSamples = otherVideoSamples + newSamples;
+					}
+					else
+					{
+						// Single-video subject (new or re-scanned): replace embedding cleanly and never inflate SampleCount.
+						updatedEmbedding = subj.CentroidEmbedding;
+						updatedSamples = newSamples;
+					}
 					string attrSummary = BuildAttributesSummary(subj);
 
 					UpsertFaceSubjectCore(
@@ -477,7 +739,7 @@ namespace MediaPlayer
 					});
 				}
 
-				// Replace this video's VideoFaceSubjects links cleanly.
+				// Replace this video's VideoFaceSubjects links cleanly with structured attribute columns.
 				using (var del = new SqliteCommand("DELETE FROM VideoFaceSubjects WHERE FilePath = @FilePath;", _connection, txn))
 				{
 					del.Parameters.AddWithValue("@FilePath", filePath);
@@ -485,8 +747,18 @@ namespace MediaPlayer
 				}
 
 				const string insertVfs = @"
-					INSERT INTO VideoFaceSubjects (FilePath, LocalSubjectId, SubjectKey, DisplayName, EmbeddingBlob, AppearanceCount, ScreenTimeMs, FirstSeenMs, LastSeenMs)
-					VALUES (@FilePath, @LocalSubjectId, @SubjectKey, @DisplayName, @EmbeddingBlob, @AppearanceCount, @ScreenTimeMs, @FirstSeenMs, @LastSeenMs);";
+					INSERT INTO VideoFaceSubjects (
+						FilePath, LocalSubjectId, SubjectKey, DisplayName, EmbeddingBlob,
+						AppearanceCount, ScreenTimeMs, FirstSeenMs, LastSeenMs,
+						EstimatedAge, AgeMin, AgeMax, AgeBucket, AgeConfidence, AgeUncertain,
+						Gender, GenderConfidence, GenderUncertain,
+						Race, RaceConfidence, RaceUncertain)
+					VALUES (
+						@FilePath, @LocalSubjectId, @SubjectKey, @DisplayName, @EmbeddingBlob,
+						@AppearanceCount, @ScreenTimeMs, @FirstSeenMs, @LastSeenMs,
+						@EstimatedAge, @AgeMin, @AgeMax, @AgeBucket, @AgeConfidence, @AgeUncertain,
+						@Gender, @GenderConfidence, @GenderUncertain,
+						@Race, @RaceConfidence, @RaceUncertain);";
 				using (var ins = new SqliteCommand(insertVfs, _connection, txn))
 				{
 					var pPath = ins.Parameters.Add("@FilePath", SqliteType.Text);
@@ -498,6 +770,18 @@ namespace MediaPlayer
 					var pScreen = ins.Parameters.Add("@ScreenTimeMs", SqliteType.Integer);
 					var pFirst = ins.Parameters.Add("@FirstSeenMs", SqliteType.Integer);
 					var pLast = ins.Parameters.Add("@LastSeenMs", SqliteType.Integer);
+					var pEstAge = ins.Parameters.Add("@EstimatedAge", SqliteType.Integer);
+					var pAgeMin = ins.Parameters.Add("@AgeMin", SqliteType.Integer);
+					var pAgeMax = ins.Parameters.Add("@AgeMax", SqliteType.Integer);
+					var pAgeBucket = ins.Parameters.Add("@AgeBucket", SqliteType.Text);
+					var pAgeConf = ins.Parameters.Add("@AgeConfidence", SqliteType.Real);
+					var pAgeUnc = ins.Parameters.Add("@AgeUncertain", SqliteType.Integer);
+					var pGender = ins.Parameters.Add("@Gender", SqliteType.Text);
+					var pGenderConf = ins.Parameters.Add("@GenderConfidence", SqliteType.Real);
+					var pGenderUnc = ins.Parameters.Add("@GenderUncertain", SqliteType.Integer);
+					var pRace = ins.Parameters.Add("@Race", SqliteType.Text);
+					var pRaceConf = ins.Parameters.Add("@RaceConfidence", SqliteType.Real);
+					var pRaceUnc = ins.Parameters.Add("@RaceUncertain", SqliteType.Integer);
 
 					foreach (var r in resolved)
 					{
@@ -510,9 +794,24 @@ namespace MediaPlayer
 						pScreen.Value = r.ScreenTimeMs;
 						pFirst.Value = r.FirstSeenMs;
 						pLast.Value = r.LastSeenMs;
+						pEstAge.Value = r.EstimatedAge.HasValue ? r.EstimatedAge.Value : DBNull.Value;
+						pAgeMin.Value = r.AgeMin.HasValue ? r.AgeMin.Value : DBNull.Value;
+						pAgeMax.Value = r.AgeMax.HasValue ? r.AgeMax.Value : DBNull.Value;
+						pAgeBucket.Value = r.AgeBucket ?? string.Empty;
+						pAgeConf.Value = r.AgeConfidence;
+						pAgeUnc.Value = r.AgeUncertain ? 1 : 0;
+						pGender.Value = r.Gender ?? string.Empty;
+						pGenderConf.Value = r.GenderConfidence;
+						pGenderUnc.Value = r.GenderUncertain ? 1 : 0;
+						pRace.Value = r.Race ?? string.Empty;
+						pRaceConf.Value = r.RaceConfidence;
+						pRaceUnc.Value = r.RaceUncertain ? 1 : 0;
 						ins.ExecuteNonQuery();
 					}
 				}
+
+				// Prune unlinked, un-named prior records for this video.
+				PruneOrphanedFaceSubjectsCore(txn, includeUserEdited: false, candidateKeys: priorVideoKeys);
 
 				txn.Commit();
 				return resolved;
@@ -617,7 +916,7 @@ namespace MediaPlayer
 			{
 				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
 				acquired = true;
-				var trimmed = (newDisplayName ?? string.Empty).Trim();
+				var trimmed = FaceScanMetadata.SanitizeDisplayName(newDisplayName);
 				var now = DateTime.UtcNow.ToString("O");
 				using var txn = _connection!.BeginTransaction();
 
@@ -752,84 +1051,135 @@ namespace MediaPlayer
 		}
 
 		/// <summary>
-		/// Deletes all stored face subjects, embeddings, video-subject links, and <c>face_*</c> metadata tags
-		/// from <see cref="PlaylistDatabase"/> in a single transaction.
+		/// Permanently erases all stored face subjects, embeddings, video-subject links, <c>face_*</c> metadata tags,
+		/// and quarantined <c>*.corrupt.*</c> copies of the playlist database. Overwrites freed pages via
+		/// <c>PRAGMA secure_delete = ON</c>, compacts via <c>VACUUM</c>, and truncates the WAL file.
+		/// Throws on database or quarantine-deletion failure so callers never report false success.
 		/// </summary>
 		public async Task<int> ClearAllFaceDataAsync()
 		{
-			if (_disposed) return 0;
+			if (_disposed || _connection == null)
+			{
+				throw new ObjectDisposedException(nameof(PlaylistDatabase));
+			}
+
 			bool acquired = false;
 			try
 			{
 				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
 				acquired = true;
-				using var txn = _connection!.BeginTransaction();
 
-				using (var delVfs = new SqliteCommand("DELETE FROM VideoFaceSubjects;", _connection, txn))
+				using (var secCmd = new SqliteCommand("PRAGMA secure_delete = ON;", _connection))
 				{
-					delVfs.ExecuteNonQuery();
-				}
-				using (var delFs = new SqliteCommand("DELETE FROM FaceSubjects;", _connection, txn))
-				{
-					delFs.ExecuteNonQuery();
+					secCmd.ExecuteNonQuery();
 				}
 
-				var toClean = new List<(string FilePath, string CleanedMetadata)>();
-				using (var sel = new SqliteCommand(
-					"SELECT FilePath, Metadata FROM MediaFiles WHERE FaceScanHash != '' OR FaceSubjectsSummary != '' OR Metadata LIKE '%face_%';",
-					_connection, txn))
-				using (var reader = sel.ExecuteReader())
+				int cleanedCount;
+				using (var txn = _connection.BeginTransaction())
 				{
-					while (reader.Read())
+					using (var delVfs = new SqliteCommand("DELETE FROM VideoFaceSubjects;", _connection, txn))
 					{
-						var path = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
-						var rawMeta = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
-						var cleaned = string.Empty;
-						if (!string.IsNullOrWhiteSpace(rawMeta))
+						delVfs.ExecuteNonQuery();
+					}
+					using (var delFs = new SqliteCommand("DELETE FROM FaceSubjects;", _connection, txn))
+					{
+						delFs.ExecuteNonQuery();
+					}
+
+					var toClean = new List<(string FilePath, string CleanedMetadata)>();
+					using (var sel = new SqliteCommand(
+						"SELECT FilePath, Metadata FROM MediaFiles WHERE FaceScanHash != '' OR FaceSubjectsSummary != '' OR Metadata LIKE '%face_%';",
+						_connection, txn))
+					using (var reader = sel.ExecuteReader())
+					{
+						while (reader.Read())
 						{
-							try
+							var path = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
+							var rawMeta = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+							var cleaned = string.Empty;
+							if (!string.IsNullOrWhiteSpace(rawMeta))
 							{
-								var dict = JsonSerializer.Deserialize<Dictionary<string, string>>(rawMeta);
-								if (dict != null)
+								try
 								{
-									FaceScanMetadata.RemoveFaceTags(dict);
-									cleaned = dict.Count > 0 ? JsonSerializer.Serialize(dict) : string.Empty;
+									var dict = JsonSerializer.Deserialize<Dictionary<string, string>>(rawMeta);
+									if (dict != null)
+									{
+										FaceScanMetadata.RemoveFaceTags(dict);
+										cleaned = dict.Count > 0 ? JsonSerializer.Serialize(dict) : string.Empty;
+									}
+								}
+								catch (JsonException)
+								{
+									cleaned = string.Empty;
 								}
 							}
-							catch (JsonException)
-							{
-								cleaned = string.Empty;
-							}
+							toClean.Add((path, cleaned));
 						}
-						toClean.Add((path, cleaned));
 					}
-				}
 
-				using (var upd = new SqliteCommand(
-					"UPDATE MediaFiles SET FaceScanHash = '', FaceSubjectsSummary = '', Metadata = @Metadata WHERE FilePath = @FilePath;",
-					_connection, txn))
-				{
-					var pMeta = upd.Parameters.Add("@Metadata", SqliteType.Text);
-					var pPath = upd.Parameters.Add("@FilePath", SqliteType.Text);
-					foreach (var (path, cleaned) in toClean)
+					using (var upd = new SqliteCommand(
+						"UPDATE MediaFiles SET FaceScanHash = '', FaceSubjectsSummary = '', Metadata = @Metadata WHERE FilePath = @FilePath;",
+						_connection, txn))
 					{
-						pMeta.Value = cleaned;
-						pPath.Value = path;
-						upd.ExecuteNonQuery();
+						var pMeta = upd.Parameters.Add("@Metadata", SqliteType.Text);
+						var pPath = upd.Parameters.Add("@FilePath", SqliteType.Text);
+						foreach (var (path, cleaned) in toClean)
+						{
+							pMeta.Value = cleaned;
+							pPath.Value = path;
+							upd.ExecuteNonQuery();
+						}
 					}
+
+					cleanedCount = toClean.Count;
+					txn.Commit();
 				}
 
-				txn.Commit();
-				return toClean.Count;
+				// Compact and truncate WAL so deleted embeddings and names do not remain in free pages or -wal files.
+				using (var compact = new SqliteCommand("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);", _connection))
+				{
+					compact.ExecuteNonQuery();
+				}
+
+				DeleteCorruptDatabaseCopies(_dbPath);
+				return cleanedCount;
 			}
 			catch (Exception ex)
 			{
-				Logger.Log(Logger.Level.Warning, $"ClearAllFaceData failed: {ex.Message}");
-				return 0;
+				Logger.Log(Logger.Level.Error, $"ClearAllFaceData failed: {ex.Message}");
+				throw;
 			}
 			finally
 			{
 				if (acquired) _semaphore.Release();
+			}
+		}
+
+		internal static void DeleteCorruptDatabaseCopies(string dbPath)
+		{
+			var dir = Path.GetDirectoryName(dbPath);
+			var baseName = Path.GetFileName(dbPath);
+			if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir) || string.IsNullOrWhiteSpace(baseName))
+			{
+				return;
+			}
+
+			var errors = new List<Exception>();
+			foreach (var file in Directory.EnumerateFiles(dir, baseName + "*.corrupt.*"))
+			{
+				try
+				{
+					File.Delete(file);
+				}
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				{
+					errors.Add(ex);
+				}
+			}
+
+			if (errors.Count > 0)
+			{
+				throw new IOException($"Failed to delete {errors.Count} quarantined database copy file(s).", errors[0]);
 			}
 		}
 
@@ -862,7 +1212,12 @@ namespace MediaPlayer
 		{
 			var rows = new List<VideoFaceSubjectRecord>();
 			using var cmd = new SqliteCommand(
-				"SELECT FilePath, LocalSubjectId, SubjectKey, DisplayName, EmbeddingBlob, AppearanceCount, ScreenTimeMs, FirstSeenMs, LastSeenMs FROM VideoFaceSubjects WHERE FilePath = @FilePath;",
+				@"SELECT FilePath, LocalSubjectId, SubjectKey, DisplayName, EmbeddingBlob,
+					AppearanceCount, ScreenTimeMs, FirstSeenMs, LastSeenMs,
+					EstimatedAge, AgeMin, AgeMax, AgeBucket, AgeConfidence, AgeUncertain,
+					Gender, GenderConfidence, GenderUncertain,
+					Race, RaceConfidence, RaceUncertain
+				  FROM VideoFaceSubjects WHERE FilePath = @FilePath;",
 				_connection, txn);
 			cmd.Parameters.AddWithValue("@FilePath", filePath);
 			using var reader = cmd.ExecuteReader();
@@ -878,7 +1233,19 @@ namespace MediaPlayer
 					AppearanceCount = reader.GetInt32(5),
 					ScreenTimeMs = reader.GetInt64(6),
 					FirstSeenMs = reader.GetInt64(7),
-					LastSeenMs = reader.GetInt64(8)
+					LastSeenMs = reader.GetInt64(8),
+					EstimatedAge = reader.IsDBNull(9) ? null : reader.GetInt32(9),
+					AgeMin = reader.IsDBNull(10) ? null : reader.GetInt32(10),
+					AgeMax = reader.IsDBNull(11) ? null : reader.GetInt32(11),
+					AgeBucket = reader.IsDBNull(12) ? null : (string.IsNullOrEmpty(reader.GetString(12)) ? null : reader.GetString(12)),
+					AgeConfidence = reader.IsDBNull(13) ? 0f : Convert.ToSingle(reader.GetDouble(13)),
+					AgeUncertain = !reader.IsDBNull(14) && reader.GetInt32(14) != 0,
+					Gender = reader.IsDBNull(15) ? null : (string.IsNullOrEmpty(reader.GetString(15)) ? null : reader.GetString(15)),
+					GenderConfidence = reader.IsDBNull(16) ? 0f : Convert.ToSingle(reader.GetDouble(16)),
+					GenderUncertain = !reader.IsDBNull(17) && reader.GetInt32(17) != 0,
+					Race = reader.IsDBNull(18) ? null : (string.IsNullOrEmpty(reader.GetString(18)) ? null : reader.GetString(18)),
+					RaceConfidence = reader.IsDBNull(19) ? 0f : Convert.ToSingle(reader.GetDouble(19)),
+					RaceUncertain = !reader.IsDBNull(20) && reader.GetInt32(20) != 0
 				});
 			}
 

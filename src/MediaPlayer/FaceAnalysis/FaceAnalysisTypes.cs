@@ -133,6 +133,7 @@ namespace MediaPlayer.FaceAnalysis
 	{
 		public int SampledFrameCount { get; init; }
 		public int TotalDetections { get; init; }
+		public string? CoverageSummary { get; init; }
 		public IReadOnlyList<ClassifiedFaceSubject> Subjects { get; init; } = Array.Empty<ClassifiedFaceSubject>();
 	}
 }

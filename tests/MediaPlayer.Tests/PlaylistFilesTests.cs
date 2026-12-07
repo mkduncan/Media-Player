@@ -209,6 +209,65 @@ namespace MediaPlayer.Tests
 			Assert.False(string.IsNullOrEmpty(valid.DurationFormatted));
 		}
 
+		[Fact]
+		public void SaveJson_OmitsFaceMetadataByDefault_AndIncludesWhenOptedIn()
+		{
+			var files = new List<VideoFileInfo>
+			{
+				new()
+				{
+					FilePath = @"C:\v\clip.mp4",
+					Filename = "clip.mp4",
+					Title = "Clip",
+					Metadata = new Dictionary<string, string>
+					{
+						["encoder"] = "Lavf",
+						[FaceAnalysis.FaceScanMetadata.ScanHashKey] = "abc123",
+						[FaceAnalysis.FaceScanMetadata.SubjectsSummaryKey] = "Alice (Female, White)"
+					}
+				}
+			};
+			var defaultPath = Path.Combine(_dir, "default.json");
+			var optInPath = Path.Combine(_dir, "optin.json");
+
+			PlaylistFiles.Save(defaultPath, files);
+			var loadedDefault = Assert.Single(PlaylistFiles.Load(defaultPath));
+			Assert.NotNull(loadedDefault.Metadata);
+			Assert.Equal("Lavf", loadedDefault.Metadata!["encoder"]);
+			Assert.DoesNotContain(loadedDefault.Metadata.Keys, FaceAnalysis.FaceScanMetadata.IsFaceMetadataKey);
+
+			PlaylistFiles.Save(optInPath, files, includeFaceMetadata: true);
+			var loadedOptIn = Assert.Single(PlaylistFiles.Load(optInPath));
+			Assert.NotNull(loadedOptIn.Metadata);
+			Assert.Equal("Alice (Female, White)", loadedOptIn.Metadata![FaceAnalysis.FaceScanMetadata.SubjectsSummaryKey]);
+		}
+
+		[Fact]
+		public void ParseM3uWithReport_FlagsTruncationAboveMaxEntries()
+		{
+			var sb = new StringBuilder("#EXTM3U\n", 2_000_000);
+			for (int i = 0; i < PlaylistFiles.MaxEntries + 1; i++)
+			{
+				sb.Append(@"C:\v\").Append(i).Append(".mp4\n");
+			}
+
+			var result = PlaylistFiles.ParseM3uWithReport(sb.ToString(), @"C:\Lists");
+
+			Assert.Equal(PlaylistFiles.MaxEntries, result.Entries.Count);
+			Assert.True(result.Truncated);
+		}
+
+		[Fact]
+		public void Save_RejectsMoreThanMaxEntries()
+		{
+			var files = Enumerable.Range(0, PlaylistFiles.MaxEntries + 1)
+				.Select(i => new VideoFileInfo { FilePath = $@"C:\v\{i}.mp4", Filename = $"{i}.mp4" })
+				.ToList();
+			var path = Path.Combine(_dir, "toomany.m3u8");
+
+			Assert.Throws<InvalidDataException>(() => PlaylistFiles.Save(path, files));
+		}
+
 		[Theory]
 		[InlineData("list.m3u8")]
 		[InlineData("list.m3u")]

@@ -32,6 +32,7 @@ namespace MediaPlayer
 			_faceAnalysisAutoScanMenuItem.Checked = settings.FaceAnalysisAutoScanPlaylist;
 			_faceAnalysisLinkAcrossVideos = settings.FaceAnalysisLinkAcrossVideos;
 			_faceAnalysisLinkAcrossVideosMenuItem.Checked = settings.FaceAnalysisLinkAcrossVideos;
+			_faceAnalysisConsentAccepted = settings.FaceAnalysisConsentAccepted;
 			_faceAnalysisEnabled = settings.FaceAnalysisEnabled;
 			_faceAnalysisEnableMenuItem.Checked = settings.FaceAnalysisEnabled;
 			_faceAnalysisSummaryBar.Visible = settings.FaceAnalysisEnabled;
@@ -165,6 +166,7 @@ namespace MediaPlayer
 				FaceAnalysisEstimateRace = _faceAnalysisEstimateRace,
 				FaceAnalysisAutoScanPlaylist = _faceAnalysisAutoScanPlaylist,
 				FaceAnalysisLinkAcrossVideos = _faceAnalysisLinkAcrossVideos,
+				FaceAnalysisConsentAccepted = _faceAnalysisConsentAccepted,
 				LastScannedDirectory = _lastScannedDirectory,
 				PlaybackRate = _playbackRate,
 				PlayOnAdd = _playOnAdd,

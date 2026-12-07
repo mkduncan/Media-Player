@@ -25,7 +25,66 @@ namespace MediaPlayer
 		private string _lastFaceOverlayHash = string.Empty;
 		private Task? _faceModelSetupTask;
 		private CancellationTokenSource? _faceModelSetupCts;
-		private static int _faceArtifactsCleaned;
+
+		/// <summary>Optional test seam overriding the first-use face-analysis consent prompt.</summary>
+		[System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+		internal Func<string, bool>? FaceConsentPromptOverride { get; set; }
+
+		/// <summary>Optional test seam observing whether a model preparation or face scan was initiated.</summary>
+		internal bool FaceConsentAccepted => _faceAnalysisConsentAccepted;
+
+		internal static string BuildFaceConsentNoticeText() =>
+			"Optional on-device face analysis can detect faces, compute numeric face identity embeddings, " +
+			"and optionally estimate age, gender, and race/ethnicity.\n\n" +
+			"Storage & Privacy:\n" +
+			"• All inference runs locally on this device; no frames or embeddings are uploaded.\n" +
+			"• Embeddings are encrypted at rest for your Windows user account (DPAPI) in playlist.db; " +
+			"subject names and attribute tags are stored locally under %LocalAppData%\\MediaPlayer\\.\n" +
+			"• You can permanently erase all stored face data at any time via Tools > Clear Face Data... " +
+			"(note: manually exported JSON playlists and CSV files are not modified).\n\n" +
+			"Model Downloads & Licences:\n" +
+			"• Models are downloaded on demand and verified by SHA-256.\n" +
+			"• OpenCV YuNet (MIT) and OpenCV SFace (Apache-2.0) are permissively licensed.\n" +
+			"• Optional InsightFace buffalo_l models are restricted to non-commercial research use; " +
+			"FairFace has no published upstream licence.\n\n" +
+			"Legal Responsibility:\n" +
+			"Inferring demographic attributes such as race or ethnicity from faces is restricted or regulated " +
+			"in some jurisdictions (including EU AI Act Article 5(1)(g) and Illinois BIPA). " +
+			"You are responsible for ensuring lawful use.\n\n" +
+			"Do you consent to enabling local face analysis and downloading the required verified ONNX models?";
+
+		internal bool EnsureFaceAnalysisConsent(string actionDescription)
+		{
+			if (_faceAnalysisConsentAccepted) return true;
+
+			var message = BuildFaceConsentNoticeText();
+			bool accepted;
+			if (FaceConsentPromptOverride != null)
+			{
+				accepted = FaceConsentPromptOverride(message);
+			}
+			else
+			{
+				var result = MessageBox.Show(
+					this,
+					message,
+					$"Face Analysis Notice — {actionDescription}",
+					MessageBoxButtons.YesNo,
+					MessageBoxIcon.Information,
+					MessageBoxDefaultButton.Button2);
+				accepted = result == DialogResult.Yes;
+			}
+
+			if (!accepted)
+			{
+				SetStatus("Face analysis cancelled (consent not granted)");
+				return false;
+			}
+
+			_faceAnalysisConsentAccepted = true;
+			RequestSaveUserSettings();
+			return true;
+		}
 
 		// ----------------------------------------------------------------
 		// Overlay form helpers
@@ -69,8 +128,14 @@ namespace MediaPlayer
 			}, "FaceAnalysisRevert");
 		}
 
-		private void ToggleFaceAnalysisEnabled()
+		internal void ToggleFaceAnalysisEnabled()
 		{
+			if (!_faceAnalysisEnabled && !EnsureFaceAnalysisConsent("Enable Face Detection"))
+			{
+				_faceAnalysisEnableMenuItem.Checked = false;
+				return;
+			}
+
 			_faceAnalysisEnabled = !_faceAnalysisEnabled;
 			_faceAnalysisEnableMenuItem.Checked = _faceAnalysisEnabled;
 			RequestSaveUserSettings();
@@ -101,6 +166,12 @@ namespace MediaPlayer
 
 		private void ToggleFaceAnalysisEstimateAgeGender()
 		{
+			if (!_faceAnalysisEstimateAgeGender && !EnsureFaceAnalysisConsent("Estimate Age and Gender"))
+			{
+				_faceAnalysisAgeGenderMenuItem.Checked = false;
+				return;
+			}
+
 			_faceAnalysisEstimateAgeGender = !_faceAnalysisEstimateAgeGender;
 			_faceAnalysisAgeGenderMenuItem.Checked = _faceAnalysisEstimateAgeGender;
 			RequestSaveUserSettings();
@@ -122,6 +193,12 @@ namespace MediaPlayer
 
 		private void ToggleFaceAnalysisEstimateRace()
 		{
+			if (!_faceAnalysisEstimateRace && !EnsureFaceAnalysisConsent("Estimate Race / Ethnicity"))
+			{
+				_faceAnalysisRaceMenuItem.Checked = false;
+				return;
+			}
+
 			_faceAnalysisEstimateRace = !_faceAnalysisEstimateRace;
 			_faceAnalysisRaceMenuItem.Checked = _faceAnalysisEstimateRace;
 			RequestSaveUserSettings();
@@ -143,6 +220,12 @@ namespace MediaPlayer
 
 		private void ToggleFaceAnalysisAutoScanPlaylist()
 		{
+			if (!_faceAnalysisAutoScanPlaylist && !EnsureFaceAnalysisConsent("Auto-Scan Added Videos for Faces"))
+			{
+				_faceAnalysisAutoScanMenuItem.Checked = false;
+				return;
+			}
+
 			_faceAnalysisAutoScanPlaylist = !_faceAnalysisAutoScanPlaylist;
 			_faceAnalysisAutoScanMenuItem.Checked = _faceAnalysisAutoScanPlaylist;
 			RequestSaveUserSettings();
@@ -199,54 +282,9 @@ namespace MediaPlayer
 					?? await _playlistDatabase.GetFileAsync(path).ConfigureAwait(false);
 				if (current == null || links.Count == 0) continue;
 
-				// Rewrite subject labels in face_subject_N and face_subjects_summary to reflect user rename/merge.
-				var updatedMeta = new Dictionary<string, string>(current.Metadata, StringComparer.OrdinalIgnoreCase);
-				var uniqueNames = new List<string>();
-				var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-				foreach (var link in links.OrderBy(l => l.LocalSubjectId))
-				{
-					var display = string.IsNullOrWhiteSpace(link.DisplayName) ? $"Subject {link.LocalSubjectId}" : link.DisplayName.Trim();
-					var key = $"{FaceScanMetadata.SubjectKeyPrefix}{link.LocalSubjectId}";
-					if (updatedMeta.TryGetValue(key, out var existingEntry))
-					{
-						int sep = existingEntry.IndexOf(" | ", StringComparison.Ordinal);
-						updatedMeta[key] = sep >= 0 ? display + existingEntry[sep..] : display;
-					}
-					if (seenKeys.Add(link.SubjectKey))
-					{
-						uniqueNames.Add(display);
-					}
-				}
-
-				if (updatedMeta.TryGetValue(FaceScanMetadata.SubjectsSummaryKey, out var summary) && !string.IsNullOrWhiteSpace(summary))
-				{
-					var parts = summary.Split("; ", StringSplitOptions.RemoveEmptyEntries);
-					var rebuilt = new List<string>(parts.Length);
-					var usedCanonical = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-					for (int i = 0; i < parts.Length; i++)
-					{
-						var link = links.FirstOrDefault(l => l.LocalSubjectId == i + 1);
-						if (link != null && !usedCanonical.Add(link.SubjectKey))
-						{
-							continue;
-						}
-						var display = link != null && !string.IsNullOrWhiteSpace(link.DisplayName)
-							? link.DisplayName.Trim()
-							: (link != null ? $"Subject {link.LocalSubjectId}" : null);
-						if (display != null)
-						{
-							int paren = parts[i].IndexOf(" (", StringComparison.Ordinal);
-							rebuilt.Add(paren >= 0 ? display + parts[i][paren..] : display);
-						}
-						else
-						{
-							rebuilt.Add(parts[i]);
-						}
-					}
-					updatedMeta[FaceScanMetadata.SubjectsSummaryKey] = string.Join("; ", rebuilt);
-					updatedMeta[FaceScanMetadata.SubjectsCountKey] = Math.Max(1, usedCanonical.Count > 0 ? usedCanonical.Count : rebuilt.Count)
-						.ToString(System.Globalization.CultureInfo.InvariantCulture);
-				}
+				// Rebuild derived face metadata strictly from structured DB records so custom names with
+				// punctuation (e.g. ";", "|", "(") never corrupt stored tags or summaries.
+				var updatedMeta = FaceScanMetadata.RebuildMetadataFromStructuredRecords(current.Metadata, links);
 
 				var updated = ClonePlaylistEntryWithFaceMetadata(current, updatedMeta, current.FileHash);
 				await store.SaveFileAsync(updated).ConfigureAwait(false);
@@ -261,9 +299,10 @@ namespace MediaPlayer
 		}
 
 		/// <summary>
-		/// One-click command that removes all stored face subjects, embeddings, video-subject links,
-		/// <c>face_*</c> metadata tags across <c>playlist.db</c> and volume caches, temporary snapshots,
-		/// and in-memory playlist entries.
+		/// One-click command that permanently erases all stored face subjects, embeddings, video-subject links,
+		/// <c>face_*</c> metadata tags across <c>playlist.db</c> and volume caches (with <c>secure_delete</c>,
+		/// <c>VACUUM</c>, and WAL truncation), quarantined <c>*.corrupt.*</c> copies, temporary snapshots,
+		/// and in-memory playlist entries. Surfaces errors instead of falsely reporting success.
 		/// </summary>
 		internal async Task ClearAllFaceDataAsync(bool confirmPrompt = true)
 		{
@@ -271,22 +310,70 @@ namespace MediaPlayer
 			{
 				var confirm = MessageBox.Show(
 					this,
-					"Delete all stored face subjects, custom names, embeddings, and face metadata from this device?\n\n" +
-					"Your video files, playlists, and non-face media metadata will not be touched.",
+					"Permanently erase all stored face subjects, custom names, encrypted embeddings, face metadata, " +
+					"quarantined corrupt database copies, and temporary snapshots from this device?\n\n" +
+					"Your video files, playlists, and non-face media metadata will not be touched.\n" +
+					"Note: Any playlists or CSV files you previously exported are not modified by this action.",
 					"Clear Face Data",
 					MessageBoxButtons.YesNo,
-					MessageBoxIcon.Warning);
+					MessageBoxIcon.Warning,
+					MessageBoxDefaultButton.Button2);
 				if (confirm != DialogResult.Yes)
 				{
 					return;
 				}
 			}
 
-			SetStatus("Clearing all stored face data…");
-			int playlistDbCleared = _playlistDatabase != null
-				? await _playlistDatabase.ClearAllFaceDataAsync().ConfigureAwait(false)
-				: 0;
-			int cacheDbCleared = await PersistentDiskDatabase.ClearAllFaceMetadataAsync(CancellationToken.None).ConfigureAwait(false);
+			SetStatus("Erasing all stored face data…");
+			var (cleanedVideos, errors) = await ClearAllFaceDataCoreAsync().ConfigureAwait(false);
+
+			if (errors.Count > 0)
+			{
+				var summary = $"Clear Face Data completed with {errors.Count} error(s): {errors[0]}";
+				await FinishPlaylistFaceScanUiAsync(summary, rowsChanged: cleanedVideos > 0).ConfigureAwait(false);
+				if (confirmPrompt)
+				{
+					UiHelpers.SafeInvoke(this, () => MessageBox.Show(
+						this,
+						$"Some face data could not be erased:{Environment.NewLine}{Environment.NewLine}{string.Join(Environment.NewLine, errors)}",
+						"Clear Face Data — Error",
+						MessageBoxButtons.OK,
+						MessageBoxIcon.Error), "ClearFaceDataError");
+				}
+				return;
+			}
+
+			await FinishPlaylistFaceScanUiAsync(
+				$"Erased all stored face data ({cleanedVideos} {(cleanedVideos == 1 ? "video" : "videos")} cleaned)",
+				rowsChanged: cleanedVideos > 0).ConfigureAwait(false);
+		}
+
+		internal async Task<(int CleanedVideos, IReadOnlyList<string> Errors)> ClearAllFaceDataCoreAsync()
+		{
+			var errors = new List<string>();
+			int playlistDbCleared = 0;
+			int cacheDbCleared = 0;
+
+			if (_playlistDatabase != null)
+			{
+				try
+				{
+					playlistDbCleared = await _playlistDatabase.ClearAllFaceDataAsync().ConfigureAwait(false);
+				}
+				catch (Exception ex)
+				{
+					errors.Add($"Playlist database: {ex.Message}");
+				}
+			}
+
+			try
+			{
+				cacheDbCleared = await PersistentDiskDatabase.ClearAllFaceMetadataAsync(CancellationToken.None).ConfigureAwait(false);
+			}
+			catch (Exception ex)
+			{
+				errors.Add($"Volume cache: {ex.Message}");
+			}
 
 			try
 			{
@@ -301,14 +388,16 @@ namespace MediaPlayer
 						}
 						catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 						{
-							Logger.Log(Logger.Level.Debug, $"Face snapshot delete skipped: {ex.Message}");
+							errors.Add($"Snapshot {Path.GetFileName(entry)}: {ex.Message}");
+							Logger.Log(Logger.Level.Warning, $"Face snapshot delete failed: {ex.Message}");
 						}
 					}
 				}
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 			{
-				Logger.Log(Logger.Level.Debug, $"Face snapshot directory cleanup skipped: {ex.Message}");
+				errors.Add($"Snapshot directory: {ex.Message}");
+				Logger.Log(Logger.Level.Warning, $"Face snapshot directory cleanup failed: {ex.Message}");
 			}
 
 			var clearedPaths = new List<string>();
@@ -332,9 +421,7 @@ namespace MediaPlayer
 				await UpdatePlaylistRowsForPathsAsync(clearedPaths).ConfigureAwait(false);
 			}
 
-			await FinishPlaylistFaceScanUiAsync(
-				$"Cleared all stored face data ({Math.Max(playlistDbCleared, cacheDbCleared)} {(Math.Max(playlistDbCleared, cacheDbCleared) == 1 ? "video" : "videos")} cleaned)",
-				rowsChanged: clearedPaths.Count > 0).ConfigureAwait(false);
+			return (Math.Max(Math.Max(playlistDbCleared, cacheDbCleared), clearedPaths.Count), errors);
 		}
 
 		// ----------------------------------------------------------------
@@ -344,6 +431,11 @@ namespace MediaPlayer
 		internal void StartPlaylistFaceScan(bool forceRescan = false, bool triggeredAutomatically = false)
 		{
 			if (_isClosing) return;
+
+			if (!EnsureFaceAnalysisConsent("Scan Playlist for Faces"))
+			{
+				return;
+			}
 
 			var snapshot = GetPlaylistSnapshot();
 			if (snapshot.Count == 0)
@@ -871,19 +963,28 @@ namespace MediaPlayer
 			return (ageGenderFailed, raceFailed);
 		}
 
-		/// <summary>Removes snapshots and temporary scan frame directories left behind by a crash.</summary>
-		private static void CleanUpFaceAnalysisArtifacts(string snapshotDirectory)
+		/// <summary>Removes snapshots and temporary scan frame directories left behind by a crash.
+		/// Called unconditionally on application startup.</summary>
+		internal static void CleanUpFaceAnalysisArtifacts(string snapshotDirectory)
 		{
-			if (Interlocked.Exchange(ref _faceArtifactsCleaned, 1) == 1) return;
+			if (string.IsNullOrWhiteSpace(snapshotDirectory) || !Directory.Exists(snapshotDirectory)) return;
 			try
 			{
 				foreach (var file in Directory.EnumerateFiles(snapshotDirectory, "*.png"))
 				{
-					File.Delete(file);
+					try { File.Delete(file); }
+					catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+					{
+						Logger.Log(Logger.Level.Debug, $"Face snapshot cleanup skipped ({Path.GetFileName(file)}): {ex.Message}");
+					}
 				}
 				foreach (var dir in Directory.EnumerateDirectories(snapshotDirectory, "scan_*"))
 				{
-					Directory.Delete(dir, recursive: true);
+					try { Directory.Delete(dir, recursive: true); }
+					catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+					{
+						Logger.Log(Logger.Level.Debug, $"Face scan temp dir cleanup skipped ({Path.GetFileName(dir)}): {ex.Message}");
+					}
 				}
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

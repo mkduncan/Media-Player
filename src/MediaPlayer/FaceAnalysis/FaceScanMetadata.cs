@@ -56,6 +56,7 @@ namespace MediaPlayer.FaceAnalysis
 		public const string LabelSetVersionKey = "face_label_set_version";
 		public const string ScanUtcKey = "face_scan_utc";
 		public const string ScanFramesKey = "face_scan_frames";
+		public const string ScanCoverageKey = "face_scan_coverage";
 		public const string SubjectsCountKey = "face_subjects_count";
 		public const string SubjectsSummaryKey = "face_subjects_summary";
 		public const string AgesKey = "face_ages";
@@ -268,30 +269,143 @@ namespace MediaPlayer.FaceAnalysis
 		/// Writes all indexable unique-subject tags and the saved <see cref="ScanHashKey"/> onto
 		/// <paramref name="metadata"/>, replacing any prior <c>face_*</c> tags while preserving container tags.
 		/// </summary>
-		public static void ApplyScanResult(
-			IDictionary<string, string> metadata,
-			string fileIdentityHash,
-			FaceScanOptions options,
-			VideoFaceScanResult result,
-			DateTime? scannedUtc = null)
+		/// <summary>Sanitizes a user-supplied display name by removing control characters and collapsing whitespace.</summary>
+		public static string SanitizeDisplayName(string? name)
 		{
-			ArgumentNullException.ThrowIfNull(metadata);
-			ArgumentNullException.ThrowIfNull(options);
-			ArgumentNullException.ThrowIfNull(result);
+			if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+			var sb = new StringBuilder(name.Length);
+			bool prevSpace = false;
+			foreach (var ch in name.Trim())
+			{
+				if (char.IsControl(ch))
+				{
+					if (!prevSpace)
+					{
+						sb.Append(' ');
+						prevSpace = true;
+					}
+					continue;
+				}
+				if (char.IsWhiteSpace(ch))
+				{
+					if (!prevSpace)
+					{
+						sb.Append(' ');
+						prevSpace = true;
+					}
+					continue;
+				}
+				sb.Append(ch);
+				prevSpace = false;
+			}
+			return sb.ToString().Trim();
+		}
 
-			RemoveFaceTags(metadata);
+		/// <summary>
+		/// Rebuilds derived display and search metadata tags for a video strictly from its structured
+		/// <see cref="VideoFaceSubjectRecord"/> rows, avoiding fragile delimiter splitting of user-edited names.
+		/// Deduplicates canonical subject keys when multiple local subjects were merged.
+		/// </summary>
+		public static Dictionary<string, string> RebuildMetadataFromStructuredRecords(
+			IReadOnlyDictionary<string, string>? existingMetadata,
+			IReadOnlyList<VideoFaceSubjectRecord> records)
+		{
+			var updated = existingMetadata != null
+				? new Dictionary<string, string>(existingMetadata, StringComparer.OrdinalIgnoreCase)
+				: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-			var scanHash = ComputeScanHash(fileIdentityHash, options);
-			var subjects = result.Subjects ?? Array.Empty<ClassifiedFaceSubject>();
+			if (records == null || records.Count == 0)
+			{
+				return updated;
+			}
 
-			metadata[ScanHashKey] = scanHash;
-			metadata[ScanModulesKey] = options.ModulesSignature;
-			metadata[LabelSetVersionKey] = FaceModelLabelSet.BuildVersionSignature(
-				options.EstimateAgeGender,
-				options.EstimateRace,
-				options.DetectorModelName);
-			metadata[ScanUtcKey] = (scannedUtc ?? DateTime.UtcNow).ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
-			metadata[ScanFramesKey] = result.SampledFrameCount.ToString(CultureInfo.InvariantCulture);
+			// Preserve non-subject scan header tags (hash, modules, label set version, scan utc, frames, coverage).
+			var preservedHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+			foreach (var headerKey in new[] { ScanHashKey, ScanModulesKey, LabelSetVersionKey, ScanUtcKey, ScanFramesKey, ScanCoverageKey })
+			{
+				if (TryGetValueIgnoreCase(updated, headerKey, out var value))
+				{
+					preservedHeaders[headerKey] = value;
+				}
+			}
+
+			// Deduplicate records that point to the same canonical SubjectKey (e.g. after user merge).
+			var grouped = new List<ClassifiedFaceSubject>();
+			var seenCanonical = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+			foreach (var rec in records.OrderBy(r => r.LocalSubjectId))
+			{
+				var key = string.IsNullOrWhiteSpace(rec.SubjectKey) ? $"local:{rec.LocalSubjectId}" : rec.SubjectKey;
+				if (seenCanonical.TryGetValue(key, out var existingIdx))
+				{
+					var prev = grouped[existingIdx];
+					grouped[existingIdx] = new ClassifiedFaceSubject
+					{
+						SubjectId = prev.SubjectId,
+						SubjectKey = prev.SubjectKey,
+						DisplayName = !string.IsNullOrWhiteSpace(rec.DisplayName) ? SanitizeDisplayName(rec.DisplayName) : prev.DisplayName,
+						AppearanceCount = prev.AppearanceCount + rec.AppearanceCount,
+						ScreenTimeMs = prev.ScreenTimeMs + rec.ScreenTimeMs,
+						FirstSeenMs = Math.Min(prev.FirstSeenMs, rec.FirstSeenMs),
+						LastSeenMs = Math.Max(prev.LastSeenMs, rec.LastSeenMs),
+						CentroidEmbedding = prev.CentroidEmbedding,
+						EstimatedAge = prev.EstimatedAge ?? rec.EstimatedAge,
+						AgeMin = prev.AgeMin ?? rec.AgeMin,
+						AgeMax = prev.AgeMax ?? rec.AgeMax,
+						AgeBucket = prev.AgeBucket ?? rec.AgeBucket,
+						AgeConfidence = prev.AgeConfidence > 0 ? prev.AgeConfidence : rec.AgeConfidence,
+						AgeUncertain = prev.AgeUncertain && rec.AgeUncertain,
+						Gender = prev.Gender ?? rec.Gender,
+						GenderConfidence = prev.GenderConfidence > 0 ? prev.GenderConfidence : rec.GenderConfidence,
+						GenderUncertain = prev.GenderUncertain && rec.GenderUncertain,
+						Race = prev.Race ?? rec.Race,
+						RaceConfidence = prev.RaceConfidence > 0 ? prev.RaceConfidence : rec.RaceConfidence,
+						RaceUncertain = prev.RaceUncertain && rec.RaceUncertain
+					};
+				}
+				else
+				{
+					seenCanonical[key] = grouped.Count;
+					var subj = rec.ToClassifiedSubject();
+					var cleanName = SanitizeDisplayName(subj.DisplayName);
+					grouped.Add(new ClassifiedFaceSubject
+					{
+						SubjectId = grouped.Count + 1,
+						SubjectKey = subj.SubjectKey,
+						DisplayName = string.IsNullOrWhiteSpace(cleanName) ? null : cleanName,
+						AppearanceCount = subj.AppearanceCount,
+						ScreenTimeMs = subj.ScreenTimeMs,
+						FirstSeenMs = subj.FirstSeenMs,
+						LastSeenMs = subj.LastSeenMs,
+						CentroidEmbedding = subj.CentroidEmbedding,
+						EstimatedAge = subj.EstimatedAge,
+						AgeMin = subj.AgeMin,
+						AgeMax = subj.AgeMax,
+						AgeBucket = subj.AgeBucket,
+						AgeConfidence = subj.AgeConfidence,
+						AgeUncertain = subj.AgeUncertain,
+						Gender = subj.Gender,
+						GenderConfidence = subj.GenderConfidence,
+						GenderUncertain = subj.GenderUncertain,
+						Race = subj.Race,
+						RaceConfidence = subj.RaceConfidence,
+						RaceUncertain = subj.RaceUncertain
+					});
+				}
+			}
+
+			RemoveFaceTags(updated);
+			foreach (var kvp in preservedHeaders)
+			{
+				updated[kvp.Key] = kvp.Value;
+			}
+			WriteDerivedSubjectTags(updated, grouped);
+			return updated;
+		}
+
+		private static void WriteDerivedSubjectTags(
+			IDictionary<string, string> metadata,
+			IReadOnlyList<ClassifiedFaceSubject> subjects)
+		{
 			metadata[SubjectsCountKey] = subjects.Count.ToString(CultureInfo.InvariantCulture);
 			metadata[SubjectsSummaryKey] = FormatSubjectsSummary(subjects);
 
@@ -356,6 +470,37 @@ namespace MediaPlayer.FaceAnalysis
 			{
 				metadata[$"{SubjectKeyPrefix}{subject.SubjectId}"] = FormatSubjectEntry(subject);
 			}
+		}
+
+		public static void ApplyScanResult(
+			IDictionary<string, string> metadata,
+			string fileIdentityHash,
+			FaceScanOptions options,
+			VideoFaceScanResult result,
+			DateTime? scannedUtc = null)
+		{
+			ArgumentNullException.ThrowIfNull(metadata);
+			ArgumentNullException.ThrowIfNull(options);
+			ArgumentNullException.ThrowIfNull(result);
+
+			RemoveFaceTags(metadata);
+
+			var scanHash = ComputeScanHash(fileIdentityHash, options);
+			var subjects = result.Subjects ?? Array.Empty<ClassifiedFaceSubject>();
+
+			metadata[ScanHashKey] = scanHash;
+			metadata[ScanModulesKey] = options.ModulesSignature;
+			metadata[LabelSetVersionKey] = FaceModelLabelSet.BuildVersionSignature(
+				options.EstimateAgeGender,
+				options.EstimateRace,
+				options.DetectorModelName);
+			metadata[ScanUtcKey] = (scannedUtc ?? DateTime.UtcNow).ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+			metadata[ScanFramesKey] = result.SampledFrameCount.ToString(CultureInfo.InvariantCulture);
+			if (!string.IsNullOrWhiteSpace(result.CoverageSummary))
+			{
+				metadata[ScanCoverageKey] = result.CoverageSummary!;
+			}
+			WriteDerivedSubjectTags(metadata, subjects);
 		}
 
 		public static string FormatSubjectsSummary(IReadOnlyList<ClassifiedFaceSubject> subjects)

@@ -38,6 +38,7 @@ namespace MediaPlayer
 		public bool FaceAnalysisEstimateRace { get; set; }
 		public bool FaceAnalysisAutoScanPlaylist { get; set; }
 		public bool FaceAnalysisLinkAcrossVideos { get; set; }
+		public bool FaceAnalysisConsentAccepted { get; set; }
 		public int FaceDetectionInputSize { get; set; } = FaceAnalysis.FacePreprocessor.ScfrdDefaultInputSize;
 		public float FaceDetectionScoreThreshold { get; set; } = Constants.FaceScanMinDetectionScore;
 		public float FaceScanMinFaceSizePx { get; set; } = Constants.FaceScanMinFaceSizePx;

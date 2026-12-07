@@ -174,66 +174,84 @@ namespace MediaPlayer
 
 		/// <summary>
 		/// Strips all <c>face_*</c> metadata tags from cached entries in this volume database while
-		/// keeping non-face media metadata and thumbnails intact.
+		/// keeping non-face media metadata and thumbnails intact. Overwrites freed pages with
+		/// <c>secure_delete</c>, compacts via <c>VACUUM</c>, and truncates the WAL file.
 		/// </summary>
 		public async Task<int> ClearFaceMetadataAsync()
 		{
-			if (_disposed) return 0;
+			if (_disposed || _connection == null) throw new ObjectDisposedException(nameof(PersistentDiskDatabase));
 			return await WithWriteLockAsync(() =>
 			{
-				using var txn = _connection!.BeginTransaction();
-				var cleaned = new List<(string FilePath, string Json)>();
-				using (var sel = new SqliteCommand(
-					"SELECT FilePath, Metadata FROM MediaCache WHERE Metadata LIKE '%face_%';",
-					_connection, txn))
-				using (var reader = sel.ExecuteReader())
+				using (var sec = new SqliteCommand("PRAGMA secure_delete = ON;", _connection))
 				{
-					while (reader.Read())
+					sec.ExecuteNonQuery();
+				}
+
+				int count;
+				using (var txn = _connection.BeginTransaction())
+				{
+					var cleaned = new List<(string FilePath, string Json)>();
+					using (var sel = new SqliteCommand(
+						"SELECT FilePath, Metadata FROM MediaCache WHERE Metadata LIKE '%face_%';",
+						_connection, txn))
+					using (var reader = sel.ExecuteReader())
 					{
-						var path = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
-						var raw = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
-						var updatedJson = string.Empty;
-						if (!string.IsNullOrWhiteSpace(raw))
+						while (reader.Read())
 						{
-							try
+							var path = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
+							var raw = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+							var updatedJson = string.Empty;
+							if (!string.IsNullOrWhiteSpace(raw))
 							{
-								var dict = JsonConvert.DeserializeObject<Dictionary<string, string>>(raw);
-								if (dict != null)
+								try
 								{
-									FaceAnalysis.FaceScanMetadata.RemoveFaceTags(dict);
-									updatedJson = dict.Count > 0 ? JsonConvert.SerializeObject(dict) : string.Empty;
+									var dict = JsonConvert.DeserializeObject<Dictionary<string, string>>(raw);
+									if (dict != null)
+									{
+										FaceAnalysis.FaceScanMetadata.RemoveFaceTags(dict);
+										updatedJson = dict.Count > 0 ? JsonConvert.SerializeObject(dict) : string.Empty;
+									}
+								}
+								catch (JsonException)
+								{
+									updatedJson = string.Empty;
 								}
 							}
-							catch (JsonException)
-							{
-								updatedJson = string.Empty;
-							}
+							cleaned.Add((path, updatedJson));
 						}
-						cleaned.Add((path, updatedJson));
 					}
-				}
 
-				using (var upd = new SqliteCommand(
-					"UPDATE MediaCache SET Metadata = @Json WHERE FilePath = @FilePath;",
-					_connection, txn))
-				{
-					var pJson = upd.Parameters.Add("@Json", SqliteType.Text);
-					var pPath = upd.Parameters.Add("@FilePath", SqliteType.Text);
-					foreach (var (path, json) in cleaned)
+					using (var upd = new SqliteCommand(
+						"UPDATE MediaCache SET Metadata = @Json WHERE FilePath = @FilePath;",
+						_connection, txn))
 					{
-						pJson.Value = json;
-						pPath.Value = path;
-						upd.ExecuteNonQuery();
+						var pJson = upd.Parameters.Add("@Json", SqliteType.Text);
+						var pPath = upd.Parameters.Add("@FilePath", SqliteType.Text);
+						foreach (var (path, json) in cleaned)
+						{
+							pJson.Value = json;
+							pPath.Value = path;
+							upd.ExecuteNonQuery();
+						}
 					}
+
+					count = cleaned.Count;
+					txn.Commit();
 				}
 
-				txn.Commit();
-				return Task.FromResult(cleaned.Count);
+				using (var compact = new SqliteCommand("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);", _connection))
+				{
+					compact.ExecuteNonQuery();
+				}
+
+				return Task.FromResult(count);
 			}).ConfigureAwait(false);
 		}
 
 		/// <summary>
-		/// Strips all <c>face_*</c> tags across every volume cache database (both open and closed on disk).
+		/// Strips all <c>face_*</c> tags across every volume cache database (both open and closed on disk)
+		/// and deletes any quarantined <c>*.corrupt.*</c> copies in the cache directory.
+		/// Throws if any volume cache or quarantined copy fails to clear.
 		/// </summary>
 		public static async Task<int> ClearAllFaceMetadataAsync(CancellationToken cancellationToken = default)
 		{
@@ -246,30 +264,60 @@ namespace MediaPlayer
 				.ToList();
 
 			int totalCleaned = 0;
+			var errors = new List<Exception>();
 			var openPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 			foreach (var db in openForDir)
 			{
 				cancellationToken.ThrowIfCancellationRequested();
 				openPaths.Add(Path.GetFullPath(db._dbPath));
-				totalCleaned += await db.ClearFaceMetadataAsync().ConfigureAwait(false);
-			}
-
-			if (!Directory.Exists(cacheDir)) return totalCleaned;
-
-			foreach (var dbFile in Directory.EnumerateFiles(cacheDir, "*_cache.db"))
-			{
-				cancellationToken.ThrowIfCancellationRequested();
-				var full = Path.GetFullPath(dbFile);
-				if (openPaths.Contains(full)) continue;
 				try
 				{
-					using var temp = CreateIsolatedForTests(full, cacheDir);
-					totalCleaned += await temp.ClearFaceMetadataAsync().ConfigureAwait(false);
+					totalCleaned += await db.ClearFaceMetadataAsync().ConfigureAwait(false);
 				}
 				catch (Exception ex)
 				{
-					Logger.Log(Logger.Level.Warning, $"Failed to clear face metadata from {Path.GetFileName(dbFile)}: {ex.Message}");
+					Logger.Log(Logger.Level.Error, $"Failed to clear face metadata from open cache {Path.GetFileName(db._dbPath)}: {ex.Message}");
+					errors.Add(ex);
 				}
+			}
+
+			if (Directory.Exists(cacheDir))
+			{
+				foreach (var dbFile in Directory.EnumerateFiles(cacheDir, "*_cache.db"))
+				{
+					cancellationToken.ThrowIfCancellationRequested();
+					var full = Path.GetFullPath(dbFile);
+					if (openPaths.Contains(full)) continue;
+					try
+					{
+						using var temp = CreateIsolatedForTests(full, cacheDir);
+						totalCleaned += await temp.ClearFaceMetadataAsync().ConfigureAwait(false);
+					}
+					catch (Exception ex)
+					{
+						Logger.Log(Logger.Level.Error, $"Failed to clear face metadata from {Path.GetFileName(dbFile)}: {ex.Message}");
+						errors.Add(ex);
+					}
+				}
+
+				foreach (var corruptFile in Directory.EnumerateFiles(cacheDir, "*.corrupt.*"))
+				{
+					cancellationToken.ThrowIfCancellationRequested();
+					try
+					{
+						File.Delete(corruptFile);
+					}
+					catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+					{
+						Logger.Log(Logger.Level.Error, $"Failed to delete quarantined cache file {Path.GetFileName(corruptFile)}: {ex.Message}");
+						errors.Add(ex);
+					}
+				}
+			}
+
+			if (errors.Count > 0)
+			{
+				throw new AggregateException($"Failed to clear face metadata from {errors.Count} cache file(s).", errors);
 			}
 
 			return totalCleaned;

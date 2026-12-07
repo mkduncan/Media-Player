@@ -454,11 +454,67 @@ namespace MediaPlayer
 			};
 		}
 
+		private async Task RestoreSavedPlaylistAsync()
+		{
+			if (_playlistDatabase == null) return;
+			try
+			{
+				var saved = await _playlistDatabase.GetAllFilesAsync().ConfigureAwait(true);
+				if (saved.Count == 0) return;
+
+				var valid = await Task.Run(() =>
+				{
+					var list = new List<VideoFileInfo>(saved.Count);
+					foreach (var entry in saved)
+					{
+						if (!PathValidator.TryGetLocalFilePath(entry.FilePath, out var fullPath)) continue;
+						if (!PathValidator.IsVideoFile(Path.GetExtension(fullPath))) continue;
+						if (!File.Exists(fullPath)) continue;
+						var info = new FileInfo(fullPath);
+						list.Add(new VideoFileInfo
+						{
+							FilePath = fullPath,
+							Filename = info.Name,
+							Extension = info.Extension,
+							Directory = info.DirectoryName ?? string.Empty,
+							FileSize = info.Length,
+							LastModified = info.LastWriteTimeUtc,
+							LastAccessed = info.LastAccessTimeUtc,
+							CreationDate = info.CreationTimeUtc,
+							DurationMs = Math.Clamp(entry.DurationMs, 0, VideoFileInfo.MaxSafeDurationMs),
+							Metadata = entry.Metadata.Count > 0 ? new Dictionary<string, string>(entry.Metadata) : new Dictionary<string, string>()
+						});
+					}
+					return list;
+				}, _formCts.Token).ConfigureAwait(true);
+
+				if (valid.Count == 0) return;
+				lock (_stateLock)
+				{
+					_playlist.Clear();
+					_playlist.AddRange(valid);
+					RebuildPlaylistPathIndexLocked();
+					SortPlaylistLocked();
+				}
+				await RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true).ConfigureAwait(true);
+				Logger.Log(Logger.Level.Info, $"Restored {valid.Count} saved playlist entries from playlist.db");
+			}
+			catch (OperationCanceledException) { }
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Warning, $"Failed to restore saved playlist: {ex.Message}");
+			}
+		}
+
 		private async Task ClearPlaylistAsync()
 		{
 			_backgroundWork.Cancel(BackgroundWorkKind.ThumbnailGeneration);
 			_backgroundWork.Cancel(BackgroundWorkKind.FaceScan);
 			await RunPlaybackActionAsync(async () => await StopAndDisposeCurrentMediaAsync());
+			if (_playlistDatabase != null)
+			{
+				await _playlistDatabase.ClearAllMediaFilesAsync().ConfigureAwait(true);
+			}
 			lock (_stateLock)
 			{
 				_playlist.Clear();
@@ -985,12 +1041,19 @@ namespace MediaPlayer
 			var filePath = dialog.FileName;
 			try
 			{
-				var entries = await Task.Run(() => PlaylistFiles.Load(filePath)).ConfigureAwait(true);
+				var loadResult = await Task.Run(() => PlaylistFiles.LoadWithReport(filePath)).ConfigureAwait(true);
+				var entries = loadResult.Entries;
 				if (entries.Count == 0)
 				{
 					MessageBox.Show(this, $"\"{Path.GetFileName(filePath)}\" does not contain any local media files.",
 						"Open Playlist", MessageBoxButtons.OK, MessageBoxIcon.Information);
 					return;
+				}
+				if (loadResult.Truncated)
+				{
+					var warn = $"\"{Path.GetFileName(filePath)}\" exceeded the {PlaylistFiles.MaxEntries:N0}-entry limit and was truncated to the first {PlaylistFiles.MaxEntries:N0} entries.";
+					SetStatus(warn);
+					MessageBox.Show(this, warn, "Open Playlist — Truncated", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 				}
 				await ProcessPlaylistEntriesAsync(entries, replace: true);
 			}
@@ -1020,13 +1083,27 @@ namespace MediaPlayer
 			};
 			if (dialog.ShowDialog(this) != DialogResult.OK) return;
 			var filePath = dialog.FileName;
+			bool includeFaceMetadata = false;
+			if (Path.GetExtension(filePath).Equals(".json", StringComparison.OrdinalIgnoreCase) &&
+				snapshot.Any(f => f.Metadata.Keys.Any(FaceScanMetadata.IsFaceMetadataKey)))
+			{
+				var answer = MessageBox.Show(
+					this,
+					"Include face-analysis metadata tags (subject names and estimated age, gender, or race/ethnicity) in this exported JSON playlist?\n\n" +
+					"Choose No to export standard media metadata only.",
+					"Export Face Metadata",
+					MessageBoxButtons.YesNo,
+					MessageBoxIcon.Question,
+					MessageBoxDefaultButton.Button2);
+				includeFaceMetadata = answer == DialogResult.Yes;
+			}
 			try
 			{
-				await Task.Run(() => PlaylistFiles.Save(filePath, snapshot)).ConfigureAwait(true);
-				Logger.Log(Logger.Level.Info, $"Playlist saved: {filePath} ({snapshot.Count} items)");
+				await Task.Run(() => PlaylistFiles.Save(filePath, snapshot, includeFaceMetadata)).ConfigureAwait(true);
+				Logger.Log(Logger.Level.Info, $"Playlist saved: {filePath} ({snapshot.Count} items, includeFaceMetadata={includeFaceMetadata})");
 				SetStatus($"Saved {snapshot.Count:N0} items to {Path.GetFileName(filePath)}");
 			}
-			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
 			{
 				Logger.Log(Logger.Level.Warning, $"Save playlist failed: {ex.Message}");
 				MessageBox.Show(this, $"Couldn't save the playlist.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
@@ -1079,6 +1156,11 @@ namespace MediaPlayer
 					BuildShuffledPlaylistLocked();
 			}
 
+			if (_playlistDatabase != null)
+			{
+				await _playlistDatabase.DeleteFileAsync(file.FilePath).ConfigureAwait(true);
+			}
+
 			UiHelpers.SafeInvoke(this, () =>
 			{
 				_filePathToListViewItem.Remove(file.FilePath);
@@ -1086,7 +1168,6 @@ namespace MediaPlayer
 				HighlightCurrentPlayingItem();
 			}, "RemoveSelectedFromPlaylist");
 			SetStatus("Removed from playlist");
-			await Task.CompletedTask;
 		}
 	}
 }
