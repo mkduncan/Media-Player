@@ -40,13 +40,13 @@ namespace MediaPlayer
 		private ToolStripMenuItem BuildHelpMenu()
 		{
 			var helpMenu = new ToolStripMenuItem("&Help");
-			helpMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Keyboard Shortcuts", null, (_, __) => BeginInvoke(ShowKeyboardShortcuts))
+			helpMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Keyboard Shortcuts...", null, (_, __) => BeginInvoke(ShowKeyboardShortcuts))
 			{
 				ShortcutKeys = Keys.F1
 			}, IconType.Keyboard));
 			helpMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Open Log Folder", null, (_, __) => OpenLogFolder()), IconType.Document));
 			helpMenu.DropDownItems.Add(new ToolStripSeparator());
-			helpMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem($"About {Constants.AppName}", null, (_, __) => ShowAbout()), IconType.Info));
+			helpMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem($"About {Constants.AppName}...", null, (_, __) => ShowAbout()), IconType.Info));
 			return helpMenu;
 		}
 

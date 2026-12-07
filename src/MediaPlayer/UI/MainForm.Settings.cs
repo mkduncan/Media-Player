@@ -18,7 +18,9 @@ namespace MediaPlayer
 				_shuffleMode = settings.ShuffleMode;
 				_loopMode = settings.LoopMode;
 			}
-			_playbackRate = settings.PlaybackRate;
+			_playbackRate = float.IsFinite(settings.PlaybackRate)
+				? Math.Clamp(settings.PlaybackRate, 0.25f, 4.0f)
+				: 1.0f;
 			_playOnAdd = settings.PlayOnAdd;
 			_playOnAddMenuItem.Checked = settings.PlayOnAdd;
 			_lastScannedDirectory = settings.LastScannedDirectory;
@@ -127,6 +129,9 @@ namespace MediaPlayer
 			_settingsSaveDebounceTimer.Stop();
 			_settingsSaveDebounceTimer.Start();
 		}
+
+		internal void ApplyUserSettingsForTests(UserSettings settings) => ApplyUserSettings(settings);
+		internal UserSettings BuildUserSettingsSnapshotForTests() => BuildUserSettingsSnapshot();
 
 		private UserSettings BuildUserSettingsSnapshot()
 		{

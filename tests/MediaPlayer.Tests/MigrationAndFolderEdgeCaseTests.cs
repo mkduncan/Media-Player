@@ -162,26 +162,30 @@ namespace MediaPlayer.Tests
 				Assert.Null(loadedV10.FaceAnalysisEstimateAttributes);
 				Assert.False(loadedV10.FaceAnalysisAutoScanPlaylist);
 				Assert.False(loadedV10.FaceAnalysisLinkAcrossVideos);
-				Assert.Equal(640, loadedV10.FaceDetectionInputSize);
-				Assert.True(loadedV10.FaceDetectionEnableSmallFaceTiling);
+				Assert.Equal(1.0f, loadedV10.PlaybackRate, precision: 4);
 
-				// v1.1 settings lacking new v1.2 detector/linking fields and with out-of-range values
+				// v1.1/v1.2 settings with removed legacy detector keys and out-of-range PlaybackRate/VolumePercent
 				var v11SettingsPath = Path.Combine(tempDir, "settings_v11.json");
 				File.WriteAllText(v11SettingsPath, @"{
   ""SettingsVersion"": ""2"",
   ""Theme"": 1,
+  ""VolumePercent"": 180,
+  ""PlaybackRate"": 9.5,
   ""FaceAnalysisEnabled"": false,
   ""FaceAnalysisEstimateAgeGender"": false,
   ""FaceAnalysisEstimateRace"": false,
   ""FaceDetectionInputSize"": 9999,
-  ""FaceDetectionScoreThreshold"": 9.5
+  ""FaceDetectionScoreThreshold"": 9.5,
+  ""FaceScanMinFaceSizePx"": -5,
+  ""FaceDetectionEnableSmallFaceTiling"": false
 }");
 				var loadedV11 = UserSettings.LoadFromPath(v11SettingsPath);
 				Assert.Equal(UITheme.LightMinimal, loadedV11.Theme);
 				Assert.False(loadedV11.FaceAnalysisLinkAcrossVideos);
 				Assert.False(loadedV11.FaceAnalysisEstimateRace);
-				Assert.Equal(640, loadedV11.FaceDetectionInputSize);
-				Assert.InRange(loadedV11.FaceDetectionScoreThreshold, 0.25f, 0.90f);
+				Assert.Equal(100, loadedV11.VolumePercent);
+				Assert.Equal(4.0f, loadedV11.PlaybackRate, precision: 4);
+				Assert.Equal("3", loadedV11.SettingsVersion);
 			}
 			finally
 			{

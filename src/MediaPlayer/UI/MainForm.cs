@@ -86,8 +86,11 @@ namespace MediaPlayer
 		private ToolStripMenuItem _savePlaylistMenuItem = null!;
 		private ToolStripMenuItem _rescanMenuItem = null!;
 		private ToolStripMenuItem _scanPlaylistFacesMenuItem = null!;
+		private ToolStripMenuItem _rescanPlaylistFacesMenuItem = null!;
 		private ToolStripMenuItem _manageFaceSubjectsMenuItem = null!;
 		private ToolStripMenuItem _clearFaceDataMenuItem = null!;
+		private ToolStripMenuItem _sortByMenu = null!;
+		private ToolStripMenuItem _columnsMenu = null!;
 		private SplitContainer _splitContainer = null!;
 		private Panel _controlPanel = null!;
 		private Panel _videoHostPanel = null!;
@@ -409,6 +412,8 @@ namespace MediaPlayer
 			};
 			fileMenu.DropDownItems.Add(WithIcon(_loadPlaylistMenuItem, IconType.OpenPlaylist));
 			fileMenu.DropDownItems.Add(WithIcon(_savePlaylistMenuItem, IconType.SavePlaylist));
+			fileMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Clear Playlist...", null, async (_, __) => await ConfirmAndClearPlaylistAsync()), IconType.Trash));
+			fileMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Open File Location", null, (_, __) => OpenPlaylistItemFileLocation()), IconType.Folder));
 			fileMenu.DropDownItems.Add(new ToolStripSeparator());
 			fileMenu.DropDownItems.Add(new ToolStripMenuItem("Exit", null, (_, __) => Close())
 			{
@@ -490,6 +495,12 @@ namespace MediaPlayer
 			{
 				CheckOnClick = true
 			};
+			_sortByMenu = new ToolStripMenuItem("Sort By");
+			_sortByMenu.DropDownItems.Add(new ToolStripMenuItem("(placeholder)"));
+			_sortByMenu.DropDownOpening += (_, __) => PopulateSortBySubmenu(_sortByMenu);
+			_columnsMenu = new ToolStripMenuItem("Columns");
+			_columnsMenu.DropDownItems.Add(new ToolStripMenuItem("(placeholder)"));
+			_columnsMenu.DropDownOpening += (_, __) => PopulateColumnsSubmenu(_columnsMenu);
 			var displayMenu = WithIcon(new ToolStripMenuItem("Display Mode"), IconType.DisplayMode);
 			_displayFitItem = new ToolStripMenuItem(DescribeDisplayMode(VideoDisplayMode.FitFrame), null, (_, __) => SetDisplayMode(VideoDisplayMode.FitFrame));
 			_displayStretchItem = new ToolStripMenuItem(DescribeDisplayMode(VideoDisplayMode.Stretch), null, (_, __) => SetDisplayMode(VideoDisplayMode.Stretch));
@@ -531,7 +542,7 @@ namespace MediaPlayer
 			{
 				AccessibleName = "Link Face Subjects Across Videos"
 			};
-			viewMenu.DropDownItems.AddRange(new ToolStripItem[] { playlistViewMenu, _showExtendedColumnsMenuItem, displayMenu });
+			viewMenu.DropDownItems.AddRange(new ToolStripItem[] { playlistViewMenu, _sortByMenu, _columnsMenu, _showExtendedColumnsMenuItem, displayMenu });
 			viewMenu.DropDownItems.Add(new ToolStripSeparator());
 			viewMenu.DropDownItems.Add(_faceAnalysisEnableMenuItem);
 			viewMenu.DropDownItems.Add(_faceAnalysisShowBoxesMenuItem);
@@ -548,6 +559,10 @@ namespace MediaPlayer
 			{
 				AccessibleName = "Scan Playlist for Faces"
 			}, IconType.FaceScan);
+			_rescanPlaylistFacesMenuItem = WithIcon(new ToolStripMenuItem("Rescan Playlist for Faces", null, (_, __) => StartPlaylistFaceScan(forceRescan: true))
+			{
+				AccessibleName = "Rescan Playlist for Faces"
+			}, IconType.FaceScan);
 			_manageFaceSubjectsMenuItem = WithIcon(new ToolStripMenuItem("Manage Face Subjects...", null, (_, __) => BeginInvoke(ShowManageFaceSubjectsDialog))
 			{
 				AccessibleName = "Manage Face Subjects"
@@ -558,6 +573,7 @@ namespace MediaPlayer
 			}, IconType.Broom);
 			toolsMenu.DropDownItems.Add(_rescanMenuItem);
 			toolsMenu.DropDownItems.Add(_scanPlaylistFacesMenuItem);
+			toolsMenu.DropDownItems.Add(_rescanPlaylistFacesMenuItem);
 			toolsMenu.DropDownItems.Add(_manageFaceSubjectsMenuItem);
 			toolsMenu.DropDownItems.Add(_clearFaceDataMenuItem);
 			toolsMenu.DropDownItems.Add(new ToolStripSeparator());
@@ -725,6 +741,7 @@ namespace MediaPlayer
 			_playlistView.ColumnClick += (_, e) => SortPlaylist(e.Column);
 			_playlistView.ColumnReordered += OnPlaylistColumnReordered;
 			_playlistView.ColumnHeaderRightClicked += OnPlaylistColumnHeaderRightClicked;
+			_playlistView.VisibleItemsChanged += (_, __) => ScheduleVisibleThumbnailReload();
 
 			_thumbnailImageList = new ImageList { ImageSize = new Size(Constants.ThumbnailWidth, Constants.ThumbnailHeight), ColorDepth = ColorDepth.Depth32Bit };
 			_playlistView.LargeImageList = _thumbnailImageList;
@@ -1002,11 +1019,7 @@ namespace MediaPlayer
 		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem("Play", null, async (_, __) => await PlaySelectedAsync()), IconType.Play));
 		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem("Remove from Playlist", null, async (_, __) => await RemoveSelectedFromPlaylistAsync()), IconType.RemoveFromList));
 		_playlistContextMenuStrip.Items.Add(new ToolStripSeparator());
-		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem("Clear Playlist", null, async (_, __) =>
-		{
-			if (MessageBox.Show("Clear the entire playlist?", "Clear Playlist", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
-				await ClearPlaylistAsync();
-		}), IconType.Trash));
+		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem("Clear Playlist...", null, async (_, __) => await ConfirmAndClearPlaylistAsync()), IconType.Trash));
 		_playlistContextMenuStrip.Items.Add(new ToolStripSeparator());
 			_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem("Scan Playlist for Faces", null, (_, __) => StartPlaylistFaceScan()), IconType.FaceScan));
 			_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem("Open File Location", null, (_, __) => OpenPlaylistItemFileLocation()), IconType.Folder));
@@ -1016,6 +1029,14 @@ namespace MediaPlayer
 		if (_playlistView != null)
 		{
 			_playlistView.ContextMenuStrip = _playlistContextMenuStrip;
+		}
+	}
+
+	private async Task ConfirmAndClearPlaylistAsync()
+	{
+		if (MessageBox.Show(this, "Clear the entire playlist?", "Clear Playlist", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+		{
+			await ClearPlaylistAsync();
 		}
 	}
 
@@ -1413,6 +1434,7 @@ namespace MediaPlayer
 			try { _thumbnailImageList?.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose thumbnail image list: {ex.Message}"); }
 			try { _playbackSemaphore.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose playback semaphore: {ex.Message}"); }
 			_backgroundWork?.Dispose();
+			DisposeThumbnailReloadResources();
 			_settingsSaveDebounceTimer?.Stop();
 			_settingsSaveDebounceTimer?.Dispose();
 			_toolTip?.Dispose();

@@ -18,6 +18,7 @@ namespace MediaPlayer
 
 	public sealed class UserSettings
 	{
+		public const int CurrentSettingsVersion = 3;
 		public string SettingsVersion { get; set; } = "3";
 		public UITheme Theme { get; set; } = UITheme.ModernDark;
 		public int VolumePercent { get; set; } = Constants.DefaultVolumePercent;
@@ -39,10 +40,6 @@ namespace MediaPlayer
 		public bool FaceAnalysisAutoScanPlaylist { get; set; }
 		public bool FaceAnalysisLinkAcrossVideos { get; set; }
 		public bool FaceAnalysisConsentAccepted { get; set; }
-		public int FaceDetectionInputSize { get; set; } = FaceAnalysis.FacePreprocessor.ScfrdDefaultInputSize;
-		public float FaceDetectionScoreThreshold { get; set; } = Constants.FaceScanMinDetectionScore;
-		public float FaceScanMinFaceSizePx { get; set; } = Constants.FaceScanMinFaceSizePx;
-		public bool FaceDetectionEnableSmallFaceTiling { get; set; } = true;
 
 		/// <summary>Legacy v1.0.0 combined attribute toggle; migrated on load and omitted when saving.</summary>
 		[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -95,6 +92,12 @@ namespace MediaPlayer
 
 		internal void MigrateLegacySettings()
 		{
+			if (int.TryParse(SettingsVersion, out var parsedVersion) && parsedVersion > CurrentSettingsVersion)
+			{
+				Logger.Log(Logger.Level.Warning,
+					$"Settings file declares version '{SettingsVersion}', newer than supported version {CurrentSettingsVersion}; unknown fields were ignored.");
+			}
+
 			if (FaceAnalysisEstimateAttributes.HasValue)
 			{
 				if (FaceAnalysisEstimateAttributes.Value && !FaceAnalysisEstimateAgeGender && !FaceAnalysisEstimateRace)
@@ -105,17 +108,12 @@ namespace MediaPlayer
 				FaceAnalysisEstimateAttributes = null;
 			}
 
-			FaceDetectionInputSize = FaceDetectionInputSize is 320 or 480 or 640 or 960
-				? FaceDetectionInputSize
-				: FaceAnalysis.FacePreprocessor.ScfrdDefaultInputSize;
-			FaceDetectionScoreThreshold = float.IsFinite(FaceDetectionScoreThreshold)
-				? Math.Clamp(FaceDetectionScoreThreshold, 0.25f, 0.90f)
-				: Constants.FaceScanMinDetectionScore;
-			FaceScanMinFaceSizePx = float.IsFinite(FaceScanMinFaceSizePx)
-				? Math.Clamp(FaceScanMinFaceSizePx, 12f, 256f)
-				: Constants.FaceScanMinFaceSizePx;
+			PlaybackRate = float.IsFinite(PlaybackRate)
+				? Math.Clamp(PlaybackRate, 0.25f, 4.0f)
+				: 1.0f;
+			VolumePercent = Math.Clamp(VolumePercent, 0, 100);
 
-			SettingsVersion = "3";
+			SettingsVersion = CurrentSettingsVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);
 		}
 
 		public void Save()

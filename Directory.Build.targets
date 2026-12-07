@@ -1,0 +1,15 @@
+<Project>
+
+  <!-- This app uses WinForms and Win32 P/Invoke only (no WinRT APIs), so skip the ~20 MB
+       Microsoft.Windows.SDK.NET.Ref WinRT projection pack while still targeting Windows 10+. -->
+  <Target Name="ExcludeUnusedWinRtSdkFrameworkReference"
+          AfterTargets="AddWindowsSdkKnownFrameworkReferences"
+          BeforeTargets="ProcessFrameworkReferences"
+          Condition="'$(IncludeWindowsSDKRefFrameworkReferences)' == 'false'">
+    <ItemGroup>
+      <KnownFrameworkReference Remove="@(KnownFrameworkReference)" Condition="$([System.String]::Copy('%(Identity)').StartsWith('Microsoft.Windows.SDK.NET.Ref'))" />
+      <FrameworkReference Remove="@(FrameworkReference)" Condition="$([System.String]::Copy('%(Identity)').StartsWith('Microsoft.Windows.SDK.NET.Ref'))" />
+    </ItemGroup>
+  </Target>
+
+</Project>

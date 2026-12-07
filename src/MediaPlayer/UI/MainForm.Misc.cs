@@ -360,6 +360,7 @@ namespace MediaPlayer
 				_savePlaylistMenuItem.Enabled = enabled;
 				_rescanMenuItem.Enabled = enabled;
 				_scanPlaylistFacesMenuItem.Enabled = enabled;
+				_rescanPlaylistFacesMenuItem.Enabled = enabled;
 			}, "SetScanningEnabled");
 		}
 

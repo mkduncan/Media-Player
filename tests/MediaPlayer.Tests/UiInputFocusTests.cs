@@ -21,10 +21,10 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void ShouldNotDefer_WhenDropDownListComboBoxFocused()
+		public void ShouldDefer_WhenDropDownListComboBoxFocused()
 		{
 			using var combo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
-			Assert.False(UiInputFocus.ShouldDeferToFocusedEditor(combo));
+			Assert.True(UiInputFocus.ShouldDeferToFocusedEditor(combo));
 		}
 
 		[Fact]

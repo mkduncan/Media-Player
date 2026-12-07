@@ -10,6 +10,10 @@ namespace MediaPlayer
 		private const int WM_PAINT = 0x000F;
 		private const int WM_NOTIFY = 0x004E;
 		private const int WM_CONTEXTMENU = 0x007B;
+		private const int WM_KEYDOWN = 0x0100;
+		private const int WM_HSCROLL = 0x0114;
+		private const int WM_VSCROLL = 0x0115;
+		private const int WM_MOUSEWHEEL = 0x020A;
 		private const int NM_RCLICK = -5;
 		private const int LVM_GETHEADER = 0x101F;
 		private const int HDM_HITTEST = 0x1206;
@@ -20,6 +24,9 @@ namespace MediaPlayer
 		/// <summary>Raised with the column index under the cursor (columns are kept in display order) and the
 		/// cursor position in client coordinates.</summary>
 		public event Action<int, Point>? ColumnHeaderRightClicked;
+
+		/// <summary>Raised when scrolling, keyboard navigation, or resizing may change which items are visible.</summary>
+		public event EventHandler? VisibleItemsChanged;
 
 		/// <summary>Hint drawn in the middle of the list while it has no items.</summary>
 		[System.ComponentModel.DefaultValue("")]
@@ -53,6 +60,23 @@ namespace MediaPlayer
 		{
 			base.OnResize(e);
 			if (Items.Count == 0) Invalidate();
+			else if (View == View.LargeIcon) VisibleItemsChanged?.Invoke(this, EventArgs.Empty);
+		}
+
+		/// <summary>Windows sends <c>lParam == -1</c> when the context menu is triggered from the keyboard (Shift+F10 / Apps).</summary>
+		internal static bool IsKeyboardContextMenu(IntPtr lParam) =>
+			lParam == new IntPtr(-1) || lParam.ToInt64() == 0xFFFFFFFFL;
+
+		/// <summary>Returns true when a mouse-initiated <c>WM_CONTEXTMENU</c> lands on empty space in Details view and should be suppressed.
+		/// Keyboard-initiated context menus (<c>lParam == -1</c>) are never suppressed.</summary>
+		internal bool ShouldSuppressContextMenu(IntPtr lParam, Point clientPoint)
+		{
+			if (View != View.Details || IsKeyboardContextMenu(lParam))
+			{
+				return false;
+			}
+			var hit = HitTest(clientPoint);
+			return hit.Location == ListViewHitTestLocations.None && hit.Item == null;
 		}
 
 		protected override void WndProc(ref Message m)
@@ -69,16 +93,17 @@ namespace MediaPlayer
 				return;
 			}
 
-			if (m.Msg == WM_CONTEXTMENU && View == View.Details)
+			if (m.Msg == WM_CONTEXTMENU && ShouldSuppressContextMenu(m.LParam, PointToClient(Cursor.Position)))
 			{
-				var hit = HitTest(PointToClient(Cursor.Position));
-				if (hit.Location == ListViewHitTestLocations.None && hit.Item == null)
-				{
-					return;
-				}
+				return;
 			}
 
 			base.WndProc(ref m);
+
+			if (View == View.LargeIcon && (m.Msg is WM_VSCROLL or WM_HSCROLL or WM_MOUSEWHEEL or WM_KEYDOWN))
+			{
+				VisibleItemsChanged?.Invoke(this, EventArgs.Empty);
+			}
 		}
 
 		private void PaintEmptyText()

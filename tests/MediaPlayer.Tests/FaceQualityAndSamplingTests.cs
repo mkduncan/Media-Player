@@ -233,20 +233,25 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void UserSettings_ClampsOutOfRangeDetectionSettingsOnMigration()
+		public void UserSettings_ClampsPlaybackRateAndVolumeOnMigration()
 		{
 			var settings = new UserSettings
 			{
-				FaceDetectionInputSize = 17,
-				FaceDetectionScoreThreshold = 5.0f,
-				FaceScanMinFaceSizePx = -10f
+				SettingsVersion = "99",
+				PlaybackRate = 12.0f,
+				VolumePercent = 250
 			};
 
 			settings.MigrateLegacySettings();
 
-			Assert.Equal(FacePreprocessor.ScfrdDefaultInputSize, settings.FaceDetectionInputSize);
-			Assert.Equal(0.90f, settings.FaceDetectionScoreThreshold, precision: 4);
-			Assert.Equal(12f, settings.FaceScanMinFaceSizePx, precision: 4);
+			Assert.Equal(4.0f, settings.PlaybackRate, precision: 4);
+			Assert.Equal(100, settings.VolumePercent);
+			Assert.Equal("3", settings.SettingsVersion);
+
+			var nanSettings = new UserSettings { PlaybackRate = float.NaN, VolumePercent = -10 };
+			nanSettings.MigrateLegacySettings();
+			Assert.Equal(1.0f, nanSettings.PlaybackRate, precision: 4);
+			Assert.Equal(0, nanSettings.VolumePercent);
 		}
 	}
 }

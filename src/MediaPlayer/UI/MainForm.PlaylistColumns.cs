@@ -7,6 +7,62 @@ namespace MediaPlayer
 {
 	public sealed partial class MainForm
 	{
+		internal ToolStripMenuItem SortByMenuForTests => _sortByMenu;
+		internal ToolStripMenuItem ColumnsMenuForTests => _columnsMenu;
+		internal string? PrimarySortColumnKeyForTests
+		{
+			get
+			{
+				lock (_stateLock) return _sortStack.Entries.Count > 0 ? _sortStack.Entries[0].ColumnKey : null;
+			}
+		}
+		internal void PopulateSortByMenuForTests() => PopulateSortBySubmenu(_sortByMenu);
+		internal void PopulateColumnsMenuForTests() => PopulateColumnsSubmenu(_columnsMenu);
+
+		private void SortPlaylistByKey(string key, SortOrder? forceOrder = null)
+		{
+			PlaylistSortEntry primary;
+			lock (_stateLock)
+			{
+				primary = _sortStack.Entries.Count > 0 ? _sortStack.Entries[0] : default;
+			}
+			var order = forceOrder ?? (string.Equals(primary.ColumnKey, key, StringComparison.OrdinalIgnoreCase) && primary.Order == SortOrder.Ascending
+				? SortOrder.Descending
+				: SortOrder.Ascending);
+			ChangeSortStack(stack => stack.SetLevel(1, key, order));
+		}
+
+		private void PopulateSortBySubmenu(ToolStripMenuItem sortByMenu)
+		{
+			sortByMenu.DropDownItems.Clear();
+			PlaylistSortEntry? primary = null;
+			lock (_stateLock)
+			{
+				if (_sortStack.Entries.Count > 0) primary = _sortStack.Entries[0];
+			}
+
+			foreach (var spec in PlaylistColumns.GetSpecs(_showExtendedPlaylistColumns))
+			{
+				var capturedKey = spec.Key;
+				var colItem = new ToolStripMenuItem(spec.Header, null, (_, __) => SortPlaylistByKey(capturedKey))
+				{
+					Checked = primary != null && string.Equals(primary.Value.ColumnKey, capturedKey, StringComparison.OrdinalIgnoreCase)
+				};
+				colItem.DropDownItems.Add(new ToolStripMenuItem("Sort Ascending", null, (_, __) => SortPlaylistByKey(capturedKey, SortOrder.Ascending)));
+				colItem.DropDownItems.Add(new ToolStripMenuItem("Sort Descending", null, (_, __) => SortPlaylistByKey(capturedKey, SortOrder.Descending)));
+				colItem.DropDownItems.Add(new ToolStripSeparator());
+				for (int level = 1; level <= PlaylistSortStack.MaxLevels; level++)
+				{
+					int capturedLevel = level;
+					colItem.DropDownItems.Add(new ToolStripMenuItem($"Set as Sort #{level} (Ascending)", null, (_, __) => SetSortLevel(capturedLevel, capturedKey, SortOrder.Ascending)));
+					colItem.DropDownItems.Add(new ToolStripMenuItem($"Set as Sort #{level} (Descending)", null, (_, __) => SetSortLevel(capturedLevel, capturedKey, SortOrder.Descending)));
+				}
+				sortByMenu.DropDownItems.Add(colItem);
+			}
+			sortByMenu.DropDownItems.Add(new ToolStripSeparator());
+			sortByMenu.DropDownItems.Add(new ToolStripMenuItem("Clear All Sort Levels", null, (_, __) => ChangeSortStack(stack => stack.Clear())));
+		}
+
 		private void OnPlaylistColumnHeaderRightClicked(int displayColumn, Point location)
 		{
 			if (_playlistView.View != View.Details) return;

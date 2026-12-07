@@ -11,7 +11,7 @@ namespace MediaPlayer
 				switch (c)
 				{
 					case TextBox:
-					case ComboBox combo when combo.DropDownStyle != ComboBoxStyle.DropDownList:
+					case ComboBox:
 						return true;
 					case DataGridView grid when grid.IsCurrentCellInEditMode:
 						return true;
