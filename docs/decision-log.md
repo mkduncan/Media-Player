@@ -17,13 +17,16 @@ Architectural and model choices for Media Player, backed by measured data from `
 
 ---
 
-## ADR-002: Five-Point Similarity Alignment for FairFace (224×224, `zoom = 1.15`)
+## ADR-002: Five-Point Similarity Alignment for FairFace (`224×224`, Empirical `DlibPadding025`)
 
-- **Date:** 2026-12-06
-- **Status:** Accepted
+- **Date:** 2026-12-06 *(updated 2026-12-07 in `v1.3.0` with empirical `padding = 0.25` template fit)*
+- **Status:** Accepted (`v1.3.0`)
 - **Context:** In v1.1.0, FairFace received unaligned bounding-box crops with 20% margin (`TryCrop(box, 0.20f)`). On the baseline evaluation, FairFace achieved 73.7% race accuracy on pre-aligned `0.25` crops but dropped to 64.3% (-9.4 pts) end-to-end on full-frame `1.25` images.
-- **Experiment:** Swept 5-point similarity alignment zoom (`0.65`–`1.22`) and vertical offset (`-6`–`+8` px) strictly on `calibration_125` (`n=250`, zero test-set access). Accuracy peaked at `zoom = 1.15, offsetY = 0.0` (eye span ≈ 36% of chip width, matching dlib's `padding = 0.25` chip geometry used during FairFace training), raising `calibration_125` accuracy from 53.0% (`zoom=0.65`) to **74.8%–75.9%** race, **94.8%–95.6%** gender, and **60.8%–61.0%** exact age bucket (**95.2%–96.4%** ±1 bucket).
-- **Decision:** Align all FairFace inputs via 5-point similarity transform to `FaceAligner.FairFaceReference224` (`zoom = 1.15, offsetY = 0.0`), with a centered `1.45×` square-crop fallback when landmarks are absent.
+- **Experiment (`v1.3.0`, strictly on disjoint calibration splits — zero test-set access):**
+  1. Fitted empirical 5-point YuNet landmark medians on `348` disjoint FairFace `calibration_025` chips (`docs/eval/v1.3.0-fairface-template-fit.json`), symmetrized around `x = 112.0` to `FaceAligner.FairFaceDlib025Reference224`: `(71.56, 67.89)`, `(152.44, 67.89)`, `(112.00, 115.03)`, `(78.18, 150.19)`, `(145.82, 150.19)`.
+  2. Swept `ArcFaceScaled` vs `DlibPadding025` templates across zoom and vertical offset (`--tune-align`) on `calibration_125` (`699/700` detected): `DlibPadding025 (zoom = 1.00, offsetY = 0.0)` matched gender (`93.8%`) and race (`73.1%`) while improving exact age (`61.5% → 62.7%`) and ±1 bucket (`96.3% → 97.1%`) without extra zoom/offset tuning parameters.
+  3. On held-out `test_125` (`docs/eval/v1.3.0.json`), full-frame eligible accuracy (`74.4%` race, `94.5%` gender, `59.5%` age, `4.75 yr` MAE) matched or exceeded pre-aligned `test_025` tight crops (`72.3%`, `93.9%`, `58.8%`, `4.84 yr`).
+- **Decision:** Align all FairFace inputs via 5-point similarity transform to `FaceAligner.FairFaceDlib025Reference224` (`DefaultFairFaceTemplate = DlibPadding025`, `DefaultFairFaceZoom = 1.00`), pinned to `0.1 px` in `FacePreprocessingGoldenTests`, with a centered `1.45×` square-crop fallback when landmarks are absent.
 
 ---
 
@@ -55,23 +58,23 @@ Architectural and model choices for Media Player, backed by measured data from `
 
 ## ADR-005: Temperature-Scaled Calibration, FairFace + `buffalo_l` Gender Ensemble, and Honest Abstention
 
-- **Date:** 2026-12-06
-- **Status:** Accepted
-- **Context:** In v1.1.0, `genderage.onnx` predicted gender (84.6% accuracy, ECE 0.154) and integer age (32.0% exact FairFace bucket, 75.9% ±1 bucket, 9.81 yr MAE, ECE 0.680), while FairFace only used its race head (64.3% accuracy, ECE 0.357). No confidences were calibrated, no uncertain estimates abstained, and age was reported as a misleading single integer.
-- **Experiment (`calibration_125`, `n = 699/700`, zero test-split access):**
+- **Date:** 2026-12-06 *(re-fitted 2026-12-07 in `v1.3.0` on `DlibPadding025` alignment and quality-gated `calibration_125`)*
+- **Status:** Accepted (`v1.3.0`)
+- **Context:** In v1.1.0, `genderage.onnx` predicted gender and integer age without calibrated confidences, FairFace only used its race head, no uncertain estimates abstained, and age was reported as a single integer.
+- **Experiment (`calibration_125`, `n = 616` quality-eligible faces from `validation[0..699]`, zero test-split access; committed in `docs/eval/v1.3.0-calibration-fit.json`):**
   1. Fitted NLL-minimizing temperature scaling per head:
-     - FairFace race (`T = 1.26`): Acc `73.2%`, ECE `0.046 → 0.025`
-     - FairFace gender (`T = 1.14`): Acc `93.8%`, ECE `0.023 → 0.012`
-     - InsightFace `genderage.onnx` gender (`T = 2.46`): Acc `81.1%`, ECE `0.110 → 0.005`
-     - FairFace 9-bucket age (`T = 1.04`): Acc `61.5%`, ±1 `96.3%`, MAE `4.71 yr`, ECE `0.029`
-  2. Evaluated FairFace + `genderage.onnx` log-linear ensembles across weights `w ∈ [0, 1]`:
-     - **Gender:** `0.72 * logP_FairFace + 0.28 * logP_GenderAge` (`T_ens = 0.76`) beat **both models alone** (`94.3%–94.4%` acc, NLL `0.1521`, ECE `0.014` vs FairFace alone `93.8%` / `0.1574` and `genderage.onnx` alone `81.1%` / `0.4111`). **Kept.**
-     - **Age:** FairFace 9-bucket alone (`w = 1.00`, `61.5%` exact, `4.71 yr` MAE, NLL `0.8926`) beat both `genderage.onnx` alone (`28.9%`, `10.61 yr` MAE) and every blend (`w = 0.80`: `61.4%`, `4.88 yr` MAE, NLL `0.9037`). **Kept FairFace 9-bucket as primary age estimator with `genderage.onnx` as fallback.**
-  3. Tuned abstention thresholds on `calibration_125` selective-accuracy curves:
-     - Race `>= 0.50` (`79.5%` coverage, selective acc `80.6%`)
-     - Gender `>= 0.70` (`91.6%` coverage, selective acc `96.9%`)
-     - Age `>= 0.45` (`90.0%` coverage, selective acc `64.5%`)
-- **Decision:** Use data-driven versioned label sets (`FaceModelLabelSet`, folded into `face_scan_hash`), quality-weighted mean log-probability temporal pooling (`FaceAttributeAggregator`), weighted median + IQR age ranges, calibrated abstention emitting `"uncertain"`, and confident-by-default search supporting `uncertain`, `include:uncertain`, age ranges, and legacy label aliases (`SE Asian`, `Latino/Hispanic`).
+     - FairFace race (`RaceTemperature = 1.20`)
+     - FairFace gender (`FairFaceGenderTemperature = 1.10`)
+     - InsightFace `genderage.onnx` gender (`GenderAgeGenderTemperature = 2.46`)
+     - FairFace 9-bucket age (`FairFaceAgeTemperature = 1.06`)
+  2. Dense-grid search over FairFace + `genderage.onnx` log-linear ensembles (`w ∈ [0, 1]`):
+     - **Gender:** `0.78 * logP_FairFace + 0.22 * logP_GenderAge` (`GenderEnsembleTemperature = 0.80`) minimized calibration NLL and achieved **96.3%** selective accuracy (`94.5%` eligible top-1, `83.8%` E2E top-1, **ECE `0.018`**) on held-out `test_125`. **Kept.**
+     - **Age:** FairFace 9-bucket alone (`best_age_fairface_weight = 1.00`) outperformed every blend with `genderage.onnx`. **Kept FairFace 9-bucket as primary age estimator with `genderage.onnx` as automatic fallback.**
+  3. Tuned abstention thresholds on the `calibration_125` selective-accuracy vs coverage curves (`docs/eval/v1.3.0-calibration-fit.json`):
+     - Race `>= 0.50` (`84.4%` cal coverage / `79.0%` selective acc; held-out `test_125`: `72.4%` E2E cov / `82.2%` selective acc, ECE `0.038`)
+     - Gender ensemble `>= 0.70` (`94.2%` cal coverage / `96.4%` selective acc; held-out `test_125`: `84.7%` E2E cov / `96.3%` selective acc, ECE `0.018`)
+     - Age `>= 0.45` (`91.6%` cal coverage / `64.9%` selective acc; held-out `test_125`: `81.0%` E2E cov / `61.3%` selective acc, ±1 `86.7%` E2E / `97.7%` eligible, MAE `4.75 yr`, ECE `0.043`)
+- **Decision:** Use data-driven versioned label sets (`FaceModelLabelSet`, folded into `face_scan_hash` with `ScannerVersion = 3`), quality-weighted mean log-probability temporal pooling (`FaceAttributeAggregator`), pooled 9-bucket CDF age ranges (central 80% interval, confidence = interval probability mass), calibrated abstention emitting `"uncertain"`, and confident-by-default search supporting `uncertain`, `include:uncertain`, age ranges, and legacy label aliases (`SE Asian`, `Latino/Hispanic`).
 
 ---
 
@@ -108,7 +111,11 @@ Architectural and model choices for Media Player, backed by measured data from `
   2. **Whole-Video Burst Sampling & Real Tracklets:** Scale frame budgets with duration (`ComputeTargetFrameBudget`), extract short 3-frame bursts (`0.35 s` spacing) via fast keyframe seeking across `>= 95%` of duration on 30 s+ clips (`BuildSeekBurstPlanArguments`), record `face_scan_coverage`, thin uniformly across the full time span (`AdaptiveFrameSelector`), derive adaptive shot time gaps (`max(12 s, 2.5 × medianStep)`), and catch `TimeoutException` alongside `InvalidOperationException` in extraction fallback.
   3. **Outlier-Resistant Clustering, Pooled CDF Age Ranges & Area-Averaged Quality:** Replace the unweighted min-pair veto with quality-gated core clustering + weighted 10th-percentile anti-chaining guard + minimum evidence (`>= 2` detections or `>= 1` detection with `QualityScore >= 0.45`) and `ScreenTimeMs desc, FirstSeenMs asc` ordering. Always derive age ranges from the pooled 9-bucket CDF (central 80% interval, confidence = probability mass inside the range). Compute sharpness/lighting on a fixed 112×112 aligned chip with 2×2 area averaging (`56×56` interior), drop the low-quality attribute fallback so subjects with zero eligible faces emit `"uncertain"`, and apply the quality gate in live analysis.
   4. **Zero-Disk Live Loop & Honest Overlay:** Capture live frames strictly in memory via Win32 `PrintWindow(PW_RENDERFULLCONTENT)` (`IPlaybackBackend.CaptureFrameInMemory`), apply EMA box smoothing (`alpha = 0.55`), pool per-track attributes over an 8-frame sliding window, pass `Constants.FaceLiveMinDetectionScore` explicitly, map `"uncertain"` to `"?"` in `FaceOverlayForm`, and log measured analyses/sec.
-  5. **Privacy, Security & Evaluation Hygiene:** Encrypt stored embeddings with Windows DPAPI (`CurrentUser`), add first-use consent notice, implement real SQLite erasure (`secure_delete`, `VACUUM`, `wal_checkpoint(TRUNCATE)`, `*.corrupt.*` cleanup, error propagation), omit `face_*` tags from JSON exports unless opted in, remove committed real-person portraits, and upgrade `tools/FaceEval` with pinned dataset revision `54d573cd...`, SHA-256 verification, disjoint `--fast` split `[700..839]`, Wilson/bootstrap 95% CIs, strict floor checking, warm-median timing, and product-path `--grouping-real`.
+  5. **Privacy, Security, Tiled Detection & Evaluation Hygiene:** Encrypt stored embeddings with Windows DPAPI (`CurrentUser`, `MPDP` v1 envelope), add first-use consent notice, implement real SQLite erasure (`secure_delete`, `VACUUM`, `wal_checkpoint(TRUNCATE)`, `*.corrupt.*` cleanup, error propagation), omit `face_*` tags from JSON exports unless opted in, remove committed real-person portraits, bound small-face tile boxes to `maxTileFacePx <= 112 px` with `OverlapsBaseDetection` deduplication (lifting `v1.3.0` detection F1 to `86.0%` with `0` negative FPs and eliminating bokeh false subjects in live studio clips), preserve native WinForms `TrackBar` `ControlType.Slider` on `SeekTrackBar`, and commit structured `docs/eval/v1.3.0*.json` benchmark records verified against `README.md` and `docs/face-analysis.md` by `FaceEvalHarnessTests`.
+- **Measured `v1.3.0` Results (`docs/eval/v1.3.0.json`, commit `0482cd0`, 5 warm reps, `CPUExecutionProvider`):**
+  - Detection (tiled scan): **`86.0%` F1** (`84.1%` P, `88.0%` R, `0` neg FP, `0` dup, `1.99 FPS [1.61–2.11]`); Live single-pass: `77.2%` F1 (`86.1%` P, `70.0%` R, `0` neg FP, `9.47 FPS [8.93–10.39]` isolated / `1.40–2.03 analyses/sec` full UI live loop).
+  - Full-frame `test_125` (`699/700` detected, `620` eligible): Race `82.2%` selective @ `72.4%` cov (`74.4%` eligible, ECE `0.038`); Gender `96.3%` selective @ `84.7%` cov (`94.5%` eligible, ECE `0.018`); Age `61.3%` selective @ `81.0%` cov (`86.7%` E2E / `97.7%` eligible ±1, MAE `4.75 yr`, ECE `0.043`).
+  - Grouping & edge cases: SFace (`0.75 FPS`, Apache-2.0) and ArcFace (`0.44 FPS`, non-commercial) matched at `100.0%` Pairwise/BCubed F1, `13/12` Pred/True, `4` unmatched detections, and `5/5` video edge cases; all 21 floor checks in `tools/FaceEval/accuracy-floor.json` passed.
 
 
 

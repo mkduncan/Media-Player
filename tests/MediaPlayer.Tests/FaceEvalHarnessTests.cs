@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text.Json;
+using MediaPlayer.FaceAnalysis;
 using MediaPlayer.FaceEval;
 using Xunit;
 
@@ -283,6 +285,183 @@ namespace MediaPlayer.Tests
 			finally
 			{
 				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void CommittedEvalJsonRecords_PassFloorCheck_AndMatchCodeCalibrationAndTemplate()
+		{
+			var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+			var evalDir = Path.Combine(repoRoot, "docs", "eval");
+			var floorPath = Path.Combine(repoRoot, "tools", "FaceEval", "accuracy-floor.json");
+
+			string[] expectedFiles =
+			{
+				"v1.3.0.json",
+				"v1.3.0-live-config.json",
+				"v1.3.0-arcface-grouping.json",
+				"v1.3.0-calibration-fit.json",
+				"v1.3.0-fairface-template-fit.json",
+				"v1.3.0-grouping-fit-sface.json",
+				"v1.3.0-grouping-fit-arcface.json"
+			};
+			foreach (var file in expectedFiles)
+			{
+				Assert.True(File.Exists(Path.Combine(evalDir, file)), $"Missing committed eval record: docs/eval/{file}");
+			}
+
+			var report = JsonSerializer.Deserialize<FullEvalReport>(File.ReadAllText(Path.Combine(evalDir, "v1.3.0.json")));
+			Assert.NotNull(report);
+			Assert.Equal("1.3.0", report.SchemaVersion);
+			Assert.False(string.IsNullOrWhiteSpace(report.GitCommit));
+			Assert.True(report.ModelVersions.Count >= 4);
+			Assert.True(report.DatasetChecksums.Count >= 3);
+
+			var floorResult = AccuracyFloorChecker.EvaluateFile(report, floorPath);
+			Assert.True(floorResult.Passed, $"Committed v1.3.0.json failed accuracy floor: {string.Join("; ", floorResult.Failures)}");
+
+			// Verify FaceAttributeAggregator constants match docs/eval/v1.3.0-calibration-fit.json.
+			using (var calDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(evalDir, "v1.3.0-calibration-fit.json"))))
+			{
+				var root = calDoc.RootElement;
+				Assert.True(root.GetProperty("calibration_samples").GetInt32() >= 500);
+				Assert.Equal((double)FaceAttributeAggregator.RaceTemperature, root.GetProperty("race_temperature").GetDouble(), precision: 2);
+				Assert.Equal((double)FaceAttributeAggregator.FairFaceGenderTemperature, root.GetProperty("fairface_gender_temperature").GetDouble(), precision: 2);
+				Assert.Equal((double)FaceAttributeAggregator.GenderAgeGenderTemperature, root.GetProperty("genderage_gender_temperature").GetDouble(), precision: 2);
+				Assert.Equal((double)FaceAttributeAggregator.GenderEnsembleFairFaceWeight, root.GetProperty("best_gender_fairface_weight").GetDouble(), precision: 2);
+				Assert.Equal((double)FaceAttributeAggregator.GenderEnsembleTemperature, root.GetProperty("best_gender_ensemble_temperature").GetDouble(), precision: 2);
+				Assert.Equal((double)FaceAttributeAggregator.FairFaceAgeTemperature, root.GetProperty("fairface_age_temperature").GetDouble(), precision: 2);
+			}
+
+			// Verify FaceAligner.FairFaceDlib025Reference224 matches symmetrized empirical medians from calibration_025.
+			using (var tplDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(evalDir, "v1.3.0-fairface-template-fit.json"))))
+			{
+				var pts = tplDoc.RootElement.EnumerateArray().ToList();
+				Assert.Equal(5, pts.Count);
+				Assert.All(pts, p => Assert.True(p.GetProperty("count").GetInt32() >= 300));
+
+				double lx = pts[0].GetProperty("x").GetDouble();
+				double ly = pts[0].GetProperty("y").GetDouble();
+				double rx = pts[1].GetProperty("x").GetDouble();
+				double ry = pts[1].GetProperty("y").GetDouble();
+				double ny = pts[2].GetProperty("y").GetDouble();
+				double mlx = pts[3].GetProperty("x").GetDouble();
+				double mly = pts[3].GetProperty("y").GetDouble();
+				double mrx = pts[4].GetProperty("x").GetDouble();
+				double mry = pts[4].GetProperty("y").GetDouble();
+
+				double eyeHalfSpan = (rx - lx) / 2.0;
+				double eyeY = (ly + ry) / 2.0;
+				double mouthHalfSpan = (mrx - mlx) / 2.0;
+				double mouthY = (mly + mry) / 2.0;
+
+				var reference = FaceAligner.FairFaceDlib025Reference224;
+				Assert.InRange(Math.Abs(reference[0].X - (112.0 - eyeHalfSpan)), 0.0, 0.2);
+				Assert.InRange(Math.Abs(reference[1].X - (112.0 + eyeHalfSpan)), 0.0, 0.2);
+				Assert.InRange(Math.Abs(reference[0].Y - eyeY), 0.0, 0.2);
+				Assert.InRange(Math.Abs(reference[1].Y - eyeY), 0.0, 0.2);
+				Assert.InRange(Math.Abs(reference[2].X - 112.0), 0.0, 0.2);
+				Assert.InRange(Math.Abs(reference[2].Y - ny), 0.0, 0.2);
+				Assert.InRange(Math.Abs(reference[3].X - (112.0 - mouthHalfSpan)), 0.0, 0.2);
+				Assert.InRange(Math.Abs(reference[4].X - (112.0 + mouthHalfSpan)), 0.0, 0.2);
+				Assert.InRange(Math.Abs(reference[3].Y - mouthY), 0.0, 0.2);
+				Assert.InRange(Math.Abs(reference[4].Y - mouthY), 0.0, 0.2);
+			}
+		}
+
+		[Fact]
+		public void CommittedEvalJsonRecords_MatchPublishedHeadlineNumbersInDocs()
+		{
+			var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+			var evalDir = Path.Combine(repoRoot, "docs", "eval");
+
+			var scan = JsonSerializer.Deserialize<FullEvalReport>(File.ReadAllText(Path.Combine(evalDir, "v1.3.0.json")));
+			var live = JsonSerializer.Deserialize<FullEvalReport>(File.ReadAllText(Path.Combine(evalDir, "v1.3.0-live-config.json")));
+			var arcface = JsonSerializer.Deserialize<GroupingEvalReport>(File.ReadAllText(Path.Combine(evalDir, "v1.3.0-arcface-grouping.json")));
+			Assert.NotNull(scan);
+			Assert.NotNull(live);
+			Assert.NotNull(arcface);
+			Assert.NotNull(scan.Detection);
+			Assert.NotNull(scan.AttributesFullFrame);
+			Assert.NotNull(scan.AttributesAlignedCrop);
+			Assert.NotNull(scan.Grouping);
+			Assert.NotNull(scan.Speed);
+			Assert.NotNull(live.Detection);
+			Assert.NotNull(live.Speed);
+
+			static string Pct1(double value) => string.Create(CultureInfo.InvariantCulture, $"{value * 100.0:0.0}%");
+			static string F3(double value) => value.ToString("0.000", CultureInfo.InvariantCulture);
+			static string F2(double value) => value.ToString("0.00", CultureInfo.InvariantCulture);
+
+			var faceDoc = File.ReadAllText(Path.Combine(repoRoot, "docs", "face-analysis.md"));
+			var readme = File.ReadAllText(Path.Combine(repoRoot, "README.md"));
+
+			string[] requiredInFaceDoc =
+			{
+				scan.GitCommit,
+				Pct1(scan.Detection.Overall.Precision),
+				Pct1(scan.Detection.Overall.Recall),
+				Pct1(scan.Detection.Overall.F1),
+				F3(scan.Detection.FalsePositivesPerFrame),
+				Pct1(live.Detection.Overall.Precision),
+				Pct1(live.Detection.Overall.Recall),
+				Pct1(live.Detection.Overall.F1),
+				Pct1(scan.AttributesFullFrame.Race.Top1Accuracy),
+				Pct1(scan.AttributesFullFrame.Race.QualityEligibleTop1Accuracy),
+				Pct1(scan.AttributesFullFrame.Race.SelectiveAccuracy),
+				Pct1(scan.AttributesFullFrame.Race.Coverage),
+				F3(scan.AttributesFullFrame.Race.ExpectedCalibrationError!.Value),
+				Pct1(scan.AttributesFullFrame.Gender.Top1Accuracy),
+				Pct1(scan.AttributesFullFrame.Gender.QualityEligibleTop1Accuracy),
+				Pct1(scan.AttributesFullFrame.Gender.SelectiveAccuracy),
+				Pct1(scan.AttributesFullFrame.Gender.Coverage),
+				F3(scan.AttributesFullFrame.Gender.ExpectedCalibrationError!.Value),
+				Pct1(scan.AttributesFullFrame.Age.Top1Accuracy),
+				Pct1(scan.AttributesFullFrame.Age.QualityEligibleTop1Accuracy),
+				Pct1(scan.AttributesFullFrame.Age.SelectiveAccuracy),
+				Pct1(scan.AttributesFullFrame.Age.Coverage),
+				Pct1(scan.AttributesFullFrame.Age.Top1AdjacentBucketAccuracy!.Value),
+				Pct1(scan.AttributesFullFrame.Age.QualityEligibleAdjacentBucketAccuracy!.Value),
+				$"{F2(scan.AttributesFullFrame.Age.MidpointMaeYears!.Value)} yr",
+				F3(scan.AttributesFullFrame.Age.ExpectedCalibrationError!.Value),
+				Pct1(scan.Grouping.MeanPairwiseF1),
+				Pct1(scan.Grouping.MeanBCubedF1),
+				$"{scan.Grouping.EdgeCasesPassed}/{scan.Grouping.VideoEdgeCases.Count}",
+				$"{F2(scan.Speed.DetectionFps)} FPS",
+				$"{F2(scan.Speed.DecodeMsMedian)} ms",
+				$"{F2(live.Speed.DetectionFps)} FPS",
+				$"{F2(live.Speed.DecodeMsMedian)} ms"
+			};
+
+			foreach (var expected in requiredInFaceDoc)
+			{
+				Assert.Contains(expected, faceDoc, StringComparison.Ordinal);
+			}
+
+			// ArcFace comparison JSON must match SFace grouping accuracy & edge cases.
+			Assert.Equal(scan.Grouping.MeanPairwiseF1, arcface.MeanPairwiseF1, precision: 6);
+			Assert.Equal(scan.Grouping.MeanBCubedF1, arcface.MeanBCubedF1, precision: 6);
+			Assert.Equal(scan.Grouping.EdgeCasesPassed, arcface.EdgeCasesPassed);
+
+			// README headline figures must also stay in sync with docs/eval/v1.3.0.json and v1.3.0-live-config.json.
+			string[] requiredInReadme =
+			{
+				Pct1(scan.Detection.Overall.F1),
+				Pct1(scan.AttributesFullFrame.Race.SelectiveAccuracy),
+				Pct1(scan.AttributesFullFrame.Gender.SelectiveAccuracy),
+				Pct1(scan.AttributesFullFrame.Age.SelectiveAccuracy),
+				$"{F2(scan.AttributesFullFrame.Age.MidpointMaeYears!.Value)} yr",
+				F3(scan.AttributesFullFrame.Race.ExpectedCalibrationError!.Value),
+				F3(scan.AttributesFullFrame.Gender.ExpectedCalibrationError!.Value),
+				F3(scan.AttributesFullFrame.Age.ExpectedCalibrationError!.Value),
+				$"{scan.Grouping.EdgeCasesPassed}/{scan.Grouping.VideoEdgeCases.Count}",
+				$"{F2(scan.Speed.DetectionFps)} FPS",
+				$"{F2(live.Speed.DetectionFps)} FPS"
+			};
+
+			foreach (var expected in requiredInReadme)
+			{
+				Assert.Contains(expected, readme, StringComparison.Ordinal);
 			}
 		}
 	}

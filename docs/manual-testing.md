@@ -4,16 +4,34 @@ This document records clean-profile manual and live-application verification run
 
 ---
 
-## Release `v1.3.0` — Pre-Release Verification Checklist (Pending Full Run)
+## Release `v1.3.0` (Pre-Tag Local Verification, Commit `0482cd0`) — 2026-12-07
 
-The following clean-profile checks from [CONTRIBUTING.md](../CONTRIBUTING.md) must be executed and recorded against the published self-contained single-file `artifacts/publish/win-x64/MediaPlayer.exe` (and `MediaPlayer-1.3.0-win-x64.zip` + `SHA256SUMS.txt`) before tagging `v1.3.0`:
+### Environment & Published Binary
 
-- [ ] **Self-contained single-file cold start (`MediaPlayer-1.3.0-win-x64.zip`):** Verify `SHA256SUMS.txt`, extract to a fresh folder, launch with empty `MEDIAPLAYER_DATA_DIR`, confirm `MainForm ready`, `playlist.db` (`user_version = 3`), zero automatic model downloads, and clean exit code `0`.
-- [ ] **Playback, tracks, and display modes:** Play local MP4/MKV clips, exercise Play/Pause/Stop/Next/Previous, keyboard & drag `Seek` (`mm:ss / mm:ss` tooltip & UIA value), speed (`0.25×`–`4×`), volume & mute, `Volume normalizer` / `ReplayGain`, `Playback > Subtitles` & `Audio Track`, 90° rotation, Fit/Stretch/Original/Full screen, and sidecar `.srt` toggle behavior.
-- [ ] **Playlist persistence, filtering, and keyboard access:** Restart and verify playlist restore from `playlist.db`; verify Remove/Clear delete rows; test `View > Sort By`, `View > Columns`, `File > Clear Playlist...`, `File > Open File Location`, `ComboBox` arrow keys, `Shift+F10` keyboard context menu, drag-and-drop onto playlist and video area, and queued adds during an active scan.
-- [ ] **Face analysis consent, SFace default scan, and real erasure:** Verify first-use consent dialog blocks downloads/scans until accepted; run **Tools > Scan Playlist for Faces** with only MIT YuNet + Apache-2.0 SFace (confirming no `buffalo_l` download when age/gender is off); verify live detection creates zero files under `FaceAnalysisSnapshots\` and logs measured analyses/sec; run **Tools > Clear Face Data...** and verify clean erasure.
-- [ ] **Screenshots (`1360×760`):** Recapture `docs/images/face-subjects.png` using synthetic/consented media (zero unattributed real-person portraits, accurate subject counts) and refresh `docs/images/main-window.png` if needed.
-- [ ] **Windows 11 x64 & Narrator/NVDA audio pass:** Verify Windows 11 DWM caption tinting (`DWMWA_CAPTION_COLOR`) and run the 5-step listening walkthrough in [docs/accessibility.md](accessibility.md#manual-screen-reader-walkthrough-narrator--nvda).
+- **OS:** Microsoft Windows 10 Pro x64 (`Microsoft Windows NT 10.0.19045.0`)
+- **Binary tested:** Published self-contained single-file `win-x64` release archive `artifacts/publish/MediaPlayer-1.3.0-win-x64.zip` (`188.8 MB`, `SHA-256 = 60a9b213c4c8fe0645541bced6c45c61baabd08f86afbf229789f8d51b7b2c8d`), verified against `SHA256SUMS.txt` and extracted to a fresh directory (`MediaPlayer.exe`, `204.2 MB`, `LICENSE`, `THIRD-PARTY-NOTICES.txt`).
+- **Automated smoke check against published binary:** `SmokeTests.BuiltExecutable_StartsReachesReadyAndShutsDownCleanly` (`MEDIAPLAYER_SMOKE_EXE_PATH=artifacts/publish/win-x64/MediaPlayer.exe`) **PASSED**.
+- **Profile isolation:** Fresh empty `MEDIAPLAYER_DATA_DIR` per session (zero pre-existing `settings.json`, `playlist.db`, `DiskCache`, or `Models`).
+- **Sample media:** Four procedural H.264 abstract clips (`Mandelbrot Deep Zoom.mp4`, `Aurora Radial Pulse.mp4`, `Horizon Gradient Study.mp4`, `SMPTE HD Reference.mp4`) plus three studio multi-shot MP4 clips synthesized from AI-generated synthetic studio portraits (zero real-person photographs; `Single Subject Interview.mp4`, `Two-Person Dialogue.mp4` with dual English/Spanish audio tracks and `.srt` sidecar, and `Three-Person Studio Panel.mp4`).
+
+### Executed Walkthrough Checks (`v1.3.0`)
+
+| # | Scenario | Action & Verification | Result |
+| --- | --- | --- | :---: |
+| 1 | **Self-contained zip checksum & clean-profile cold start** | Verified `MediaPlayer-1.3.0-win-x64.zip` against `SHA256SUMS.txt`, extracted to a fresh folder, and launched `MediaPlayer.exe` with an empty `MEDIAPLAYER_DATA_DIR`. Confirmed `MainForm ready` in `Logs\app.log`, `playlist.db` initialized at `PRAGMA user_version = 3`, **0** automatic model downloads, `settings.json` saved with all 5 opt-in face flags and `FaceAnalysisConsentAccepted` set to `false`, and clean exit code `0`. | **PASS** |
+| 2 | **Playback, native UIA `Seek` slider, menus & playlist restore** | Loaded the 4 procedural clips, verified live LibVLC playback, `Repeat` (`Loop One`), UIA `Seek` (`ControlType.Slider`, `ValuePattern('50')`), and keyboard menus (`View > Sort By`, `View > Columns`, `File > Clear Playlist...`, `File > Open File Location`, `Playback > Audio Normalization > Volume normalizer / ReplayGain`, `Playback > Subtitles`, `Playback > Audio Track`). Relaunched with no CLI arguments and confirmed all 4 rows restored automatically from `playlist.db`. | **PASS** |
+| 3 | **Multi-track audio & sidecar subtitle menus** | Loaded `Two-Person Dialogue.mp4` (dual audio + `.srt`). Confirmed **Playback > Audio Track** listed `Disable`, `Studio Mix (Silent) - [English]`, and `Reference Tone (440 Hz) - [Spanish]`, and **Playback > Subtitles** listed `Disable` and `Track 1`. | **PASS** |
+| 4 | **First-use consent & permissive SFace-only scan** | Invoked **Tools > Scan Playlist for Faces**: declining the first-use consent dialog blocked scanning (`FaceSubjects = 0`); accepting proceeded with **only** MIT YuNet + Apache-2.0 SFace cached (zero `buffalo_l` download) and produced exact subject counts (`Single Subject Interview.mp4` -> `1 subject`, `Two-Person Dialogue.mp4` -> `2 subjects`, `Three-Person Studio Panel.mp4` -> `3 subjects`). | **PASS** |
+| 5 | **Zero-disk live face analysis & logged rate** | Enabled **View > Enable Face Detection** during live playback across 3 runs. Confirmed **0** files written under `FaceAnalysisSnapshots\` and observed `Live face analysis throughput: 1.40–2.03 analyses/sec` in `Logs\app.log` (`2.03` over 20 frames / 9.84 s; `1.81` over 19 frames / 10.51 s; `1.40` over 14 frames / 10.00 s). | **PASS** |
+| 6 | **Full-attribute rescan & compound metadata filter** | Enabled **View > Estimate Age and Gender** and **View > Estimate Race / Ethnicity**, invoked **Tools > Rescan Playlist for Faces**, and verified exact `1 / 2 / 3` subject counts with pooled-CDF age intervals and calibrated confidences. Exercised `Playlist metadata filter`: `gender:female` -> `3`, `gender:male` -> `2`, `race:east` -> `1`, **Clear playlist filter** -> `3`. | **PASS** |
+| 7 | **Subject Manager rename & DPAPI embedding encryption** | Opened **Tools > Manage Face Subjects...**, renamed the first subject to `Elena Vance`, closed the dialog, and inspected `playlist.db`. Confirmed `FaceSubjects` persisted `DisplayName = 'Elena Vance'` (`IsUserEdited = 1`) and verified stored `EmbeddingBlob` headers begin with `4D5044500100000001000000D08C9DDF` (`"MPDP"` v1 envelope + Windows DPAPI `CRYPTPROTECT_BLOB`). | **PASS** |
+| 8 | **One-click `Clear Face Data` byte-level erasure & clean exit** | Invoked **Tools > Clear Face Data...** and confirmed `Yes`, then closed via `WM_CLOSE`. Confirmed exit code `0`, `FaceSubjects = 0`, `VideoFaceSubjects = 0`, `RemainingHashes = 0`, all `3` `MediaFiles` rows intact, and a raw binary scan of `playlist.db` confirmed `'Elena Vance'` was absent (`RawDbContainsDeletedName = False`). | **PASS** |
+| 9 | **Recaptured `1360×760` screenshots** | Captured and visually inspected refreshed `docs/images/main-window.png` (`Mandelbrot Deep Zoom.mp4`) and `docs/images/face-subjects.png` (100% synthetic AI studio portrait with accurate `1 / 2 / 3` subject counts and wide `SeekTrackBar`). | **PASS** |
+
+### Not Covered in the Local `v1.3.0` Win10 Run
+
+- **Windows 11 x64 (`DWMWA_CAPTION_COLOR`):** All local checks ran on Windows 10 Pro `10.0.19045`.
+- **Live spoken Narrator / NVDA audio pass:** Windows UI Automation tree roles, names, patterns, and keyboard navigation were verified interactively and in automated tests, but live spoken announcement cadence with Narrator/NVDA audio enabled has not yet been audited by ear (see [docs/accessibility.md](accessibility.md#manual-screen-reader-walkthrough-narrator--nvda)).
 
 ---
 
@@ -37,11 +55,11 @@ The following clean-profile checks from [CONTRIBUTING.md](../CONTRIBUTING.md) mu
 | 4 | **Playlist attribute & abstention search** | Filtered via `Playlist metadata filter`: `gender:female` returned `3` matching clips, `uncertain` returned `2` clips containing calibrated abstained attributes, and clicking **Clear** restored all `4/4` clips. | **PASS** |
 | 5 | **Subject Manager rename & persistence** | Opened **Tools > Manage Face Subjects...**, selected the first stored subject, entered `Alex Rivera` in `Subject name`, clicked **Rename**, and closed the dialog. Verified `FaceSubjects` (`DisplayName = 'Alex Rivera'`, `IsUserEdited = 1`) and `MediaFiles.FaceSubjectsSummary` both persisted the custom name. | **PASS** |
 | 6 | **One-click `Clear Face Data`** | Invoked **Tools > Clear Face Data...** and confirmed `Yes`. Verified `FaceSubjects = 0`, `VideoFaceSubjects = 0`, `RemainingHashes = 0`, and `DiskCacheFaceRows = 0` across `playlist.db` and `DiskCache\*_cache.db`, while all `4` `MediaFiles` playlist rows remained intact. | **PASS** |
-| 7 | **UI visual checks (`1360×760`)** | Captured and inspected `main-window.png`, `face-subjects.png`, `thumbnails-filter.png`, `light-theme.png`, and `keyboard-shortcuts.png` (note: `face-subjects.png` is scheduled for replacement in `v1.3.0` with synthetic/consented media). | **PASS** |
+| 7 | **UI visual checks (`1360×760`)** | Captured and inspected `main-window.png`, `face-subjects.png`, `thumbnails-filter.png`, `light-theme.png`, and `keyboard-shortcuts.png` (`face-subjects.png` was subsequently replaced in `v1.3.0` with synthetic studio media). | **PASS** |
 | 8 | **Clean shutdown** | Sent `WM_CLOSE` to `MainForm`; verified exit code `0` and updated `settings.json` written atomically. | **PASS** |
 
 ### Not Covered in the `v1.2.0` Run
 
 - **Windows 11 x64:** All checks ran on Windows 10 Pro `10.0.19045`.
-- **Self-contained single-file `MediaPlayer-1.2.0-win-x64.zip` cold start:** Built by GitHub Actions; not tested interactively on a clean host during this run.
-- **Full `CONTRIBUTING.md` playback matrix:** Rotation, audio normalization, subtitle/audio track switching, drag-and-drop onto child controls, and live spoken Narrator/NVDA listening were not part of the `v1.2.0` face-focused run and are tracked in the `v1.3.0` checklist above.
+- **Self-contained single-file `MediaPlayer-1.2.0-win-x64.zip` cold start:** Built by GitHub Actions; not tested interactively on a clean host during that run (covered in `v1.3.0` above).
+- **Full `CONTRIBUTING.md` playback matrix:** Rotation, audio normalization, subtitle/audio track switching, drag-and-drop onto child controls, and live spoken Narrator/NVDA listening were not part of the `v1.2.0` face-focused run.

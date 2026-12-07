@@ -34,7 +34,7 @@ A keyboard-friendly Windows 10/11 desktop video player and media library browser
 
 ### Playback
 - Plays local video and animated-image files across 47 supported extensions (including MP4, MKV, AVI, MOV, WebM, TS, MPEG, WMV, FLV, GIF, and WebP) via LibVLC.
-- Play/pause, stop, next/previous, live seek scrubbing with time preview tooltips, keyboard/UIA-operable `Seek` slider exposing formatted `"mm:ss / mm:ss"` values, and 5 s / 30 s keyboard jumps.
+- Play/pause, stop, next/previous, live seek scrubbing with time preview tooltips, keyboard/UIA-operable `Seek` slider (native `Slider` role with formatted `"mm:ss / mm:ss"` accessible descriptions), and 5 s / 30 s keyboard jumps.
 - Variable playback speed (`0.25×` to `4×`), volume control with mute, **Volume normalizer** (LibVLC dynamic `normvol`) or **ReplayGain** track-tag normalization, subtitle track selection (**Playback > Subtitles**), audio track selection (**Playback > Audio Track**), and video rotation in 90° steps.
 - Fit-to-window, stretch-to-fill, original-size, and borderless full-screen display modes.
 - Shuffle all, random, repeat one, and repeat all modes with right-click and keyboard (`Shift+F10` / `Apps`) mode pickers.
@@ -92,7 +92,8 @@ Press `Ctrl+F` to focus the filter input and choose a target column (or **All fi
 ## Screenshots
 
 ### Playlist Face Subjects Column (Calibrated Age Ranges & Grouping)
-![Playlist Face Subjects column displaying unique subjects, calibrated age ranges, and confidences across multi-shot clips](docs/images/face-subjects.png)
+![Playlist Face Subjects column displaying unique subjects, calibrated age ranges, and confidences across synthetic studio clips](docs/images/face-subjects.png)
+*(Rendered using 100% synthetic AI-generated studio portraits — zero real-person photographs.)*
 
 ### Thumbnail View and Metadata Filtering (`codec:h264`)
 ![Thumbnail view showing generated video thumbnails filtered by codec:h264](docs/images/thumbnails-filter.png)
@@ -139,7 +140,7 @@ Requires Windows 10 or 11 (x64) and the [.NET 10 SDK](https://dotnet.microsoft.c
 # Build (warnings are errors)
 dotnet build MediaPlayer.sln
 
-# Run the full test suite (288 test methods / 381 test cases, 0 skipped)
+# Run the full test suite (291 test methods / 384 test cases, 0 skipped)
 dotnet test MediaPlayer.sln
 
 # Run unit/UI/database tests without cached ONNX models, 25k UI scale, or exe smoke launches
@@ -186,7 +187,16 @@ All face-analysis features are **off by default**, gated behind a first-use cons
 
 ### Evaluation & Benchmarks (`tools/FaceEval`)
 
-The `v1.3.0` benchmark harness (`tools/FaceEval`) uses a commit-pinned `HuggingFaceM4/FairFace` validation download (`54d573cdb8b5af490ba8da9da2799628f6e5c496`, CC-BY-4.0, SHA-256 verified), strictly disjoint calibration (`0..699`), test (`700..1399`), and `--fast` CI (`700..839`) splits, 95% Wilson and bootstrap confidence intervals, warm multi-repetition median/min/max timing (separating decode from inference), strict floor checking, and product-path `--grouping-real` scoring. Full methodology, retired v1.2.0 caveats, and committed `v1.3.0` evaluation results are tracked in [docs/face-analysis.md](docs/face-analysis.md) and [docs/decision-log.md](docs/decision-log.md).
+The `v1.3.0` benchmark harness (`tools/FaceEval`) uses a commit-pinned `HuggingFaceM4/FairFace` validation download (`54d573cdb8b5af490ba8da9da2799628f6e5c496`, CC-BY-4.0, SHA-256 verified), strictly disjoint calibration (`0..699`), test (`700..1399`), and `--fast` CI (`700..839`) splits, 95% Wilson and bootstrap confidence intervals, warm 5-repetition median/min/max timing (separating decode from inference), strict floor checking (`21` thresholds), and product-path `--grouping-real` scoring. Headline `v1.3.0` results on `8-core X64` CPU (`CPUExecutionProvider`, backed by committed [`docs/eval/v1.3.0.json`](docs/eval/v1.3.0.json) and [`docs/eval/v1.3.0-live-config.json`](docs/eval/v1.3.0-live-config.json), verified against these docs by `FaceEvalHarnessTests`):
+
+- **Detection (`IoU >= 0.50`, 70 scenes / 150 faces / 10 negative scenes):** Offline tiled YuNet **86.0% F1** (`84.1%` precision, `88.0%` recall, `0` negative FPs, `1.99 FPS` warm median); live single-pass YuNet **77.2% F1** (`86.1%` precision, `70.0%` recall, `0` negative FPs, `9.47 FPS` isolated inference; full live UI loop with `PrintWindow` capture + overlay logged **`1.40–2.03 analyses/sec`** with `0` disk snapshots).
+- **Attributes (held-out full-frame `FairFace 1.25`, `699/700` detected, `620` quality-eligible):**
+  - **Gender (2-class ensemble):** **96.3%** selective accuracy @ `84.7%` coverage (`94.5%` eligible / `83.8%` E2E top-1, **ECE `0.018`**)
+  - **Race / Ethnicity (7-class):** **82.2%** selective accuracy @ `72.4%` coverage (`74.4%` eligible / `66.0%` E2E top-1, **ECE `0.038`**)
+  - **Age (9-bucket pooled CDF):** **61.3%** selective accuracy @ `81.0%` coverage (`59.5%` eligible / `52.8%` E2E top-1, `97.7%` eligible / `86.7%` E2E ±1 bucket, **MAE `4.75 yr`**, **ECE `0.043`**)
+- **Grouping & Video Edge Cases:** Default Apache-2.0 SFace (`0.75 FPS`) matched optional non-commercial ArcFace (`0.44 FPS`) at `100.0%` Pairwise/BCubed F1 (`13/12` Pred/True, `4` unmatched detections) and **`5/5`** geometry/color-space edge cases (`rotated_90`, `anamorphic_sar`, `letterboxed`, `hdr10_pq`, `fullrange_yuv`).
+
+Full confidence intervals, per-race gender parity tables (both full-frame `1.25` and tight-crop `0.25`), calibration fits, and methodology are in [docs/face-analysis.md](docs/face-analysis.md) and [docs/decision-log.md](docs/decision-log.md).
 
 ### Model Downloads, Verification, and Third-Party Model Licenses
 
@@ -217,7 +227,7 @@ See [SECURITY.md](SECURITY.md) for private vulnerability reporting ([GitHub Secu
 
 ## Development Approach
 
-The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Every change is validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`, `AnalysisLevel=latest`, `CheckForOverflowUnderflow`), 288 xUnit test methods (381 test cases, 0 skipped), `FaceEval` accuracy floor checks, NuGet vulnerability auditing, and clean-profile manual testing recorded in [docs/manual-testing.md](docs/manual-testing.md).
+The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Every change is validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`, `AnalysisLevel=latest`, `CheckForOverflowUnderflow`), 291 xUnit test methods (384 test cases, 0 skipped), `FaceEval` accuracy floor checks, NuGet vulnerability auditing, and clean-profile manual testing recorded in [docs/manual-testing.md](docs/manual-testing.md).
 
 ## License
 
