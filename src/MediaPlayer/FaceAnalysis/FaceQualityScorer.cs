@@ -50,7 +50,8 @@ namespace MediaPlayer.FaceAnalysis
 
 			if (roi.Width >= 6 && roi.Height >= 6)
 			{
-				AnalyzeRoiPixels(frame, roi, out lapVar, out lightingScore, out upperLowerBalance);
+				using var alignedChip = FaceAligner.AlignFace112(frame, face);
+				AnalyzeAlignedChipPixels(alignedChip, out lapVar, out lightingScore, out upperLowerBalance);
 				sharpnessScore = ScoreSharpness(lapVar);
 			}
 
@@ -253,26 +254,32 @@ namespace MediaPlayer.FaceAnalysis
 			return new Rectangle(x1, y1, Math.Max(0, x2 - x1), Math.Max(0, y2 - y1));
 		}
 
-		private static void AnalyzeRoiPixels(
-			Bitmap frame,
-			Rectangle roi,
+		/// <summary>
+		/// Evaluates sharpness, lighting, and upper/lower contrast balance on the fixed 112×112 aligned
+		/// face chip using 2×2 area-averaged 56×56 downsampling (eliminating point-sampling aliasing so the
+		/// same face blur produces consistent sharpness scores regardless of source face pixel size).
+		/// </summary>
+		private static void AnalyzeAlignedChipPixels(
+			Bitmap aligned112,
 			out float laplacianVariance,
 			out float lightingScore,
 			out float upperLowerBalance)
 		{
-			const int maxGrid = 64;
-			int gridW = Math.Clamp(roi.Width, 6, maxGrid);
-			int gridH = Math.Clamp(roi.Height, 6, maxGrid);
+			const int chipSize = FaceAligner.AlignedSize; // 112
+			const int gridSize = chipSize / 2;            // 56 (2×2 area-averaged)
+			const int borderInset = 4;                    // exclude outer crop-seam border
 
 			Bitmap? owned = null;
-			Bitmap src = frame;
-			if (frame.PixelFormat != PixelFormat.Format32bppArgb)
+			Bitmap src = aligned112;
+			if (aligned112.PixelFormat != PixelFormat.Format32bppArgb ||
+				aligned112.Width != chipSize ||
+				aligned112.Height != chipSize)
 			{
-				owned = FacePreprocessor.ConvertTo32bppArgb(frame);
+				owned = FacePreprocessor.ResizeTo32bppArgb(aligned112, chipSize, chipSize);
 				src = owned;
 			}
 
-			var gray = new float[gridH * gridW];
+			var gray = new float[gridSize * gridSize];
 			double sumL = 0;
 			double sumSqL = 0;
 			int darkClipped = 0;
@@ -280,10 +287,11 @@ namespace MediaPlayer.FaceAnalysis
 			double upperSum = 0, upperSq = 0;
 			double lowerSum = 0, lowerSq = 0;
 			int upperCount = 0, lowerCount = 0;
+			int interiorTotal = 0;
 
 			try
 			{
-				var lockRect = new Rectangle(0, 0, src.Width, src.Height);
+				var lockRect = new Rectangle(0, 0, chipSize, chipSize);
 				var data = src.LockBits(lockRect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
 				try
 				{
@@ -291,35 +299,50 @@ namespace MediaPlayer.FaceAnalysis
 					{
 						byte* basePtr = (byte*)data.Scan0;
 						int stride = data.Stride;
-						for (int gy = 0; gy < gridH; gy++)
+						for (int gy = 0; gy < gridSize; gy++)
 						{
-							int sy = roi.Y + (gy * roi.Height / gridH);
-							byte* row = basePtr + sy * stride;
-							bool isUpper = gy < gridH / 2;
+							int sy0 = gy * 2;
+							byte* row0 = basePtr + sy0 * stride;
+							byte* row1 = basePtr + (sy0 + 1) * stride;
+							bool inInteriorY = gy >= borderInset && gy < gridSize - borderInset;
+							bool isUpper = gy < gridSize / 2;
 
-							for (int gx = 0; gx < gridW; gx++)
+							for (int gx = 0; gx < gridSize; gx++)
 							{
-								int sx = roi.X + (gx * roi.Width / gridW);
-								byte* px = row + sx * 4;
-								// BT.709 luminance
-								float lum = (0.2126f * px[2]) + (0.7152f * px[1]) + (0.0722f * px[0]);
-								gray[gy * gridW + gx] = lum;
-								sumL += lum;
-								sumSqL += lum * lum;
-								if (lum < 15f) darkClipped++;
-								else if (lum > 245f) brightClipped++;
+								int sx0 = gx * 2;
+								byte* p00 = row0 + sx0 * 4;
+								byte* p01 = p00 + 4;
+								byte* p10 = row1 + sx0 * 4;
+								byte* p11 = p10 + 4;
 
-								if (isUpper)
+								// 2×2 area average in BT.709 luminance
+								float l00 = (0.2126f * p00[2]) + (0.7152f * p00[1]) + (0.0722f * p00[0]);
+								float l01 = (0.2126f * p01[2]) + (0.7152f * p01[1]) + (0.0722f * p01[0]);
+								float l10 = (0.2126f * p10[2]) + (0.7152f * p10[1]) + (0.0722f * p10[0]);
+								float l11 = (0.2126f * p11[2]) + (0.7152f * p11[1]) + (0.0722f * p11[0]);
+								float lum = (l00 + l01 + l10 + l11) * 0.25f;
+								gray[gy * gridSize + gx] = lum;
+
+								if (inInteriorY && gx >= borderInset && gx < gridSize - borderInset)
 								{
-									upperSum += lum;
-									upperSq += lum * lum;
-									upperCount++;
-								}
-								else
-								{
-									lowerSum += lum;
-									lowerSq += lum * lum;
-									lowerCount++;
+									interiorTotal++;
+									sumL += lum;
+									sumSqL += lum * lum;
+									if (lum < 15f) darkClipped++;
+									else if (lum > 245f) brightClipped++;
+
+									if (isUpper)
+									{
+										upperSum += lum;
+										upperSq += lum * lum;
+										upperCount++;
+									}
+									else
+									{
+										lowerSum += lum;
+										lowerSq += lum * lum;
+										lowerCount++;
+									}
 								}
 							}
 						}
@@ -335,23 +358,25 @@ namespace MediaPlayer.FaceAnalysis
 				owned?.Dispose();
 			}
 
-			int total = gridW * gridH;
+			int total = Math.Max(1, interiorTotal);
 			double meanL = sumL / total;
 			double stdL = Math.Sqrt(Math.Max(0.0, (sumSqL / total) - (meanL * meanL)));
 			double darkFrac = darkClipped / (double)total;
 			double brightFrac = brightClipped / (double)total;
 
-			// Compute discrete 4-neighbor Laplacian variance on interior grid cells.
+			// Compute discrete 4-neighbor Laplacian variance strictly on the interior of the 56×56 area-averaged chip.
 			double lapSum = 0;
 			double lapSqSum = 0;
 			int lapCount = 0;
-			for (int y = 1; y < gridH - 1; y++)
+			int lapMin = borderInset + 1;
+			int lapMax = gridSize - borderInset - 1;
+			for (int y = lapMin; y < lapMax; y++)
 			{
-				int rowIdx = y * gridW;
-				for (int x = 1; x < gridW - 1; x++)
+				int rowIdx = y * gridSize;
+				for (int x = lapMin; x < lapMax; x++)
 				{
 					float center = gray[rowIdx + x];
-					float lap = (4f * center) - gray[rowIdx + x - 1] - gray[rowIdx + x + 1] - gray[rowIdx - gridW + x] - gray[rowIdx + gridW + x];
+					float lap = (4f * center) - gray[rowIdx + x - 1] - gray[rowIdx + x + 1] - gray[rowIdx - gridSize + x] - gray[rowIdx + gridSize + x];
 					lapSum += lap;
 					lapSqSum += lap * lap;
 					lapCount++;

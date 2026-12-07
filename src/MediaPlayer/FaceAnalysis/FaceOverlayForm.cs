@@ -137,7 +137,10 @@ namespace MediaPlayer.FaceAnalysis
 			base.Dispose(disposing);
 		}
 
-		/// <summary>Builds the short overlay label (<c>#3</c> for detection-only, or <c>#3 28F</c> when age and gender estimation is enabled).</summary>
+		/// <summary>
+		/// Builds the short overlay label (<c>#3</c> for detection-only, <c>#3 28F</c> when confident,
+		/// or <c>?</c> for uncertain age/gender estimates).
+		/// </summary>
 		public static string BuildLabel(TrackedFace face, bool includeAgeGender = false)
 		{
 			if (!includeAgeGender)
@@ -149,17 +152,25 @@ namespace MediaPlayer.FaceAnalysis
 			char genderChar = ' ';
 			if (!string.IsNullOrEmpty(gender) && gender != "—")
 			{
-				genderChar = gender.StartsWith("Male", StringComparison.OrdinalIgnoreCase) ? 'M'
+				genderChar = FaceModelLabelSet.IsUncertain(gender) ? '?'
+					: gender.StartsWith("Male", StringComparison.OrdinalIgnoreCase) ? 'M'
 					: gender.StartsWith("Female", StringComparison.OrdinalIgnoreCase) ? 'F'
 					: gender[0];
 			}
 
-			if (string.IsNullOrEmpty(face.AgeLabel) || face.AgeLabel == "—")
+			var rawAge = face.AgeLabel;
+			string? ageToken = null;
+			if (!string.IsNullOrEmpty(rawAge) && rawAge != "—")
+			{
+				ageToken = FaceModelLabelSet.IsUncertain(rawAge) ? "?" : rawAge;
+			}
+
+			if (string.IsNullOrEmpty(ageToken))
 			{
 				return genderChar == ' ' ? $"#{face.Id}" : $"#{face.Id} {genderChar}";
 			}
 
-			return genderChar == ' ' ? $"#{face.Id} {face.AgeLabel}" : $"#{face.Id} {face.AgeLabel}{genderChar}";
+			return genderChar == ' ' ? $"#{face.Id} {ageToken}" : $"#{face.Id} {ageToken}{genderChar}";
 		}
 	}
 }

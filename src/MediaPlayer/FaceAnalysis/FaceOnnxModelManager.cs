@@ -13,29 +13,35 @@ namespace MediaPlayer.FaceAnalysis
 	/// <summary>
 	/// Downloads, verifies, and caches the ONNX models used by optional face detection, recognition, and attribute estimation.
 	///
-	/// InsightFace distributes the <c>buffalo_l</c> pack as a single ZIP archive (~288 MB,
-	/// github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip);
-	/// <see cref="EnsureBuffaloModelsPresentAsync"/> downloads it once on demand and extracts
-	/// <c>det_10g.onnx</c> (detection), <c>genderage.onnx</c> (age and gender), and
-	/// <c>w600k_r50.onnx</c> (ArcFace 512-d identity embeddings for unique-subject clustering) so
-	/// turning on age/gender estimation or running a playlist face scan later never re-downloads the archive.
-	/// <c>genderage.onnx</c> and <c>w600k_r50.onnx</c> are only loaded when their corresponding feature is used.
-	/// The FairFace race/ethnicity model (<c>fairface_ethnicity.onnx</c>, 85,160,429 bytes / ~81 MB) is a
-	/// standalone file downloaded only when race/ethnicity estimation is explicitly enabled.
+	/// Default detection and playlist subject scans use permissively licensed OpenCV Zoo models pinned to an
+	/// immutable commit SHA:
+	///   • <c>face_detection_yunet_2023mar.onnx</c> (YuNet detector, MIT, ~233 KB)
+	///   • <c>face_recognition_sface_2021dec.onnx</c> (SFace 128-d identity embeddings, Apache-2.0, ~37 MB)
+	///
+	/// Optional demographic classifiers are downloaded only when explicitly opted in:
+	///   • InsightFace <c>buffalo_l</c> (<c>det_10g.onnx</c>, <c>genderage.onnx</c>, <c>w600k_r50.onnx</c>,
+	///     ~288 MB ZIP, non-commercial research licence — only downloaded when age/gender estimation is enabled)
+	///   • FairFace (<c>fairface_ethnicity.onnx</c>, ~81 MB, no published upstream licence — only downloaded
+	///     when race/ethnicity or age/gender estimation is enabled)
 	///
 	/// Every model is pinned to a SHA-256 digest. Files are written to a temporary path, verified, and
-	/// only then moved into place, so a truncated or substituted download is never cached.
+	/// only then moved into place, and verified again before every session load (fail-closed).
 	/// </summary>
 	public sealed class FaceOnnxModelManager : IDisposable
 	{
+		public const string OpenCvZooCommitSha = "48b10fa505aeb51fbd127fc60a5c660040e823b7";
 		public const string YuNetFileName = "face_detection_yunet_2023mar.onnx";
+		public const string SFaceRecognitionFileName = "face_recognition_sface_2021dec.onnx";
 		public const string BuffaloDetFileName = "det_10g.onnx";
 		public const string BuffaloGenderAgeFileName = "genderage.onnx";
 		public const string BuffaloRecognitionFileName = "w600k_r50.onnx";
 		public const string FairFaceEthnicityFileName = "fairface_ethnicity.onnx";
 
 		public static readonly string YuNetDownloadUrl =
-			"https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx";
+			$"https://github.com/opencv/opencv_zoo/raw/{OpenCvZooCommitSha}/models/face_detection_yunet/face_detection_yunet_2023mar.onnx";
+
+		public static readonly string SFaceDownloadUrl =
+			$"https://github.com/opencv/opencv_zoo/raw/{OpenCvZooCommitSha}/models/face_recognition_sface/face_recognition_sface_2021dec.onnx";
 
 		private const string BuffaloZipUrl =
 			"https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip";
@@ -48,6 +54,7 @@ namespace MediaPlayer.FaceAnalysis
 			new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
 			{
 				[YuNetFileName] = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+				[SFaceRecognitionFileName] = "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
 				[BuffaloDetFileName] = "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
 				[BuffaloGenderAgeFileName] = "4fde69b1c810857b88c64a335084f1c3fe8f01246c9a191b48c7bb756d6652fb",
 				[BuffaloRecognitionFileName] = "4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43",
@@ -81,6 +88,23 @@ namespace MediaPlayer.FaceAnalysis
 		}
 
 		/// <summary>
+		/// Returns the recognition model filename expected for cache-key checks: Apache-2.0 SFace when verified
+		/// or not yet downloaded, or ArcFace when only a verified ArcFace model is cached locally.
+		/// </summary>
+		public static string GetPreferredCachedRecognitionFileName()
+		{
+			if (IsVerifiedModel(GetModelPath(SFaceRecognitionFileName), SFaceRecognitionFileName))
+			{
+				return SFaceRecognitionFileName;
+			}
+			if (IsVerifiedModel(GetModelPath(BuffaloRecognitionFileName), BuffaloRecognitionFileName))
+			{
+				return BuffaloRecognitionFileName;
+			}
+			return SFaceRecognitionFileName;
+		}
+
+		/// <summary>
 		/// Cheap structural check: the file exists, is larger than 4 KB, and is not a Git-LFS pointer.
 		/// </summary>
 		public static bool IsValidOnnxFile(string? path)
@@ -99,6 +123,13 @@ namespace MediaPlayer.FaceAnalysis
 				return false;
 			}
 		}
+
+		/// <summary>
+		/// True when <paramref name="path"/> holds a pinned model whose filename matches a known SHA-256 digest.
+		/// Fails closed for unknown or modified files.
+		/// </summary>
+		public static bool IsVerifiedModel(string? path) =>
+			!string.IsNullOrWhiteSpace(path) && IsVerifiedModel(path, Path.GetFileName(path));
 
 		/// <summary>
 		/// True when <paramref name="path"/> holds the pinned model <paramref name="modelFileName"/>.
@@ -180,6 +211,47 @@ namespace MediaPlayer.FaceAnalysis
 				{
 					Logger.Log(Logger.Level.Warning, $"YuNet download failed ({ex.Message}); falling back to verified cached SCRFD detector.");
 					return scfrdPath;
+				}
+				throw;
+			}
+		}
+
+		/// <summary>
+		/// Ensures the default Apache-2.0 OpenCV SFace recognition model (<c>face_recognition_sface_2021dec.onnx</c>, ~37 MB)
+		/// is cached and SHA-256 verified so playlist face scans never require a non-commercial model.
+		/// Falls back to a verified cached ArcFace model only if offline and SFace cannot be downloaded.
+		/// </summary>
+		public async Task<string> EnsureRecognitionModelPresentAsync(
+			Action<string>? progressCallback,
+			CancellationToken cancellationToken)
+		{
+			var sfacePath = GetModelPath(SFaceRecognitionFileName);
+			if (IsVerifiedModel(sfacePath, SFaceRecognitionFileName))
+			{
+				return sfacePath;
+			}
+
+			try
+			{
+				await EnsureModelPresentAsync(
+					SFaceRecognitionFileName,
+					SFaceDownloadUrl,
+					cancellationToken,
+					progressCallback,
+					statusLabel: "face recognition model (SFace, ~37 MB)").ConfigureAwait(false);
+				return sfacePath;
+			}
+			catch (OperationCanceledException)
+			{
+				throw;
+			}
+			catch (Exception ex)
+			{
+				var arcFacePath = GetModelPath(BuffaloRecognitionFileName);
+				if (IsVerifiedModel(arcFacePath, BuffaloRecognitionFileName))
+				{
+					Logger.Log(Logger.Level.Warning, $"SFace download failed ({ex.Message}); falling back to verified cached ArcFace recognition model.");
+					return arcFacePath;
 				}
 				throw;
 			}

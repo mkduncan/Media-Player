@@ -1,7 +1,6 @@
-# Test Data Attribution
+# Test Data Notice
 
-`sample_adult_a.jpg` (`val_00005.jpg`) and `sample_adult_b.jpg` (`val_00006.jpg`) are unmodified validation images from the **FairFace** dataset (`HuggingFaceM4/FairFace`, `1.25` padding split), used solely for automated end-to-end unit testing of the local ONNX face pipeline.
+Real-person photographs (`sample_adult_a.jpg` and `sample_adult_b.jpg`, formerly copied from the FairFace dataset) were removed from the repository in v1.3.0 so no real individual's photograph is committed to Git.
 
-- **Authors:** Kimmo Kärkkäinen and Jungseock Joo, *"FairFace: Face Attribute Dataset for Balanced Race, Gender, and Age for Bias Measurement and Mitigation"*, IEEE/CVF WACV 2021.
-- **License:** [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
-- **Source:** https://huggingface.co/datasets/HuggingFaceM4/FairFace
+- Unit and integration tests use procedurally generated synthetic images and known-answer numeric fixtures.
+- Real-model ONNX end-to-end tests (`Category=FaceModels`) validate all six pinned models' SHA-256 digests, session loading, zero-FP blank detection, and batched-vs-single mathematical equivalence on synthetic crops, and optionally exercise real portraits when the pinned FairFace validation split is downloaded locally under `artifacts/face-eval/datasets/` via `python tools/FaceEval/fetch_eval_data.py` (git-ignored).

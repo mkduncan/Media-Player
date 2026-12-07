@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Linq;
 using MediaPlayer;
 using MediaPlayer.FaceAnalysis;
+using Microsoft.ML.OnnxRuntime.Tensors;
 using Xunit;
 
 namespace MediaPlayer.Tests
@@ -36,16 +38,15 @@ namespace MediaPlayer.Tests
 			Assert.Equal(0.5f, info.ScaleX, precision: 5);
 			Assert.Equal(0.5f, info.ScaleY, precision: 5);
 
-			// Interior active pixel (x=100, y=100): RGB = (200, 100, 50) -> (px - 127.5) / 128.0
-			Assert.Equal((200f - 127.5f) / 128f, tensor[0, 0, 100, 100], precision: 4);
-			Assert.Equal((100f - 127.5f) / 128f, tensor[0, 1, 100, 100], precision: 4);
-			Assert.Equal((50f - 127.5f) / 128f, tensor[0, 2, 100, 100], precision: 4);
+			// Independent literal golden values for RGB=(200, 100, 50) under (px - 127.5) / 128.0:
+			// R=0.56640625, G=-0.21484375, B=-0.60546875; zero-pad=-0.99609375.
+			Assert.Equal(0.56640625f, tensor[0, 0, 100, 100], precision: 4);
+			Assert.Equal(-0.21484375f, tensor[0, 1, 100, 100], precision: 4);
+			Assert.Equal(-0.60546875f, tensor[0, 2, 100, 100], precision: 4);
 
-			// Bottom zero-filled letterbox pad pixel (y=400 >= 360): RGB = (0, 0, 0) -> -127.5 / 128.0
-			const float expectedPad = -127.5f / 128f;
-			Assert.Equal(expectedPad, tensor[0, 0, 400, 100], precision: 5);
-			Assert.Equal(expectedPad, tensor[0, 1, 400, 100], precision: 5);
-			Assert.Equal(expectedPad, tensor[0, 2, 400, 100], precision: 5);
+			Assert.Equal(-0.99609375f, tensor[0, 0, 400, 100], precision: 5);
+			Assert.Equal(-0.99609375f, tensor[0, 1, 400, 100], precision: 5);
+			Assert.Equal(-0.99609375f, tensor[0, 2, 400, 100], precision: 5);
 		}
 
 		[Fact]
@@ -57,15 +58,13 @@ namespace MediaPlayer.Tests
 
 			Assert.Equal(360, info.ResizedWidth);
 			Assert.Equal(640, info.ResizedHeight);
-			Assert.Equal((64f - 127.5f) / 128f, tensor[0, 0, 200, 100], precision: 4);
-			Assert.Equal((192f - 127.5f) / 128f, tensor[0, 1, 200, 100], precision: 4);
-			Assert.Equal((128f - 127.5f) / 128f, tensor[0, 2, 200, 100], precision: 4);
+			Assert.Equal(-0.49609375f, tensor[0, 0, 200, 100], precision: 4);
+			Assert.Equal(0.50390625f, tensor[0, 1, 200, 100], precision: 4);
+			Assert.Equal(0.00390625f, tensor[0, 2, 200, 100], precision: 4);
 
-			// Right zero-padded region (x=400 >= 360)
-			const float expectedPad = -127.5f / 128f;
-			Assert.Equal(expectedPad, tensor[0, 0, 200, 400], precision: 5);
-			Assert.Equal(expectedPad, tensor[0, 1, 200, 400], precision: 5);
-			Assert.Equal(expectedPad, tensor[0, 2, 200, 400], precision: 5);
+			Assert.Equal(-0.99609375f, tensor[0, 0, 200, 400], precision: 5);
+			Assert.Equal(-0.99609375f, tensor[0, 1, 200, 400], precision: 5);
+			Assert.Equal(-0.99609375f, tensor[0, 2, 200, 400], precision: 5);
 		}
 
 		[Fact]
@@ -79,8 +78,8 @@ namespace MediaPlayer.Tests
 			Assert.Equal(224, info.ResizedHeight);
 			Assert.Equal(1.0f, info.ScaleX, precision: 5);
 			Assert.Equal(1.0f, info.ScaleY, precision: 5);
-			Assert.Equal((160f - 127.5f) / 128f, tensor[0, 0, 100, 100], precision: 4);
-			Assert.Equal(-127.5f / 128f, tensor[0, 0, 300, 300], precision: 5);
+			Assert.Equal(0.25390625f, tensor[0, 0, 100, 100], precision: 4);
+			Assert.Equal(-0.99609375f, tensor[0, 0, 300, 300], precision: 5);
 		}
 
 		[Fact]
@@ -154,15 +153,29 @@ namespace MediaPlayer.Tests
 
 			Assert.Equal(new[] { 2, 3, 112, 112 }, batch.Dimensions.ToArray());
 
-			// Sample 0: R=255 -> +1.0, G=128 -> +0.5/127.5, B=0 -> -1.0
-			Assert.Equal((255f - 127.5f) / 127.5f, batch[0, 0, 50, 50], precision: 5);
-			Assert.Equal((128f - 127.5f) / 127.5f, batch[0, 1, 50, 50], precision: 5);
-			Assert.Equal((0f - 127.5f) / 127.5f, batch[0, 2, 50, 50], precision: 5);
+			// Independent literal golden values for ArcFace (px - 127.5) / 127.5:
+			// Sample 0: R=255 -> 1.0, G=128 -> 0.00392157, B=0 -> -1.0
+			Assert.Equal(1.0f, batch[0, 0, 50, 50], precision: 5);
+			Assert.Equal(0.00392157f, batch[0, 1, 50, 50], precision: 5);
+			Assert.Equal(-1.0f, batch[0, 2, 50, 50], precision: 5);
 
-			// Sample 1: R=0 -> -1.0, G=255 -> +1.0, B=127 -> -0.5/127.5
-			Assert.Equal((0f - 127.5f) / 127.5f, batch[1, 0, 10, 10], precision: 5);
-			Assert.Equal((255f - 127.5f) / 127.5f, batch[1, 1, 10, 10], precision: 5);
-			Assert.Equal((127f - 127.5f) / 127.5f, batch[1, 2, 10, 10], precision: 5);
+			// Sample 1: R=0 -> -1.0, G=255 -> 1.0, B=127 -> -0.00392157
+			Assert.Equal(-1.0f, batch[1, 0, 10, 10], precision: 5);
+			Assert.Equal(1.0f, batch[1, 1, 10, 10], precision: 5);
+			Assert.Equal(-0.00392157f, batch[1, 2, 10, 10], precision: 5);
+		}
+
+		[Fact]
+		public void SFaceTensor_MatchesOpenCvFaceRecognizerSfRawRgbSpec()
+		{
+			// OpenCV FaceRecognizerSFImpl::feature uses blobFromImage(aligned, 1.0, 112x112, Scalar(0,0,0), swapRB=true).
+			using var img = CreateSolidBitmap(112, 112, Color.FromArgb(255, 214, 132, 58));
+			var tensor = FacePreprocessor.BuildSFaceTensor(img);
+
+			Assert.Equal(new[] { 1, 3, 112, 112 }, tensor.Dimensions.ToArray());
+			Assert.Equal(214.0f, tensor[0, 0, 56, 56], precision: 4);
+			Assert.Equal(132.0f, tensor[0, 1, 56, 56], precision: 4);
+			Assert.Equal(58.0f, tensor[0, 2, 56, 56], precision: 4);
 		}
 
 		[Fact]
@@ -171,9 +184,8 @@ namespace MediaPlayer.Tests
 			var box = new FaceBox(100f, 50f, 80f, 120f, 0.95f);
 			Assert.True(FaceAligner.TryComputeGenderAgeTransform(box, out var transform));
 
-			// InsightFace attribute.py: scale = 96 / (max(w, h) * 1.5), center -> (48, 48), rotate = 0
-			float expectedScale = 96f / (120f * 1.5f);
-			Assert.Equal(expectedScale, transform.A, precision: 5);
+			// InsightFace attribute.py: scale = 96 / (120 * 1.5) = 0.53333333, center -> (48, 48), rotate = 0
+			Assert.Equal(0.53333333f, transform.A, precision: 5);
 			Assert.Equal(0f, transform.B, precision: 5);
 			var mappedCenter = transform.Apply(new PointF(140f, 110f));
 			Assert.Equal(48f, mappedCenter.X, precision: 4);
@@ -195,10 +207,178 @@ namespace MediaPlayer.Tests
 
 			var tensor = FacePreprocessor.BuildFairFaceTensor(img);
 
+			// Independent literal golden values for RGB=(180, 120, 60) under ImageNet normalization:
+			// R=0.9645518, G=0.0651261, B=-0.7586928
 			Assert.Equal(new[] { 1, 3, 224, 224 }, tensor.Dimensions.ToArray());
-			Assert.Equal(((180f / 255f) - 0.485f) / 0.229f, tensor[0, 0, 112, 112], precision: 5);
-			Assert.Equal(((120f / 255f) - 0.456f) / 0.224f, tensor[0, 1, 112, 112], precision: 5);
-			Assert.Equal(((60f / 255f) - 0.406f) / 0.225f, tensor[0, 2, 112, 112], precision: 5);
+			Assert.Equal(0.9645518f, tensor[0, 0, 112, 112], precision: 4);
+			Assert.Equal(0.0651261f, tensor[0, 1, 112, 112], precision: 4);
+			Assert.Equal(-0.7586928f, tensor[0, 2, 112, 112], precision: 4);
+		}
+
+		[Fact]
+		public void AlignmentTemplates_PinArcFaceAndFairFaceReferenceCoordinatesWithinOneTenthPixel()
+		{
+			// Exact InsightFace/ArcFace 112x112 5-point canonical template (ALN-R1).
+			var expectedArcFace = new PointF[]
+			{
+				new(38.2946f, 51.6963f),
+				new(73.5318f, 51.5014f),
+				new(56.0252f, 71.7366f),
+				new(41.5493f, 92.3655f),
+				new(70.7299f, 92.2041f)
+			};
+			Assert.Equal(5, FaceAligner.ArcFaceReference112.Length);
+			for (int i = 0; i < 5; i++)
+			{
+				Assert.InRange(MathF.Abs(FaceAligner.ArcFaceReference112[i].X - expectedArcFace[i].X), 0f, 0.1f);
+				Assert.InRange(MathF.Abs(FaceAligner.ArcFaceReference112[i].Y - expectedArcFace[i].Y), 0f, 0.1f);
+			}
+
+			// Exact Dlib 0.25-margin 224x224 5-point canonical template (ALN-R3 / ALN-R4).
+			var expectedDlib = new PointF[]
+			{
+				new(79.10f, 96.40f),
+				new(144.90f, 96.40f),
+				new(112.00f, 126.80f),
+				new(85.30f, 159.20f),
+				new(138.70f, 159.20f)
+			};
+			Assert.Equal(5, FaceAligner.FairFaceDlib025Reference224.Length);
+			for (int i = 0; i < 5; i++)
+			{
+				Assert.InRange(MathF.Abs(FaceAligner.FairFaceDlib025Reference224[i].X - expectedDlib[i].X), 0f, 0.1f);
+				Assert.InRange(MathF.Abs(FaceAligner.FairFaceDlib025Reference224[i].Y - expectedDlib[i].Y), 0f, 0.1f);
+			}
+		}
+
+		// ----------------------------------------------------------------
+		// Pure YuNet & SCRFD output tensor known-answer decode tests (E6)
+		// ----------------------------------------------------------------
+
+		[Fact]
+		public void YuNetDecodeOutputs_HandBuiltTensors_DecodesExactBoxKeypointsAndSuppressesDuplicateAcrossStrides()
+		{
+			var letterbox = FacePreprocessor.ComputeScfrdLetterbox(sourceWidth: 1280, sourceHeight: 720, targetSize: 640);
+			var cls16 = new DenseTensor<float>(new[] { 1, 1600, 1 });
+			var obj16 = new DenseTensor<float>(new[] { 1, 1600, 1 });
+			var bbox16 = new DenseTensor<float>(new[] { 1, 1600, 4 });
+			var kps16 = new DenseTensor<float>(new[] { 1, 1600, 10 });
+
+			// Stride 16 (40x40), cell (col=10, row=8) -> idx=330:
+			// score = sqrt(0.81 * 1.00) = 0.90; cx=168, cy=132, bw=64, bh=80 -> model (136,92,64,80) -> source (272,184,128,160).
+			const int idx16 = 8 * 40 + 10;
+			cls16[0, idx16, 0] = 0.81f;
+			obj16[0, idx16, 0] = 1.00f;
+			bbox16[0, idx16, 0] = 0.50f;
+			bbox16[0, idx16, 1] = 0.25f;
+			bbox16[0, idx16, 2] = 1.38629436f; // ln(4)
+			bbox16[0, idx16, 3] = 1.60943791f; // ln(5)
+
+			float[] kpOffsets = { 0.0f, -0.5f, 1.0f, -0.5f, 0.5f, 0.25f, 0.125f, 1.0f, 0.875f, 1.0f };
+			for (int k = 0; k < 10; k++) kps16[0, idx16, k] = kpOffsets[k];
+
+			// Add a lower-score overlapping duplicate at stride 32 (20x20, col=5, row=4 -> idx=85, score=0.80)
+			// to verify cross-stride NMS suppresses it cleanly.
+			var cls32 = new DenseTensor<float>(new[] { 1, 400, 1 });
+			var obj32 = new DenseTensor<float>(new[] { 1, 400, 1 });
+			var bbox32 = new DenseTensor<float>(new[] { 1, 400, 4 });
+			const int idx32 = 4 * 20 + 5;
+			cls32[0, idx32, 0] = 0.64f;
+			obj32[0, idx32, 0] = 1.00f;
+			bbox32[0, idx32, 0] = 0.25f; // cx = 168
+			bbox32[0, idx32, 1] = 0.125f; // cy = 132
+			bbox32[0, idx32, 2] = 0.69314718f; // ln(2) -> 64
+			bbox32[0, idx32, 3] = 0.91629073f; // ln(2.5) -> 80
+
+			var outputs = new Dictionary<string, Tensor<float>>(StringComparer.OrdinalIgnoreCase)
+			{
+				["cls_16"] = cls16,
+				["obj_16"] = obj16,
+				["bbox_16"] = bbox16,
+				["kps_16"] = kps16,
+				["cls_32"] = cls32,
+				["obj_32"] = obj32,
+				["bbox_32"] = bbox32
+			};
+
+			var faces = YuNetFaceDetector.DecodeOutputs(outputs, letterbox, scoreThreshold: 0.50f, nmsThreshold: 0.35f);
+			var face = Assert.Single(faces);
+			Assert.Equal(0.90f, face.Score, precision: 4);
+			Assert.Equal(272.0f, face.X, precision: 2);
+			Assert.Equal(184.0f, face.Y, precision: 2);
+			Assert.Equal(128.0f, face.Width, precision: 2);
+			Assert.Equal(160.0f, face.Height, precision: 2);
+			Assert.Equal(5, face.Keypoints.Length);
+			Assert.Equal(320.0f, face.Keypoints[0].X, precision: 2);
+			Assert.Equal(240.0f, face.Keypoints[0].Y, precision: 2);
+			Assert.Equal(352.0f, face.Keypoints[1].X, precision: 2);
+			Assert.Equal(240.0f, face.Keypoints[1].Y, precision: 2);
+			Assert.Equal(336.0f, face.Keypoints[2].X, precision: 2);
+			Assert.Equal(264.0f, face.Keypoints[2].Y, precision: 2);
+			Assert.Equal(324.0f, face.Keypoints[3].X, precision: 2);
+			Assert.Equal(288.0f, face.Keypoints[3].Y, precision: 2);
+			Assert.Equal(348.0f, face.Keypoints[4].X, precision: 2);
+			Assert.Equal(288.0f, face.Keypoints[4].Y, precision: 2);
+		}
+
+		[Fact]
+		public void ScfrdDecodeOutputs_TwoAnchorsPerCellWithUnnamedNumericTensors_DecodesExactBoxAndKeypoints()
+		{
+			// 1280x720 with 60px top/bottom letterbox bars -> active rect (0, 60, 1280, 600), scale=0.5, offsetY=60.
+			var letterbox = FacePreprocessor.ComputeScfrdLetterbox(
+				sourceWidth: 1280,
+				sourceHeight: 720,
+				targetSize: 640,
+				contentRect: new Rectangle(0, 60, 1280, 600));
+
+			// Build 2-anchor-per-cell tensors (12800 / 3200 / 800 rows) with numeric ONNX names matching buffalo_l det_10g.onnx.
+			var s8 = new DenseTensor<float>(new[] { 12800, 1 });
+			var s16 = new DenseTensor<float>(new[] { 3200, 1 });
+			var s32 = new DenseTensor<float>(new[] { 800, 1 });
+			var b8 = new DenseTensor<float>(new[] { 12800, 4 });
+			var b16 = new DenseTensor<float>(new[] { 3200, 4 });
+			var b32 = new DenseTensor<float>(new[] { 800, 4 });
+			var k8 = new DenseTensor<float>(new[] { 12800, 10 });
+			var k16 = new DenseTensor<float>(new[] { 3200, 10 });
+			var k32 = new DenseTensor<float>(new[] { 800, 10 });
+
+			// Stride 16 (40x40 cells, 2 anchors/cell), cell (col=15, row=10) -> cellIndex=415, anchor 1 -> rowIdx=831.
+			// Anchor center: cx=240, cy=160; bbox=[2.0, 2.5, 2.0, 2.5]*16 -> model (208, 120, 64, 80) -> source (416, 300, 128, 160).
+			const int rowIdx = (10 * 40 + 15) * 2 + 1;
+			s16[rowIdx, 0] = 0.88f;
+			b16[rowIdx, 0] = 2.0f;
+			b16[rowIdx, 1] = 2.5f;
+			b16[rowIdx, 2] = 2.0f;
+			b16[rowIdx, 3] = 2.5f;
+
+			float[] kpVals = { -1.0f, -0.5f, 1.0f, -0.5f, 0.0f, 0.25f, -0.75f, 1.25f, 0.75f, 1.25f };
+			for (int k = 0; k < 10; k++) k16[rowIdx, k] = kpVals[k];
+
+			var outputs = new (string Name, Tensor<float> Tensor)[]
+			{
+				("448", s8), ("471", s16), ("494", s32),
+				("451", b8), ("474", b16), ("497", b32),
+				("454", k8), ("477", k16), ("500", k32)
+			};
+
+			var faces = ScfrdFaceDetector.DecodeOutputs(outputs, letterbox, scoreThreshold: 0.50f, nmsThreshold: 0.45f);
+			var face = Assert.Single(faces);
+			Assert.Equal(0.88f, face.Score, precision: 4);
+			Assert.Equal(416.0f, face.X, precision: 2);
+			Assert.Equal(300.0f, face.Y, precision: 2);
+			Assert.Equal(128.0f, face.Width, precision: 2);
+			Assert.Equal(160.0f, face.Height, precision: 2);
+			Assert.Equal(5, face.Keypoints.Length);
+			Assert.Equal(448.0f, face.Keypoints[0].X, precision: 2);
+			Assert.Equal(364.0f, face.Keypoints[0].Y, precision: 2);
+			Assert.Equal(512.0f, face.Keypoints[1].X, precision: 2);
+			Assert.Equal(364.0f, face.Keypoints[1].Y, precision: 2);
+			Assert.Equal(480.0f, face.Keypoints[2].X, precision: 2);
+			Assert.Equal(388.0f, face.Keypoints[2].Y, precision: 2);
+			Assert.Equal(456.0f, face.Keypoints[3].X, precision: 2);
+			Assert.Equal(420.0f, face.Keypoints[3].Y, precision: 2);
+			Assert.Equal(504.0f, face.Keypoints[4].X, precision: 2);
+			Assert.Equal(420.0f, face.Keypoints[4].Y, precision: 2);
 		}
 
 		[Fact]

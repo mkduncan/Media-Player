@@ -69,7 +69,28 @@ namespace MediaPlayer.FaceAnalysis
 	/// </summary>
 	internal sealed class FfmpegVideoFrameExtractor : IVideoFrameExtractor
 	{
+		private const long SeekBurstDurationThresholdMs = 30_000;
+		private const int DefaultBurstLength = 3;
+		private const long DefaultBurstStepMs = 350;
+
 		private int _ffmpegMissingNotified;
+		private readonly Func<IReadOnlyList<string>, TimeSpan, string?, CancellationToken, Task> _runFfmpeg;
+		private readonly Func<string, CancellationToken, Task<MediaProbeResult>> _analyseMedia;
+
+		public FfmpegVideoFrameExtractor()
+			: this(
+				(args, timeout, workDir, ct) => FfmpegProcessRunner.RunFfmpegAsync(args, timeout, ct, workDir),
+				FfmpegProcessRunner.AnalyseMediaAsync)
+		{
+		}
+
+		internal FfmpegVideoFrameExtractor(
+			Func<IReadOnlyList<string>, TimeSpan, string?, CancellationToken, Task> runFfmpeg,
+			Func<string, CancellationToken, Task<MediaProbeResult>>? analyseMedia = null)
+		{
+			_runFfmpeg = runFfmpeg ?? throw new ArgumentNullException(nameof(runFfmpeg));
+			_analyseMedia = analyseMedia ?? FfmpegProcessRunner.AnalyseMediaAsync;
+		}
 
 		/// <summary>Raised at most once per extractor instance when <c>ffmpeg</c> cannot be started.</summary>
 		public event Action? FfmpegMissing;
@@ -93,7 +114,7 @@ namespace MediaPlayer.FaceAnalysis
 				MediaProbeResult? probe = null;
 				try
 				{
-					probe = await FfmpegProcessRunner.AnalyseMediaAsync(fullVideoPath, cancellationToken).ConfigureAwait(false);
+					probe = await _analyseMedia(fullVideoPath, cancellationToken).ConfigureAwait(false);
 				}
 				catch (OperationCanceledException)
 				{
@@ -105,14 +126,33 @@ namespace MediaPlayer.FaceAnalysis
 				}
 
 				long effectiveDurationMs = durationMs > 0 ? durationMs : (probe?.DurationMs ?? 0);
-				int candidateBudget = Math.Clamp(maxFrames * 2, maxFrames, 96);
+				int effectiveMaxFrames = FfmpegProcessRunner.ComputeTargetFrameBudget(effectiveDurationMs, maxFrames);
 
-				// Pass 1: adaptive scene-change + sparse static sampling (falls back to uniform fps if empty/unsupported).
+				// For videos >= 30s with known duration, extract short consecutive bursts across the full duration
+				// via fast keyframe seeking so 30 min / 3 h clips get >=95% coverage and real within-shot tracklets.
+				if (effectiveDurationMs >= SeekBurstDurationThresholdMs)
+				{
+					var seekFrames = await TryExtractSeekBurstsAsync(
+						fullVideoPath,
+						effectiveDurationMs,
+						effectiveMaxFrames,
+						workDir,
+						probe,
+						cancellationToken).ConfigureAwait(false);
+					if (seekFrames.Count > 0)
+					{
+						return seekFrames;
+					}
+				}
+
+				int candidateBudget = Math.Clamp(effectiveMaxFrames * 2, effectiveMaxFrames, 360);
+
+				// Pass 1: adaptive scene-change + sparse static sampling (falls back to uniform SDR on error or timeout).
 				await ExtractWithFallbackAsync(
 					fullVideoPath,
 					effectiveDurationMs,
 					candidateBudget,
-					maxFrames,
+					effectiveMaxFrames,
 					workDir,
 					outputPatternRelative,
 					metadataFileName,
@@ -139,14 +179,14 @@ namespace MediaPlayer.FaceAnalysis
 						long tsMs = i < parsedPts.Count
 							? parsedPts[i]
 							: (effectiveDurationMs > 0 && files.Count > 1
-								? (long)Math.Round(i * (effectiveDurationMs / (double)files.Count))
+								? (long)Math.Round(i * (effectiveDurationMs / (double)(files.Count - 1)))
 								: 0);
 						loadedBitmaps.Add((bmp, tsMs));
 					}
 
-					// Pass 2: adaptive motion/scene-change thinning when candidate frames exceed maxFrames.
+					// Pass 2: adaptive motion/scene-change thinning when candidate frames exceed effectiveMaxFrames.
 					IReadOnlyList<int> keepIndices;
-					if (loadedBitmaps.Count > maxFrames)
+					if (loadedBitmaps.Count > effectiveMaxFrames)
 					{
 						var sigs = new List<FrameVisualSignature>(loadedBitmaps.Count);
 						var timestamps = new List<long>(loadedBitmaps.Count);
@@ -155,7 +195,7 @@ namespace MediaPlayer.FaceAnalysis
 							sigs.Add(FrameVisualSignature.Compute(item.Bitmap));
 							timestamps.Add(item.TimestampMs);
 						}
-						keepIndices = AdaptiveFrameSelector.SelectIndices(sigs, timestamps, maxFrames);
+						keepIndices = AdaptiveFrameSelector.SelectIndices(sigs, timestamps, effectiveMaxFrames);
 					}
 					else
 					{
@@ -191,7 +231,93 @@ namespace MediaPlayer.FaceAnalysis
 			}
 		}
 
-		private async Task ExtractWithFallbackAsync(
+		private async Task<IReadOnlyList<SampledVideoFrame>> TryExtractSeekBurstsAsync(
+			string videoPath,
+			long effectiveDurationMs,
+			int effectiveMaxFrames,
+			string workDir,
+			MediaProbeResult? probe,
+			CancellationToken cancellationToken)
+		{
+			var plan = FfmpegProcessRunner.BuildSeekBurstPlanArguments(
+				videoPath,
+				effectiveDurationMs,
+				effectiveMaxFrames,
+				Constants.FaceAnalysisMaxDetectWidth,
+				workDir,
+				DefaultBurstLength,
+				DefaultBurstStepMs,
+				probe);
+
+			var perBurstTimeout = TimeSpan.FromSeconds(Math.Clamp(Constants.FaceScanFfmpegTimeoutSeconds / 2, 15, 45));
+			var frames = new List<SampledVideoFrame>(plan.Count * DefaultBurstLength);
+			int outIdx = 0;
+
+			try
+			{
+				for (int i = 0; i < plan.Count; i++)
+				{
+					cancellationToken.ThrowIfCancellationRequested();
+					var (anchorMs, args) = plan[i];
+					try
+					{
+						await _runFfmpeg(args, perBurstTimeout, workDir, cancellationToken).ConfigureAwait(false);
+					}
+					catch (Exception ex) when (ex is Win32Exception or FileNotFoundException)
+					{
+						if (Interlocked.Exchange(ref _ffmpegMissingNotified, 1) == 0)
+						{
+							FfmpegMissing?.Invoke();
+						}
+						throw;
+					}
+					catch (Exception ex) when (ex is InvalidOperationException or TimeoutException)
+					{
+						Logger.Log(Logger.Level.Debug, $"Seek-burst extraction at {anchorMs}ms failed ({ex.Message}); trying SDR fallback.");
+						var sdrArgs = FfmpegProcessRunner.BuildSeekBurstArguments(
+							videoPath,
+							anchorMs,
+							DefaultBurstLength,
+							DefaultBurstStepMs / 1000.0,
+							Constants.FaceAnalysisMaxDetectWidth,
+							Path.Combine(workDir, $"burst_{i:D4}_%02d.bmp"),
+							probe,
+							disableHdrToneMap: true);
+						try
+						{
+							await _runFfmpeg(sdrArgs, perBurstTimeout, workDir, cancellationToken).ConfigureAwait(false);
+						}
+						catch (Exception sdrEx) when (sdrEx is InvalidOperationException or TimeoutException)
+						{
+							Logger.Log(Logger.Level.Debug, $"Seek-burst SDR fallback at {anchorMs}ms skipped: {sdrEx.Message}");
+							continue;
+						}
+					}
+
+					var burstFiles = Directory.EnumerateFiles(workDir, $"burst_{i:D4}_*.bmp")
+						.OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+						.ToList();
+					for (int b = 0; b < burstFiles.Count; b++)
+					{
+						var bmp = LoadBitmapIntoMemory(burstFiles[b]);
+						if (bmp != null)
+						{
+							long tsMs = Math.Min(effectiveDurationMs, anchorMs + (b * DefaultBurstStepMs));
+							frames.Add(new SampledVideoFrame(outIdx++, tsMs, bmp));
+						}
+					}
+				}
+
+				return frames;
+			}
+			catch
+			{
+				foreach (var frame in frames) frame.Dispose();
+				throw;
+			}
+		}
+
+		internal async Task ExtractWithFallbackAsync(
 			string videoPath,
 			long effectiveDurationMs,
 			int candidateBudget,
@@ -202,6 +328,12 @@ namespace MediaPlayer.FaceAnalysis
 			MediaProbeResult? probe,
 			CancellationToken cancellationToken)
 		{
+			var scaledTimeout = TimeSpan.FromSeconds(
+				Math.Clamp(
+					Constants.FaceScanFfmpegTimeoutSeconds + (int)(Math.Max(0, effectiveDurationMs) / 60_000L) * 5,
+					Constants.FaceScanFfmpegTimeoutSeconds,
+					300));
+
 			var adaptiveArgs = FfmpegProcessRunner.BuildAdaptiveSampleFramesArguments(
 				videoPath,
 				effectiveDurationMs,
@@ -214,11 +346,7 @@ namespace MediaPlayer.FaceAnalysis
 			bool extracted = false;
 			try
 			{
-				await FfmpegProcessRunner.RunFfmpegAsync(
-					adaptiveArgs,
-					TimeSpan.FromSeconds(Constants.FaceScanFfmpegTimeoutSeconds),
-					cancellationToken,
-					workingDirectory: workDir).ConfigureAwait(false);
+				await _runFfmpeg(adaptiveArgs, scaledTimeout, workDir, cancellationToken).ConfigureAwait(false);
 				extracted = Directory.EnumerateFiles(workDir, "frame_*.bmp").Any();
 			}
 			catch (Exception ex) when (ex is Win32Exception or FileNotFoundException)
@@ -229,14 +357,14 @@ namespace MediaPlayer.FaceAnalysis
 				}
 				throw;
 			}
-			catch (InvalidOperationException ex)
+			catch (Exception ex) when (ex is InvalidOperationException or TimeoutException)
 			{
 				Logger.Log(Logger.Level.Debug, $"Adaptive frame extraction failed ({ex.Message}); falling back to uniform SDR decode.");
 			}
 
 			if (extracted) return;
 
-			// Fallback: uniform SDR frame sampling (also handles malformed HDR tags or single-frame clips).
+			// Fallback: uniform SDR frame sampling (also handles timeouts, malformed HDR tags, or single-frame clips).
 			var uniformArgs = FfmpegProcessRunner.BuildSampleFramesArguments(
 				videoPath,
 				effectiveDurationMs,
@@ -245,11 +373,7 @@ namespace MediaPlayer.FaceAnalysis
 				Path.Combine(workDir, outputPatternRelative),
 				probe,
 				disableHdrToneMap: true);
-			await FfmpegProcessRunner.RunFfmpegAsync(
-				uniformArgs,
-				TimeSpan.FromSeconds(Constants.FaceScanFfmpegTimeoutSeconds),
-				cancellationToken,
-				workingDirectory: workDir).ConfigureAwait(false);
+			await _runFfmpeg(uniformArgs, scaledTimeout, workDir, cancellationToken).ConfigureAwait(false);
 		}
 
 		private static Bitmap? LoadBitmapIntoMemory(string path)
@@ -432,9 +556,10 @@ namespace MediaPlayer.FaceAnalysis
 
 				try
 				{
+					long effectiveDurationMs = file.DurationMs > 0 ? file.DurationMs : (cached?.DurationMs ?? 0);
 					var frames = await _frameExtractor.ExtractFramesAsync(
 						file.FilePath,
-						file.DurationMs > 0 ? file.DurationMs : (cached?.DurationMs ?? 0),
+						effectiveDurationMs,
 						options.MaxFramesPerVideo,
 						cancellationToken).ConfigureAwait(false);
 
@@ -501,7 +626,10 @@ namespace MediaPlayer.FaceAnalysis
 							}
 						}
 
-						var subjects = FaceSubjectClusterer.Cluster(observations);
+						var subjects = FaceSubjectClusterer.Cluster(
+							observations,
+							includeAgeGender: options.EstimateAgeGender,
+							includeRace: options.EstimateRace);
 						if (_subjectRegistryDb != null)
 						{
 							subjects = await _subjectRegistryDb.ResolveAndSaveVideoSubjectsAsync(
@@ -510,10 +638,12 @@ namespace MediaPlayer.FaceAnalysis
 								options.LinkAcrossVideos).ConfigureAwait(false);
 						}
 
+						string? coverageSummary = FormatCoverageSummary(frames, effectiveDurationMs);
 						scanResult = new VideoFaceScanResult
 						{
 							SampledFrameCount = frames.Count,
 							TotalDetections = observations.Count,
+							CoverageSummary = coverageSummary,
 							Subjects = subjects
 						};
 					}
@@ -559,6 +689,24 @@ namespace MediaPlayer.FaceAnalysis
 			}
 
 			return new PlaylistFaceScanSummary(total, scanned, skipped, failed, missing, totalSubjects);
+		}
+
+		internal static string? FormatCoverageSummary(IReadOnlyList<SampledVideoFrame> frames, long durationMs)
+		{
+			if (frames == null || frames.Count == 0)
+			{
+				return null;
+			}
+
+			long minTs = frames.Min(f => f.TimestampMs);
+			long maxTs = frames.Max(f => f.TimestampMs);
+			if (durationMs > 0)
+			{
+				int pct = Math.Clamp((int)Math.Round((Math.Max(0, maxTs) / (double)durationMs) * 100.0), 0, 100);
+				return $"{VideoFileInfo.FormatTime(minTs)}-{VideoFileInfo.FormatTime(maxTs)} ({pct}%)";
+			}
+
+			return $"{VideoFileInfo.FormatTime(minTs)}-{VideoFileInfo.FormatTime(maxTs)}";
 		}
 
 		internal static string ResolveFileIdentityHash(FileIdentitySnapshot stat) =>

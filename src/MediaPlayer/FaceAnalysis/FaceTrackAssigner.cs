@@ -112,12 +112,29 @@ namespace MediaPlayer.FaceAnalysis
 				.ToList();
 		}
 
+		/// <summary>Exponential moving average smoothing factor for live bounding-box coordinates.</summary>
+		public const float BoxSmoothingAlpha = 0.55f;
+
 		private void ApplyDetection(TrackedFace track, FaceBox detection, DateTimeOffset timestamp)
 		{
 			bool wasContinuouslyVisible = track.MissedFrames <= 1;
 			bool moved = !wasContinuouslyVisible || HasMeaningfulMovement(track.LastMotionRectangle, detection.ToRectangleF());
 
-			track.Box = detection;
+			if (wasContinuouslyVisible && track.Box.Width > 0f && track.Box.Height > 0f)
+			{
+				const float a = BoxSmoothingAlpha;
+				const float b = 1f - BoxSmoothingAlpha;
+				float x = (a * detection.X) + (b * track.Box.X);
+				float y = (a * detection.Y) + (b * track.Box.Y);
+				float w = (a * detection.Width) + (b * track.Box.Width);
+				float h = (a * detection.Height) + (b * track.Box.Height);
+				track.Box = new FaceBox(x, y, w, h, detection.Score, detection.Keypoints);
+			}
+			else
+			{
+				track.Box = detection;
+			}
+
 			track.Keypoints = CloneKeypoints(detection.Keypoints);
 			track.MissedFrames = 0;
 

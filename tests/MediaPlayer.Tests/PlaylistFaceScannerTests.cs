@@ -627,7 +627,12 @@ namespace MediaPlayer.Tests
 				};
 
 				var jsonPath = Path.Combine(tempDir, "faces.json");
+				// Default JSON export omits face_* tags for privacy; opt-in includeFaceMetadata preserves them.
 				PlaylistFiles.Save(jsonPath, new[] { file });
+				var defaultLoaded = Assert.Single(PlaylistFiles.Load(jsonPath));
+				Assert.True(defaultLoaded.Metadata == null || !defaultLoaded.Metadata.ContainsKey(FaceScanMetadata.ScanHashKey));
+
+				PlaylistFiles.Save(jsonPath, new[] { file }, includeFaceMetadata: true);
 				var loaded = PlaylistFiles.Load(jsonPath);
 
 				var entry = Assert.Single(loaded);

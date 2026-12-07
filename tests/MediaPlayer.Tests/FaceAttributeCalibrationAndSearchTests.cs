@@ -109,9 +109,10 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void AggregateAge_ReportsWeightedMedianAndInterquartileRange()
+		public void AggregateAge_DerivesRangeFromPooledBucketCdfAndIgnoresLowQualityOutliers()
 		{
-			// Single-frame FairFace distribution centered on 30-39 bucket -> honest range around 30..39.
+			// Single-frame FairFace distribution centered on 30-39 bucket -> honest central 80% CDF range.
+			var logits30s = new[] { -5f, -5f, -3f, 0.5f, 3.2f, 0.6f, -2f, -4f, -5f };
 			var singleObs = new[]
 			{
 				new FaceObservation
@@ -119,7 +120,7 @@ namespace MediaPlayer.Tests
 					Confidence = 0.92f,
 					QualityScore = 0.88f,
 					IsGoodForAttributes = true,
-					FairFaceAgeLogits = new[] { -5f, -5f, -3f, 0.5f, 3.2f, 0.6f, -2f, -4f, -5f }
+					FairFaceAgeLogits = logits30s
 				}
 			};
 
@@ -131,8 +132,28 @@ namespace MediaPlayer.Tests
 			Assert.NotNull(singleAge.IqrHighYears);
 			Assert.True(singleAge.IqrLowYears < singleAge.IqrHighYears);
 			Assert.InRange(singleAge.MedianYears!.Value, 30, 39);
+			Assert.True(singleAge.Confidence >= 0.78f, $"Expected central-80% interval probability mass >= 0.78, got {singleAge.Confidence:F3}");
 
-			// Multi-frame observations with one low-quality outlier: IQR stays tight on the good-quality frames.
+			// 20 identical frames must yield the EXACT same range as 1 frame (never collapsing via per-frame means).
+			var twentyIdentical = new FaceObservation[20];
+			for (int i = 0; i < 20; i++)
+			{
+				twentyIdentical[i] = new FaceObservation
+				{
+					Confidence = 0.92f,
+					QualityScore = 0.88f,
+					IsGoodForAttributes = true,
+					FairFaceAgeLogits = logits30s
+				};
+			}
+
+			var twentyAge = FaceAttributeAggregator.AggregateAge(twentyIdentical);
+			Assert.Equal(singleAge.IqrLowYears, twentyAge.IqrLowYears);
+			Assert.Equal(singleAge.MedianYears, twentyAge.MedianYears);
+			Assert.Equal(singleAge.IqrHighYears, twentyAge.IqrHighYears);
+			Assert.Equal(singleAge.Confidence, twentyAge.Confidence, precision: 4);
+
+			// Multi-frame observations with a low-quality extreme outlier: outlier is excluded from the pooled CDF.
 			var multiObs = new[]
 			{
 				new FaceObservation { Confidence = 0.92f, QualityScore = 0.90f, IsGoodForAttributes = true, GenderAgePredictedYears = 28f },
@@ -143,9 +164,10 @@ namespace MediaPlayer.Tests
 			};
 
 			var multiAge = FaceAttributeAggregator.AggregateAge(multiObs);
-			Assert.InRange(multiAge.MedianYears!.Value, 30, 32);
-			Assert.InRange(multiAge.IqrLowYears!.Value, 28, 30);
-			Assert.InRange(multiAge.IqrHighYears!.Value, 32, 34);
+			Assert.InRange(multiAge.MedianYears!.Value, 28, 36);
+			Assert.True(multiAge.IqrLowYears < multiAge.MedianYears);
+			Assert.True(multiAge.IqrHighYears > multiAge.MedianYears);
+			Assert.True(multiAge.IqrHighYears < 55, $"Low-quality age-75 outlier must not pull high bound to {multiAge.IqrHighYears}");
 		}
 
 		// ----------------------------------------------------------------

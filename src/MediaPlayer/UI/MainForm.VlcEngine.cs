@@ -47,7 +47,7 @@ namespace MediaPlayer
 		private bool CreateLibVlcEngine(AudioNormalizationMode normalizationMode)
 		{
 			_libVLC = new LibVLC(VlcMediaOptions.BuildLibVlcStartupArguments(normalizationMode));
-			_playbackBackend = new LibVlcPlaybackBackend(_libVLC);
+			_playbackBackend = new LibVlcPlaybackBackend(_libVLC, () => Volatile.Read(ref _videoViewHandle));
 			_mediaPlayer = _playbackBackend.NativePlayer;
 			WireMediaPlayerEvents();
 			return true;

@@ -31,8 +31,10 @@ namespace MediaPlayer.FaceAnalysis
 
 	/// <summary>
 	/// Orchestrates local face detection, recognition embeddings, tracking, and optional demographic attribute estimation:
-	///   • Detection        — <c>det_10g.onnx</c> (<see cref="ScfrdFaceDetector"/>)
-	///   • Recognition      — <c>w600k_r50.onnx</c> (ArcFace 512-d embedding; float32 RGB 112×112)
+	///   • Detection        — <c>face_detection_yunet_2023mar.onnx</c> (<see cref="YuNetFaceDetector"/>, MIT) or
+	///                        <c>det_10g.onnx</c> (<see cref="ScfrdFaceDetector"/>)
+	///   • Recognition      — <c>face_recognition_sface_2021dec.onnx</c> (SFace 128-d, Apache-2.0, default) or
+	///                        <c>w600k_r50.onnx</c> (ArcFace 512-d)
 	///   • Age &amp; Gender — <c>genderage.onnx</c> (optional, off by default; float32 RGB 96×96)
 	///   • Race / Ethnicity — <c>fairface_ethnicity.onnx</c> (optional, off by default; float32 RGB 224×224)
 	/// </summary>
@@ -42,6 +44,8 @@ namespace MediaPlayer.FaceAnalysis
 		private InferenceSession? _recognitionSession;
 		private string? _recognitionInput;
 		private bool _recognitionDynamicBatch;
+		private bool _recognitionIsSFace;
+		private string _recognitionModelName = string.Empty;
 		private InferenceSession? _genderAgeSession;
 		private string? _genderAgeInput;
 		private bool _genderAgeDynamicBatch;
@@ -53,9 +57,19 @@ namespace MediaPlayer.FaceAnalysis
 		private bool _genderAgeLogged;
 		private int _attributeFrameCounter;
 
+		public FacialAnalyzer()
+		{
+		}
+
+		internal FacialAnalyzer(IFaceDetector? detector)
+		{
+			_detector = detector;
+		}
+
 		public bool HasWorkingDetector => _detector != null;
 		public string DetectorModelName => _detector?.ModelName ?? string.Empty;
 		public bool HasRecognitionModel => _recognitionSession != null;
+		public string RecognitionModelName => _recognitionModelName;
 		public bool HasGenderAgeModel => _genderAgeSession != null;
 		public bool HasEthnicityModel => _fairFaceSession != null;
 
@@ -156,6 +170,10 @@ namespace MediaPlayer.FaceAnalysis
 				_recognitionSession = new InferenceSession(path!, so);
 				_recognitionInput = _recognitionSession.InputMetadata.Keys.First();
 
+				var fileName = Path.GetFileName(path!);
+				_recognitionModelName = fileName;
+				_recognitionIsSFace = fileName.Contains("sface", StringComparison.OrdinalIgnoreCase);
+
 				var inputMeta = _recognitionSession.InputMetadata[_recognitionInput];
 				_recognitionDynamicBatch = SupportsDynamicBatch(inputMeta);
 				var output = _recognitionSession.OutputMetadata.FirstOrDefault();
@@ -163,7 +181,7 @@ namespace MediaPlayer.FaceAnalysis
 				{
 					Logger.Log(
 						Logger.Level.Info,
-						$"Loaded face recognition model '{Path.GetFileName(path)}', " +
+						$"Loaded face recognition model '{fileName}' (sface={_recognitionIsSFace}), " +
 						$"input='{_recognitionInput}'[{FormatDims(inputMeta.Dimensions)}] (batch={_recognitionDynamicBatch}), " +
 						$"output='{output.Key}'[{FormatDims(output.Value.Dimensions)}]");
 				}
@@ -181,6 +199,8 @@ namespace MediaPlayer.FaceAnalysis
 			_recognitionSession = null;
 			_recognitionInput = null;
 			_recognitionDynamicBatch = false;
+			_recognitionIsSFace = false;
+			_recognitionModelName = string.Empty;
 		}
 
 		public void LoadGenderAgeModel(string? path)
@@ -243,7 +263,7 @@ namespace MediaPlayer.FaceAnalysis
 			}
 		}
 
-		private static SessionOptions CreateOptimizedSessionOptions()
+		internal static SessionOptions CreateOptimizedSessionOptions()
 		{
 			var so = new SessionOptions
 			{
@@ -294,7 +314,11 @@ namespace MediaPlayer.FaceAnalysis
 			List<FaceBox> detections;
 			try
 			{
-				detections = _detector.Detect(snapshot).ToList();
+				// Pass the live single-pass score threshold explicitly rather than relying on detector defaults.
+				detections = _detector.Detect(
+					snapshot,
+					enableSmallFaceTiling: false,
+					scoreThresholdOverride: Constants.FaceLiveMinDetectionScore).ToList();
 			}
 			catch (Exception ex)
 			{
@@ -316,8 +340,12 @@ namespace MediaPlayer.FaceAnalysis
 					}
 					track.LastAttributeFrame = _attributeFrameCounter;
 
+					// Apply the same face quality gate used in offline scans before evaluating attribute models.
+					var quality = FaceQualityScorer.Assess(snapshot, track.Box);
+					bool allowAttributes = !SkipAttributesOnLowQualityFaces || quality.IsGoodForAttributes;
+
 					(int Age, float ContinuousAge, string Gender, float[] GenderLogits)? gaResult = null;
-					if (runGenderAgeModel)
+					if (allowAttributes && runGenderAgeModel)
 					{
 						try
 						{
@@ -331,7 +359,7 @@ namespace MediaPlayer.FaceAnalysis
 					}
 
 					FairFacePrediction? ffResult = null;
-					if (runFairFaceModel)
+					if (allowAttributes && runFairFaceModel)
 					{
 						try
 						{
@@ -348,6 +376,8 @@ namespace MediaPlayer.FaceAnalysis
 					{
 						Confidence = track.Box.Score,
 						Box = track.Box,
+						QualityScore = quality.OverallScore,
+						IsGoodForAttributes = quality.IsGoodForAttributes,
 						GenderAgeGenderLogits = gaResult?.GenderLogits,
 						GenderAgePredictedYears = gaResult?.ContinuousAge,
 						FairFaceGenderLogits = estimateAgeGender ? ffResult?.GenderLogits : null,
@@ -355,10 +385,14 @@ namespace MediaPlayer.FaceAnalysis
 						RaceLogits = estimateRace ? ffResult?.RaceLogits : null
 					};
 
+					// Pool per-track observations over a sliding window to stabilize live labels.
+					track.AddAttributeObservation(singleObs);
+					var history = track.GetAttributeHistorySnapshot();
+
 					if (estimateAgeGender)
 					{
 						var genderCal = FaceAttributeAggregator.AggregateCategorical(
-							new[] { singleObs },
+							history,
 							FaceAttributeAggregator.ComputeObservationGenderProbabilities,
 							_genderAgeLabels.GenderLabels,
 							FaceAttributeAggregator.GenderAbstainThreshold,
@@ -368,7 +402,7 @@ namespace MediaPlayer.FaceAnalysis
 							track.GenderLabel = genderCal.Label!;
 						}
 
-						var ageCal = FaceAttributeAggregator.AggregateAge(new[] { singleObs });
+						var ageCal = FaceAttributeAggregator.AggregateAge(history);
 						if (ageCal.IsUncertain)
 						{
 							track.AgeLabel = FaceModelLabelSet.UncertainLabel;
@@ -383,10 +417,10 @@ namespace MediaPlayer.FaceAnalysis
 						}
 					}
 
-					if (estimateRace && ffResult != null)
+					if (estimateRace)
 					{
 						var raceCal = FaceAttributeAggregator.AggregateCategorical(
-							new[] { singleObs },
+							history,
 							FaceAttributeAggregator.ComputeObservationRaceProbabilities,
 							_fairFaceLabels.RaceLabels,
 							FaceAttributeAggregator.RaceAbstainThreshold,
@@ -667,11 +701,18 @@ namespace MediaPlayer.FaceAnalysis
 					aligned.Add(FaceAligner.AlignFace112(snapshot, boxes[i]));
 				}
 
-				if (_recognitionSession != null && _recognitionInput != null && _recognitionDynamicBatch)
+				if (_recognitionSession == null || _recognitionInput == null)
+				{
+					return Enumerable.Repeat(Array.Empty<float>(), count).ToArray();
+				}
+
+				if (_recognitionDynamicBatch)
 				{
 					try
 					{
-						var batchTensor = FacePreprocessor.BuildArcFaceBatchTensor(aligned);
+						var batchTensor = _recognitionIsSFace
+							? FacePreprocessor.BuildSFaceBatchTensor(aligned)
+							: FacePreprocessor.BuildArcFaceBatchTensor(aligned);
 						var inputs = new List<NamedOnnxValue>
 						{
 							NamedOnnxValue.CreateFromTensor(_recognitionInput, batchTensor)
@@ -726,10 +767,13 @@ namespace MediaPlayer.FaceAnalysis
 		{
 			if (_recognitionSession == null || _recognitionInput == null)
 			{
-				return FaceAligner.ComputeAppearanceDescriptor(aligned112);
+				// Never fall back silently to a color histogram when no verified recognition model is loaded.
+				return Array.Empty<float>();
 			}
 
-			var tensor = FacePreprocessor.BuildArcFaceTensor(aligned112);
+			var tensor = _recognitionIsSFace
+				? FacePreprocessor.BuildSFaceTensor(aligned112)
+				: FacePreprocessor.BuildArcFaceTensor(aligned112);
 			var inputs = new List<NamedOnnxValue>
 			{
 				NamedOnnxValue.CreateFromTensor(_recognitionInput, tensor)
@@ -739,7 +783,7 @@ namespace MediaPlayer.FaceAnalysis
 			var pred = outputs[0].AsTensor<float>();
 			if (pred == null || pred.Length == 0)
 			{
-				return FaceAligner.ComputeAppearanceDescriptor(aligned112);
+				return Array.Empty<float>();
 			}
 
 			return FaceAligner.NormalizeL2(pred.ToArray());
@@ -1214,7 +1258,7 @@ namespace MediaPlayer.FaceAnalysis
 			new() { Faces = [], SummaryLine = BuildSummaryLine(Array.Empty<TrackedFace>(), includeAgeGender, includeRace) };
 
 		private static bool IsUsable(string? path) =>
-			!string.IsNullOrWhiteSpace(path) && FaceOnnxModelManager.IsValidOnnxFile(path);
+			!string.IsNullOrWhiteSpace(path) && FaceOnnxModelManager.IsVerifiedModel(path);
 
 		public void Dispose()
 		{

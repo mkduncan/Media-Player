@@ -37,9 +37,7 @@ namespace MediaPlayer.FaceAnalysis
 				throw new ArgumentOutOfRangeException(nameof(inputSize), "YuNet input size must be a positive multiple of 32.");
 			}
 
-			using var so = new SessionOptions();
-			so.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
-			so.LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR;
+			using var so = FacialAnalyzer.CreateOptimizedSessionOptions();
 			_session = new InferenceSession(modelPath, so);
 			_inputName = _session.InputMetadata.Keys.First();
 			_scoreThreshold = scoreThreshold;
@@ -124,8 +122,6 @@ namespace MediaPlayer.FaceAnalysis
 			}
 
 			var blob = FacePreprocessor.BuildYuNetTensorForRegion(bitmap, sourceRegion, _inputSize, out var letterbox);
-			int padW = letterbox.InputSize;
-			int padH = letterbox.InputSize;
 
 			using var rawOutputs = _session.Run(new[] { NamedOnnxValue.CreateFromTensor(_inputName, blob) });
 			var byName = new Dictionary<string, Tensor<float>>(StringComparer.OrdinalIgnoreCase);
@@ -138,18 +134,34 @@ namespace MediaPlayer.FaceAnalysis
 				}
 			}
 
+			return DecodeOutputs(byName, letterbox, scoreThreshold, _nmsThreshold, _topK);
+		}
+
+		/// <summary>
+		/// Pure YuNet output tensor decoder separated from ONNX Runtime session execution so known-answer
+		/// tests can validate bounding-box, confidence, keypoint, NMS, and coordinate unmapping exactness.
+		/// </summary>
+		internal static IReadOnlyList<FaceBox> DecodeOutputs(
+			IReadOnlyDictionary<string, Tensor<float>> outputsByName,
+			ScfrdLetterboxInfo letterbox,
+			float scoreThreshold,
+			float nmsThreshold = 0.35f,
+			int topK = 5000)
+		{
+			int padW = letterbox.InputSize;
+			int padH = letterbox.InputSize;
 			var rawFaces = new List<(RectangleF Rect, float Score, PointF[] Keypoints)>();
 
 			foreach (var stride in Strides)
 			{
-				if (!byName.TryGetValue($"cls_{stride}", out var cls) ||
-					!byName.TryGetValue($"obj_{stride}", out var obj) ||
-					!byName.TryGetValue($"bbox_{stride}", out var bbox))
+				if (!outputsByName.TryGetValue($"cls_{stride}", out var cls) ||
+					!outputsByName.TryGetValue($"obj_{stride}", out var obj) ||
+					!outputsByName.TryGetValue($"bbox_{stride}", out var bbox))
 				{
 					continue;
 				}
 
-				byName.TryGetValue($"kps_{stride}", out var kps);
+				outputsByName.TryGetValue($"kps_{stride}", out var kps);
 
 				int cols = padW / stride;
 				int rows = padH / stride;
@@ -198,7 +210,7 @@ namespace MediaPlayer.FaceAnalysis
 
 			var boxes = rawFaces.Select(f => f.Rect).ToList();
 			var scores = rawFaces.Select(f => f.Score).ToList();
-			var keep = FaceGeometry.NonMaxSuppressionIndices(boxes, scores, scoreThreshold, _nmsThreshold, _topK);
+			var keep = FaceGeometry.NonMaxSuppressionIndices(boxes, scores, scoreThreshold, nmsThreshold, topK);
 
 			var result = new List<FaceBox>(keep.Count);
 			foreach (var idx in keep)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -127,7 +128,21 @@ namespace MediaPlayer.Tests
 			return true;
 		}
 
-		public bool TakeSnapshot(string filePath, uint width, uint height) => false;
+		public int TakeSnapshotCalls { get; private set; }
+		public int CaptureFrameInMemoryCalls { get; private set; }
+		public Func<Bitmap?>? CaptureFrameOverride { get; set; }
+
+		public bool TakeSnapshot(string filePath, uint width, uint height)
+		{
+			TakeSnapshotCalls++;
+			return false;
+		}
+
+		public Bitmap? CaptureFrameInMemory()
+		{
+			CaptureFrameInMemoryCalls++;
+			return CaptureFrameOverride?.Invoke();
+		}
 
 		public void RaisePlaying() => Playing?.Invoke(this, EventArgs.Empty);
 		public void RaisePaused() => Paused?.Invoke(this, EventArgs.Empty);

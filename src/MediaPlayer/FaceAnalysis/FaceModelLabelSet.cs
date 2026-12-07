@@ -76,16 +76,23 @@ namespace MediaPlayer.FaceAnalysis
 		}
 
 		/// <summary>Deterministic model + label-set version signature folded into <see cref="FaceScanMetadata.ScanHashKey"/>.</summary>
-		public static string BuildVersionSignature(bool includeAgeGender, bool includeRace, string? detectorFileName = null)
+		public static string BuildVersionSignature(
+			bool includeAgeGender,
+			bool includeRace,
+			string? detectorFileName = null,
+			string? recognitionFileName = null)
 		{
 			var detName = string.IsNullOrWhiteSpace(detectorFileName)
 				? FaceOnnxModelManager.YuNetFileName
 				: detectorFileName;
+			var recName = string.IsNullOrWhiteSpace(recognitionFileName)
+				? FaceOnnxModelManager.SFaceRecognitionFileName
+				: recognitionFileName;
 			var parts = new List<string>(5)
 			{
 				CurrentSchemaVersion,
 				$"det={detName}:{GetShaPrefix(detName)}",
-				$"rec={FaceOnnxModelManager.BuffaloRecognitionFileName}:{GetShaPrefix(FaceOnnxModelManager.BuffaloRecognitionFileName)}"
+				$"rec={recName}:{GetShaPrefix(recName)}"
 			};
 			if (includeAgeGender)
 			{

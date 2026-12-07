@@ -17,7 +17,8 @@ namespace MediaPlayer.FaceAnalysis
 		int MaxFramesPerVideo = Constants.FaceScanDefaultMaxFramesPerVideo,
 		bool ForceRescan = false,
 		bool LinkAcrossVideos = false,
-		string? DetectorModelName = null)
+		string? DetectorModelName = null,
+		string? RecognitionModelName = null)
 	{
 		/// <summary>
 		/// Canonical module fingerprint folded into <see cref="FaceScanMetadata.ScanHashKey"/> so changing
@@ -160,7 +161,8 @@ namespace MediaPlayer.FaceAnalysis
 			var versionSig = FaceModelLabelSet.BuildVersionSignature(
 				options.EstimateAgeGender,
 				options.EstimateRace,
-				options.DetectorModelName);
+				options.DetectorModelName,
+				options.RecognitionModelName);
 			var payload = $"v{ScannerVersion}|{fileIdentityHash ?? string.Empty}|{options.ModulesSignature}|{versionSig}";
 			return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
 		}
@@ -493,7 +495,8 @@ namespace MediaPlayer.FaceAnalysis
 			metadata[LabelSetVersionKey] = FaceModelLabelSet.BuildVersionSignature(
 				options.EstimateAgeGender,
 				options.EstimateRace,
-				options.DetectorModelName);
+				options.DetectorModelName,
+				options.RecognitionModelName);
 			metadata[ScanUtcKey] = (scannedUtc ?? DateTime.UtcNow).ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
 			metadata[ScanFramesKey] = result.SampledFrameCount.ToString(CultureInfo.InvariantCulture);
 			if (!string.IsNullOrWhiteSpace(result.CoverageSummary))

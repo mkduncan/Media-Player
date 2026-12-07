@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Ensures all five SHA-256-pinned optional ONNX face-analysis models are present and
+    Ensures all six SHA-256-pinned optional ONNX face-analysis models are present and
     verified under %LocalAppData%\MediaPlayer\Models (or a custom ModelsDir).
     Used by CI and release workflows so real-model tests and FaceEval accuracy floor
     checks execute with zero skipped tests.
@@ -18,12 +18,15 @@ if ([string]::IsNullOrWhiteSpace($ModelsDir)) {
 
 New-Item -ItemType Directory -Force -Path $ModelsDir | Out-Null
 
+$openCvZooCommit = '48b10fa505aeb51fbd127fc60a5c660040e823b7'
+
 $expected = @{
-    'face_detection_yunet_2023mar.onnx' = '8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4'
-    'det_10g.onnx'                      = '5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91'
-    'w600k_r50.onnx'                    = '4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43'
-    'genderage.onnx'                    = '4fde69b1c810857b88c64a335084f1c3fe8f01246c9a191b48c7bb756d6652fb'
-    'fairface_ethnicity.onnx'           = '9c8c47d437cd310538d233f2465f9ed0524cb7fb51882a37f74e8bc22437fdbf'
+    'face_detection_yunet_2023mar.onnx'   = '8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4'
+    'face_recognition_sface_2021dec.onnx' = '0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79'
+    'det_10g.onnx'                        = '5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91'
+    'w600k_r50.onnx'                      = '4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43'
+    'genderage.onnx'                      = '4fde69b1c810857b88c64a335084f1c3fe8f01246c9a191b48c7bb756d6652fb'
+    'fairface_ethnicity.onnx'             = '9c8c47d437cd310538d233f2465f9ed0524cb7fb51882a37f74e8bc22437fdbf'
 }
 
 function Test-ModelHash([string]$name) {
@@ -34,7 +37,12 @@ function Test-ModelHash([string]$name) {
 
 if (-not (Test-ModelHash 'face_detection_yunet_2023mar.onnx')) {
     Write-Host 'Downloading OpenCV YuNet detector (MIT, ~233 KB)...'
-    Invoke-WebRequest -Uri 'https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx' -OutFile (Join-Path $ModelsDir 'face_detection_yunet_2023mar.onnx')
+    Invoke-WebRequest -Uri "https://github.com/opencv/opencv_zoo/raw/$openCvZooCommit/models/face_detection_yunet/face_detection_yunet_2023mar.onnx" -OutFile (Join-Path $ModelsDir 'face_detection_yunet_2023mar.onnx')
+}
+
+if (-not (Test-ModelHash 'face_recognition_sface_2021dec.onnx')) {
+    Write-Host 'Downloading OpenCV SFace recognition model (Apache-2.0, ~37 MB)...'
+    Invoke-WebRequest -Uri "https://github.com/opencv/opencv_zoo/raw/$openCvZooCommit/models/face_recognition_sface/face_recognition_sface_2021dec.onnx" -OutFile (Join-Path $ModelsDir 'face_recognition_sface_2021dec.onnx')
 }
 
 if (-not (Test-ModelHash 'det_10g.onnx') -or -not (Test-ModelHash 'w600k_r50.onnx') -or -not (Test-ModelHash 'genderage.onnx')) {
@@ -66,4 +74,4 @@ foreach ($name in ($expected.Keys | Sort-Object)) {
     }
 }
 
-Write-Host "All 5 ONNX models verified against pinned SHA-256 digests in $ModelsDir."
+Write-Host "All 6 ONNX models verified against pinned SHA-256 digests in $ModelsDir."

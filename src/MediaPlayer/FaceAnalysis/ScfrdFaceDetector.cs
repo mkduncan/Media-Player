@@ -17,12 +17,13 @@ namespace MediaPlayer.FaceAnalysis
 	/// - bbox tensors have width 4
 		/// - kps tensors have width 10
 	///
-	/// The current buffalo_l det_10g model also uses 1 anchor per cell, not 2, so
-	/// anchors-per-cell are inferred from the tensor row counts instead of hardcoded.
+	/// InsightFace buffalo_l det_10g.onnx uses 2 anchors per cell at strides 8, 16, and 32
+	/// (e.g. 12800/3200/800 rows at 640×640); anchors-per-cell are inferred dynamically from
+	/// the tensor row counts instead of hardcoded so 1-anchor and 2-anchor exports both decode cleanly.
 	/// </summary>
 	public sealed class ScfrdFaceDetector : IFaceDetector
 	{
-		private readonly int[] _strides = { 8, 16, 32 };
+		private static readonly int[] Strides = { 8, 16, 32 };
 
 		private readonly InferenceSession _session;
 		private readonly string _inputName;
@@ -45,9 +46,7 @@ namespace MediaPlayer.FaceAnalysis
 				throw new ArgumentOutOfRangeException(nameof(inputSize), "SCRFD input size must be a positive multiple of 32.");
 			}
 
-			using var so = new SessionOptions();
-			so.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
-			so.LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR;
+			using var so = FacialAnalyzer.CreateOptimizedSessionOptions();
 			_session = new InferenceSession(modelPath, so);
 			_inputName = _session.InputMetadata.Keys.First();
 			_scoreThreshold = scoreThreshold;
@@ -173,8 +172,6 @@ namespace MediaPlayer.FaceAnalysis
 			}
 
 			var blob = FacePreprocessor.BuildScfrdTensorForRegion(bitmap, sourceRegion, _inputSize, out var letterbox);
-			int padW = letterbox.InputSize;
-			int padH = letterbox.InputSize;
 
 			var inputs = new List<NamedOnnxValue> { NamedOnnxValue.CreateFromTensor(_inputName, blob) };
 			using IDisposableReadOnlyCollection<DisposableNamedOnnxValue> rawOutputs = _session.Run(inputs);
@@ -198,22 +195,41 @@ namespace MediaPlayer.FaceAnalysis
 				}
 			}
 
+			var decoded = DecodeOutputs(outputs, letterbox, scoreThreshold, _nmsThreshold, _topK, logLayout: !_layoutLogged);
+			_layoutLogged = true;
+			return decoded;
+		}
+
+		/// <summary>
+		/// Pure SCRFD output tensor decoder separated from ONNX Runtime session execution so known-answer
+		/// tests can verify anchor inference, stride scaling, keypoint decoding, NMS, and coordinate unmapping.
+		/// </summary>
+		internal static IReadOnlyList<FaceBox> DecodeOutputs(
+			IReadOnlyList<(string Name, Tensor<float> Tensor)> outputs,
+			ScfrdLetterboxInfo letterbox,
+			float scoreThreshold,
+			float nmsThreshold = 0.45f,
+			int topK = 5000,
+			bool logLayout = false)
+		{
 			if (!TryResolveOutputs(outputs, out var scoreOutputs, out var bboxOutputs, out var kpsOutputs))
 			{
 				Logger.Log(Logger.Level.Error, $"SCRFD: unable to resolve outputs from tensors: {string.Join(", ", outputs.Select(o => o.Name))}");
 				return Array.Empty<FaceBox>();
 			}
 
+			int padW = letterbox.InputSize;
+			int padH = letterbox.InputSize;
 			var rawFaces = new List<(RectangleF rect, float score, PointF[] keypoints)>();
-			for (int si = 0; si < _strides.Length; si++)
+			for (int si = 0; si < Strides.Length; si++)
 			{
-				int stride = _strides[si];
+				int stride = Strides[si];
 				int gridCols = padW / stride;
 				int gridRows = padH / stride;
 				int cells = gridCols * gridRows;
 				var scoreTensor = scoreOutputs[si].Tensor;
 				var bboxTensor = bboxOutputs[si].Tensor;
-				var kpsTensor = kpsOutputs.Length == _strides.Length ? kpsOutputs[si].Tensor : null;
+				var kpsTensor = kpsOutputs.Length == Strides.Length ? kpsOutputs[si].Tensor : null;
 
 				if (!TryGetRowCount(scoreTensor, 1, out int scoreRows) ||
 					!TryGetRowCount(bboxTensor, 4, out int bboxRows) ||
@@ -240,7 +256,7 @@ namespace MediaPlayer.FaceAnalysis
 					continue;
 				}
 
-				if (!_layoutLogged)
+				if (logLayout)
 				{
 					Logger.Log(
 						Logger.Level.Info,
@@ -278,8 +294,6 @@ namespace MediaPlayer.FaceAnalysis
 				}
 			}
 
-			_layoutLogged = true;
-
 			if (rawFaces.Count == 0)
 			{
 				return Array.Empty<FaceBox>();
@@ -287,7 +301,7 @@ namespace MediaPlayer.FaceAnalysis
 
 			var boxes = rawFaces.Select(f => f.rect).ToList();
 			var scores = rawFaces.Select(f => f.score).ToList();
-			var keep = FaceGeometry.NonMaxSuppressionIndices(boxes, scores, scoreThreshold, _nmsThreshold, _topK);
+			var keep = FaceGeometry.NonMaxSuppressionIndices(boxes, scores, scoreThreshold, nmsThreshold, topK);
 
 			var result = new List<FaceBox>(keep.Count);
 			foreach (var idx in keep)

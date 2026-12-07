@@ -20,11 +20,23 @@ namespace MediaPlayer
 		private CancellationTokenSource? _faceAnalysisCts;
 		private Task? _faceAnalysisWorker;
 		private readonly SemaphoreSlim _faceAnalysisGate = new(1, 1);
-		private string _faceSnapshotDirectory = string.Empty;
 		private bool _faceOverlayClearedWhileIdle;
 		private string _lastFaceOverlayHash = string.Empty;
 		private Task? _faceModelSetupTask;
 		private CancellationTokenSource? _faceModelSetupCts;
+		private int _liveAnalysisWindowFrames;
+		private long _liveAnalysisWindowStartTicks;
+
+		/// <summary>Most recently logged live analysis throughput (analyses/sec).</summary>
+		internal double LastLoggedLiveAnalysesPerSecond { get; private set; }
+
+		/// <summary>Test seam wiring a deterministic analyzer for live in-memory loop verification.</summary>
+		internal void AttachLiveFaceAnalyzerForTests(FacialAnalyzer analyzer, bool enableFaceAnalysis = true)
+		{
+			_facialAnalyzer?.Dispose();
+			_facialAnalyzer = analyzer;
+			_faceAnalysisEnabled = enableFaceAnalysis;
+		}
 
 		/// <summary>Optional test seam overriding the first-use face-analysis consent prompt.</summary>
 		[System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -462,7 +474,8 @@ namespace MediaPlayer
 				MaxFramesPerVideo: Constants.FaceScanDefaultMaxFramesPerVideo,
 				ForceRescan: forceRescan,
 				LinkAcrossVideos: _faceAnalysisLinkAcrossVideos,
-				DetectorModelName: FaceOnnxModelManager.GetPreferredCachedDetectorFileName());
+				DetectorModelName: FaceOnnxModelManager.GetPreferredCachedDetectorFileName(),
+				RecognitionModelName: FaceOnnxModelManager.GetPreferredCachedRecognitionFileName());
 
 			SetStatus($"Preparing playlist face scan ({options.DescribeEnabledModules()})…");
 
@@ -540,11 +553,20 @@ namespace MediaPlayer
 						ReportModelProgress,
 						ct).ConfigureAwait(false);
 
-					await modelManager.EnsureBuffaloModelsPresentAsync(
-						options.EstimateAgeGender,
+					// Default subject recognition uses Apache-2.0 OpenCV SFace so playlist scans never
+					// require non-commercial InsightFace buffalo_l models unless age/gender is opted in.
+					var recognitionPath = await modelManager.EnsureRecognitionModelPresentAsync(
 						ReportModelProgress,
-						ct,
-						requireRecognition: true).ConfigureAwait(false);
+						ct).ConfigureAwait(false);
+
+					if (options.EstimateAgeGender)
+					{
+						await modelManager.EnsureBuffaloModelsPresentAsync(
+							requireGenderAge: true,
+							ReportModelProgress,
+							ct,
+							requireRecognition: false).ConfigureAwait(false);
+					}
 
 					var needFairFace = options.EstimateRace || options.EstimateAgeGender;
 					var fairFaceAvailable = false;
@@ -572,7 +594,7 @@ namespace MediaPlayer
 
 					batchAnalyzer.SkipAttributesOnLowQualityFaces = true;
 					batchAnalyzer.LoadDetector(detectorPath);
-					batchAnalyzer.LoadRecognitionModel(FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloRecognitionFileName));
+					batchAnalyzer.LoadRecognitionModel(recognitionPath);
 					if (options.EstimateAgeGender)
 					{
 						batchAnalyzer.LoadGenderAgeModel(FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloGenderAgeFileName));
@@ -588,11 +610,18 @@ namespace MediaPlayer
 						return;
 					}
 
+					if (!batchAnalyzer.HasRecognitionModel)
+					{
+						UiHelpers.SafeInvoke(this, () => SetStatus("Playlist face scan: face recognition model could not be loaded (see log)"), "FaceScanNoRecognition");
+						return;
+					}
+
 					var effectiveOptions = options with
 					{
 						EstimateAgeGender = options.EstimateAgeGender && (batchAnalyzer.HasGenderAgeModel || batchAnalyzer.HasEthnicityModel),
 						EstimateRace = options.EstimateRace && batchAnalyzer.HasEthnicityModel,
-						DetectorModelName = batchAnalyzer.DetectorModelName
+						DetectorModelName = batchAnalyzer.DetectorModelName,
+						RecognitionModelName = batchAnalyzer.RecognitionModelName
 					};
 
 					var scanner = new PlaylistFaceScanner(extractor, batchAnalyzer, store, subjectRegistryDb: _playlistDatabase);
@@ -929,7 +958,12 @@ namespace MediaPlayer
 			if (!detectorReady)
 			{
 				_facialAnalyzer?.Dispose();
-				_facialAnalyzer = new FacialAnalyzer();
+				_facialAnalyzer = new FacialAnalyzer
+				{
+					SkipAttributesOnLowQualityFaces = true,
+					EnableSmallFaceTiling = false,
+					ScanDetectionScoreThreshold = Constants.FaceLiveMinDetectionScore
+				};
 				_facialAnalyzer.LoadDetector(detectorPath);
 			}
 
@@ -957,9 +991,6 @@ namespace MediaPlayer
 			}
 
 			_faceTrackAssigner ??= new FaceTrackAssigner(Constants.FaceTrackMatchIoU, Constants.FaceTrackMaxMissedFrames);
-			_faceSnapshotDirectory = AppPaths.FaceSnapshotsDirectory;
-			Directory.CreateDirectory(_faceSnapshotDirectory);
-			CleanUpFaceAnalysisArtifacts(_faceSnapshotDirectory);
 			return (ageGenderFailed, raceFailed);
 		}
 
@@ -1136,117 +1167,117 @@ namespace MediaPlayer
 			}
 		}
 
-		private async Task ProcessOneFaceAnalysisFrameAsync(CancellationToken ct)
+		/// <summary>
+		/// Captures one live frame strictly in memory (zero temporary files written to disk), runs face detection
+		/// and per-track smoothed/pooled attribute analysis, updates the overlay/summary bar, and periodically logs
+		/// measured analyses per second.
+		/// </summary>
+		internal async Task ProcessOneFaceAnalysisFrameAsync(CancellationToken ct)
 		{
 			var backend = _playbackBackend;
-			if (backend == null || ct.IsCancellationRequested) return;
+			var analyzer = _facialAnalyzer;
+			if (backend == null || analyzer == null || !analyzer.HasWorkingDetector || ct.IsCancellationRequested) return;
 
-			string snapPath = Path.Combine(_faceSnapshotDirectory, $"{Guid.NewGuid():N}.png");
+			uint nativeWidth = 0, nativeHeight = 0;
+			if (!backend.IsPlaying || !backend.HasMedia) return;
+			backend.TryGetVideoSize(out nativeWidth, out nativeHeight);
+
+			using var bmp = await Task.Run(backend.CaptureFrameInMemory, ct).ConfigureAwait(false);
+			if (bmp == null) return;
+			ct.ThrowIfCancellationRequested();
+
+			_faceTrackAssigner ??= new FaceTrackAssigner(Constants.FaceTrackMatchIoU, Constants.FaceTrackMaxMissedFrames);
+
+			Bitmap analysisBitmap = bmp;
+			Bitmap? scaledBitmap = null;
+			if (bmp.Width > Constants.FaceAnalysisMaxDetectWidth)
+			{
+				int targetWidth = Constants.FaceAnalysisMaxDetectWidth;
+				int targetHeight = Math.Max(1, (int)Math.Round(bmp.Height * (targetWidth / (float)bmp.Width)));
+				scaledBitmap = new Bitmap(targetWidth, targetHeight);
+				using (var g = Graphics.FromImage(scaledBitmap))
+				{
+					g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+					g.DrawImage(bmp, 0, 0, targetWidth, targetHeight);
+				}
+				analysisBitmap = scaledBitmap;
+			}
+
+			FaceAnalysisFrameResult result;
+			float frameWidth = analysisBitmap.Width;
+			float frameHeight = analysisBitmap.Height;
+			var estimateAgeGender = _faceAnalysisEstimateAgeGender;
+			var estimateRace = _faceAnalysisEstimateRace;
 			try
 			{
-				uint nativeWidth = 0, nativeHeight = 0;
-				if (!backend.IsPlaying || !backend.HasMedia) return;
-				backend.TryGetVideoSize(out nativeWidth, out nativeHeight);
-				var taken = await Task.Run(() => backend.TakeSnapshot(snapPath, 1280u, 0u), ct).ConfigureAwait(false);
-				if (!taken || !File.Exists(snapPath)) return;
-				ct.ThrowIfCancellationRequested();
-
-				using var bmp = LoadBitmapWithoutLock(snapPath);
-				if (bmp == null) return;
-
-				_faceTrackAssigner ??= new FaceTrackAssigner(Constants.FaceTrackMatchIoU, Constants.FaceTrackMaxMissedFrames);
-
-				Bitmap analysisBitmap = bmp;
-				Bitmap? scaledBitmap = null;
-				if (bmp.Width > Constants.FaceAnalysisMaxDetectWidth)
-				{
-					int targetWidth = Constants.FaceAnalysisMaxDetectWidth;
-					int targetHeight = Math.Max(1, (int)Math.Round(bmp.Height * (targetWidth / (float)bmp.Width)));
-					scaledBitmap = new Bitmap(targetWidth, targetHeight);
-					using (var g = Graphics.FromImage(scaledBitmap))
-					{
-						g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
-						g.DrawImage(bmp, 0, 0, targetWidth, targetHeight);
-					}
-					analysisBitmap = scaledBitmap;
-				}
-
-				FaceAnalysisFrameResult result;
-				float frameWidth = analysisBitmap.Width;
-				float frameHeight = analysisBitmap.Height;
-				var estimateAgeGender = _faceAnalysisEstimateAgeGender;
-				var estimateRace = _faceAnalysisEstimateRace;
-				try
-				{
-					result = _facialAnalyzer!.Analyze(analysisBitmap, _faceTrackAssigner, estimateAgeGender, estimateRace);
-				}
-				finally
-				{
-					scaledBitmap?.Dispose();
-				}
-
-				// Tracker objects stay in detection coordinates; the overlay gets an immutable, normalized copy.
-				var items = new FaceOverlayItem[result.Faces.Length];
-				for (int i = 0; i < items.Length; i++)
-				{
-					var face = result.Faces[i];
-					var box = face.Box;
-					items[i] = new FaceOverlayItem(
-						face.Id,
-						new RectangleF(box.X / frameWidth, box.Y / frameHeight, box.Width / frameWidth, box.Height / frameHeight),
-						FaceOverlayForm.BuildLabel(face, estimateAgeGender));
-				}
-
-				var displaySize = _displayMode == VideoDisplayMode.Native && nativeWidth > 0
-					? new SizeF(nativeWidth, nativeWidth * (bmp.Height / (float)bmp.Width))
-					: new SizeF(bmp.Width, bmp.Height);
-				var overlayHash = ComputeFaceOverlayHash(items);
-				var summary = result.SummaryLine;
-
-				UiHelpers.SafeInvoke(this, () =>
-				{
-					if (ct.IsCancellationRequested || !_faceAnalysisEnabled) return;
-					_faceAnalysisSummaryLabel.Text = summary;
-
-					if (_faceOverlayForm == null || _faceOverlayForm.IsDisposed) return;
-					_faceOverlayForm.VideoDisplaySize = displaySize;
-					_faceOverlayForm.Items = _faceAnalysisShowBoxes && _faceOverlayForm.Visible
-						? items
-						: Array.Empty<FaceOverlayItem>();
-
-					if (!string.Equals(overlayHash, _lastFaceOverlayHash, StringComparison.Ordinal))
-					{
-						_lastFaceOverlayHash = overlayHash;
-						_faceOverlayForm.Invalidate();
-					}
-				}, "FaceAnalysisUi");
+				result = analyzer.Analyze(analysisBitmap, _faceTrackAssigner, estimateAgeGender, estimateRace);
 			}
 			finally
 			{
-				try
-				{
-					if (File.Exists(snapPath)) File.Delete(snapPath);
-				}
-				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-				{
-					Logger.Log(Logger.Level.Debug, $"Face snapshot delete: {ex.Message}");
-				}
+				scaledBitmap?.Dispose();
 			}
+
+			RecordLiveAnalysisThroughputSample();
+
+			// Tracker objects stay in detection coordinates; the overlay gets an immutable, normalized copy.
+			var items = new FaceOverlayItem[result.Faces.Length];
+			for (int i = 0; i < items.Length; i++)
+			{
+				var face = result.Faces[i];
+				var box = face.Box;
+				items[i] = new FaceOverlayItem(
+					face.Id,
+					new RectangleF(box.X / frameWidth, box.Y / frameHeight, box.Width / frameWidth, box.Height / frameHeight),
+					FaceOverlayForm.BuildLabel(face, estimateAgeGender));
+			}
+
+			var displaySize = _displayMode == VideoDisplayMode.Native && nativeWidth > 0
+				? new SizeF(nativeWidth, nativeWidth * (bmp.Height / (float)bmp.Width))
+				: new SizeF(bmp.Width, bmp.Height);
+			var overlayHash = ComputeFaceOverlayHash(items);
+			var summary = result.SummaryLine;
+
+			UiHelpers.SafeInvoke(this, () =>
+			{
+				if (ct.IsCancellationRequested || !_faceAnalysisEnabled) return;
+				_faceAnalysisSummaryLabel.Text = summary;
+
+				if (_faceOverlayForm == null || _faceOverlayForm.IsDisposed) return;
+				_faceOverlayForm.VideoDisplaySize = displaySize;
+				_faceOverlayForm.Items = _faceAnalysisShowBoxes && _faceOverlayForm.Visible
+					? items
+					: Array.Empty<FaceOverlayItem>();
+
+				if (!string.Equals(overlayHash, _lastFaceOverlayHash, StringComparison.Ordinal))
+				{
+					_lastFaceOverlayHash = overlayHash;
+					_faceOverlayForm.Invalidate();
+				}
+			}, "FaceAnalysisUi");
 		}
 
-		/// <summary>Decodes an image into memory so the file can be deleted immediately.</summary>
-		private static Bitmap? LoadBitmapWithoutLock(string path)
+		private void RecordLiveAnalysisThroughputSample()
 		{
-			try
+			long nowTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+			if (_liveAnalysisWindowStartTicks == 0)
 			{
-				using var stream = new MemoryStream(File.ReadAllBytes(path));
-				using var decoded = new Bitmap(stream);
-				return new Bitmap(decoded);
+				_liveAnalysisWindowStartTicks = nowTicks;
+				_liveAnalysisWindowFrames = 1;
+				return;
 			}
-			catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
+
+			_liveAnalysisWindowFrames++;
+			double elapsedSec = (nowTicks - _liveAnalysisWindowStartTicks) / (double)System.Diagnostics.Stopwatch.Frequency;
+			if (_liveAnalysisWindowFrames >= 20 || elapsedSec >= 10.0)
 			{
-				Logger.Log(Logger.Level.Debug, $"Face snapshot load: {ex.Message}");
-				return null;
+				if (elapsedSec > 0.001)
+				{
+					double rate = _liveAnalysisWindowFrames / elapsedSec;
+					LastLoggedLiveAnalysesPerSecond = rate;
+					Logger.Log(Logger.Level.Info, $"Live face analysis throughput: {rate:F2} analyses/sec ({_liveAnalysisWindowFrames} frames in {elapsedSec:F2}s)");
+				}
+				_liveAnalysisWindowFrames = 0;
+				_liveAnalysisWindowStartTicks = nowTicks;
 			}
 		}
 

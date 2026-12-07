@@ -14,9 +14,9 @@ Status values:
 | Scope | Total Items | Closed (Code) | Closed (Doc) | In Progress / Pending High-Resource Run | Owner / External | Open |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Appendix 1 (Player, Library, UI, Security) | 40 | 34 | 0 | 0 | 0 | 6 |
-| Appendix 2 (Face Analysis, Eval, Privacy, Models) | 46 | 16 | 0 | 4 | 0 | 26 |
+| Appendix 2 (Face Analysis, Eval, Privacy, Models) | 46 | 29 | 0 | 9 | 0 | 8 |
 | Part A (CI, Licensing, Features, Release Hygiene) | 10 | 1 | 0 | 0 | 0 | 9 |
-| **Total** | **96** | **51** | **0** | **4** | **0** | **41** |
+| **Total** | **96** | **64** | **0** | **9** | **0** | **23** |
 
 ## Overlaps Reconciled
 
@@ -104,41 +104,41 @@ Status values:
 
 | ID | Finding / Req | Area | Status | Commit | Guarding Test / Notes |
 | --- | --- | --- | --- | --- | --- |
-| App2-A1 | EVL-R1, NUM-R1–R6 | Commit structured eval run records under `docs/eval/` + doc-vs-JSON consistency test | IN_PROGRESS | phase2-eval-harness | `--write-json` structured schema implemented; awaiting high-resource eval run to commit `docs/eval/*.json` |
-| App2-A2 | EVL-R9 | 95% Wilson & bootstrap confidence intervals in `EvalMetrics.cs` + unit tests | CLOSED_CODE | phase2-eval-harness | `FaceEvalHarnessTests.WilsonInterval_MatchesKnownReferenceValues`, `BootstrapInterval_IsDeterministicAndBracketsEstimate` |
-| App2-A3 | GRP-R13 | Add `--fit-grouping` genuine/impostor cosine distributions & F1 surface mode | CLOSED_CODE | phase2-eval-harness | `FaceEval --fit-grouping` emits `grouping_fit.json` with FMR/FNMR/F1 surface |
-| App2-A4 | ALN-R6, NUM-R5 | Restore parameterized `--tune-align` CLI sweep (zoom, offsetX, offsetY, vertical stretch) | CLOSED_CODE | phase2-eval-harness | `FaceEval --tune-align` supports `--align-zooms`, `--align-offset-x`, `--align-offset-y`, `--align-stretch-y`, `--align-template`, `--fit-fairface-template` |
-| App2-A5 | EVL-R6, ATT-R6 | Subject-level attribute evaluation (accuracy, coverage, ECE) in `FaceEval` | CLOSED_CODE | phase2-eval-harness | `GroupingEvalReport.SubjectAttributes` scored on clustered `ClassifiedFaceSubject`s |
+| App2-A1 | EVL-R1, NUM-R1–R6 | Commit structured eval run records under `docs/eval/` + doc-vs-JSON consistency test | IN_PROGRESS | `501d6c9` | `--write-json` structured schema implemented; awaiting high-resource eval run to commit `docs/eval/*.json` |
+| App2-A2 | EVL-R9 | 95% Wilson & bootstrap confidence intervals in `EvalMetrics.cs` + unit tests | CLOSED_CODE | `501d6c9` | `FaceEvalHarnessTests.WilsonInterval_MatchesKnownReferenceValues`, `BootstrapInterval_IsDeterministicAndBracketsEstimate` |
+| App2-A3 | GRP-R13 | Add `--fit-grouping` genuine/impostor cosine distributions & F1 surface mode | CLOSED_CODE | `501d6c9` | `FaceEval --fit-grouping` emits `grouping_fit.json` with FMR/FNMR/F1 surface |
+| App2-A4 | ALN-R6, NUM-R5 | Restore parameterized `--tune-align` CLI sweep (zoom, offsetX, offsetY, vertical stretch) | CLOSED_CODE | `501d6c9` | `FaceEval --tune-align` supports `--align-zooms`, `--align-offset-x`, `--align-offset-y`, `--align-stretch-y`, `--align-template`, `--fit-fairface-template` |
+| App2-A5 | EVL-R6, ATT-R6 | Subject-level attribute evaluation (accuracy, coverage, ECE) in `FaceEval` | CLOSED_CODE | `501d6c9` | `GroupingEvalReport.SubjectAttributes` scored on clustered `ClassifiedFaceSubject`s |
 | App2-A6 | Behaviour 13 | First-enable in-app consent dialog before any model download or scan | CLOSED_CODE | `f149e9a` | `FaceSubjectTrackingAndRegistryTests.FaceConsent_BlocksEnableAndScanUntilConfirmed` |
 
 ### (B) Deviations
 
 | ID | Finding / Req | Area | Status | Commit | Guarding Test / Notes |
 | --- | --- | --- | --- | --- | --- |
-| App2-B1 | SMP-R4 | Whole-video sampling coverage (duration-scaled timestamps/budget, uniform thinning, `face_scan_coverage`) | OPEN | — | — |
-| App2-B2 | GRP-R5 | Short consecutive bursts + sampling-interval-aware shot gap threshold for real tracklets | OPEN | — | — |
-| App2-B3 | GRP-R6, Behaviour 2 | Quality-gated linkage replacing unweighted min-pair veto + minimum subject evidence | OPEN | — | — |
-| App2-B4 | ALN-R4 | Fit FairFace 5-point alignment template to dlib `padding = 0.25` training geometry | OPEN | — | — |
-| App2-B5 | ATT-R2 | Reconcile gender ensemble weight (`0.65` vs `0.72`) and genderage Gaussian params via recorded fit | OPEN | — | — |
-| App2-B6 | ATT-R6 | Compute gender abstention curve on ensemble and fit all thresholds on pooled subject distributions | OPEN | — | — |
-| App2-B7 | ATT-R4 | Derive age range from pooled bucket CDF (probability mass confidence), never per-frame mean spread | OPEN | — | — |
-| App2-B8 | SMP-R6, SMP-R8 | Area-averaged sharpness on 112x112 aligned chip; drop low-quality attribute fallback; gate live mode | OPEN | — | — |
-| App2-B9 | DET-R5, DET-R6 | In-memory live frame analysis (no PNG disk round-trip), per-track pooling/smoothing, logged FPS | OPEN | — | — |
-| App2-B10 | DET-R10 | Use `CreateOptimizedSessionOptions` in both `YuNetFaceDetector` and `ScfrdFaceDetector` | OPEN | — | — |
-| App2-B11 | SMP-R2 | Handle `TimeoutException` in `PlaylistFaceScanner` extraction fallback | OPEN | — | — |
+| App2-B1 | SMP-R4 | Whole-video sampling coverage (duration-scaled timestamps/budget, uniform thinning, `face_scan_coverage`) | CLOSED_CODE | phase3-face-pipeline | `FacePipelineConformanceTests.BuildSeekBurstPlanArguments_CoversAtLeast95PercentOfDuration`, `AdaptiveFrameSelector_UniformThinningSpansFirstAndLastTenthOnStaticCandidates` |
+| App2-B2 | GRP-R5 | Short consecutive bursts + sampling-interval-aware shot gap threshold for real tracklets | CLOSED_CODE | phase3-face-pipeline | `FacePipelineConformanceTests.ShotBoundaryDetector_IdenticalFrames12SecondsApart_AreNotSplitWhenSamplingIntervalIs12s`, `BurstTracklets_KeepConsecutiveBurstFramesInSameShotAndProduceMultiMemberTracklets` |
+| App2-B3 | GRP-R6, Behaviour 2 | Quality-gated linkage replacing unweighted min-pair veto + minimum subject evidence | CLOSED_CODE | phase3-face-pipeline | `FacePipelineConformanceTests.Cluster_TwoTenMemberClustersWithSingleOutlierPairBelow0165_StillMerge`, `Cluster_DropsIsolatedSingleLowQualityNoise_AndOrdersEqualScreenTimeByFirstSeenAscending` |
+| App2-B4 | ALN-R4 | Fit FairFace 5-point alignment template to dlib `padding = 0.25` training geometry | IN_PROGRESS | phase3-face-pipeline | `FairFaceDlib025Reference224` pinned to 0.1 px in `FacePreprocessingGoldenTests`; awaiting high-resource `--fit-fairface-template` & `--tune-align` sweep |
+| App2-B5 | ATT-R2 | Reconcile gender ensemble weight (`0.65` vs `0.72`) and genderage Gaussian params via recorded fit | IN_PROGRESS | `501d6c9` | Dense grid implemented in `--fit-calibration`; awaiting high-resource calibration fit run |
+| App2-B6 | ATT-R6 | Compute gender abstention curve on ensemble and fit all thresholds on pooled subject distributions | IN_PROGRESS | `501d6c9` | Ensemble abstention curve implemented; awaiting high-resource calibration + subject-level fit run |
+| App2-B7 | ATT-R4 | Derive age range from pooled bucket CDF (probability mass confidence), never per-frame mean spread | CLOSED_CODE | phase3-face-pipeline | `FaceAttributeCalibrationAndSearchTests.AggregateAge_DerivesRangeFromPooledBucketCdfAndIgnoresLowQualityOutliers` (20 identical frames == 1 frame, central 80% CDF) |
+| App2-B8 | SMP-R6, SMP-R8 | Area-averaged sharpness on 112x112 aligned chip; drop low-quality attribute fallback; gate live mode | CLOSED_CODE | phase3-face-pipeline | `FacePipelineConformanceTests.QualityScorer_SameFaceAt60PxAnd400PxWithSameRelativeBlur_GetsSharpnessWithinZeroPointOne`, `SubjectWithOnlyLowQualityFaces_EmitsUncertainForAgeGenderAndRace` |
+| App2-B9 | DET-R5, DET-R6 | In-memory live frame analysis (no PNG disk round-trip), per-track pooling/smoothing, logged FPS | CLOSED_CODE | phase3-face-pipeline | `FacePipelineConformanceTests.LiveFaceAnalysis_CapturesInMemory_WritesZeroSnapshotFiles_AndSmoothsBoxes` (`PrintWindow` capture, EMA smoothing, sliding window, rate logging) |
+| App2-B10 | DET-R10 | Use `CreateOptimizedSessionOptions` in both `YuNetFaceDetector` and `ScfrdFaceDetector` | CLOSED_CODE | phase3-face-pipeline | Shared `FacialAnalyzer.CreateOptimizedSessionOptions()` used in both detectors |
+| App2-B11 | SMP-R2 | Handle `TimeoutException` in `PlaylistFaceScanner` extraction fallback | CLOSED_CODE | phase3-face-pipeline | `FacePipelineConformanceTests.FfmpegVideoFrameExtractor_TimeoutOnAdaptivePass_FallsBackToUniformSdr` |
 | App2-B12 | GRP-R11 | Never reuse `vid:<hash>:<n>` across non-matching embeddings; 1-to-1 match; no `SampleCount` inflation | CLOSED_CODE | `f149e9a` | `FaceSubjectTrackingAndRegistryTests.RescanIdentity_DoesNotReuseOrdinalKeyOrInheritNameForDifferentPerson_AndDoesNotInflateSampleCount` |
 | App2-B13 | PRV-R4 | Real "Clear Face Data": `secure_delete` + `VACUUM` + WAL truncate, `*.corrupt.*` delete, error propagation, DPAPI embeddings, video removal cleanup, export opt-in | CLOSED_CODE | `f149e9a` | `ClearAllFaceData_ErasesBytesFromDbAndWal_DeletesCorruptCopies_AndSurfacesErrors`, `EmbeddingSerialization_EncryptsWithDpapiAndReadsLegacyPlaintext`, `SaveJson_OmitsFaceMetadataByDefault_AndIncludesWhenOptedIn` |
 | App2-B14 | PRV-R5 | Unconditional startup sweep of `FaceAnalysisSnapshots` | CLOSED_CODE | `f149e9a` | `FaceSubjectTrackingAndRegistryTests.StartupSweep_DeletesLeftoverScanDirsAndSnapshotsWithoutEnablingFaceFeatures` |
-| App2-B15 | ATT-R12 | Map `"uncertain"` to `"?"` in `FaceOverlayForm` | OPEN | — | — |
-| App2-B16 | GRP-R9 | Match documented subject ordering (`screen time desc, then first appearance`) | OPEN | — | — |
-| App2-B17 | MOD-R3 | Fail-closed `IsVerifiedModel` enforcement inside `FacialAnalyzer.Load*` and `FaceEval` | OPEN | — | — |
-| App2-B18 | MOD-R5, MOD-R7 | Pin YuNet to immutable commit URL; permissive recognition default (SFace); accurate README download text | OPEN | — | — |
+| App2-B15 | ATT-R12 | Map `"uncertain"` to `"?"` in `FaceOverlayForm` | CLOSED_CODE | phase3-face-pipeline | `FaceOverlayTests.BuildLabel_WithAgeGender_AbbreviatesGenderAndMapsUncertainToQuestionMark` |
+| App2-B16 | GRP-R9 | Match documented subject ordering (`screen time desc, then first appearance`) | CLOSED_CODE | phase3-face-pipeline | `FacePipelineConformanceTests.Cluster_DropsIsolatedSingleLowQualityNoise_AndOrdersEqualScreenTimeByFirstSeenAscending` |
+| App2-B17 | MOD-R3 | Fail-closed `IsVerifiedModel` enforcement inside `FacialAnalyzer.Load*` and `FaceEval` | CLOSED_CODE | phase3-face-pipeline | `FacePipelineConformanceTests.FacialAnalyzer_LoadMethods_FailClosedOnTamperedOrUnverifiedOnnxFiles` |
+| App2-B18 | MOD-R5, MOD-R7 | Pin YuNet to immutable commit URL; permissive recognition default (SFace); accurate README download text | CLOSED_CODE | phase3-face-pipeline | `FaceOverlayTests.ModelManager_PinsEveryModel` (`48b10fa...`); default scans use MIT YuNet + Apache-2.0 SFace; no color-histogram silent fallback |
 
 ### (C) Stubs & (D) Unreachable Code
 
 | ID | Finding / Req | Area | Status | Commit | Guarding Test / Notes |
 | --- | --- | --- | --- | --- | --- |
-| App2-C1 | EVL-R7, EVL-R11 | Pin dataset revision and fail on SHA-256 mismatch in `fetch_eval_data.py` | CLOSED_CODE | phase2-eval-harness | Pinned `HF_REVISION = 54d573cd...`; `FaceEvalHarnessTests.FetchEvalDataScript_EnforcesDisjointFastSplit_AndExitsNonZeroOnSingleByteCorruption` |
+| App2-C1 | EVL-R7, EVL-R11 | Pin dataset revision and fail on SHA-256 mismatch in `fetch_eval_data.py` | CLOSED_CODE | `501d6c9` | Pinned `HF_REVISION = 54d573cd...`; `FaceEvalHarnessTests.FetchEvalDataScript_EnforcesDisjointFastSplit_AndExitsNonZeroOnSingleByteCorruption` |
 | App2-D1 | Behaviour 7 | Reconciled with App1-C1 (remove unused detection settings) | CLOSED_CODE | `ccdd545` | Removed 4 unwired settings; verified lossless `BuildUserSettingsSnapshot` round-trip |
 | App2-D2 | Behaviour 8 | Expose `Rescan Playlist for Faces` (`forceRescan: true`) menu command | CLOSED_CODE | `ccdd545` | `UiConformanceTests.MainMenu_SortByDuration_UpdatesSortStack_AndExposesKeyboardMenuItemsAndEllipses` |
 
@@ -146,15 +146,15 @@ Status values:
 
 | ID | Finding / Req | Area | Status | Commit | Guarding Test / Notes |
 | --- | --- | --- | --- | --- | --- |
-| App2-E1 | EVL-R5 | Real-video / multi-image product-path grouping benchmark (`--grouping-real`) counting unmatched detections | IN_PROGRESS | phase2-eval-harness | Product-path `--grouping-real` + `UnmatchedDetections` implemented (`FaceEvalHarnessTests.ComputeClusteringMetrics_TracksUnmatchedDetectionsSeparately`); awaiting high-resource eval run |
-| App2-E2 | EVL-R4 | Annotated real-frame detection benchmark (WIDER FACE / per-face boxes) reporting recall by size & FP/frame | IN_PROGRESS | phase2-eval-harness | `--det-manifest`, per-portrait boxes, duplicate detection count, FP/frame & CIs implemented; awaiting high-resource eval run |
-| App2-E3 | EVL-R3 | Disjoint `--fast` CI test split (strictly outside calibration rows 0-699) with assertion | CLOSED_CODE | phase2-eval-harness | `fetch_eval_data.py` `plan_split_ranges` + `assert_disjoint_splits` (`FaceEvalHarnessTests`) |
-| App2-E4 | EVL-R8 | Strict floor check (fail on unknown/missing keys; coverage/ECE/FP/ratio/edge-case floors; gate `release.yml`) | CLOSED_CODE | phase2-eval-harness | `AccuracyFloorChecker` + `FaceEvalHarnessTests.AccuracyFloorChecker_PassesValidFloorFile_AndRejectsMisspelledOrMissingKeys` + `release.yml` gate |
-| App2-E5 | EVL-R6 | Construct `FaceEval` analyzer via exact product factory (`SkipAttributesOnLowQualityFaces = true`) + live config | CLOSED_CODE | phase2-eval-harness | `FacialAnalyzer.CreateForPlaylistScan` / `CreateForLiveAnalysis` + `--live-config` |
-| App2-E6 | DET-R3, DET-R8, ALN-R1, ALN-R3 | Known-answer YuNet/SCRFD decode unit tests and pinned independent golden fixtures | OPEN | — | — |
-| App2-E7 | NUM-R7 | Multi-run warm median + spread speed benchmark (decode separate from inference) + live loop rate | IN_PROGRESS | phase2-eval-harness | `--speed-reps` warm median/min/max & decode separation implemented; awaiting high-resource timing run |
-| App2-E8 | NUM-R8 | Report baseline ECE as `n/a` where baseline had no probabilities | CLOSED_CODE | phase2-eval-harness | Nullable `ExpectedCalibrationError` + `FaceEvalHarnessTests.ComputeAttributeMetrics_ReportsNullEceWhenSamplesHaveNoProbabilities` |
-| App2-E9 | Code quality | Remove agent-deliberation comment at `tools/FaceEval/Program.cs:890-921` | CLOSED_CODE | phase2-eval-harness | Removed deliberation comment in `tools/FaceEval/Program.cs` |
+| App2-E1 | EVL-R5 | Real-video / multi-image product-path grouping benchmark (`--grouping-real`) counting unmatched detections | IN_PROGRESS | `501d6c9` | Product-path `--grouping-real` + `UnmatchedDetections` implemented (`FaceEvalHarnessTests.ComputeClusteringMetrics_TracksUnmatchedDetectionsSeparately`); awaiting high-resource eval run |
+| App2-E2 | EVL-R4 | Annotated real-frame detection benchmark (WIDER FACE / per-face boxes) reporting recall by size & FP/frame | IN_PROGRESS | `501d6c9` | `--det-manifest`, per-portrait boxes, duplicate detection count, FP/frame & CIs implemented; awaiting high-resource eval run |
+| App2-E3 | EVL-R3 | Disjoint `--fast` CI test split (strictly outside calibration rows 0-699) with assertion | CLOSED_CODE | `501d6c9` | `fetch_eval_data.py` `plan_split_ranges` + `assert_disjoint_splits` (`FaceEvalHarnessTests`) |
+| App2-E4 | EVL-R8 | Strict floor check (fail on unknown/missing keys; coverage/ECE/FP/ratio/edge-case floors; gate `release.yml`) | CLOSED_CODE | `501d6c9` | `AccuracyFloorChecker` + `FaceEvalHarnessTests.AccuracyFloorChecker_PassesValidFloorFile_AndRejectsMisspelledOrMissingKeys` + `release.yml` gate |
+| App2-E5 | EVL-R6 | Construct `FaceEval` analyzer via exact product factory (`SkipAttributesOnLowQualityFaces = true`) + live config | CLOSED_CODE | `501d6c9` | `FacialAnalyzer.CreateForPlaylistScan` / `CreateForLiveAnalysis` + `--live-config` |
+| App2-E6 | DET-R3, DET-R8, ALN-R1, ALN-R3 | Known-answer YuNet/SCRFD decode unit tests and pinned independent golden fixtures | CLOSED_CODE | phase3-face-pipeline | `FacePreprocessingGoldenTests`: independent literals, ArcFace/FairFace template pins (0.1 px), SFace golden, pure `YuNetFaceDetector.DecodeOutputs` & `ScfrdFaceDetector.DecodeOutputs` tests |
+| App2-E7 | NUM-R7 | Multi-run warm median + spread speed benchmark (decode separate from inference) + live loop rate | IN_PROGRESS | `501d6c9` | `--speed-reps` warm median/min/max & decode separation implemented; awaiting high-resource timing run |
+| App2-E8 | NUM-R8 | Report baseline ECE as `n/a` where baseline had no probabilities | CLOSED_CODE | `501d6c9` | Nullable `ExpectedCalibrationError` + `FaceEvalHarnessTests.ComputeAttributeMetrics_ReportsNullEceWhenSamplesHaveNoProbabilities` |
+| App2-E9 | Code quality | Remove agent-deliberation comment at `tools/FaceEval/Program.cs:890-921` | CLOSED_CODE | `501d6c9` | Removed deliberation comment in `tools/FaceEval/Program.cs` |
 
 ### (F) Specification / Documentation Fixes
 
@@ -167,9 +167,9 @@ Status values:
 | App2-F5 | NUM-R1 | State exact evaluated counts and publish tight-crop + full-frame per-group tables | OPEN | — | — |
 | App2-F6 | NUM-R9 | Honestly describe saturated baseline grouping metric; replace `docs/images/face-subjects.png` | OPEN | — | — |
 | App2-F7 | PRV-R4, PRV-R5 | Align erasure, DPAPI encryption, and startup sweep docs with actual behavior | OPEN | — | — |
-| App2-F8 | MOD-R11 | Remove committed FairFace real-person portraits; replace screenshot with synthetic/consented media | OPEN | — | — |
+| App2-F8 | MOD-R11 | Remove committed FairFace real-person portraits; replace screenshot with synthetic/consented media | IN_PROGRESS | phase3-face-pipeline | Removed `sample_adult_a.jpg` & `sample_adult_b.jpg`; screenshot recapture deferred to high-resource live app walkthrough |
 | App2-F9 | MOD-R9, MOD-R10 | Plainly disclose InsightFace research-only terms (no longer required for scans) and FairFace licence status | OPEN | — | — |
-| App2-F10 | Comments/Docs | Fix SCRFD anchor comment (`ScfrdFaceDetector.cs:20-21`) and `docs/architecture.md:67` ("BMP / PNG") | OPEN | — | — |
+| App2-F10 | Comments/Docs | Fix SCRFD anchor comment (`ScfrdFaceDetector.cs:20-21`) and `docs/architecture.md:67` ("BMP / PNG") | IN_PROGRESS | phase3-face-pipeline | Fixed `ScfrdFaceDetector.cs` anchor comment; `docs/architecture.md` updated in docs commit |
 
 ---
 

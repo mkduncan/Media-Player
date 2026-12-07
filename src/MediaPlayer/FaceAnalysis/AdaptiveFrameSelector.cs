@@ -191,11 +191,17 @@ namespace MediaPlayer.FaceAnalysis
 			}
 
 			var selected = new SortedSet<int> { 0 };
+			if (count > 1 && maxFrames >= 2)
+			{
+				// Always anchor the end of the candidate stream so long videos never lose tail coverage.
+				selected.Add(count - 1);
+			}
 
-			// 1. Always keep strong scene cuts (up to 65% of budget) so every shot gets coverage.
-			int cutBudget = Math.Max(1, (int)(maxFrames * 0.65));
+			// 1. Keep strong scene cuts (up to 55% of budget) so cuts get dense coverage while preserving
+			//    dedicated uniform temporal coverage across the full duration.
+			int cutBudget = Math.Max(selected.Count, (int)(maxFrames * 0.55));
 			var cutCandidates = new List<(int Index, float Score)>();
-			for (int i = 1; i < count; i++)
+			for (int i = 1; i < count - 1; i++)
 			{
 				if (isSceneCut[i])
 				{
@@ -209,21 +215,44 @@ namespace MediaPlayer.FaceAnalysis
 				selected.Add(cut.Index);
 			}
 
-			// 2. Ensure long static spans still get sparse periodic coverage (at least every staticMinGapMs).
-			long lastKeptTs = timestampsMs.Count > 0 ? timestampsMs[0] : 0;
-			for (int i = 1; i < count && selected.Count < maxFrames; i++)
+			// 2. Thin uniformly across the full timestamp span (never greedily from the start),
+			//    guaranteeing coverage across every tenth of the clip including long static spans.
+			long startTs = timestampsMs.Count > 0 ? timestampsMs[0] : 0;
+			long endTs = timestampsMs.Count >= count ? timestampsMs[count - 1] : (count - 1) * 1000L;
+			long totalSpanMs = Math.Max(1, endTs - startTs);
+			int remainingForUniform = maxFrames - selected.Count;
+			if (remainingForUniform > 0)
 			{
-				long ts = i < timestampsMs.Count ? timestampsMs[i] : i * 1000L;
-				if (selected.Contains(i))
-				{
-					lastKeptTs = ts;
-					continue;
-				}
+				long effectiveMinGap = Math.Max(1, staticMinGapMs);
+				int desiredUniformSlots = Math.Min(
+					remainingForUniform,
+					Math.Max(2, (int)Math.Min(remainingForUniform, Math.Ceiling(totalSpanMs / (double)effectiveMinGap))));
 
-				if (ts - lastKeptTs >= staticMinGapMs)
+				for (int slot = 1; slot <= desiredUniformSlots && selected.Count < maxFrames; slot++)
 				{
-					selected.Add(i);
-					lastKeptTs = ts;
+					double frac = slot / (double)(desiredUniformSlots + 1);
+					long targetTs = startTs + (long)Math.Round(frac * totalSpanMs);
+					int bestIdx = -1;
+					long bestDist = long.MaxValue;
+					float bestScore = -1f;
+
+					for (int i = 1; i < count - 1; i++)
+					{
+						if (selected.Contains(i)) continue;
+						long ts = i < timestampsMs.Count ? timestampsMs[i] : i * 1000L;
+						long dist = Math.Abs(ts - targetTs);
+						if (dist < bestDist || (dist == bestDist && scores[i] > bestScore))
+						{
+							bestDist = dist;
+							bestScore = scores[i];
+							bestIdx = i;
+						}
+					}
+
+					if (bestIdx >= 0)
+					{
+						selected.Add(bestIdx);
+					}
 				}
 			}
 

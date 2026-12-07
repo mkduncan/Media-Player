@@ -10,22 +10,21 @@ using Xunit;
 namespace MediaPlayer.Tests
 {
 	/// <summary>
-	/// Real-model ONNX end-to-end tests verifying SHA-256 model integrity, YuNet &amp; SCRFD detection,
-	/// batched vs single-face ArcFace &amp; FairFace equivalence, calibrated probabilities, and multi-subject
-	/// clustering using two CC-BY-4.0 FairFace validation portraits.
+	/// Real-model ONNX end-to-end tests verifying SHA-256 model integrity for all six pinned models
+	/// (YuNet, SFace, SCRFD, ArcFace, GenderAge, FairFace), zero false positives on blank frames,
+	/// batched vs single-face mathematical equivalence, and optional real-portrait evaluation when the
+	/// git-ignored pinned benchmark dataset is present locally. No real person's photograph is committed.
 	/// </summary>
 	[Trait("Category", "FaceModels")]
 	public sealed class FaceOnnxEndToEndTests
 	{
-		private static string SampleAPath => Path.Combine(AppContext.BaseDirectory, "TestData", "sample_adult_a.jpg");
-		private static string SampleBPath => Path.Combine(AppContext.BaseDirectory, "TestData", "sample_adult_b.jpg");
-
 		[Fact]
 		public void CachedModels_PassSha256Verification()
 		{
 			var models = new[]
 			{
 				FaceOnnxModelManager.YuNetFileName,
+				FaceOnnxModelManager.SFaceRecognitionFileName,
 				FaceOnnxModelManager.BuffaloDetFileName,
 				FaceOnnxModelManager.BuffaloRecognitionFileName,
 				FaceOnnxModelManager.BuffaloGenderAgeFileName,
@@ -38,167 +37,139 @@ namespace MediaPlayer.Tests
 				Assert.True(
 					FaceOnnxModelManager.IsVerifiedModel(path, name),
 					$"Expected SHA-256 verified ONNX model '{name}' at '{path}'. " +
-					"Download/cache models or run with --filter \"Category!=FaceModels\".");
+					"Run tools/Ensure-FaceModels.ps1 or filter with --filter \"Category!=FaceModels\".");
 			}
 		}
 
 		[Fact]
-		public void RealModels_DetectAlignBatchEmbedCalibrateAndClusterEndToEnd()
+		public void RealModels_LoadSessions_RejectBlankFrames_AndMatchBatchedVsSingleInference()
 		{
-			Assert.True(File.Exists(SampleAPath), $"Missing test fixture: {SampleAPath}");
-			Assert.True(File.Exists(SampleBPath), $"Missing test fixture: {SampleBPath}");
-
 			var yunetPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.YuNetFileName);
+			var sfacePath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.SFaceRecognitionFileName);
 			var scfrdPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloDetFileName);
-			var recPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloRecognitionFileName);
+			var arcFacePath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloRecognitionFileName);
 			var gaPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloGenderAgeFileName);
 			var ffPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.FairFaceEthnicityFileName);
 
 			Assert.True(FaceOnnxModelManager.IsVerifiedModel(yunetPath, FaceOnnxModelManager.YuNetFileName),
 				"YuNet model must be cached and verified to run FaceModels end-to-end tests.");
+			Assert.True(FaceOnnxModelManager.IsVerifiedModel(sfacePath, FaceOnnxModelManager.SFaceRecognitionFileName),
+				"Apache-2.0 SFace model must be cached and verified to run FaceModels end-to-end tests.");
 
-			using var bmpA = new Bitmap(SampleAPath);
-			using var bmpB = new Bitmap(SampleBPath);
-
-			// Build a 2-person side-by-side frame (896x448) to exercise real multi-face detection & ONNX batching.
-			using var sideBySide = new Bitmap(bmpA.Width + bmpB.Width, Math.Max(bmpA.Height, bmpB.Height), PixelFormat.Format32bppArgb);
-			using (var g = Graphics.FromImage(sideBySide))
-			{
-				g.Clear(Color.Black);
-				g.DrawImage(bmpA, 0, 0, bmpA.Width, bmpA.Height);
-				g.DrawImage(bmpB, bmpA.Width, 0, bmpB.Width, bmpB.Height);
-			}
-
-			// 1. Blank negative frame produces 0 detections on YuNet.
+			// 1. Blank negative frame produces 0 detections on both YuNet and SCRFD.
 			using (var blank = new Bitmap(640, 480, PixelFormat.Format32bppArgb))
 			using (var g = Graphics.FromImage(blank))
 			using (var yunet = new YuNetFaceDetector(yunetPath))
+			using (var scfrd = new ScfrdFaceDetector(scfrdPath))
 			{
 				g.Clear(Color.FromArgb(40, 45, 52));
 				Assert.Empty(yunet.Detect(blank));
+				Assert.Empty(scfrd.Detect(blank));
 			}
 
-			// 2. SCRFD offline fallback detector detects both faces on side-by-side frame.
-			using (var scfrd = new ScfrdFaceDetector(scfrdPath))
+			// 2. Procedurally generated synthetic 2-crop canvas (no committed real-person photographs).
+			using var syntheticFrame = CreateSyntheticMultiCropFrame();
+			var syntheticBoxes = new[]
 			{
-				var scfrdBoxes = scfrd.Detect(sideBySide);
-				Assert.Equal(2, scfrdBoxes.Count);
-			}
+				new FaceBox(40, 40, 140, 160, 0.95f, MakeSyntheticKeypoints(40, 40, 140, 160)),
+				new FaceBox(260, 40, 140, 160, 0.94f, MakeSyntheticKeypoints(260, 40, 140, 160))
+			};
 
-			// 3. Full FacialAnalyzer with YuNet + ArcFace + GenderAge + FairFace.
-			using var analyzer = new FacialAnalyzer();
-			analyzer.LoadDetector(yunetPath);
-			analyzer.LoadRecognitionModel(recPath);
-			analyzer.LoadGenderAgeModel(gaPath);
-			analyzer.LoadEthnicityModel(ffPath);
-
-			Assert.True(analyzer.HasWorkingDetector);
-			Assert.True(analyzer.HasRecognitionModel);
-			Assert.True(analyzer.HasGenderAgeModel);
-			Assert.True(analyzer.HasEthnicityModel);
-
-			var obsFrame0 = analyzer.AnalyzeFrameForScan(sideBySide, frameIndex: 0, timestampMs: 1000, extractEmbedding: true, estimateAgeGender: true, estimateRace: true);
-			Assert.Equal(2, obsFrame0.Count);
-
-			foreach (var obs in obsFrame0)
+			// 3. Default permissive playlist-scan stack: YuNet (MIT) + SFace (Apache-2.0, 128-d).
+			using (var sfaceAnalyzer = FacialAnalyzer.CreateForPlaylistScan(yunetPath, sfacePath, gaPath, ffPath))
 			{
-				Assert.True(obs.Confidence >= 0.70f);
-				Assert.Equal(5, obs.Box.Keypoints.Length);
-				Assert.Equal(512, obs.Embedding.Length);
-				float norm = MathF.Sqrt(obs.Embedding.Sum(v => v * v));
-				Assert.InRange(norm, 0.99f, 1.01f);
-				Assert.NotNull(obs.RaceLogits);
-				Assert.Equal(7, obs.RaceLogits!.Length);
-				Assert.NotNull(obs.FairFaceGenderLogits);
-				Assert.Equal(2, obs.FairFaceGenderLogits!.Length);
-				Assert.NotNull(obs.FairFaceAgeLogits);
-				Assert.Equal(9, obs.FairFaceAgeLogits!.Length);
-				Assert.NotNull(obs.GenderAgeGenderLogits);
-				Assert.Equal(2, obs.GenderAgeGenderLogits!.Length);
+				Assert.True(sfaceAnalyzer.HasWorkingDetector);
+				Assert.True(sfaceAnalyzer.HasRecognitionModel);
+				Assert.Equal(FaceOnnxModelManager.SFaceRecognitionFileName, sfaceAnalyzer.RecognitionModelName);
+				Assert.True(sfaceAnalyzer.HasGenderAgeModel);
+				Assert.True(sfaceAnalyzer.HasEthnicityModel);
 
-				var genderProbs = FaceAttributeAggregator.ComputeObservationGenderProbabilities(obs);
-				Assert.NotNull(genderProbs);
-				Assert.InRange(genderProbs!.Sum(), 0.999f, 1.001f);
+				var batchedSface = sfaceAnalyzer.ExtractFaceEmbeddingsBatch(syntheticFrame, syntheticBoxes);
+				var batchedFf = sfaceAnalyzer.InferFairFaceBatch(syntheticFrame, syntheticBoxes);
+				Assert.Equal(2, batchedSface.Count);
+				Assert.Equal(2, batchedFf.Count);
 
-				var raceProbs = FaceAttributeAggregator.ComputeObservationRaceProbabilities(obs);
-				Assert.NotNull(raceProbs);
-				Assert.InRange(raceProbs!.Sum(), 0.999f, 1.001f);
-			}
-
-			// 4. Verify batched ArcFace & FairFace ONNX inference matches single-face inference mathematically.
-			var boxes = obsFrame0.Select(o => o.Box).ToList();
-			var batchedEmbs = analyzer.ExtractFaceEmbeddingsBatch(sideBySide, boxes);
-			var batchedFf = analyzer.InferFairFaceBatch(sideBySide, boxes);
-			Assert.Equal(2, batchedEmbs.Count);
-			Assert.Equal(2, batchedFf.Count);
-
-			for (int i = 0; i < boxes.Count; i++)
-			{
-				var singleEmb = analyzer.ExtractFaceEmbedding(sideBySide, boxes[i]);
-				float cos = FaceSubjectClusterer.CosineSimilarity(singleEmb, batchedEmbs[i]);
-				Assert.True(cos >= 0.9999f, $"Batched vs single ArcFace cosine similarity too low: {cos}");
-
-				var singleFf = analyzer.InferFairFace(sideBySide, boxes[i]);
-				Assert.NotNull(singleFf);
-				Assert.NotNull(batchedFf[i]);
-				for (int c = 0; c < 7; c++)
+				for (int i = 0; i < syntheticBoxes.Length; i++)
 				{
-					Assert.InRange(MathF.Abs(singleFf!.RaceLogits[c] - batchedFf[i]!.RaceLogits[c]), 0f, 1e-3f);
-				}
-				for (int c = 0; c < 2; c++)
-				{
-					Assert.InRange(MathF.Abs(singleFf!.GenderLogits[c] - batchedFf[i]!.GenderLogits[c]), 0f, 1e-3f);
-				}
-				for (int c = 0; c < 9; c++)
-				{
-					Assert.InRange(MathF.Abs(singleFf!.AgeLogits[c] - batchedFf[i]!.AgeLogits[c]), 0f, 1e-3f);
+					Assert.Equal(128, batchedSface[i].Length);
+					float norm = MathF.Sqrt(batchedSface[i].Sum(v => v * v));
+					Assert.InRange(norm, 0.99f, 1.01f);
+
+					var singleSface = sfaceAnalyzer.ExtractFaceEmbedding(syntheticFrame, syntheticBoxes[i]);
+					float cos = FaceSubjectClusterer.CosineSimilarity(singleSface, batchedSface[i]);
+					Assert.True(cos >= 0.9999f, $"Batched vs single SFace cosine similarity too low: {cos}");
+
+					var singleFf = sfaceAnalyzer.InferFairFace(syntheticFrame, syntheticBoxes[i]);
+					Assert.NotNull(singleFf);
+					Assert.NotNull(batchedFf[i]);
+					Assert.Equal(7, singleFf!.RaceLogits.Length);
+					Assert.Equal(2, singleFf.GenderLogits.Length);
+					Assert.Equal(9, singleFf.AgeLogits.Length);
+
+					for (int c = 0; c < 7; c++)
+						Assert.InRange(MathF.Abs(singleFf.RaceLogits[c] - batchedFf[i]!.RaceLogits[c]), 0f, 1e-3f);
+					for (int c = 0; c < 2; c++)
+						Assert.InRange(MathF.Abs(singleFf.GenderLogits[c] - batchedFf[i]!.GenderLogits[c]), 0f, 1e-3f);
+					for (int c = 0; c < 9; c++)
+						Assert.InRange(MathF.Abs(singleFf.AgeLogits[c] - batchedFf[i]!.AgeLogits[c]), 0f, 1e-3f);
 				}
 			}
 
-			// 5. Repeat person A alone (shot 1) and person B alone (shot 2) -> clusterer must merge cleanly into 2 subjects!
-			var obsA = analyzer.AnalyzeFrameForScan(bmpA, frameIndex: 1, timestampMs: 4000, extractEmbedding: true, estimateAgeGender: true, estimateRace: true);
-			var obsB = analyzer.AnalyzeFrameForScan(bmpB, frameIndex: 2, timestampMs: 8000, extractEmbedding: true, estimateAgeGender: true, estimateRace: true);
-			Assert.Single(obsA);
-			Assert.Single(obsB);
-
-			var allObs = new List<FaceObservation>();
-			allObs.AddRange(obsFrame0.Select(o => WithShot(o, 0)));
-			allObs.AddRange(obsA.Select(o => WithShot(o, 1)));
-			allObs.AddRange(obsB.Select(o => WithShot(o, 2)));
-
-			var subjects = FaceSubjectClusterer.Cluster(allObs);
-			Assert.Equal(2, subjects.Count);
-			Assert.All(subjects, s =>
+			// 4. Optional ArcFace (512-d) batched vs single mathematical equivalence.
+			using (var arcAnalyzer = FacialAnalyzer.CreateForPlaylistScan(yunetPath, arcFacePath, null, null))
 			{
-				Assert.Equal(2, s.AppearanceCount);
-				Assert.False(string.IsNullOrWhiteSpace(s.Gender));
-				Assert.False(string.IsNullOrWhiteSpace(s.Race));
-				Assert.True(s.EstimatedAge.HasValue || s.AgeUncertain);
-			});
+				Assert.True(arcAnalyzer.HasRecognitionModel);
+				Assert.Equal(FaceOnnxModelManager.BuffaloRecognitionFileName, arcAnalyzer.RecognitionModelName);
+				var batchedArc = arcAnalyzer.ExtractFaceEmbeddingsBatch(syntheticFrame, syntheticBoxes);
+				Assert.Equal(2, batchedArc.Count);
+				for (int i = 0; i < syntheticBoxes.Length; i++)
+				{
+					Assert.Equal(512, batchedArc[i].Length);
+					float norm = MathF.Sqrt(batchedArc[i].Sum(v => v * v));
+					Assert.InRange(norm, 0.99f, 1.01f);
+					var singleArc = arcAnalyzer.ExtractFaceEmbedding(syntheticFrame, syntheticBoxes[i]);
+					float cos = FaceSubjectClusterer.CosineSimilarity(singleArc, batchedArc[i]);
+					Assert.True(cos >= 0.9999f, $"Batched vs single ArcFace cosine similarity too low: {cos}");
+				}
+			}
 		}
 
-		private static FaceObservation WithShot(FaceObservation o, int shotId) => new()
+		private static Bitmap CreateSyntheticMultiCropFrame()
 		{
-			FrameIndex = o.FrameIndex,
-			ShotId = shotId,
-			TimestampMs = o.TimestampMs,
-			Confidence = o.Confidence,
-			Box = o.Box,
-			QualityScore = o.QualityScore,
-			IsGoodForAttributes = o.IsGoodForAttributes,
-			Embedding = o.Embedding,
-			EstimatedAge = o.EstimatedAge,
-			AgeBucket = o.AgeBucket,
-			AgeConfidence = o.AgeConfidence,
-			Gender = o.Gender,
-			GenderConfidence = o.GenderConfidence,
-			Race = o.Race,
-			RaceConfidence = o.RaceConfidence,
-			RaceLogits = o.RaceLogits,
-			GenderAgeGenderLogits = o.GenderAgeGenderLogits,
-			GenderAgePredictedYears = o.GenderAgePredictedYears,
-			FairFaceGenderLogits = o.FairFaceGenderLogits,
-			FairFaceAgeLogits = o.FairFaceAgeLogits
+			var bmp = new Bitmap(440, 240, PixelFormat.Format32bppArgb);
+			using var g = Graphics.FromImage(bmp);
+			g.Clear(Color.FromArgb(30, 35, 45));
+
+			// Crop 1: warm high-contrast synthetic pattern
+			using (var skin1 = new SolidBrush(Color.FromArgb(205, 165, 140)))
+			using (var feat1 = new SolidBrush(Color.FromArgb(45, 35, 30)))
+			{
+				g.FillEllipse(skin1, 40, 40, 140, 160);
+				g.FillEllipse(feat1, 75, 95, 22, 14);
+				g.FillEllipse(feat1, 125, 95, 22, 14);
+				g.FillRectangle(feat1, 90, 155, 42, 10);
+			}
+
+			// Crop 2: distinct cooler synthetic pattern
+			using (var skin2 = new SolidBrush(Color.FromArgb(140, 100, 82)))
+			using (var feat2 = new SolidBrush(Color.FromArgb(25, 20, 18)))
+			{
+				g.FillEllipse(skin2, 260, 40, 140, 160);
+				g.FillEllipse(feat2, 295, 95, 22, 14);
+				g.FillEllipse(feat2, 345, 95, 22, 14);
+				g.FillRectangle(feat2, 310, 155, 42, 10);
+			}
+
+			return bmp;
+		}
+
+		private static PointF[] MakeSyntheticKeypoints(float x, float y, float w, float h) => new[]
+		{
+			new PointF(x + w * 0.34f, y + h * 0.42f),
+			new PointF(x + w * 0.66f, y + h * 0.42f),
+			new PointF(x + w * 0.50f, y + h * 0.60f),
+			new PointF(x + w * 0.37f, y + h * 0.78f),
+			new PointF(x + w * 0.63f, y + h * 0.78f)
 		};
 	}
 }

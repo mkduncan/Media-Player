@@ -86,6 +86,12 @@ namespace MediaPlayer.FaceAnalysis
 		public const float ArcFaceMean = 127.5f;
 		public const float ArcFaceStd = 127.5f;
 
+		// OpenCV SFace (face_recognition_sface_2021dec.onnx) bakes (x - 127.5) / 127.5 inside the ONNX graph
+		// and takes 112×112 RGB float32 in [0, 255] (matching OpenCV FaceRecognizerSFImpl::feature swapRB=true).
+		public const int SFaceInputSize = 112;
+		public const float SFaceMean = 0.0f;
+		public const float SFaceStd = 1.0f;
+
 		public const int GenderAgeInputSize = 96;
 		public const float GenderAgeMean = 0.0f;
 		public const float GenderAgeStd = 1.0f;
@@ -452,6 +458,19 @@ namespace MediaPlayer.FaceAnalysis
 		/// </summary>
 		public static DenseTensor<float> BuildArcFaceBatchTensor(IReadOnlyList<Bitmap> aligned112s) =>
 			BuildRgbNormalizedBatchTensor(aligned112s, ArcFaceInputSize, ArcFaceInputSize, ArcFaceMean, ArcFaceStd);
+
+		/// <summary>
+		/// Builds the exact OpenCV SFace (<c>face_recognition_sface_2021dec.onnx</c>) <c>[1, 3, 112, 112]</c>
+		/// RGB float32 tensor in <c>[0, 255]</c> (matching <c>FaceRecognizerSFImpl::feature</c>).
+		/// </summary>
+		public static DenseTensor<float> BuildSFaceTensor(Bitmap aligned112) =>
+			BuildRgbNormalizedBatchTensor(new[] { aligned112 }, SFaceInputSize, SFaceInputSize, SFaceMean, SFaceStd);
+
+		/// <summary>
+		/// Builds a batched OpenCV SFace <c>[N, 3, 112, 112]</c> RGB float32 tensor in <c>[0, 255]</c>.
+		/// </summary>
+		public static DenseTensor<float> BuildSFaceBatchTensor(IReadOnlyList<Bitmap> aligned112s) =>
+			BuildRgbNormalizedBatchTensor(aligned112s, SFaceInputSize, SFaceInputSize, SFaceMean, SFaceStd);
 
 		/// <summary>
 		/// Builds the exact InsightFace <c>genderage.onnx</c> <c>[1, 3, 96, 96]</c> RGB float32 tensor in <c>[0, 255]</c>.

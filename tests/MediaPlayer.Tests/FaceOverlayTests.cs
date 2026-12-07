@@ -65,12 +65,17 @@ namespace MediaPlayer.Tests
 		}
 
 		[Theory]
-		[InlineData("Male", "#3 28M")]
-		[InlineData("Female", "#3 28F")]
-		[InlineData("—", "#3 28")]
-		public void BuildLabel_WithAgeGender_AbbreviatesGender(string gender, string expected)
+		[InlineData("28", "Male", "#3 28M")]
+		[InlineData("28", "Female", "#3 28F")]
+		[InlineData("28", "—", "#3 28")]
+		[InlineData("28", "uncertain", "#3 28?")]
+		[InlineData("uncertain", "Male", "#3 ?M")]
+		[InlineData("uncertain", "uncertain", "#3 ??")]
+		[InlineData("—", "uncertain", "#3 ?")]
+		[InlineData("uncertain", "—", "#3 ?")]
+		public void BuildLabel_WithAgeGender_AbbreviatesGenderAndMapsUncertainToQuestionMark(string age, string gender, string expected)
 		{
-			var face = new TrackedFace { Id = 3, AgeLabel = "28", GenderLabel = gender };
+			var face = new TrackedFace { Id = 3, AgeLabel = age, GenderLabel = gender };
 			Assert.Equal(expected, FaceOverlayForm.BuildLabel(face, includeAgeGender: true));
 		}
 
@@ -100,10 +105,11 @@ namespace MediaPlayer.Tests
 		[Fact]
 		public void ModelManager_PinsEveryModel()
 		{
-			Assert.Equal(5, FaceOnnxModelManager.ExpectedSha256.Count);
+			Assert.Equal(6, FaceOnnxModelManager.ExpectedSha256.Count);
 			foreach (var name in new[]
 			{
 				FaceOnnxModelManager.YuNetFileName,
+				FaceOnnxModelManager.SFaceRecognitionFileName,
 				FaceOnnxModelManager.BuffaloDetFileName,
 				FaceOnnxModelManager.BuffaloGenderAgeFileName,
 				FaceOnnxModelManager.BuffaloRecognitionFileName,
@@ -112,6 +118,11 @@ namespace MediaPlayer.Tests
 			{
 				Assert.Matches("^[0-9a-f]{64}$", FaceOnnxModelManager.ExpectedSha256[name]);
 			}
+
+			// OpenCV Zoo URLs must be pinned to an immutable commit SHA rather than raw/main.
+			Assert.Contains(FaceOnnxModelManager.OpenCvZooCommitSha, FaceOnnxModelManager.YuNetDownloadUrl, StringComparison.Ordinal);
+			Assert.Contains(FaceOnnxModelManager.OpenCvZooCommitSha, FaceOnnxModelManager.SFaceDownloadUrl, StringComparison.Ordinal);
+			Assert.DoesNotContain("/raw/main/", FaceOnnxModelManager.YuNetDownloadUrl, StringComparison.OrdinalIgnoreCase);
 		}
 	}
 }

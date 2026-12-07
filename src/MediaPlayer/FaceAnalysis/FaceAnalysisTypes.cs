@@ -28,6 +28,8 @@ namespace MediaPlayer.FaceAnalysis
 
 	public sealed class TrackedFace
 	{
+		internal const int MaxAttributeHistory = 8;
+
 		public int Id { get; set; }
 		public FaceBox Box { get; set; }
 		public PointF[] Keypoints { get; set; } = Array.Empty<PointF>();
@@ -39,6 +41,18 @@ namespace MediaPlayer.FaceAnalysis
 		internal DateTimeOffset StaticSinceUtc { get; set; }
 		internal bool IsIgnoredAsStatic { get; set; }
 		internal int LastAttributeFrame { get; set; } = -1;
+		private readonly Queue<FaceObservation> _attributeHistory = new();
+
+		internal void AddAttributeObservation(FaceObservation observation)
+		{
+			_attributeHistory.Enqueue(observation);
+			while (_attributeHistory.Count > MaxAttributeHistory)
+			{
+				_attributeHistory.Dequeue();
+			}
+		}
+
+		internal IReadOnlyList<FaceObservation> GetAttributeHistorySnapshot() => _attributeHistory.ToArray();
 	}
 
 	public sealed class FaceAnalysisFrameResult

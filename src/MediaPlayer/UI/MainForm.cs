@@ -95,6 +95,7 @@ namespace MediaPlayer
 		private Panel _controlPanel = null!;
 		private Panel _videoHostPanel = null!;
 		private VideoView _videoView = null!;
+		private IntPtr _videoViewHandle;
 		private FaceOverlayForm? _faceOverlayForm;
 		private Panel _faceAnalysisSummaryBar = null!;
 		private Label _faceAnalysisSummaryLabel = null!;
@@ -764,6 +765,8 @@ namespace MediaPlayer
 
 			_videoHostPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black, AccessibleName = "Video container" };
 			_videoView = new VideoView { Dock = DockStyle.Fill, BackColor = Color.Black, AccessibleName = "Video" };
+			_videoView.HandleCreated += (_, __) => Volatile.Write(ref _videoViewHandle, _videoView.Handle);
+			_videoView.HandleDestroyed += (_, __) => Volatile.Write(ref _videoViewHandle, IntPtr.Zero);
 			_videoView.SizeChanged += (_, __) =>
 			{
 				if (_displayMode == VideoDisplayMode.Stretch) ApplyVideoScaling();

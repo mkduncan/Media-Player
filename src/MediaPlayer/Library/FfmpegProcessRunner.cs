@@ -322,6 +322,145 @@ namespace MediaPlayer
 		}
 
 		/// <summary>
+		/// Computes a duration-scaled target frame budget so long videos (30 min, 3 h) are sampled across
+		/// their entire duration rather than starving after a fixed short-clip cap.
+		/// </summary>
+		internal static int ComputeTargetFrameBudget(long durationMs, int baseMaxFrames)
+		{
+			int floor = Math.Clamp(baseMaxFrames, 4, 300);
+			if (durationMs <= 0)
+			{
+				return floor;
+			}
+
+			double durationSec = durationMs / 1000.0;
+			int durationScaled = durationSec <= 120.0
+				? floor
+				: (int)Math.Ceiling(durationSec / 10.0);
+			return Math.Clamp(Math.Max(floor, durationScaled), floor, 300);
+		}
+
+		/// <summary>
+		/// Computes burst-grouped anchor timestamps across the full video duration so the last requested
+		/// timestamp reaches at least 95% of <paramref name="durationMs"/> and each anchor yields a short
+		/// consecutive burst of frames for within-shot IoU tracklet building.
+		/// </summary>
+		internal static IReadOnlyList<long> ComputeBurstAnchorTimestampsMs(
+			long durationMs,
+			int targetFrames,
+			int burstLength = 3,
+			long burstStepMs = 350)
+		{
+			if (durationMs <= 0 || targetFrames <= 0)
+			{
+				return Array.Empty<long>();
+			}
+
+			int effectiveBurst = Math.Clamp(burstLength, 1, 5);
+			int anchorCount = Math.Max(2, (int)Math.Ceiling(targetFrames / (double)effectiveBurst));
+			long burstSpanMs = Math.Max(0, (effectiveBurst - 1) * burstStepMs);
+
+			long startMs = durationMs >= 4000 ? 500 : 0;
+			long maxTailMargin = Math.Max(burstSpanMs + 250, (long)Math.Floor(durationMs * 0.02));
+			long endMs = Math.Max(startMs, durationMs - maxTailMargin);
+			long minEndMs = (long)Math.Ceiling(durationMs * 0.96);
+			if (durationMs >= 10_000 && endMs < minEndMs)
+			{
+				endMs = Math.Min(Math.Max(0, durationMs - 200), minEndMs);
+			}
+
+			if (endMs <= startMs)
+			{
+				return new[] { startMs };
+			}
+
+			var anchors = new List<long>(anchorCount);
+			for (int i = 0; i < anchorCount; i++)
+			{
+				double frac = anchorCount == 1 ? 0.0 : i / (double)(anchorCount - 1);
+				long ts = startMs + (long)Math.Round(frac * (endMs - startMs));
+				if (anchors.Count == 0 || ts > anchors[^1])
+				{
+					anchors.Add(ts);
+				}
+			}
+
+			return anchors;
+		}
+
+		/// <summary>
+		/// Builds fast input-seeking FFmpeg arguments to extract a short consecutive burst of
+		/// <paramref name="burstFrames"/> frames starting at <paramref name="seekTimestampMs"/>.
+		/// </summary>
+		internal static IReadOnlyList<string> BuildSeekBurstArguments(
+			string videoPath,
+			long seekTimestampMs,
+			int burstFrames,
+			double burstStepSeconds,
+			int maxWidth,
+			string outputPattern,
+			MediaProbeResult? probe = null,
+			bool disableHdrToneMap = false)
+		{
+			int clampedBurst = Math.Clamp(burstFrames, 1, 5);
+			double clampedStep = Math.Clamp(burstStepSeconds, 0.15, 1.0);
+			double fps = 1.0 / clampedStep;
+			double seekSec = Math.Max(0.0, seekTimestampMs / 1000.0);
+			var filter = BuildSampleFramesFilter(fps, maxWidth, probe, disableHdrToneMap);
+
+			return new[]
+			{
+				"-hide_banner",
+				"-loglevel", "error",
+				"-nostdin",
+				"-ss", seekSec.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
+				"-i", videoPath,
+				"-an", "-sn", "-dn",
+				"-vf", filter,
+				"-frames:v", clampedBurst.ToString(System.Globalization.CultureInfo.InvariantCulture),
+				outputPattern
+			};
+		}
+
+		/// <summary>
+		/// Builds a whole-video seek-and-burst extraction plan spanning the full duration of
+		/// <paramref name="videoPath"/> with duration-scaled frame budgets and guaranteed >=95% coverage.
+		/// </summary>
+		internal static IReadOnlyList<(long AnchorTimestampMs, IReadOnlyList<string> Arguments)> BuildSeekBurstPlanArguments(
+			string videoPath,
+			long durationMs,
+			int baseMaxFrames,
+			int maxWidth,
+			string outputDirectory,
+			int burstLength = 3,
+			long burstStepMs = 350,
+			MediaProbeResult? probe = null,
+			bool disableHdrToneMap = false)
+		{
+			int targetFrames = ComputeTargetFrameBudget(durationMs, baseMaxFrames);
+			var anchors = ComputeBurstAnchorTimestampsMs(durationMs, targetFrames, burstLength, burstStepMs);
+			var plan = new List<(long AnchorTimestampMs, IReadOnlyList<string> Arguments)>(anchors.Count);
+			double stepSec = burstStepMs / 1000.0;
+
+			for (int i = 0; i < anchors.Count; i++)
+			{
+				var pattern = Path.Combine(outputDirectory, $"burst_{i:D4}_%02d.bmp");
+				var args = BuildSeekBurstArguments(
+					videoPath,
+					anchors[i],
+					burstLength,
+					stepSec,
+					maxWidth,
+					pattern,
+					probe,
+					disableHdrToneMap);
+				plan.Add((anchors[i], args));
+			}
+
+			return plan;
+		}
+
+		/// <summary>
 		/// Builds an adaptive FFmpeg <c>-vf</c> filter chain that samples around scene changes
 		/// (<c>scene &gt; 0.22</c>, spaced at least 0.35s apart) and at a sparse periodic floor in static scenes,
 		/// recording exact frame presentation timestamps (<c>pts_time</c>) to <paramref name="metadataFileName"/>.
@@ -334,7 +473,7 @@ namespace MediaPlayer
 			bool disableHdrToneMap = false)
 		{
 			var clampedWidth = Math.Clamp(maxWidth, 64, 1920);
-			var intervalText = Math.Clamp(baseIntervalSeconds, 0.5, 30.0)
+			var intervalText = Math.Clamp(baseIntervalSeconds, 0.5, 3600.0)
 				.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
 
 			var geometryAndSelect =
@@ -360,7 +499,8 @@ namespace MediaPlayer
 		}
 
 		/// <summary>
-		/// Builds safe <c>ArgumentList</c> tokens for adaptive scene-change + sparse-static frame sampling.
+		/// Builds safe <c>ArgumentList</c> tokens for adaptive scene-change + sparse-static frame sampling
+		/// scaled to the full duration without a 12 s interval cap.
 		/// Run with the working directory set to the temp folder so <paramref name="metadataFileName"/> needs no escaping.
 		/// </summary>
 		internal static IReadOnlyList<string> BuildAdaptiveSampleFramesArguments(
@@ -373,9 +513,13 @@ namespace MediaPlayer
 			MediaProbeResult? probe = null,
 			bool disableHdrToneMap = false)
 		{
-			var clampedFrames = Math.Clamp(maxCandidateFrames, 1, 160);
-			double baseInterval = durationMs > 0
-				? Math.Clamp((durationMs / 1000.0) / Math.Max(4.0, clampedFrames * 0.55), 0.75, 12.0)
+			var targetBudget = durationMs > 0
+				? ComputeTargetFrameBudget(durationMs, maxCandidateFrames)
+				: Math.Clamp(maxCandidateFrames, 1, 300);
+			var clampedFrames = Math.Clamp(Math.Max(maxCandidateFrames, targetBudget), 1, 360);
+			double durationSec = durationMs > 0 ? durationMs / 1000.0 : 0.0;
+			double baseInterval = durationSec > 0
+				? Math.Max(0.75, durationSec / Math.Max(4.0, clampedFrames * 0.55))
 				: 3.0;
 
 			var filter = BuildAdaptiveSampleFramesFilter(baseInterval, maxWidth, metadataFileName, probe, disableHdrToneMap);
@@ -434,7 +578,7 @@ namespace MediaPlayer
 			MediaProbeResult? probe = null,
 			bool disableHdrToneMap = false)
 		{
-			var clampedFrames = Math.Clamp(maxFrames, 1, 120);
+			var clampedFrames = Math.Clamp(maxFrames, 1, 300);
 			int targetFrames;
 			double fps;
 
@@ -443,7 +587,7 @@ namespace MediaPlayer
 				var durationSeconds = durationMs / 1000.0;
 				targetFrames = durationSeconds <= 2.0
 					? Math.Min(clampedFrames, 4)
-					: Math.Clamp((int)Math.Ceiling(durationSeconds / 3.0), 4, clampedFrames);
+					: Math.Clamp(ComputeTargetFrameBudget(durationMs, clampedFrames), 4, clampedFrames);
 				fps = targetFrames / Math.Max(0.5, durationSeconds);
 			}
 			else

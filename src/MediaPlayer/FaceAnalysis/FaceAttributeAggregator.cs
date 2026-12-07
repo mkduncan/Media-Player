@@ -139,7 +139,22 @@ namespace MediaPlayer.FaceAnalysis
 			float abstainThreshold,
 			Func<FaceObservation, string?> legacyLabelExtractor)
 		{
+			if (subjectObservations.Count == 0)
+			{
+				return new CalibratedAttributeResult(null, 0f, false, Array.Empty<float>());
+			}
+
 			var goodObs = SelectAttributeObservations(subjectObservations);
+			if (goodObs.Count == 0)
+			{
+				// Never fall back to low-quality faces; honestly report "uncertain" when no face passes the quality gate.
+				return new CalibratedAttributeResult(
+					Label: FaceModelLabelSet.UncertainLabel,
+					Confidence: 0f,
+					IsUncertain: true,
+					Probabilities: Array.Empty<float>());
+			}
+
 			int numClasses = labels.Count;
 			var weightedLogSums = new double[numClasses];
 			double totalWeight = 0.0;
@@ -213,13 +228,32 @@ namespace MediaPlayer.FaceAnalysis
 
 		/// <summary>
 		/// Aggregates age across a subject's good-quality faces: computes quality-weighted mean log-probabilities
-		/// over the 9 age buckets for calibrated confidence and abstention, and reports age as a quality-weighted
-		/// median with interquartile range (Q1–Q3).
+		/// over the 9 age buckets for calibrated confidence and abstention, and always derives the age range
+		/// from the pooled bucket CDF (central 80% interval, 10th..90th percentile) with confidence equal to
+		/// the probability mass inside the reported range (never from quantiles of per-frame point means).
 		/// </summary>
 		public static CalibratedAgeResult AggregateAge(IReadOnlyList<FaceObservation> subjectObservations)
 		{
+			if (subjectObservations.Count == 0)
+			{
+				return new CalibratedAgeResult(null, null, null, null, 0f, false, Array.Empty<float>());
+			}
+
 			var labelSet = FaceModelLabelSet.FairFace;
 			var goodObs = SelectAttributeObservations(subjectObservations);
+			if (goodObs.Count == 0)
+			{
+				// Never fall back to low-quality faces; emit "uncertain" when no face passes the quality gate.
+				return new CalibratedAgeResult(
+					MedianYears: null,
+					IqrLowYears: null,
+					IqrHighYears: null,
+					BucketLabel: FaceModelLabelSet.UncertainLabel,
+					Confidence: 0f,
+					IsUncertain: true,
+					BucketProbabilities: Array.Empty<float>());
+			}
+
 			int numBuckets = labelSet.AgeBuckets.Count;
 			var weightedLogSums = new double[numBuckets];
 			double probWeightSum = 0.0;
@@ -277,16 +311,21 @@ namespace MediaPlayer.FaceAnalysis
 			int iqrLow;
 			int iqrHigh;
 
-			if (ageSamples.Count >= 2)
+			if (pooledProbs.Length == numBuckets)
+			{
+				// Always derive the age range from the pooled 9-bucket CDF (central 80% interval: 10%..90%),
+				// never from quantiles of per-frame means (which collapse on repeated identical frames).
+				(iqrLow, medianYears, iqrHigh) = DistributionQuantiles(pooledProbs, labelSet.AgeBucketBounds, lowQuantile: 0.10, highQuantile: 0.90);
+				if (!uncertain)
+				{
+					conf = ComputeIntervalProbabilityMass(pooledProbs, labelSet.AgeBucketBounds, iqrLow, iqrHigh);
+				}
+			}
+			else if (ageSamples.Count >= 2)
 			{
 				medianYears = Math.Clamp((int)Math.Round(WeightedQuantile(ageSamples, 0.50)), 1, 100);
 				iqrLow = Math.Clamp((int)Math.Floor(WeightedQuantile(ageSamples, 0.25)), 1, medianYears);
 				iqrHigh = Math.Clamp((int)Math.Ceiling(WeightedQuantile(ageSamples, 0.75)), medianYears, 100);
-			}
-			else if (pooledProbs.Length == numBuckets)
-			{
-				// Single-observation (or distribution-only) IQR derived directly from the calibrated 9-bucket CDF.
-				(iqrLow, medianYears, iqrHigh) = DistributionQuantiles(pooledProbs, labelSet.AgeBucketBounds);
 			}
 			else
 			{
@@ -344,17 +383,50 @@ namespace MediaPlayer.FaceAnalysis
 			return sorted[^1].Value;
 		}
 
-		/// <summary>Derives Q1 (25%), median (50%), and Q3 (75%) in years from a calibrated 9-bucket age distribution.</summary>
-		public static (int Q1, int Median, int Q3) DistributionQuantiles(
+		/// <summary>Derives low, median (50%), and high age bounds in years from a calibrated 9-bucket age distribution CDF.</summary>
+		public static (int Low, int Median, int High) DistributionQuantiles(
 			float[] probs,
-			IReadOnlyList<(int Low, int High)> bounds)
+			IReadOnlyList<(int Low, int High)> bounds,
+			double lowQuantile = 0.10,
+			double highQuantile = 0.90)
 		{
-			int q1 = SampleCdf(probs, bounds, 0.25);
+			int low = SampleCdf(probs, bounds, lowQuantile);
 			int med = SampleCdf(probs, bounds, 0.50);
-			int q3 = SampleCdf(probs, bounds, 0.75);
-			q1 = Math.Clamp(q1, 1, med);
-			q3 = Math.Clamp(q3, med, 100);
-			return (q1, Math.Clamp(med, 1, 100), q3);
+			int high = SampleCdf(probs, bounds, highQuantile);
+			med = Math.Clamp(med, 1, 100);
+			low = Math.Clamp(low, 1, med);
+			high = Math.Clamp(high, med, 100);
+			return (low, med, high);
+		}
+
+		/// <summary>
+		/// Computes the probability mass of <paramref name="probs"/> contained inside the inclusive integer age
+		/// interval <c>[lowYears, highYears]</c> assuming uniform density over each contiguous bucket span <c>[Low, High + 1)</c>.
+		/// </summary>
+		public static float ComputeIntervalProbabilityMass(
+			float[] probs,
+			IReadOnlyList<(int Low, int High)> bounds,
+			int lowYears,
+			int highYears)
+		{
+			int n = Math.Min(probs.Length, bounds.Count);
+			if (n == 0 || highYears < lowYears) return 0f;
+
+			double rangeStart = lowYears;
+			double rangeEnd = highYears + 1.0;
+			double mass = 0.0;
+			for (int i = 0; i < n; i++)
+			{
+				double p = Math.Max(0.0, probs[i]);
+				if (p <= 0.0) continue;
+				double bStart = bounds[i].Low;
+				double bEnd = bounds[i].High + 1.0;
+				double overlap = Math.Max(0.0, Math.Min(rangeEnd, bEnd) - Math.Max(rangeStart, bStart));
+				double width = Math.Max(1.0, bEnd - bStart);
+				mass += p * (overlap / width);
+			}
+
+			return Math.Clamp((float)mass, 0f, 1f);
 		}
 
 		private static int SampleCdf(float[] probs, IReadOnlyList<(int Low, int High)> bounds, double q)
@@ -367,8 +439,8 @@ namespace MediaPlayer.FaceAnalysis
 				if (cum + p >= q && p > 1e-9)
 				{
 					double frac = Math.Clamp((q - cum) / p, 0.0, 1.0);
-					double val = bounds[i].Low + frac * (bounds[i].High - bounds[i].Low);
-					return (int)Math.Round(val);
+					double val = bounds[i].Low + frac * ((bounds[i].High + 1.0) - bounds[i].Low);
+					return (int)Math.Floor(val);
 				}
 				cum += p;
 			}
@@ -377,11 +449,8 @@ namespace MediaPlayer.FaceAnalysis
 		}
 
 		private static IReadOnlyList<FaceObservation> SelectAttributeObservations(
-			IReadOnlyList<FaceObservation> observations)
-		{
-			var good = observations.Where(o => o.IsGoodForAttributes).ToList();
-			return good.Count > 0 ? good : observations;
-		}
+			IReadOnlyList<FaceObservation> observations) =>
+			observations.Where(o => o.IsGoodForAttributes).ToList();
 
 		private static int ArgMax(float[] values)
 		{

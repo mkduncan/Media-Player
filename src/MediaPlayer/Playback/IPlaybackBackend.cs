@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using LibVLCSharp.Shared;
 using VlcMediaPlayer = LibVLCSharp.Shared.MediaPlayer;
 
@@ -40,6 +43,7 @@ namespace MediaPlayer
 		void DetachAndDisposeMedia();
 		bool TryGetVideoSize(out uint width, out uint height);
 		bool TakeSnapshot(string filePath, uint width, uint height);
+		Bitmap? CaptureFrameInMemory();
 
 		event EventHandler? EndReached;
 		event EventHandler? Playing;
@@ -53,15 +57,36 @@ namespace MediaPlayer
 
 	internal sealed class LibVlcPlaybackBackend : IPlaybackBackend
 	{
+		private const uint PwRenderFullContent = 0x00000002u;
+
+		[StructLayout(LayoutKind.Sequential)]
+		private struct NativeRect
+		{
+			public int Left;
+			public int Top;
+			public int Right;
+			public int Bottom;
+		}
+
+		[DllImport("user32.dll", SetLastError = false)]
+		[return: MarshalAs(UnmanagedType.Bool)]
+		private static extern bool GetClientRect(IntPtr hWnd, out NativeRect lpRect);
+
+		[DllImport("user32.dll", SetLastError = false)]
+		[return: MarshalAs(UnmanagedType.Bool)]
+		private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
+
 		private readonly LibVLC _libVlc;
 		private readonly VlcMediaPlayer _player;
+		private readonly Func<IntPtr>? _getVideoWindowHandle;
 		private Media? _currentMedia;
 		private readonly object _mediaLock = new();
 		private bool _disposed;
 
-		public LibVlcPlaybackBackend(LibVLC libVlc)
+		public LibVlcPlaybackBackend(LibVLC libVlc, Func<IntPtr>? getVideoWindowHandle = null)
 		{
 			_libVlc = libVlc ?? throw new ArgumentNullException(nameof(libVlc));
+			_getVideoWindowHandle = getVideoWindowHandle;
 			_player = new VlcMediaPlayer(_libVlc);
 			_player.EndReached += (_, _) => EndReached?.Invoke(this, EventArgs.Empty);
 			_player.Playing += (_, _) => Playing?.Invoke(this, EventArgs.Empty);
@@ -217,6 +242,51 @@ namespace MediaPlayer
 
 		public bool TakeSnapshot(string filePath, uint width, uint height) =>
 			!_disposed && _player.TakeSnapshot(0u, filePath, width, height);
+
+		/// <summary>
+		/// Captures the live video surface directly into an in-memory <see cref="Bitmap"/> via Win32
+		/// <c>PrintWindow(PW_RENDERFULLCONTENT)</c> so live face analysis never writes temporary PNG files to disk.
+		/// </summary>
+		public Bitmap? CaptureFrameInMemory()
+		{
+			if (_disposed || !_player.IsPlaying) return null;
+			var hwnd = _getVideoWindowHandle?.Invoke() ?? IntPtr.Zero;
+			if (hwnd == IntPtr.Zero) return null;
+			if (!GetClientRect(hwnd, out var rect)) return null;
+
+			int width = rect.Right - rect.Left;
+			int height = rect.Bottom - rect.Top;
+			if (width < 16 || height < 16) return null;
+
+			var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+			try
+			{
+				using var graphics = Graphics.FromImage(bitmap);
+				IntPtr hdc = graphics.GetHdc();
+				bool ok;
+				try
+				{
+					ok = PrintWindow(hwnd, hdc, PwRenderFullContent);
+				}
+				finally
+				{
+					graphics.ReleaseHdc(hdc);
+				}
+
+				if (!ok)
+				{
+					bitmap.Dispose();
+					return null;
+				}
+
+				return bitmap;
+			}
+			catch
+			{
+				bitmap.Dispose();
+				return null;
+			}
+		}
 
 		public event EventHandler? EndReached;
 		public event EventHandler? Playing;

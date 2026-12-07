@@ -218,7 +218,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void ExtractFaceEmbeddingsBatch_MatchesSingleFaceExtractionAcrossMultipleFaces()
+		public void ExtractFaceEmbeddingsBatch_ReturnsEmptyEmbeddingsWhenNoRecognitionModelLoaded()
 		{
 			using var analyzer = new FacialAnalyzer();
 			using var frame = new Bitmap(320, 240, PixelFormat.Format32bppArgb);
@@ -237,17 +237,15 @@ namespace MediaPlayer.Tests
 				new FaceBox(225, 45, 70, 90, 0.90f)
 			};
 
+			// Must NOT silently fall back to a 192-d color histogram when no verified recognition model is loaded.
 			var batched = analyzer.ExtractFaceEmbeddingsBatch(frame, boxes);
 			Assert.Equal(3, batched.Count);
 
 			for (int i = 0; i < boxes.Length; i++)
 			{
 				var single = analyzer.ExtractFaceEmbedding(frame, boxes[i]);
-				Assert.Equal(single.Length, batched[i].Length);
-				for (int k = 0; k < single.Length; k++)
-				{
-					Assert.Equal(single[k], batched[i][k], precision: 5);
-				}
+				Assert.Empty(batched[i]);
+				Assert.Empty(single);
 			}
 		}
 

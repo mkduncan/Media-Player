@@ -7,18 +7,29 @@ namespace MediaPlayer.FaceAnalysis
 	/// <summary>
 	/// Groups per-frame <see cref="FaceObservation"/> detections from a video into unique human subjects:
 	/// <list type="number">
-	///   <item>Builds within-shot <see cref="FaceTracklet"/> sequences via ByteTrack-style two-stage association
+	///   <item>Builds within-shot <see cref="FaceTracklet"/> sequences via two-stage association
 	///   (<see cref="FaceTrackletBuilder"/>) with quality-weighted L2-normalized tracklet embeddings.</item>
-	///   <item>Clusters tracklets across shots via average-linkage agglomerative clustering on cosine similarity,
-	///   enforcing the same-frame cannot-link constraint.</item>
-	///   <item>Runs a stricter second-pass centroid merge with an anti-chaining minimum-link guard.</item>
-	///   <item>Orders subjects stably by screen time descending, then first appearance ascending.</item>
+	///   <item>Clusters quality-gated core tracklets across shots via quality-weighted average-linkage
+	///   agglomerative clustering with a weighted 10th-percentile anti-chaining guard and same-frame cannot-link.</item>
+	///   <item>Runs a stricter second-pass centroid merge with the weighted 10th-percentile guard, attaches
+	///   remaining low-quality tracklets above threshold, and requires minimum evidence (>=2 detections or
+	///   >=1 high-quality detection) before promoting a cluster to a subject.</item>
+	///   <item>Orders subjects stably by screen time descending, then first appearance ascending, then observation count descending.</item>
 	/// </list>
 	/// </summary>
 	public static class FaceSubjectClusterer
 	{
-		/// <summary>Minimum cross-tracklet similarity guard during second-pass centroid merge to prevent chain-merging distinct people.</summary>
+		/// <summary>Weighted low-percentile cross-tracklet similarity guard during merge passes to prevent chain-merging distinct people.</summary>
 		public const float DefaultAntiChainMinSimilarity = 0.22f;
+
+		/// <summary>Minimum quality for a singleton tracklet to join core clustering before low-quality attachment.</summary>
+		public const float CoreTrackletMinQuality = 0.30f;
+
+		/// <summary>Minimum quality required for a 1-detection cluster to be promoted to a subject without a second detection.</summary>
+		public const float SingleDetectionMinQuality = 0.45f;
+
+		/// <summary>Quantile (0..1) of quality-weighted pairwise similarities used for the anti-chaining guard.</summary>
+		public const double AntiChainLinkageQuantile = 0.10;
 
 		private sealed class SubjectCluster
 		{
@@ -84,15 +95,15 @@ namespace MediaPlayer.FaceAnalysis
 
 			/// <summary>
 			/// Quality-weighted average-linkage cosine similarity across all tracklet pairs between two clusters,
-			/// plus the minimum cross-tracklet similarity for anti-chaining checks.
+			/// plus the quality-weighted low-percentile similarity for anti-chaining checks (so a single outlier
+			/// pair cannot veto merging two large clusters of the same identity).
 			/// </summary>
-			public static (float AverageSimilarity, float MinSimilarity, bool HasComparableEmbeddings)
+			public static (float AverageSimilarity, float LowPercentileSimilarity, bool HasComparableEmbeddings)
 				ComputeLinkageSimilarity(SubjectCluster a, SubjectCluster b)
 			{
 				double weightedSum = 0.0;
 				double totalPairWeight = 0.0;
-				float minSim = float.PositiveInfinity;
-				int pairs = 0;
+				var pairSims = new List<(float Sim, double Weight)>(a.Tracklets.Count * b.Tracklets.Count);
 
 				foreach (var ta in a.Tracklets)
 				{
@@ -106,17 +117,30 @@ namespace MediaPlayer.FaceAnalysis
 						double pairWeight = Math.Sqrt(wa * wb);
 						weightedSum += sim * pairWeight;
 						totalPairWeight += pairWeight;
-						if (sim < minSim) minSim = sim;
-						pairs++;
+						pairSims.Add((sim, pairWeight));
 					}
 				}
 
-				if (pairs == 0 || totalPairWeight <= 0.0)
+				if (pairSims.Count == 0 || totalPairWeight <= 0.0)
 				{
 					return (-1f, -1f, false);
 				}
 
-				return ((float)(weightedSum / totalPairWeight), minSim, true);
+				pairSims.Sort((x, y) => x.Sim.CompareTo(y.Sim));
+				double targetWeight = AntiChainLinkageQuantile * totalPairWeight;
+				double cumWeight = 0.0;
+				float lowPercentileSim = pairSims[0].Sim;
+				for (int i = 0; i < pairSims.Count; i++)
+				{
+					cumWeight += pairSims[i].Weight;
+					if (cumWeight >= targetWeight)
+					{
+						lowPercentileSim = pairSims[i].Sim;
+						break;
+					}
+				}
+
+				return ((float)(weightedSum / totalPairWeight), lowPercentileSim, true);
 			}
 
 			private void RecomputeCentroid()
@@ -175,34 +199,110 @@ namespace MediaPlayer.FaceAnalysis
 		public static IReadOnlyList<ClassifiedFaceSubject> Cluster(
 			IReadOnlyList<FaceObservation> observations,
 			float matchThreshold = Constants.FaceSubjectMatchCosineThreshold,
-			float mergeThreshold = Constants.FaceSubjectMergeCosineThreshold) =>
-			ClusterWithAssignments(observations, matchThreshold, mergeThreshold).Subjects;
+			float mergeThreshold = Constants.FaceSubjectMergeCosineThreshold,
+			bool includeAgeGender = true,
+			bool includeRace = true) =>
+			ClusterWithAssignments(observations, matchThreshold, mergeThreshold, includeAgeGender, includeRace).Subjects;
 
 		internal static (IReadOnlyList<ClassifiedFaceSubject> Subjects, int[] ObservationSubjectIds) ClusterWithAssignments(
 			IReadOnlyList<FaceObservation> observations,
 			float matchThreshold = Constants.FaceSubjectMatchCosineThreshold,
-			float mergeThreshold = Constants.FaceSubjectMergeCosineThreshold)
+			float mergeThreshold = Constants.FaceSubjectMergeCosineThreshold,
+			bool includeAgeGender = true,
+			bool includeRace = true)
 		{
 			if (observations == null || observations.Count == 0)
 			{
 				return (Array.Empty<ClassifiedFaceSubject>(), Array.Empty<int>());
 			}
 
-			// Step 1: within-shot ByteTrack-style tracklets with quality-weighted L2 embeddings.
+			// Step 1: within-shot two-stage tracklets with quality-weighted L2 embeddings.
 			var tracklets = FaceTrackletBuilder.BuildTracklets(observations, embeddingMatchThreshold: matchThreshold);
-			var clusters = new List<SubjectCluster>(tracklets.Count);
+
+			// Partition tracklets into quality-gated core tracklets and low-quality singletons so blurry stray
+			// detections cannot corrupt cluster centroids or spawn spurious subjects.
+			var coreClusters = new List<SubjectCluster>(tracklets.Count);
+			var lowQualityTracklets = new List<FaceTracklet>();
 			foreach (var tracklet in tracklets)
 			{
-				var cluster = new SubjectCluster();
-				cluster.AddTracklet(tracklet);
-				clusters.Add(cluster);
+				float maxQuality = tracklet.Members.Count > 0
+					? tracklet.Members.Max(m => m.Observation.QualityScore)
+					: 0f;
+				bool isCore = tracklet.Members.Count >= 2 || maxQuality >= CoreTrackletMinQuality;
+				if (isCore)
+				{
+					var cluster = new SubjectCluster();
+					cluster.AddTracklet(tracklet);
+					coreClusters.Add(cluster);
+				}
+				else
+				{
+					lowQualityTracklets.Add(tracklet);
+				}
 			}
 
-			// Step 2: average-linkage agglomerative clustering across shots with same-frame cannot-link.
-			RunAverageLinkageAgglomerative(clusters, matchThreshold);
+			List<SubjectCluster> clusters;
+			if (coreClusters.Count > 0)
+			{
+				// Step 2: average-linkage agglomerative clustering on core tracklets with same-frame cannot-link.
+				RunAverageLinkageAgglomerative(coreClusters, matchThreshold);
 
-			// Step 3: stricter second-pass centroid merge with anti-chaining guard.
-			ConsolidateByCentroid(clusters, Math.Max(matchThreshold, mergeThreshold), DefaultAntiChainMinSimilarity);
+				// Step 3: stricter second-pass centroid merge with weighted low-percentile anti-chaining guard.
+				ConsolidateByCentroid(coreClusters, Math.Max(matchThreshold, mergeThreshold), DefaultAntiChainMinSimilarity);
+
+				// Step 4: attach remaining low-quality tracklets to the nearest compatible core cluster above threshold.
+				float attachThreshold = MathF.Max(0.28f, matchThreshold * 0.85f);
+				foreach (var lowTracklet in lowQualityTracklets)
+				{
+					if (lowTracklet.Embedding.Length == 0) continue;
+					var temp = new SubjectCluster();
+					temp.AddTracklet(lowTracklet);
+
+					int bestCluster = -1;
+					float bestSim = attachThreshold;
+					for (int i = 0; i < coreClusters.Count; i++)
+					{
+						var candidate = coreClusters[i];
+						if (candidate.Centroid.Length != lowTracklet.Embedding.Length) continue;
+						if (candidate.SharesFrameWith(temp)) continue;
+						float sim = CosineSimilarity(candidate.Centroid, lowTracklet.Embedding);
+						if (sim >= bestSim)
+						{
+							bestSim = sim;
+							bestCluster = i;
+						}
+					}
+
+					if (bestCluster >= 0)
+					{
+						coreClusters[bestCluster].AddTracklet(lowTracklet);
+					}
+				}
+
+				clusters = coreClusters;
+			}
+			else
+			{
+				// Fallback when every detection in the video is low quality: cluster them together so repeated
+				// sightings of the same low-quality subject still form a cluster (minimum evidence filter below
+				// still drops isolated 1-detection noise).
+				clusters = new List<SubjectCluster>(lowQualityTracklets.Count);
+				foreach (var tracklet in lowQualityTracklets)
+				{
+					var cluster = new SubjectCluster();
+					cluster.AddTracklet(tracklet);
+					clusters.Add(cluster);
+				}
+
+				RunAverageLinkageAgglomerative(clusters, matchThreshold);
+				ConsolidateByCentroid(clusters, Math.Max(matchThreshold, mergeThreshold), DefaultAntiChainMinSimilarity);
+			}
+
+			// Step 5: require minimum evidence (>=2 detections or >=1 high-quality detection) before creating a subject.
+			clusters = clusters
+				.Where(c => c.Observations.Count >= 2 ||
+					c.Observations.Any(o => o.Observation.QualityScore >= SingleDetectionMinQuality))
+				.ToList();
 
 			// Estimate representative per-frame duration step for stable screen-time computation.
 			long nominalFrameStepMs = EstimateNominalFrameStepMs(observations);
@@ -215,8 +315,8 @@ namespace MediaPlayer.FaceAnalysis
 					AvgConf = c.Observations.Average(o => (double)o.Observation.Confidence)
 				})
 				.OrderByDescending(x => x.ScreenTimeMs)
-				.ThenByDescending(x => x.Cluster.Observations.Count)
 				.ThenBy(x => x.FirstSeenMs)
+				.ThenByDescending(x => x.Cluster.Observations.Count)
 				.ThenByDescending(x => x.AvgConf)
 				.ToList();
 
@@ -230,7 +330,9 @@ namespace MediaPlayer.FaceAnalysis
 					subjectId,
 					item.ScreenTimeMs,
 					item.Cluster.Centroid,
-					item.Cluster.Observations.Select(o => o.Observation).ToList()));
+					item.Cluster.Observations.Select(o => o.Observation).ToList(),
+					includeAgeGender,
+					includeRace));
 				foreach (var (origIdx, _) in item.Cluster.Observations)
 				{
 					assignments[origIdx] = subjectId;
@@ -259,9 +361,9 @@ namespace MediaPlayer.FaceAnalysis
 						if (b.Centroid.Length != a.Centroid.Length) continue;
 						if (a.SharesFrameWith(b)) continue;
 
-						var (avgSim, minSim, ok) = SubjectCluster.ComputeLinkageSimilarity(a, b);
+						var (avgSim, lowPercentileSim, ok) = SubjectCluster.ComputeLinkageSimilarity(a, b);
 						if (!ok) continue;
-						if (avgSim >= bestAvgSim && minSim >= DefaultAntiChainMinSimilarity * 0.75f)
+						if (avgSim >= bestAvgSim && lowPercentileSim >= DefaultAntiChainMinSimilarity * 0.75f)
 						{
 							bestAvgSim = avgSim;
 							bestA = i;
@@ -302,8 +404,8 @@ namespace MediaPlayer.FaceAnalysis
 						if (b.Centroid.Length != a.Centroid.Length) continue;
 						if (a.SharesFrameWith(b)) continue;
 
-						var (_, minSim, ok) = SubjectCluster.ComputeLinkageSimilarity(a, b);
-						if (!ok || minSim < antiChainMinSimilarity) continue;
+						var (_, lowPercentileSim, ok) = SubjectCluster.ComputeLinkageSimilarity(a, b);
+						if (!ok || lowPercentileSim < antiChainMinSimilarity) continue;
 
 						var sim = CosineSimilarity(a.Centroid, b.Centroid);
 						if (sim >= bestSim)
@@ -383,7 +485,9 @@ namespace MediaPlayer.FaceAnalysis
 			int subjectId,
 			long screenTimeMs,
 			float[] centroidEmbedding,
-			List<FaceObservation> observations)
+			List<FaceObservation> observations,
+			bool includeAgeGender = true,
+			bool includeRace = true)
 		{
 			long firstSeen = long.MaxValue;
 			long lastSeen = 0;
@@ -398,19 +502,25 @@ namespace MediaPlayer.FaceAnalysis
 				qualitySum += Math.Clamp(obs.QualityScore, 0f, 1f);
 			}
 
-			var ageResult = FaceAttributeAggregator.AggregateAge(observations);
-			var genderResult = FaceAttributeAggregator.AggregateCategorical(
-				observations,
-				FaceAttributeAggregator.ComputeObservationGenderProbabilities,
-				FaceModelLabelSet.InsightFaceGenderAge.GenderLabels,
-				FaceAttributeAggregator.GenderAbstainThreshold,
-				o => o.Gender);
-			var raceResult = FaceAttributeAggregator.AggregateCategorical(
-				observations,
-				FaceAttributeAggregator.ComputeObservationRaceProbabilities,
-				FaceModelLabelSet.FairFace.RaceLabels,
-				FaceAttributeAggregator.RaceAbstainThreshold,
-				o => o.Race);
+			var ageResult = includeAgeGender
+				? FaceAttributeAggregator.AggregateAge(observations)
+				: new CalibratedAgeResult(null, null, null, null, 0f, false, Array.Empty<float>());
+			var genderResult = includeAgeGender
+				? FaceAttributeAggregator.AggregateCategorical(
+					observations,
+					FaceAttributeAggregator.ComputeObservationGenderProbabilities,
+					FaceModelLabelSet.InsightFaceGenderAge.GenderLabels,
+					FaceAttributeAggregator.GenderAbstainThreshold,
+					o => o.Gender)
+				: new CalibratedAttributeResult(null, 0f, false, Array.Empty<float>());
+			var raceResult = includeRace
+				? FaceAttributeAggregator.AggregateCategorical(
+					observations,
+					FaceAttributeAggregator.ComputeObservationRaceProbabilities,
+					FaceModelLabelSet.FairFace.RaceLabels,
+					FaceAttributeAggregator.RaceAbstainThreshold,
+					o => o.Race)
+				: new CalibratedAttributeResult(null, 0f, false, Array.Empty<float>());
 
 			return new ClassifiedFaceSubject
 			{

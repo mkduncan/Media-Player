@@ -96,13 +96,18 @@ namespace MediaPlayer.FaceAnalysis
 		public const float DefaultMotionThreshold = 0.22f;
 		public const long DefaultTimeGapMs = 12_000;
 
-		/// <summary>Assigns a monotonically non-decreasing <c>ShotId</c> to each sampled frame.</summary>
+		/// <summary>
+		/// Assigns a monotonically non-decreasing <c>ShotId</c> to each sampled frame.
+		/// When <paramref name="maxTimeGapMs"/> is omitted, derives an adaptive time-gap limit
+		/// (<c>max(DefaultTimeGapMs, 2.5 * medianStepMs)</c>) so sparse sampling intervals on long videos
+		/// do not split every frame into an isolated 1-frame shot.
+		/// </summary>
 		public static int[] DetectShots(
 			IReadOnlyList<FrameVisualSignature> signatures,
 			IReadOnlyList<long> timestampsMs,
 			float histogramThreshold = DefaultHistogramThreshold,
 			float motionThreshold = DefaultMotionThreshold,
-			long maxTimeGapMs = DefaultTimeGapMs)
+			long? maxTimeGapMs = null)
 		{
 			ArgumentNullException.ThrowIfNull(signatures);
 			ArgumentNullException.ThrowIfNull(timestampsMs);
@@ -111,6 +116,8 @@ namespace MediaPlayer.FaceAnalysis
 			{
 				return Array.Empty<int>();
 			}
+
+			long effectiveMaxTimeGapMs = maxTimeGapMs ?? ComputeAdaptiveTimeGapMs(timestampsMs, count);
 
 			var shotIds = new int[count];
 			int currentShot = 0;
@@ -124,7 +131,7 @@ namespace MediaPlayer.FaceAnalysis
 					? timestampsMs[i] - timestampsMs[i - 1]
 					: 0;
 
-				if (histDist >= histogramThreshold || motion >= motionThreshold || dt >= maxTimeGapMs)
+				if (histDist >= histogramThreshold || motion >= motionThreshold || dt >= effectiveMaxTimeGapMs)
 				{
 					currentShot++;
 				}
@@ -133,6 +140,35 @@ namespace MediaPlayer.FaceAnalysis
 			}
 
 			return shotIds;
+		}
+
+		private static long ComputeAdaptiveTimeGapMs(IReadOnlyList<long> timestampsMs, int count)
+		{
+			int usable = Math.Min(count, timestampsMs.Count);
+			if (usable < 2)
+			{
+				return DefaultTimeGapMs;
+			}
+
+			var positiveGaps = new List<long>(usable - 1);
+			for (int i = 1; i < usable; i++)
+			{
+				long dt = timestampsMs[i] - timestampsMs[i - 1];
+				if (dt > 0)
+				{
+					positiveGaps.Add(dt);
+				}
+			}
+
+			if (positiveGaps.Count == 0)
+			{
+				return DefaultTimeGapMs;
+			}
+
+			positiveGaps.Sort();
+			long medianGap = positiveGaps[positiveGaps.Count / 2];
+			long scaled = (long)Math.Ceiling(medianGap * 2.5);
+			return Math.Max(DefaultTimeGapMs, scaled);
 		}
 	}
 

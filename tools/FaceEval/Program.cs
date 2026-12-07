@@ -44,6 +44,7 @@ namespace MediaPlayer.FaceEval
 			bool fitGrouping = false;
 			bool groupingReal = false;
 			bool liveConfig = false;
+			string? recModelChoice = null;
 			float[] alignZooms = { 1.00f, 1.08f, 1.15f, 1.22f };
 			float[] alignOffsetsX = { 0f };
 			float[] alignOffsetsY = { -4f, 0f, 4f };
@@ -117,6 +118,9 @@ namespace MediaPlayer.FaceEval
 					case "--live-config":
 						liveConfig = true;
 						break;
+					case "--rec-model" when i + 1 < args.Length:
+						recModelChoice = args[++i];
+						break;
 				}
 			}
 
@@ -125,7 +129,7 @@ namespace MediaPlayer.FaceEval
 			var yunetPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.YuNetFileName);
 			var scfrdPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloDetFileName);
 			var detPath = File.Exists(yunetPath) ? yunetPath : scfrdPath;
-			var recPath = ResolveRecognitionModelPath();
+			var recPath = ResolveRecognitionModelPath(recModelChoice);
 			var gaPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloGenderAgeFileName);
 			var ffPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.FairFaceEthnicityFileName);
 
@@ -306,10 +310,19 @@ namespace MediaPlayer.FaceEval
 			return 0;
 		}
 
-		private static string ResolveRecognitionModelPath()
+		private static string ResolveRecognitionModelPath(string? recModelChoice)
 		{
-			var buffalo = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloRecognitionFileName);
-			return buffalo;
+			if (string.Equals(recModelChoice, "arcface", StringComparison.OrdinalIgnoreCase))
+			{
+				return FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloRecognitionFileName);
+			}
+
+			if (string.Equals(recModelChoice, "sface", StringComparison.OrdinalIgnoreCase))
+			{
+				return FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.SFaceRecognitionFileName);
+			}
+
+			return FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.GetPreferredCachedRecognitionFileName());
 		}
 
 		private static float[] ParseFloatList(string csv) =>
