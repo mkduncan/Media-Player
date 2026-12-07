@@ -50,7 +50,7 @@ namespace MediaPlayer.FaceAnalysis
 	/// </summary>
 	public static class FaceScanMetadata
 	{
-		public const int ScannerVersion = 2;
+		public const int ScannerVersion = 3;
 		public const string KeyPrefix = "face_";
 		public const string ScanHashKey = "face_scan_hash";
 		public const string ScanModulesKey = "face_scan_modules";

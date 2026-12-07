@@ -78,7 +78,7 @@ namespace MediaPlayer.FaceAnalysis
 				overall >= DefaultAttributeMinQuality &&
 				sharpnessScore >= 0.20f &&
 				sizeScore >= 0.20f &&
-				poseScore >= 0.35f &&
+				poseScore >= 0.20f &&
 				lightingScore >= 0.35f &&
 				occlusionScore >= 0.40f;
 
@@ -161,27 +161,28 @@ namespace MediaPlayer.FaceAnalysis
 			float noseRelY = (-(nose.X - eyeMidX) * sin) + ((nose.Y - eyeMidY) * cos);
 			float mouthRelY = (-(mouthMidX - eyeMidX) * sin) + ((mouthMidY - eyeMidY) * cos);
 
-			// Yaw ratio: 0 = nose centered between eyes, >= 1.0 = nose reaches/crosses an eye (profile view).
+			// Yaw ratio: 0 = nose centered between eyes, >= 1.0 = nose reaches an eye, > 1.45 = extreme profile.
+			// Allow readable 3/4 views (handled by calibrated confidence abstention) while gating extreme side profiles.
 			float yawRatio = MathF.Abs(noseRelX) / (eyeDist * 0.5f);
-			float yawScore = yawRatio <= 0.25f
+			float yawScore = yawRatio <= 0.35f
 				? 1.0f
-				: Math.Clamp(1.0f - (yawRatio - 0.25f) / 0.85f, 0.10f, 1.0f);
+				: Math.Clamp(1.0f - (yawRatio - 0.35f) / 1.15f, 0.10f, 1.0f);
 
-			// Pitch ratio: canonical ArcFace frontal ratio (noseY / mouthY) is ~0.494.
+			// Pitch ratio: midpoint (0.53) between canonical ArcFace (0.494) and YuNet empirical frontal ratio (0.573).
 			float pitchScore = 0.25f;
 			if (mouthRelY > eyeDist * 0.35f)
 			{
 				float verticalRatio = noseRelY / mouthRelY;
-				float pitchDev = MathF.Abs(verticalRatio - 0.49f);
-				pitchScore = pitchDev <= 0.12f
+				float pitchDev = MathF.Abs(verticalRatio - 0.53f);
+				pitchScore = pitchDev <= 0.18f
 					? 1.0f
-					: Math.Clamp(1.0f - (pitchDev - 0.12f) / 0.38f, 0.15f, 1.0f);
+					: Math.Clamp(1.0f - (pitchDev - 0.18f) / 0.42f, 0.15f, 1.0f);
 			}
 
 			float combined = Math.Clamp(yawScore * 0.55f + pitchScore * 0.25f + rollScore * 0.20f, 0f, 1f);
-			if (yawRatio > 0.90f)
+			if (yawRatio > 1.45f)
 			{
-				combined *= 0.55f;
+				combined *= 0.35f;
 			}
 
 			return (combined, yawRatio, rollDeg);

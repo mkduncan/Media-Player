@@ -26,22 +26,23 @@ namespace MediaPlayer.FaceAnalysis
 	/// quality-weighted mean log-probability temporal aggregation, weighted median + IQR age estimation,
 	/// and calibrated abstention (<c>"uncertain"</c>).
 	///
-	/// All temperature scalars, ensemble weights, and abstention thresholds were fitted exclusively on the held-out
-	/// FairFace validation <c>calibration_125</c> split (n=699, rows 0..699) — never on the test split.
+	/// All temperature scalars, ensemble weights, and abstention thresholds were fitted exclusively on the
+	/// FairFace validation <c>calibration_125</c> split (n=616 quality-eligible faces from rows 0..699,
+	/// recorded in <c>docs/eval/calibration_fit.json</c>) — never on the held-out test split.
 	/// </summary>
 	public static class FaceAttributeAggregator
 	{
-		// Temperature-scaling constants fitted by NLL minimization on calibration_125 (n=699):
-		public const float RaceTemperature = 1.26f;
-		public const float FairFaceGenderTemperature = 1.14f;
+		// Temperature-scaling constants fitted by NLL minimization on calibration_125 (n=616 eligible, DlibPadding025):
+		public const float RaceTemperature = 1.20f;
+		public const float FairFaceGenderTemperature = 1.10f;
 		public const float GenderAgeGenderTemperature = 2.46f;
-		public const float GenderEnsembleFairFaceWeight = 0.72f;
-		public const float GenderEnsembleTemperature = 0.76f;
-		public const float FairFaceAgeTemperature = 1.04f;
+		public const float GenderEnsembleFairFaceWeight = 0.78f;
+		public const float GenderEnsembleTemperature = 0.80f;
+		public const float FairFaceAgeTemperature = 1.06f;
 		public const float GenderAgeGaussianSigmaYears = 11.0f;
 		public const float GenderAgeGaussianTemperature = 1.62f;
 
-		// Abstention thresholds tuned on calibration_125 selective-accuracy vs coverage curves:
+		// Abstention thresholds tuned on calibration_125 ensemble selective-accuracy vs coverage curves:
 		public const float RaceAbstainThreshold = 0.50f;
 		public const float GenderAbstainThreshold = 0.70f;
 		public const float AgeAbstainThreshold = 0.45f;
@@ -57,8 +58,8 @@ namespace MediaPlayer.FaceAnalysis
 
 		/// <summary>
 		/// Returns calibrated 2-class canonical <c>[Female, Male]</c> gender probabilities for a single observation.
-		/// When both FairFace and <c>genderage.onnx</c> logits are available, computes the winning calibrated
-		/// log-linear ensemble (<c>0.72 * logP_FairFace + 0.28 * logP_GenderAge</c>, <c>T=0.76</c>).
+		/// When both FairFace and <c>genderage.onnx</c> logits are available, computes the calibrated
+		/// log-linear ensemble (<c>0.78 * logP_FairFace + 0.22 * logP_GenderAge</c>, <c>T=0.80</c>).
 		/// </summary>
 		public static float[]? ComputeObservationGenderProbabilities(FaceObservation obs)
 		{

@@ -39,9 +39,11 @@ namespace MediaPlayer.FaceAnalysis
 		public const int GenderAgeAlignedSize = 96;
 
 		/// <summary>
-		/// Default 5-point landmark zoom and offsets for FairFace 224×224 alignment.
+		/// Default 5-point landmark template, zoom, and offsets for FairFace 224×224 alignment.
+		/// Uses the empirically fitted FairFace <c>padding=0.25</c> template (<c>zoom=1.00</c>).
 		/// </summary>
-		public const float DefaultFairFaceZoom = 1.15f;
+		public const FairFaceAlignmentTemplate DefaultFairFaceTemplate = FairFaceAlignmentTemplate.DlibPadding025;
+		public const float DefaultFairFaceZoom = 1.00f;
 		public const float DefaultFairFaceOffsetX = 0.0f;
 		public const float DefaultFairFaceOffsetY = 0.0f;
 		public const float DefaultFairFaceVerticalStretch = 1.0f;
@@ -60,17 +62,17 @@ namespace MediaPlayer.FaceAnalysis
 		};
 
 		/// <summary>
-		/// Dlib <c>get_face_chip(size=224, padding=0.25)</c> canonical 5-point reference landmarks
-		/// (derived from dlib's normalized mean face shape mapped by <c>(0.25 + u) / 1.5 * 224</c>:
-		/// left eye, right eye, nose tip, left mouth corner, right mouth corner).
+		/// Empirically fitted FairFace <c>padding=0.25</c> 224×224 canonical 5-point reference landmarks
+		/// (symmetrized median YuNet 5-point landmarks fitted strictly on 348 disjoint FairFace
+		/// <c>calibration_025</c> chips: left eye, right eye, nose tip, left mouth corner, right mouth corner).
 		/// </summary>
 		public static readonly PointF[] FairFaceDlib025Reference224 =
 		{
-			new(79.10f, 96.40f),
-			new(144.90f, 96.40f),
-			new(112.00f, 126.80f),
-			new(85.30f, 159.20f),
-			new(138.70f, 159.20f)
+			new(71.56f, 67.89f),
+			new(152.44f, 67.89f),
+			new(112.00f, 115.03f),
+			new(78.18f, 150.19f),
+			new(145.82f, 150.19f)
 		};
 
 		/// <summary>
@@ -81,7 +83,7 @@ namespace MediaPlayer.FaceAnalysis
 			DefaultFairFaceOffsetY,
 			DefaultFairFaceOffsetX,
 			DefaultFairFaceVerticalStretch,
-			FairFaceAlignmentTemplate.ArcFaceScaled);
+			DefaultFairFaceTemplate);
 
 		/// <summary>
 		/// Builds scaled 224×224 5-point reference landmarks around canvas center (112, 112) from either
@@ -92,7 +94,7 @@ namespace MediaPlayer.FaceAnalysis
 			float offsetY = DefaultFairFaceOffsetY,
 			float offsetX = DefaultFairFaceOffsetX,
 			float verticalStretch = DefaultFairFaceVerticalStretch,
-			FairFaceAlignmentTemplate template = FairFaceAlignmentTemplate.ArcFaceScaled)
+			FairFaceAlignmentTemplate template = DefaultFairFaceTemplate)
 		{
 			const float half = FairFaceAlignedSize * 0.5f;
 			const float baseScale = FairFaceAlignedSize / (float)AlignedSize;

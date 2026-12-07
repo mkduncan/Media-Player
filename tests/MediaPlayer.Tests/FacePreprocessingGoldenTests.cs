@@ -234,14 +234,14 @@ namespace MediaPlayer.Tests
 				Assert.InRange(MathF.Abs(FaceAligner.ArcFaceReference112[i].Y - expectedArcFace[i].Y), 0f, 0.1f);
 			}
 
-			// Exact Dlib 0.25-margin 224x224 5-point canonical template (ALN-R3 / ALN-R4).
+			// Empirically fitted FairFace 0.25-margin 224x224 5-point canonical template (ALN-R3 / ALN-R4).
 			var expectedDlib = new PointF[]
 			{
-				new(79.10f, 96.40f),
-				new(144.90f, 96.40f),
-				new(112.00f, 126.80f),
-				new(85.30f, 159.20f),
-				new(138.70f, 159.20f)
+				new(71.56f, 67.89f),
+				new(152.44f, 67.89f),
+				new(112.00f, 115.03f),
+				new(78.18f, 150.19f),
+				new(145.82f, 150.19f)
 			};
 			Assert.Equal(5, FaceAligner.FairFaceDlib025Reference224.Length);
 			for (int i = 0; i < 5; i++)

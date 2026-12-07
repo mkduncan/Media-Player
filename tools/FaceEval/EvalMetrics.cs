@@ -57,6 +57,8 @@ namespace MediaPlayer.FaceEval
 	{
 		public string Name { get; init; } = string.Empty;
 		public int TotalEvaluated { get; set; }
+		/// <summary>Number of detected faces that passed quality gating and produced a classifier prediction.</summary>
+		public int QualityEligibleCount { get; set; }
 		public int ConfidentCount { get; set; }
 		public int UncertainCount { get; set; }
 		public double Coverage => TotalEvaluated == 0 ? 0.0 : ConfidentCount / (double)TotalEvaluated;
@@ -64,6 +66,9 @@ namespace MediaPlayer.FaceEval
 		public double OverallAccuracy { get; set; }
 		public double Top1Accuracy { get; set; }
 		public ConfidenceInterval? Top1AccuracyCi { get; set; }
+		/// <summary>Forced-choice top-1 accuracy strictly among faces that passed quality gating.</summary>
+		public double QualityEligibleTop1Accuracy { get; set; }
+		public ConfidenceInterval? QualityEligibleTop1AccuracyCi { get; set; }
 		public double Top1MacroF1 { get; set; }
 		public ConfidenceInterval? Top1MacroF1Ci { get; set; }
 		public double SelectiveAccuracy { get; set; }
@@ -74,6 +79,8 @@ namespace MediaPlayer.FaceEval
 		public ConfidenceInterval? EceCi { get; set; }
 		public double? AdjacentBucketAccuracy { get; set; }
 		public double? Top1AdjacentBucketAccuracy { get; set; }
+		/// <summary>Forced-choice ±1 bucket accuracy strictly among faces that passed quality gating.</summary>
+		public double? QualityEligibleAdjacentBucketAccuracy { get; set; }
 		public double? MidpointMaeYears { get; set; }
 		public ConfidenceInterval? MidpointMaeCi { get; set; }
 		/// <summary>Fraction of samples whose ground-truth bucket midpoint lies within [PredictedAgeMin, PredictedAgeMax].</summary>
@@ -496,6 +503,8 @@ namespace MediaPlayer.FaceEval
 
 			int correctAll = 0;
 			int correctTop1 = 0;
+			int qualityEligible = 0;
+			int correctQualityEligibleTop1 = 0;
 			int confident = 0;
 			int correctConfident = 0;
 			int adjacentCorrect = 0;
@@ -520,6 +529,12 @@ namespace MediaPlayer.FaceEval
 				bool isTop1Correct = string.Equals(gt, s.Predicted, StringComparison.OrdinalIgnoreCase);
 				bool isCorrect = !s.IsUncertain && isTop1Correct;
 
+				bool hasPrediction = !string.IsNullOrWhiteSpace(s.Predicted) && !string.Equals(s.Predicted, "uncertain", StringComparison.OrdinalIgnoreCase);
+				if (hasPrediction)
+				{
+					qualityEligible++;
+					if (isTop1Correct) correctQualityEligibleTop1++;
+				}
 				if (isTop1Correct) correctTop1++;
 				if (isCorrect) correctAll++;
 				if (!s.IsUncertain)
@@ -560,13 +575,17 @@ namespace MediaPlayer.FaceEval
 						if (!s.IsUncertain) adjacentCorrect++;
 					}
 
-					double predYears = s.PredictedAgeYears ?? BucketToMidpointYears(s.Predicted);
-					double gtYears = BucketToMidpointYears(gt);
-					maeSum += Math.Abs(predYears - gtYears);
-					maeCount++;
+					if (s.PredictedAgeYears.HasValue || rawPredIdx >= 0)
+					{
+						double predYears = s.PredictedAgeYears ?? BucketToMidpointYears(s.Predicted);
+						double gtYears = BucketToMidpointYears(gt);
+						maeSum += Math.Abs(predYears - gtYears);
+						maeCount++;
+					}
 
 					if (s.PredictedAgeMin.HasValue && s.PredictedAgeMax.HasValue)
 					{
+						double gtYears = BucketToMidpointYears(gt);
 						intervalTotal++;
 						if (gtYears >= s.PredictedAgeMin.Value && gtYears <= s.PredictedAgeMax.Value)
 						{
@@ -576,6 +595,9 @@ namespace MediaPlayer.FaceEval
 				}
 			}
 
+			metrics.QualityEligibleCount = qualityEligible;
+			metrics.QualityEligibleTop1Accuracy = qualityEligible == 0 ? 0.0 : correctQualityEligibleTop1 / (double)qualityEligible;
+			metrics.QualityEligibleTop1AccuracyCi = qualityEligible == 0 ? null : WilsonInterval(correctQualityEligibleTop1, qualityEligible);
 			metrics.ConfidentCount = confident;
 			metrics.UncertainCount = samples.Count - confident;
 			metrics.CoverageCi = WilsonInterval(confident, samples.Count);
@@ -602,22 +624,25 @@ namespace MediaPlayer.FaceEval
 			{
 				metrics.AdjacentBucketAccuracy = confident == 0 ? 0.0 : adjacentCorrect / (double)confident;
 				metrics.Top1AdjacentBucketAccuracy = samples.Count == 0 ? 0.0 : top1AdjacentCorrect / (double)samples.Count;
+				metrics.QualityEligibleAdjacentBucketAccuracy = qualityEligible == 0 ? 0.0 : top1AdjacentCorrect / (double)qualityEligible;
 				metrics.MidpointMaeYears = maeCount == 0 ? 0.0 : maeSum / maeCount;
 				if (intervalTotal > 0)
 				{
 					metrics.AgeIntervalCoverage = intervalCovered / (double)intervalTotal;
 				}
-				if (bootstrapResamples > 0)
+				var maeSamples = samples.Where(x => x.PredictedAgeYears.HasValue || BucketIndex(x.Predicted) >= 0).ToList();
+				if (bootstrapResamples > 0 && maeSamples.Count > 0)
 				{
-					metrics.MidpointMaeCi = BootstrapInterval(samples, sub =>
+					metrics.MidpointMaeCi = BootstrapInterval(maeSamples, sub =>
 						sub.Average(x => Math.Abs((x.PredictedAgeYears ?? BucketToMidpointYears(x.Predicted)) - BucketToMidpointYears(x.GroundTruth))),
 						bootstrapResamples);
 				}
 			}
 
-			// Report ECE only when samples actually carry calibrated probabilities (NUM-R8).
+			// Report ECE whenever the model emitted calibrated probabilities (NUM-R8);
+			// quality-gated abstentions without a probability score are excluded rather than erasing ECE.
 			var probSamples = samples.Where(s => s.Confidence.HasValue && double.IsFinite(s.Confidence.Value)).ToList();
-			if (probSamples.Count == samples.Count)
+			if (probSamples.Count > 0)
 			{
 				metrics.ExpectedCalibrationError = ComputeEce(probSamples, bins: 10);
 				if (bootstrapResamples > 0)

@@ -233,7 +233,7 @@ namespace MediaPlayer.FaceEval
 			// 1. Detection evaluation (with warm repetitions separating decode from inference)
 			var detManifestPath = detManifestOverride ?? Path.Combine(datasetDir, "detection", "detection_manifest.json");
 			Console.WriteLine($"[FaceEval] Running Detection benchmark (IoU >= 0.50, reps={speedReps})...");
-			var (detReport, detTiming) = EvaluateDetection(detector, detManifestPath, speedReps);
+			var (detReport, detTiming) = EvaluateDetection(detector, detManifestPath, speedReps, analyzer.EnableSmallFaceTiling, analyzer.ScanDetectionScoreThreshold);
 			report.Detection = detReport;
 
 			// 2. Attributes evaluation on FairFace validation (full-frame 1.25 + direct aligned 0.25)
@@ -361,7 +361,11 @@ namespace MediaPlayer.FaceEval
 			var manifest = JsonSerializer.Deserialize<AttributesManifest>(File.ReadAllText(manifestPath), JsonOptions)
 				?? throw new InvalidDataException("Invalid attributes manifest.");
 			var dir025 = Path.Combine(datasetDir, "fairface_val_025");
-			var records = manifest.Test025.Take(sampleCount).ToList();
+			var records = manifest.Calibration025.Take(sampleCount).ToList();
+			if (records.Count == 0)
+			{
+				throw new InvalidDataException("attributes_manifest.json is missing calibration_025 rows; re-run fetch_eval_data.py so template fitting never touches held-out test_025.");
+			}
 			var xs = Enumerable.Range(0, 5).Select(_ => new List<double>()).ToArray();
 			var ys = Enumerable.Range(0, 5).Select(_ => new List<double>()).ToArray();
 
@@ -529,13 +533,28 @@ namespace MediaPlayer.FaceEval
 			var ffAgeList = new List<(float[] Logits, int GtIdx)>(cal.Count);
 			var pairedAgeList = new List<(float[] FfLogits, float GaYears, int GtIdx)>(cal.Count);
 
+			int detectedCount = 0;
+			int failOverall = 0, failSharp = 0, failSize = 0, failPose = 0, failLight = 0, failOccl = 0;
+			var lapVars = new List<double>(cal.Count);
 			for (int i = 0; i < cal.Count; i++)
 			{
 				var rec = cal[i];
 				using var bmp = LoadBitmap(Path.Combine(dir125, rec.File));
 				var obs = analyzer.AnalyzeFrameForScan(bmp, i, i * 1000L, extractEmbedding: false, estimateAgeGender: true, estimateRace: true);
 				if (obs.Count == 0) continue;
+				detectedCount++;
 				var best = PickCenterFace(obs, bmp.Width, bmp.Height);
+				var q = FaceQualityScorer.Assess(bmp, best.Box);
+				lapVars.Add(q.LaplacianVariance);
+				if (!q.IsGoodForAttributes)
+				{
+					if (q.OverallScore < FaceQualityScorer.DefaultAttributeMinQuality) failOverall++;
+					if (q.SharpnessScore < 0.20f) failSharp++;
+					if (q.SizeScore < 0.20f) failSize++;
+					if (q.PoseScore < 0.20f) failPose++;
+					if (q.LightingScore < 0.35f) failLight++;
+					if (q.OcclusionScore < 0.40f) failOccl++;
+				}
 
 				int gtRace = Array.IndexOf(EvalMetricsCalculator.CanonicalRaces, EvalMetricsCalculator.NormalizeRace(rec.Race));
 				int gtGender = Array.IndexOf(EvalMetricsCalculator.CanonicalGenders, EvalMetricsCalculator.NormalizeGender(rec.Gender));
@@ -558,7 +577,7 @@ namespace MediaPlayer.FaceEval
 				}
 			}
 
-			Console.WriteLine($"[CalFit] Extracted {raceLogitsList.Count}/{cal.Count} calibration faces.");
+			Console.WriteLine($"[CalFit] Extracted {raceLogitsList.Count}/{cal.Count} calibration faces (detected={detectedCount}, quality-gated={detectedCount - raceLogitsList.Count}: overall={failOverall}, sharp={failSharp}, size={failSize}, pose={failPose}, light={failLight}, occl={failOccl}, medLapVar={EvalMetricsCalculator.Median(lapVars):F1}).");
 
 			var (tRace, nllRaceBefore, nllRaceAfter, eceRaceBefore, eceRaceAfter, accRace) = FitTemperature(raceLogitsList);
 			var (tFfGender, nllFfGBefore, nllFfGAfter, eceFfGBefore, eceFfGAfter, accFfGender) = FitTemperature(ffGenderList);
@@ -950,9 +969,11 @@ namespace MediaPlayer.FaceEval
 		private static (DetectionEvalReport Report, DetectionTiming Timing) EvaluateDetection(
 			IFaceDetector detector,
 			string detManifestPath,
-			int warmReps) =>
+			int warmReps,
+			bool enableSmallFaceTiling = true,
+			float scoreThreshold = Constants.FaceScanMinDetectionScore) =>
 			EvaluateDetectionFn(
-				bmp => detector.Detect(bmp, enableSmallFaceTiling: true, scoreThresholdOverride: Constants.FaceScanMinDetectionScore),
+				bmp => detector.Detect(bmp, enableSmallFaceTiling: enableSmallFaceTiling, scoreThresholdOverride: scoreThreshold),
 				detManifestPath,
 				warmReps);
 
@@ -1780,6 +1801,8 @@ namespace MediaPlayer.FaceEval
 			public string Dataset { get; set; } = string.Empty;
 			[JsonPropertyName("calibration_125")]
 			public List<AttributeRecord> Calibration125 { get; set; } = new();
+			[JsonPropertyName("calibration_025")]
+			public List<AttributeRecord> Calibration025 { get; set; } = new();
 			[JsonPropertyName("test_125")]
 			public List<AttributeRecord> Test125 { get; set; } = new();
 			[JsonPropertyName("test_025")]

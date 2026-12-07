@@ -11,6 +11,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 
 if ([string]::IsNullOrWhiteSpace($ModelsDir)) {
     $ModelsDir = Join-Path $env:LOCALAPPDATA 'MediaPlayer\Models'
@@ -37,12 +38,12 @@ function Test-ModelHash([string]$name) {
 
 if (-not (Test-ModelHash 'face_detection_yunet_2023mar.onnx')) {
     Write-Host 'Downloading OpenCV YuNet detector (MIT, ~233 KB)...'
-    Invoke-WebRequest -Uri "https://github.com/opencv/opencv_zoo/raw/$openCvZooCommit/models/face_detection_yunet/face_detection_yunet_2023mar.onnx" -OutFile (Join-Path $ModelsDir 'face_detection_yunet_2023mar.onnx')
+    Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/opencv/opencv_zoo/raw/$openCvZooCommit/models/face_detection_yunet/face_detection_yunet_2023mar.onnx" -OutFile (Join-Path $ModelsDir 'face_detection_yunet_2023mar.onnx')
 }
 
 if (-not (Test-ModelHash 'face_recognition_sface_2021dec.onnx')) {
     Write-Host 'Downloading OpenCV SFace recognition model (Apache-2.0, ~37 MB)...'
-    Invoke-WebRequest -Uri "https://github.com/opencv/opencv_zoo/raw/$openCvZooCommit/models/face_recognition_sface/face_recognition_sface_2021dec.onnx" -OutFile (Join-Path $ModelsDir 'face_recognition_sface_2021dec.onnx')
+    Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/opencv/opencv_zoo/raw/$openCvZooCommit/models/face_recognition_sface/face_recognition_sface_2021dec.onnx" -OutFile (Join-Path $ModelsDir 'face_recognition_sface_2021dec.onnx')
 }
 
 if (-not (Test-ModelHash 'det_10g.onnx') -or -not (Test-ModelHash 'w600k_r50.onnx') -or -not (Test-ModelHash 'genderage.onnx')) {
@@ -50,7 +51,7 @@ if (-not (Test-ModelHash 'det_10g.onnx') -or -not (Test-ModelHash 'w600k_r50.onn
     $zip = Join-Path ([System.IO.Path]::GetTempPath()) ("buffalo_l_" + [Guid]::NewGuid().ToString('N') + '.zip')
     $ext = Join-Path ([System.IO.Path]::GetTempPath()) ("buffalo_l_" + [Guid]::NewGuid().ToString('N'))
     try {
-        Invoke-WebRequest -Uri 'https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip' -OutFile $zip
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip' -OutFile $zip
         Expand-Archive -Path $zip -DestinationPath $ext -Force
         foreach ($f in @('det_10g.onnx', 'w600k_r50.onnx', 'genderage.onnx')) {
             $found = Get-ChildItem -Path $ext -Filter $f -Recurse | Select-Object -First 1
@@ -65,7 +66,7 @@ if (-not (Test-ModelHash 'det_10g.onnx') -or -not (Test-ModelHash 'w600k_r50.onn
 
 if (-not (Test-ModelHash 'fairface_ethnicity.onnx')) {
     Write-Host 'Downloading FairFace ONNX model (~81 MB)...'
-    Invoke-WebRequest -Uri 'https://github.com/yakhyo/fairface-onnx/releases/download/weights/fairface.onnx' -OutFile (Join-Path $ModelsDir 'fairface_ethnicity.onnx')
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/yakhyo/fairface-onnx/releases/download/weights/fairface.onnx' -OutFile (Join-Path $ModelsDir 'fairface_ethnicity.onnx')
 }
 
 foreach ($name in ($expected.Keys | Sort-Object)) {

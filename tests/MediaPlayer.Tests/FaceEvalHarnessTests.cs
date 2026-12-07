@@ -60,9 +60,9 @@ namespace MediaPlayer.Tests
 					{
 						Name = "age",
 						TotalEvaluated = 100,
-						ConfidentCount = 60,
+						ConfidentCount = 75,
 						Top1Accuracy = 0.60,
-						Top1AdjacentBucketAccuracy = 0.96,
+						Top1AdjacentBucketAccuracy = 0.90,
 						ExpectedCalibrationError = 0.035
 					}
 				},
@@ -171,6 +171,19 @@ namespace MediaPlayer.Tests
 			Assert.Null(metrics.ExpectedCalibrationError);
 			Assert.Null(metrics.EceCi);
 			Assert.NotNull(metrics.Top1AccuracyCi);
+
+			// Mixed quality-gated skips (Confidence == null) + calibrated samples must still compute ECE over scored samples.
+			var mixed = new List<ClassificationSample>
+			{
+				new() { GroundTruth = "Female", Predicted = "Female", Confidence = 0.90, IsUncertain = false },
+				new() { GroundTruth = "Male", Predicted = "Male", Confidence = 0.85, IsUncertain = false },
+				new() { GroundTruth = "Female", Predicted = "uncertain", Confidence = null, IsUncertain = true }
+			};
+			var mixedMetrics = EvalMetricsCalculator.ComputeAttributeMetrics("gender", mixed, EvalMetricsCalculator.CanonicalGenders, bootstrapResamples: 50);
+			Assert.NotNull(mixedMetrics.ExpectedCalibrationError);
+			Assert.Equal(2, mixedMetrics.QualityEligibleCount);
+			Assert.Equal(1.0, mixedMetrics.QualityEligibleTop1Accuracy, precision: 6);
+			Assert.Equal(2.0 / 3.0, mixedMetrics.Coverage, precision: 6);
 		}
 
 		[Fact]

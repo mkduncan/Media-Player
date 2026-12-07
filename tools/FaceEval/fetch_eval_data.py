@@ -720,9 +720,11 @@ def main() -> int:
     test_recs = download_split("1.25", test_rows, dir_125)
     pool_recs = download_split("1.25", pool_rows, dir_125)
 
-    print(f"[3/4] Fetching {tight_count} matching FairFace 0.25 tight aligned crops for test split (start={test_start})...")
+    print(f"[3/4] Fetching {tight_count} matching FairFace 0.25 tight aligned crops for calibration (start={cal_start}) and test (start={test_start}) splits...")
+    rows_cal_025 = fetch_hf_rows("0.25", cal_start, tight_count)
     rows_025 = fetch_hf_rows("0.25", test_start, tight_count)
     dir_025 = out_root / "fairface_val_025"
+    cal_recs_025 = download_split("0.25", rows_cal_025, dir_025)
     recs_025 = download_split("0.25", rows_025, dir_025)
 
     attr_manifest = {
@@ -731,6 +733,7 @@ def main() -> int:
         "license": "CC-BY-4.0",
         "split": "validation",
         "calibration_125": cal_recs,
+        "calibration_025": cal_recs_025,
         "test_125": test_recs,
         "test_025": recs_025,
     }
@@ -753,6 +756,7 @@ def main() -> int:
         "test_range": [test_start, test_start + test_count - 1],
         "pool_range": [pool_start, pool_start + pool_count - 1],
         "calibration_count": len(cal_recs),
+        "calibration_025_count": len(cal_recs_025),
         "test_125_count": len(test_recs),
         "test_025_count": len(recs_025),
         "detection_scenes": len(det_meta["scenes"]),
@@ -765,6 +769,22 @@ def main() -> int:
         },
     }
     (out_root / "dataset_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+
+    checksum_files: dict[str, str] = {}
+    for rec in cal_recs + test_recs + pool_recs:
+        checksum_files[f"fairface_val_125/{rec['file']}"] = rec["sha256"]
+    for rec in cal_recs_025 + recs_025:
+        checksum_files[f"fairface_val_025/{rec['file']}"] = rec["sha256"]
+    for scene in det_meta["scenes"]:
+        checksum_files[f"detection/{scene['file']}"] = scene["sha256"]
+    for clip in grp_meta["clips"]:
+        checksum_files[f"grouping/{clip['video_file']}"] = clip["sha256"]
+    for rel_manifest, digest in summary["manifests_sha256"].items():
+        checksum_files[rel_manifest] = digest
+    (out_root / "checksums.json").write_text(
+        json.dumps({"dataset": HF_DATASET, "revision": HF_REVISION, "files": dict(sorted(checksum_files.items()))}, indent=2),
+        encoding="utf-8",
+    )
 
     if args.checksum_manifest:
         ok, errs = verify_checksum_manifest(out_root, Path(args.checksum_manifest))

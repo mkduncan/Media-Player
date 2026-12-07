@@ -86,7 +86,7 @@ namespace MediaPlayer.FaceAnalysis
 		public float FairFaceAlignmentVerticalStretch { get; set; } = FaceAligner.DefaultFairFaceVerticalStretch;
 
 		/// <summary>Canonical 5-point template used for FairFace 224×224 alignment.</summary>
-		public FairFaceAlignmentTemplate FairFaceAlignmentTemplate { get; set; } = FairFaceAlignmentTemplate.ArcFaceScaled;
+		public FairFaceAlignmentTemplate FairFaceAlignmentTemplate { get; set; } = FaceAligner.DefaultFairFaceTemplate;
 
 		/// <summary>Creates a <see cref="FacialAnalyzer"/> configured identically to the production playlist scanner (EVL-R6).</summary>
 		public static FacialAnalyzer CreateForPlaylistScan(
