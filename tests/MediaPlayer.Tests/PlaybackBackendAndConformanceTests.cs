@@ -384,7 +384,8 @@ namespace MediaPlayer.Tests
 					}
 					Assert.Single(backend.PositionWrites);
 					Assert.Equal(0.25f, backend.PositionWrites[0], precision: 3);
-					Assert.Equal("00:25 / 01:40", form.SeekBarForTests.AccessibilityObject.Value);
+					Assert.Equal(AccessibleRole.Slider, form.SeekBarForTests.AccessibilityObject.Role);
+					Assert.Equal("00:25 / 01:40", form.SeekBarForTests.AccessibilityObject.Description);
 				}
 				finally
 				{

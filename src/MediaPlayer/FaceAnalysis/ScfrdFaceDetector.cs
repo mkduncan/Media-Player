@@ -107,6 +107,11 @@ namespace MediaPlayer.FaceAnalysis
 						continue;
 					}
 
+					if (OverlapsBaseDetection(face, baseDetections))
+					{
+						continue;
+					}
+
 					merged.Add(face);
 				}
 			}
@@ -152,6 +157,54 @@ namespace MediaPlayer.FaceAnalysis
 				new Rectangle(x0, y1, tileW, tileH),
 				new Rectangle(x1, y1, tileW, tileH)
 			};
+		}
+
+		/// <summary>
+		/// Returns true when a small-face tile detection is already covered by a full-frame base detection
+		/// (nested sub-face or shifted partial crop with IoMin >= 0.45 or center inside a base face box),
+		/// preventing tiled passes from emitting duplicate phantom faces on large close-ups.
+		/// </summary>
+		internal static bool OverlapsBaseDetection(FaceBox tileFace, IReadOnlyList<FaceBox> baseDetections)
+		{
+			if (baseDetections.Count == 0)
+			{
+				return false;
+			}
+
+			var tileRect = tileFace.ToRectangleF();
+			float tileArea = tileRect.Width * tileRect.Height;
+			if (tileArea <= 0f)
+			{
+				return true;
+			}
+
+			float tileCx = tileRect.X + tileRect.Width * 0.5f;
+			float tileCy = tileRect.Y + tileRect.Height * 0.5f;
+
+			foreach (var baseFace in baseDetections)
+			{
+				var baseRect = baseFace.ToRectangleF();
+				float baseArea = baseRect.Width * baseRect.Height;
+				if (baseArea <= 0f)
+				{
+					continue;
+				}
+
+				var inter = RectangleF.Intersect(tileRect, baseRect);
+				if (inter.IsEmpty || inter.Width <= 0f || inter.Height <= 0f)
+				{
+					continue;
+				}
+
+				float interArea = inter.Width * inter.Height;
+				float minArea = MathF.Min(tileArea, baseArea);
+				if ((interArea / minArea) >= 0.45f || baseRect.Contains(tileCx, tileCy))
+				{
+					return true;
+				}
+			}
+
+			return false;
 		}
 
 		private static bool IsClippedOnInternalTileSeam(FaceBox face, Rectangle tile, Rectangle contentRect)

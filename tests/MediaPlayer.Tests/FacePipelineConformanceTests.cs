@@ -423,6 +423,24 @@ namespace MediaPlayer.Tests
 			}
 		}
 
+		[Fact]
+		public void OverlapsBaseDetection_SuppressesNestedTileDuplicates_AndKeepsAdjacentSmallFaces()
+		{
+			var baseFaces = new[] { new FaceBox(490f, 100f, 300f, 350f, 0.94f) };
+
+			// Nested partial sub-face detected inside the large close-up face (IoU ~ 0.32 < NMS 0.35, but IoMin = 1.0).
+			var nestedTileDup = new FaceBox(550f, 170f, 180f, 190f, 0.78f);
+			Assert.True(ScfrdFaceDetector.OverlapsBaseDetection(nestedTileDup, baseFaces));
+
+			// Shifted partial tile box whose center lies inside the large base box.
+			var shiftedTileDup = new FaceBox(420f, 150f, 180f, 200f, 0.74f);
+			Assert.True(ScfrdFaceDetector.OverlapsBaseDetection(shiftedTileDup, baseFaces));
+
+			// Distinct small face standing beside the large close-up face must be kept.
+			var adjacentSmallFace = new FaceBox(220f, 210f, 48f, 56f, 0.82f);
+			Assert.False(ScfrdFaceDetector.OverlapsBaseDetection(adjacentSmallFace, baseFaces));
+		}
+
 		// ----------------------------------------------------------------
 		// Helpers
 		// ----------------------------------------------------------------

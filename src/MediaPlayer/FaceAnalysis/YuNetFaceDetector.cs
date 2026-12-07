@@ -93,6 +93,11 @@ namespace MediaPlayer.FaceAnalysis
 						continue;
 					}
 
+					if (ScfrdFaceDetector.OverlapsBaseDetection(face, baseDetections))
+					{
+						continue;
+					}
+
 					merged.Add(face);
 				}
 			}
