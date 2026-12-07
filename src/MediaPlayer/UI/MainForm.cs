@@ -680,6 +680,17 @@ namespace MediaPlayer
 			};
 		}
 
+		internal Control FfmpegNoticeBarForTests => _ffmpegNoticeBar;
+		internal Label FfmpegNoticeLabelForTests => _ffmpegNoticeLabel;
+		internal TextBox FilterSearchTextBoxForTests => _filterSearchStrip.TextBox;
+		internal ToolStripStatusLabel StatusLabelForTests => _statusLabel;
+		internal StatusStrip StatusStripForTests => _statusStrip;
+		internal PlaylistListView PlaylistViewForTests => _playlistView;
+		internal bool IsFullscreenForTests => _isFullscreen;
+		internal bool IsMutedForTests => _isMuted;
+		internal int VolumeForTests => _volumeBar.Value;
+		internal void SetThemeForTests(UITheme theme) => SetTheme(theme);
+
 		private void SetupSplitContainer()
 		{
 			_splitContainer = new SplitContainer
@@ -698,7 +709,7 @@ namespace MediaPlayer
 				}
 			};
 
-			var playlistPanel = new Panel { Dock = DockStyle.Fill };
+			var playlistPanel = new Panel { Dock = DockStyle.Fill, AccessibleName = "Playlist container" };
 			_playlistLayout = new TableLayoutPanel
 			{
 				Dock = DockStyle.Fill,
@@ -751,7 +762,7 @@ namespace MediaPlayer
 			playlistPanel.Controls.Add(_playlistLayout);
 			_splitContainer.Panel1.Controls.Add(playlistPanel);
 
-			_videoHostPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black };
+			_videoHostPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black, AccessibleName = "Video container" };
 			_videoView = new VideoView { Dock = DockStyle.Fill, BackColor = Color.Black, AccessibleName = "Video" };
 			_videoView.SizeChanged += (_, __) =>
 			{
@@ -824,7 +835,7 @@ namespace MediaPlayer
 
 		private void SetupControlPanel()
 		{
-			_controlPanel = new Panel { Dock = DockStyle.Bottom, Height = 70 };
+			_controlPanel = new Panel { Dock = DockStyle.Bottom, Height = 70, AccessibleName = "Playback controls" };
 			var layout = new TableLayoutPanel
 			{
 				Dock = DockStyle.Fill,

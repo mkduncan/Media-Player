@@ -289,6 +289,130 @@ namespace MediaPlayer.Tests
 			Assert.Equal("First", loaded[0].Title);
 			Assert.Equal(61_000, loaded[0].DurationMs);
 		}
+
+		[Fact]
+		public void ParseXspfWithReport_FlagsTruncationAboveMaxEntries()
+		{
+			var sb = new StringBuilder();
+			sb.Append("<playlist version=\"1\" xmlns=\"http://xspf.org/ns/0/\"><trackList>");
+			for (int i = 0; i < PlaylistFiles.MaxEntries + 2; i++)
+			{
+				sb.Append("<track><location>file:///C:/v/").Append(i).Append(".mp4</location></track>");
+			}
+			sb.Append("</trackList></playlist>");
+
+			var result = PlaylistFiles.ParseXspfWithReport(Encoding.UTF8.GetBytes(sb.ToString()), @"C:\Lists");
+
+			Assert.Equal(PlaylistFiles.MaxEntries, result.Entries.Count);
+			Assert.True(result.Truncated);
+		}
+
+		[Fact]
+		public void ParseJsonWithReport_FlagsTruncationAboveMaxEntries()
+		{
+			var sb = new StringBuilder();
+			sb.Append('[');
+			for (int i = 0; i < PlaylistFiles.MaxEntries + 2; i++)
+			{
+				if (i > 0) sb.Append(',');
+				sb.Append("{\"FilePath\":\"C:\\\\v\\\\").Append(i).Append(".mp4\"}");
+			}
+			sb.Append(']');
+
+			var result = PlaylistFiles.ParseJsonWithReport(sb.ToString(), @"C:\Lists");
+
+			Assert.Equal(PlaylistFiles.MaxEntries, result.Entries.Count);
+			Assert.True(result.Truncated);
+		}
+
+		[Fact]
+		public void ParseJson_RejectsNestingDepth9_AndIgnoresDollarType()
+		{
+			// Depth 9 exceeds MaxDepth = 8 and must throw JsonReaderException.
+			const string deepJson = """[{"FilePath":"C:\\v\\a.mp4","Extra":{"a":{"b":{"c":{"d":{"e":{"f":{"g":1}}}}}}}}]""";
+			Assert.Throws<Newtonsoft.Json.JsonReaderException>(() => PlaylistFiles.ParseJson(deepJson, @"C:\Lists"));
+
+			// $type hints must be ignored safely (TypeNameHandling.None).
+			const string typedJson = """
+				[{
+				  "$type": "System.Diagnostics.Process, System.Diagnostics.Process",
+				  "FilePath": "C:\\v\\safe.mp4",
+				  "Title": "Safe Clip"
+				}]
+				""";
+			var entry = Assert.Single(PlaylistFiles.ParseJson(typedJson, @"C:\Lists"));
+			Assert.Equal(@"C:\v\safe.mp4", entry.FilePath);
+			Assert.Equal("Safe Clip", entry.Title);
+		}
+
+		[Fact]
+		public void Load_Utf16BomM3u_DecodesProperly()
+		{
+			var path = Path.Combine(_dir, "utf16.m3u");
+			var content = "#EXTM3U\r\n#EXTINF:42,Café Clip\r\nC:\\v\\café.mp4\r\n";
+			var preamble = Encoding.Unicode.GetPreamble();
+			var body = Encoding.Unicode.GetBytes(content);
+			var all = new byte[preamble.Length + body.Length];
+			Buffer.BlockCopy(preamble, 0, all, 0, preamble.Length);
+			Buffer.BlockCopy(body, 0, all, preamble.Length, body.Length);
+			File.WriteAllBytes(path, all);
+
+			var entry = Assert.Single(PlaylistFiles.Load(path));
+			Assert.Equal(@"C:\v\café.mp4", entry.FilePath);
+			Assert.Equal("Café Clip", entry.Title);
+			Assert.Equal(42_000, entry.DurationMs);
+		}
+
+		[Fact]
+		public void SaveThenLoad_JsonMetadataRoundTripsNonFaceKeys()
+		{
+			var path = Path.Combine(_dir, "meta.json");
+			var files = new List<VideoFileInfo>
+			{
+				new()
+				{
+					FilePath = @"C:\v\movie.mp4",
+					Filename = "movie.mp4",
+					Title = "Movie",
+					Artist = "Director",
+					Album = "Collection",
+					Genre = "Sci-Fi",
+					Comment = "Restored",
+					DurationMs = 95_000,
+					Metadata = new Dictionary<string, string>
+					{
+						["encoder"] = "Lavf61",
+						["custom_tag"] = "value-123"
+					}
+				}
+			};
+
+			PlaylistFiles.Save(path, files);
+			var loaded = Assert.Single(PlaylistFiles.Load(path));
+			Assert.Equal("Director", loaded.Artist);
+			Assert.Equal("Collection", loaded.Album);
+			Assert.Equal("Sci-Fi", loaded.Genre);
+			Assert.Equal("Restored", loaded.Comment);
+			Assert.NotNull(loaded.Metadata);
+			Assert.Equal("Lavf61", loaded.Metadata!["encoder"]);
+			Assert.Equal("value-123", loaded.Metadata["custom_tag"]);
+		}
+
+		[Fact]
+		public void Save_WhenValidationFails_LeavesExistingFileIntact()
+		{
+			var path = Path.Combine(_dir, "existing.m3u8");
+			const string original = "#EXTM3U\r\nC:\\v\\keep.mp4\r\n";
+			File.WriteAllText(path, original);
+
+			var tooMany = Enumerable.Range(0, PlaylistFiles.MaxEntries + 1)
+				.Select(i => new VideoFileInfo { FilePath = $@"C:\v\{i}.mp4", Filename = $"{i}.mp4" })
+				.ToList();
+
+			Assert.Throws<InvalidDataException>(() => PlaylistFiles.Save(path, tooMany));
+			Assert.Equal(original, File.ReadAllText(path));
+			Assert.False(File.Exists(path + ".tmp"));
+		}
 	}
 
 	public sealed class PathValidatorTests

@@ -87,17 +87,12 @@ namespace MediaPlayer
 
 		public void Cancel(BackgroundWorkKind kind)
 		{
-			lock (_stateLock)
-			{
-				if (_activeHandle?.Kind == kind && _activeCts.TryGetValue(_activeHandle.Id, out var activeCts))
-				{
-					try { activeCts.Cancel(); } catch (ObjectDisposedException) { }
-				}
-			}
-
+			CancellationTokenSource? activeToCancel = null;
 			var canceled = new List<WorkItem>();
 			lock (_stateLock)
 			{
+				// Drain queued jobs of this kind atomically BEFORE cancelling the active job so the worker
+				// cannot wake up on cancellation and start a queued job that is supposed to be cancelled.
 				var remaining = new List<WorkItem>();
 				while (_queue.TryDequeue(out var item))
 				{
@@ -107,6 +102,16 @@ namespace MediaPlayer
 				{
 					_queue.Enqueue(item);
 				}
+
+				if (_activeHandle?.Kind == kind && _activeCts.TryGetValue(_activeHandle.Id, out var activeCts))
+				{
+					activeToCancel = activeCts;
+				}
+			}
+
+			if (activeToCancel != null)
+			{
+				try { activeToCancel.Cancel(); } catch (ObjectDisposedException) { }
 			}
 
 			foreach (var item in canceled)

@@ -227,9 +227,16 @@ namespace MediaPlayer.Tests
 			}
 		}
 
-		// The referenced WinExe project's apphost is copied beside the test assembly.
-		private static string ResolveBuiltExecutablePath() =>
-			Path.Combine(AppContext.BaseDirectory, "MediaPlayer.exe");
+		// Allows CI to point the smoke test at the published single-file executable via MEDIAPLAYER_SMOKE_EXE_PATH.
+		private static string ResolveBuiltExecutablePath()
+		{
+			var overridePath = Environment.GetEnvironmentVariable("MEDIAPLAYER_SMOKE_EXE_PATH");
+			if (!string.IsNullOrWhiteSpace(overridePath))
+			{
+				return Path.GetFullPath(overridePath.Trim());
+			}
+			return Path.Combine(AppContext.BaseDirectory, "MediaPlayer.exe");
+		}
 
 		private const uint WmClose = 0x0010;
 

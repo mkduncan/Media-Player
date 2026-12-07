@@ -100,9 +100,9 @@ namespace MediaPlayer.Tests
 
 			Assert.True(await _db.UpsertFileAsync(fileInfo));
 			
-			// Act: Modify the file
-			await Task.Delay(100); // Ensure timestamp changes
+			// Act: Modify the file and advance its mtime explicitly (no timing sleep).
 			File.WriteAllText(testFile, "modified video content");
+			File.SetLastWriteTimeUtc(testFile, originalTime.AddSeconds(5));
 			
 			// Assert: Cache should be invalid because file modification time changed
 			var cached = await _db.GetCachedFileAsync(testFile);
@@ -277,7 +277,6 @@ namespace MediaPlayer.Tests
 			var cachedBefore = await _db.GetCachedDirectoryScanAsync(testDir, CancellationToken.None);
 			Assert.NotNull(cachedBefore);
 
-			await Task.Delay(50);
 			File.SetLastWriteTimeUtc(videoFile, DateTime.UtcNow.AddMinutes(5));
 
 			var cachedAfter = await _db.GetCachedDirectoryScanAsync(testDir, CancellationToken.None);

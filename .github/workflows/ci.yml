@@ -18,7 +18,7 @@ env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
-  FACE_MODELS_CACHE_KEY: face-models-v2-8f2383e4-5838f7fe-4c06341c-4fde69b1-9c8c47d4
+  FACE_MODELS_CACHE_KEY: face-models-v3-8f2383e4-0ba9fbfa-5838f7fe-4c06341c-4fde69b1-9c8c47d4
 
 jobs:
   build-test:
@@ -61,13 +61,31 @@ jobs:
         shell: pwsh
         run: pwsh tools/Ensure-FaceModels.ps1
 
-      - name: Test (zero skipped)
+      - name: Test with coverage
         run: >
           dotnet test MediaPlayer.sln -c Release --no-build
+          --collect:"XPlat Code Coverage"
           --logger "trx;LogFileName=results.trx"
           --results-directory TestResults
 
-      - name: Upload test results
+      - name: Verify zero skipped tests in results.trx
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $trxPath = 'TestResults/results.trx'
+          if (-not (Test-Path $trxPath)) { throw "Missing $trxPath" }
+          [xml]$trx = Get-Content $trxPath
+          $counters = $trx.TestRun.ResultSummary.Counters
+          $total = [int]$counters.total
+          $passed = [int]$counters.passed
+          $failed = [int]$counters.failed
+          $skipped = $total - $passed - $failed
+          Write-Host "TRX summary: total=$total passed=$passed failed=$failed skipped=$skipped"
+          if ($total -le 0) { throw "No tests executed in $trxPath." }
+          if ($failed -ne 0) { throw "$failed test(s) failed." }
+          if ($skipped -ne 0) { throw "$skipped test(s) were skipped; zero skipped tests are required." }
+
+      - name: Upload test results and coverage
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -99,17 +117,17 @@ jobs:
         shell: pwsh
         run: pwsh tools/Ensure-FaceModels.ps1
 
-      - name: Ensure FFmpeg, Python helpers, and fast CC-BY-4.0 dataset
+      - name: Ensure pinned FFmpeg, Python helpers, and verified eval dataset
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
-            choco install ffmpeg -y --no-progress
+            choco install ffmpeg --version=7.1.1 -y --no-progress
             $env:PATH = "$env:PATH;C:\ProgramData\chocolatey\bin"
             "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
           ffmpeg -version | Select-Object -First 1
-          python -m pip install --quiet requests pillow numpy
+          python -m pip install --quiet requests==2.32.3 pillow==11.1.0 numpy==2.2.3
           python tools/FaceEval/fetch_eval_data.py --fast
 
       - name: Run FaceEval accuracy floor check
@@ -130,8 +148,8 @@ jobs:
           retention-days: 14
 
   publish:
-    name: Publish win-x64
-    needs: build-test
+    name: Publish and smoke-test win-x64
+    needs: [build-test, face-eval-floor]
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 20
@@ -146,6 +164,15 @@ jobs:
 
       - name: Publish self-contained single file
         run: dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64
+
+      - name: Smoke-test published single-file executable
+        shell: pwsh
+        env:
+          MEDIAPLAYER_SMOKE_EXE_PATH: artifacts/publish/win-x64/MediaPlayer.exe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release `
+            --filter "FullyQualifiedName~BuiltExecutable_StartsReachesReadyAndShutsDownCleanly"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

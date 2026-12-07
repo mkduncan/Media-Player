@@ -6,16 +6,18 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
-  FACE_MODELS_CACHE_KEY: face-models-v2-8f2383e4-5838f7fe-4c06341c-4fde69b1-9c8c47d4
+  FACE_MODELS_CACHE_KEY: face-models-v3-8f2383e4-0ba9fbfa-5838f7fe-4c06341c-4fde69b1-9c8c47d4
 
 jobs:
   release:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -64,10 +66,40 @@ jobs:
         shell: pwsh
         run: pwsh tools/Ensure-FaceModels.ps1
 
-      - name: Test
-        run: dotnet test MediaPlayer.sln -c Release --no-build
+      - name: Test (zero skipped)
+        run: >
+          dotnet test MediaPlayer.sln -c Release --no-build
+          --logger "trx;LogFileName=results.trx"
+          --results-directory TestResults
 
-      - name: Publish
+      - name: Verify zero skipped tests in results.trx
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [xml]$trx = Get-Content 'TestResults/results.trx'
+          $counters = $trx.TestRun.ResultSummary.Counters
+          $total = [int]$counters.total
+          $passed = [int]$counters.passed
+          $failed = [int]$counters.failed
+          $skipped = $total - $passed - $failed
+          if ($total -le 0 -or $failed -ne 0 -or $skipped -ne 0) {
+            throw "Release test gate failed: total=$total passed=$passed failed=$failed skipped=$skipped"
+          }
+
+      - name: Run FaceEval accuracy floor gate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            $env:PATH = "$env:PATH;C:\ProgramData\chocolatey\bin"
+          }
+          python -m pip install --quiet requests==2.32.3 pillow==11.1.0 numpy==2.2.3
+          python tools/FaceEval/fetch_eval_data.py --fast
+          dotnet run --project tools/FaceEval/FaceEval.csproj -c Release -- --label release-floor --max-attr 120 --floor-check tools/FaceEval/accuracy-floor.json
+          if ($LASTEXITCODE -ne 0) { throw "FaceEval accuracy floor gate failed." }
+
+      - name: Publish and smoke-test single-file release
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -83,6 +115,11 @@ jobs:
             }
           }
 
+          $env:MEDIAPLAYER_SMOKE_EXE_PATH = (Resolve-Path (Join-Path $publishDir 'MediaPlayer.exe')).Path
+          dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build `
+            --filter "FullyQualifiedName~BuiltExecutable_StartsReachesReadyAndShutsDownCleanly"
+          if ($LASTEXITCODE -ne 0) { throw "Published executable smoke test failed." }
+
           $zipName = "MediaPlayer-$version-win-x64.zip"
           if (Test-Path $zipName) { Remove-Item $zipName -Force }
           Compress-Archive -Path "$publishDir/*" -DestinationPath $zipName
@@ -91,6 +128,11 @@ jobs:
           $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
           [System.IO.File]::WriteAllText((Join-Path $PWD 'SHA256SUMS.txt'), "$hash  $zipName`n", $utf8NoBom)
           Get-Content 'SHA256SUMS.txt'
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: 'MediaPlayer-*-win-x64.zip'
 
       - name: Create GitHub release
         env:

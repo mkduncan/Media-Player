@@ -35,8 +35,9 @@ namespace MediaPlayer.Tests
 
 			// Act
 			// Invoking ScanFilesAsync with non-existent file should gracefully handle and report Error or skip
+			// Use a synchronous IProgress<T> so assertions never race ThreadPool callbacks.
 			var progressReported = false;
-			var progress = new Progress<ScanProgress>(p =>
+			var progress = new SynchronousProgress<ScanProgress>(p =>
 			{
 				if (p.Status == ScanStatus.Error || p.Status == ScanStatus.Completed)
 				{
@@ -50,6 +51,11 @@ namespace MediaPlayer.Tests
 			// Assert
 			Assert.Empty(results); // Should safely return empty because file is invalid
 			Assert.True(progressReported);
+		}
+
+		private sealed class SynchronousProgress<T>(Action<T> onReport) : IProgress<T>
+		{
+			public void Report(T value) => onReport(value);
 		}
 
 		[Fact]

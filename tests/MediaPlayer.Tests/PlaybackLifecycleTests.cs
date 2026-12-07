@@ -1,6 +1,5 @@
 using System;
-using System.Collections.Generic;
-using System.Threading;
+using System.Collections.Concurrent;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -12,24 +11,33 @@ namespace MediaPlayer.Tests
 		public async Task Dispose_CancelsQueuedWorkAndRaisesCompletion()
 		{
 			var coordinator = new BackgroundWorkCoordinator();
-			var completed = new List<Guid>();
-			var holdActive = new ManualResetEventSlim(false);
-			coordinator.WorkCompleted += (handle, _) => completed.Add(handle.Id);
+			var completed = new ConcurrentBag<Guid>();
+			var activeStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+			var releaseActive = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+			var queuedCompleted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+			Guid queuedId = Guid.Empty;
+			coordinator.WorkCompleted += (handle, _) =>
+			{
+				completed.Add(handle.Id);
+				if (handle.Id == queuedId) queuedCompleted.TrySetResult(true);
+			};
 
 			coordinator.Enqueue(BackgroundWorkKind.MediaScan, async (_, ct) =>
 			{
-				holdActive.Wait(TimeSpan.FromSeconds(2));
+				activeStarted.TrySetResult(true);
+				await releaseActive.Task.WaitAsync(ct).ConfigureAwait(false);
 				ct.ThrowIfCancellationRequested();
-				await Task.CompletedTask;
 			});
 
-			await Task.Delay(50);
-			var queued = coordinator.Enqueue(BackgroundWorkKind.CacheCleanup, async (_, _) => await Task.CompletedTask);
+			await activeStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+			var queued = coordinator.Enqueue(BackgroundWorkKind.CacheCleanup, (_, _) => Task.CompletedTask);
+			queuedId = queued.Id;
 
 			coordinator.Dispose();
-			holdActive.Set();
+			releaseActive.TrySetResult(true);
 
-			await Task.Delay(100);
+			await queuedCompleted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 			Assert.Contains(queued.Id, completed);
 		}
 	}

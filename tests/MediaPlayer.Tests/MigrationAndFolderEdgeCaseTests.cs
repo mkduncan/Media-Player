@@ -25,39 +25,52 @@ namespace MediaPlayer.Tests
 			var tempDir = CreateTempDir();
 			try
 			{
-				// 1. Minimal v1.0.0 schema (no ThumbnailPath, no ProbingError, no Metadata, no Face* columns/tables)
-				var v10Path = Path.Combine(tempDir, "playlist_v10.db");
+				// 1. Exact schema shipped in v1.0.0 and v1.1.0:
+				//    MediaFiles(FilePath TEXT PRIMARY KEY, Filename TEXT, Directory TEXT, DurationMs INTEGER, LastPlayed TEXT)
+				//    with no user_version, no Face* columns, and no FaceSubjects / VideoFaceSubjects tables.
+				var v10Path = Path.Combine(tempDir, "playlist_v10_v11.db");
 				using (var conn = new SqliteConnection($"Data Source={v10Path};Pooling=False;"))
 				{
 					conn.Open();
 					using var cmd = new SqliteCommand(@"
 						CREATE TABLE MediaFiles (
-							Id INTEGER PRIMARY KEY AUTOINCREMENT,
-							FilePath TEXT UNIQUE NOT NULL,
-							Filename TEXT NOT NULL,
-							Extension TEXT,
+							FilePath TEXT PRIMARY KEY,
+							Filename TEXT,
 							Directory TEXT,
-							FileSize INTEGER,
-							LastModified TEXT,
 							DurationMs INTEGER,
-							Width INTEGER,
-							Height INTEGER
+							LastPlayed TEXT
 						);
-						INSERT INTO MediaFiles (FilePath, Filename, Extension, Directory, FileSize, LastModified, DurationMs, Width, Height)
-						VALUES ('C:\Videos\legacy_v10.mp4', 'legacy_v10.mp4', '.mp4', 'C:\Videos', 4096, '2026-01-01T00:00:00Z', 12000, 1920, 1080);",
+						CREATE INDEX idx_media_filename ON MediaFiles(Filename);
+						INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed)
+						VALUES ('C:\Videos\legacy_v10.mp4', 'legacy_v10.mp4', 'C:\Videos', 12000, '2026-01-01T00:00:00Z');",
 						conn);
 					cmd.ExecuteNonQuery();
 				}
 
 				using (var db = new PlaylistDatabase(v10Path))
 				{
+					Assert.Equal(PlaylistDatabase.CurrentSchemaVersion, db.GetSchemaVersion());
+
 					var loaded = await db.GetFileAsync(@"C:\Videos\legacy_v10.mp4");
 					Assert.NotNull(loaded);
 					Assert.Equal("legacy_v10.mp4", loaded!.Filename);
 					Assert.Equal(@"C:\Videos", loaded.Directory);
 					Assert.Equal(12000, loaded.DurationMs);
 
-					// New v1.2 FaceSubjects / VideoFaceSubjects tables must be ready immediately.
+					// UpsertFileAsync must succeed against the migrated table (writes LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata).
+					Assert.True(await db.UpsertFileAsync(new VideoFileInfo
+					{
+						FilePath = @"C:\Videos\post_migration_write.mp4",
+						Filename = "post_migration_write.mp4",
+						Directory = @"C:\Videos",
+						DurationMs = 9500,
+						Metadata = new Dictionary<string, string> { ["director"] = "Test" }
+					}));
+					var written = await db.GetFileAsync(@"C:\Videos\post_migration_write.mp4");
+					Assert.NotNull(written);
+					Assert.Equal("Test", written!.Metadata["director"]);
+
+					// New FaceSubjects / VideoFaceSubjects tables must be ready immediately.
 					var emb = new float[16];
 					emb[0] = 1f;
 					var resolved = await db.ResolveAndSaveVideoSubjectsAsync(
@@ -82,54 +95,53 @@ namespace MediaPlayer.Tests
 					Assert.Single(stored);
 				}
 
-				// 2. v1.1.0 schema with legacy v1 demographic labels ("SE Asian", "Latino/Hispanic") and old hash
-				var v11Path = Path.Combine(tempDir, "playlist_v11.db");
-				using (var conn = new SqliteConnection($"Data Source={v11Path};Pooling=False;"))
+				// 2. Pre-v1.2 schema carrying legacy face columns (with LastPlayed) and v1 demographic labels ("SE Asian", "Latino/Hispanic").
+				var v11FacePath = Path.Combine(tempDir, "playlist_v11_face.db");
+				using (var conn = new SqliteConnection($"Data Source={v11FacePath};Pooling=False;"))
 				{
 					conn.Open();
 					using var cmd = new SqliteCommand(@"
 						CREATE TABLE MediaFiles (
-							Id INTEGER PRIMARY KEY AUTOINCREMENT,
-							FilePath TEXT UNIQUE NOT NULL,
-							Filename TEXT NOT NULL,
-							Extension TEXT,
+							FilePath TEXT PRIMARY KEY,
+							Filename TEXT,
 							Directory TEXT,
-							FileSize INTEGER,
-							LastModified TEXT,
 							DurationMs INTEGER,
-							Metadata TEXT,
+							LastPlayed TEXT,
 							FaceScanHash TEXT,
-							FaceSubjectsSummary TEXT
+							FaceSubjectsSummary TEXT,
+							Metadata TEXT
 						);
-						INSERT INTO MediaFiles (FilePath, Filename, Extension, Directory, FileSize, LastModified, DurationMs, Metadata, FaceScanHash, FaceSubjectsSummary)
+						INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata)
 						VALUES (
 							'C:\Videos\legacy_v11.mp4',
 							'legacy_v11.mp4',
-							'.mp4',
 							'C:\Videos',
-							8192,
-							'2026-06-01T00:00:00Z',
 							18000,
-							'{""face_scan_hash"":""legacyv1hash"",""face_races"":""SE Asian, Latino/Hispanic"",""face_genders"":""Female, Male"",""face_ages"":""29, 44"",""face_subjects_count"":""2""}',
+							'2026-06-01T00:00:00Z',
 							'legacyv1hash',
-							'Subject 1 (Age 29, Female, SE Asian); Subject 2 (Age 44, Male, Latino/Hispanic)'
+							'Subject 1 (Age 29, Female, SE Asian); Subject 2 (Age 44, Male, Latino/Hispanic)',
+							'{""face_scan_hash"":""legacyv1hash"",""face_races"":""SE Asian, Latino/Hispanic"",""face_genders"":""Female, Male"",""face_ages"":""29, 44"",""face_subjects_count"":""2""}'
 						);",
 						conn);
 					cmd.ExecuteNonQuery();
 				}
 
-				using (var db = new PlaylistDatabase(v11Path))
+				using (var db = new PlaylistDatabase(v11FacePath))
 				{
+					Assert.Equal(PlaylistDatabase.CurrentSchemaVersion, db.GetSchemaVersion());
 					var loaded = await db.GetFileAsync(@"C:\Videos\legacy_v11.mp4");
 					Assert.NotNull(loaded);
 					Assert.Equal("SE Asian, Latino/Hispanic", loaded!.Metadata[FaceScanMetadata.RacesKey]);
 
-					// Both legacy and canonical v1.2 names must match without needing re-scan first.
+					// UpsertFileAsync must also succeed on migrated pre-v1.2 face DBs.
+					Assert.True(await db.UpsertFileAsync(loaded));
+
+					// Both legacy and canonical names must match without needing re-scan first.
 					Assert.True(PlaylistColumns.MatchesFilter(loaded, "race:southeast asian", PlaylistFilterField.All));
 					Assert.True(PlaylistColumns.MatchesFilter(loaded, "race:se asian", PlaylistFilterField.All));
 					Assert.True(PlaylistColumns.MatchesFilter(loaded, "race:latino", PlaylistFilterField.All));
 
-					// Legacy v1 scan hash must cleanly trigger an upgrade re-scan in v1.2.
+					// Legacy v1 scan hash must cleanly trigger an upgrade re-scan.
 					var v2Options = new FaceScanOptions(EstimateAgeGender: true, EstimateRace: true);
 					Assert.True(FaceScanMetadata.NeedsScan(loaded.Metadata, "any-current-file-hash", v2Options));
 				}

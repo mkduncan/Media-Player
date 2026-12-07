@@ -71,7 +71,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void KeyboardShortcuts_ListsAllDocumentedShortcutsWithoutDuplicates()
+		public void KeyboardShortcuts_ListsAllDocumentedShortcutsWithoutDuplicates_AndMatchesReadmeTable()
 		{
 			var shortcuts = MainForm.KeyboardShortcuts;
 			Assert.Equal(19, shortcuts.Count);
@@ -81,10 +81,173 @@ namespace MediaPlayer.Tests
 				Assert.False(string.IsNullOrWhiteSpace(s.Keys));
 				Assert.False(string.IsNullOrWhiteSpace(s.Action));
 			});
-			Assert.Contains(shortcuts, s => s.Keys == "Ctrl+F");
-			Assert.Contains(shortcuts, s => s.Keys.Contains("F11", StringComparison.Ordinal));
-			Assert.Contains(shortcuts, s => s.Keys == "Esc");
-			Assert.Contains(shortcuts, s => s.Keys == "F1");
+			// No duplicate normalized key descriptions.
+			var normalizedKeys = shortcuts.Select(s => NormalizeShortcutText(s.Keys)).ToList();
+			Assert.Equal(normalizedKeys.Count, normalizedKeys.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+
+			// Verify 1-to-1 sync with README.md ## Keyboard Shortcuts table.
+			var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+			var readmeLines = File.ReadAllLines(Path.Combine(repoRoot, "README.md"));
+			int tableStart = Array.FindIndex(readmeLines, l => l.Trim() == "| Group | Keys | Action |");
+			Assert.True(tableStart >= 0, "Could not locate Keyboard Shortcuts table in README.md.");
+			var readmeRows = new List<(string Group, string Keys, string Action)>();
+			for (int i = tableStart + 2; i < readmeLines.Length; i++)
+			{
+				var line = readmeLines[i].Trim();
+				if (!line.StartsWith('|')) break;
+				var parts = line.Split('|', StringSplitOptions.RemoveEmptyEntries).Select(p => p.Trim()).ToArray();
+				if (parts.Length >= 3)
+				{
+					readmeRows.Add((parts[0], NormalizeShortcutText(parts[1]), NormalizeShortcutText(parts[2])));
+				}
+			}
+
+			Assert.Equal(shortcuts.Count, readmeRows.Count);
+			for (int i = 0; i < shortcuts.Count; i++)
+			{
+				Assert.Equal(shortcuts[i].Group, readmeRows[i].Group);
+				Assert.Equal(NormalizeShortcutText(shortcuts[i].Keys), readmeRows[i].Keys);
+				Assert.Equal(NormalizeShortcutText(shortcuts[i].Action), readmeRows[i].Action);
+			}
+		}
+
+		private static string NormalizeShortcutText(string text) =>
+			string.Join(" ", text.Replace("`", string.Empty, StringComparison.Ordinal)
+				.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+		[Fact]
+		public void MainForm_KeyDownAndMenuShortcuts_HandleAllDocumentedShortcuts()
+		{
+			StaTestHelper.Run(() =>
+			{
+				var tempDir = Path.Combine(Path.GetTempPath(), $"mp_keys_{Guid.NewGuid():N}");
+				Directory.CreateDirectory(tempDir);
+				try
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					using var backend = new FakePlaybackBackend { Length = 100_000, Time = 50_000, HasMedia = true, IsPlaying = true };
+					using var form = new MainForm { SkipFileExistenceCheckForTests = true };
+					form.InitializeForTestsWithBackend(backend);
+
+					// Single-key and modifier shortcuts handled by OnMainFormKeyDown:
+					void AssertKeyHandled(Keys key)
+					{
+						var args = new KeyEventArgs(key);
+						form.InvokeKeyDownForTests(args);
+						Assert.True(args.Handled, $"Expected OnMainFormKeyDown to handle {key}.");
+					}
+
+					AssertKeyHandled(Keys.Space);
+					AssertKeyHandled(Keys.N);
+					AssertKeyHandled(Keys.P);
+					AssertKeyHandled(Keys.Right);
+					AssertKeyHandled(Keys.Left);
+					AssertKeyHandled(Keys.Shift | Keys.Right);
+					AssertKeyHandled(Keys.Shift | Keys.Left);
+					AssertKeyHandled(Keys.OemCloseBrackets);
+					AssertKeyHandled(Keys.OemOpenBrackets);
+					AssertKeyHandled(Keys.Up);
+					AssertKeyHandled(Keys.Down);
+					AssertKeyHandled(Keys.Control | Keys.Up);
+					AssertKeyHandled(Keys.Control | Keys.Down);
+					AssertKeyHandled(Keys.M);
+					Assert.True(form.IsMutedForTests);
+					AssertKeyHandled(Keys.M);
+					Assert.False(form.IsMutedForTests);
+					AssertKeyHandled(Keys.F);
+					Assert.True(form.IsFullscreenForTests);
+					AssertKeyHandled(Keys.Escape);
+					Assert.False(form.IsFullscreenForTests);
+					AssertKeyHandled(Keys.F11);
+					Assert.True(form.IsFullscreenForTests);
+					AssertKeyHandled(Keys.Escape);
+
+					// Menu-bound ShortcutKeys:
+					var menuKeys = EnumerateMenuItems(form).Select(m => m.ShortcutKeys).Where(k => k != Keys.None).ToHashSet();
+					Assert.Contains(Keys.Control | Keys.P, menuKeys);
+					Assert.Contains(Keys.Control | Keys.Shift | Keys.S, menuKeys);
+					Assert.Contains(Keys.Control | Keys.N, menuKeys);
+					Assert.Contains(Keys.Control | Keys.B, menuKeys);
+					Assert.Contains(Keys.Control | Keys.O, menuKeys);
+					Assert.Contains(Keys.Control | Keys.Shift | Keys.O, menuKeys);
+					Assert.Contains(Keys.Control | Keys.L, menuKeys);
+					Assert.Contains(Keys.Control | Keys.S, menuKeys);
+					Assert.Contains(Keys.F11, menuKeys);
+					Assert.Contains(Keys.F1, menuKeys);
+				}
+				finally
+				{
+					try { Directory.Delete(tempDir, recursive: true); } catch { }
+				}
+			});
+		}
+
+		[Fact]
+		public void MainForm_LiveControlColorsPanelsAndTabOrder_MeetAccessibilityRequirements()
+		{
+			StaTestHelper.Run(() =>
+			{
+				var tempDir = Path.Combine(Path.GetTempPath(), $"mp_live_a11y_{Guid.NewGuid():N}");
+				Directory.CreateDirectory(tempDir);
+				try
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+
+					// Check live control contrast directly from constructed controls across every theme (App1-E10).
+					foreach (var theme in Enum.GetValues<UITheme>())
+					{
+						form.SetThemeForTests(theme);
+						var noticeRatio = ThemeManager.ContrastRatio(form.FfmpegNoticeLabelForTests.ForeColor, form.FfmpegNoticeBarForTests.BackColor);
+						Assert.True(noticeRatio >= 4.5, $"FFmpeg notice bar failed 4.5:1 contrast in {theme}: {noticeRatio:F2}:1");
+
+						var filterRatio = ThemeManager.ContrastRatio(form.FilterSearchTextBoxForTests.ForeColor, form.FilterSearchTextBoxForTests.BackColor);
+						Assert.True(filterRatio >= 4.5, $"Filter input failed 4.5:1 contrast in {theme}: {filterRatio:F2}:1");
+
+						var statusRatio = ThemeManager.ContrastRatio(form.StatusLabelForTests.ForeColor, form.StatusStripForTests.BackColor);
+						Assert.True(statusRatio >= 4.5, $"Status label failed 4.5:1 contrast in {theme}: {statusRatio:F2}:1");
+
+						var listRatio = ThemeManager.ContrastRatio(form.PlaylistViewForTests.ForeColor, form.PlaylistViewForTests.BackColor);
+						Assert.True(listRatio >= 4.5, $"Playlist list failed 4.5:1 contrast in {theme}: {listRatio:F2}:1");
+					}
+
+					// Include Panel controls with AccessibleName in the checked control set.
+					var namedPanels = EnumerateControls(form).OfType<Panel>().Where(p => !string.IsNullOrWhiteSpace(p.AccessibleName)).ToList();
+					Assert.NotEmpty(namedPanels);
+					Assert.Contains(namedPanels, p => p.AccessibleName == "Playback controls");
+					Assert.Contains(namedPanels, p => p.AccessibleName == "Playlist container");
+					Assert.Contains(namedPanels, p => p.AccessibleName == "Video container");
+
+					// Verify TabStop controls are reachable via WinForms tab-order traversal (including nested ContainerControls like SplitContainer).
+					var tabStops = EnumerateTabOrder(form).ToList();
+					Assert.Contains(form.PlaylistViewForTests, tabStops);
+					Assert.Contains(form.SeekBarForTests, tabStops);
+				}
+				finally
+				{
+					try { Directory.Delete(tempDir, recursive: true); } catch { }
+				}
+			});
+		}
+
+		private static IEnumerable<Control> EnumerateTabOrder(Control container)
+		{
+			foreach (var child in container.Controls.Cast<Control>().OrderBy(c => c.TabIndex))
+			{
+				if (child.TabStop && child.Enabled)
+				{
+					yield return child;
+				}
+				if (child.HasChildren)
+				{
+					foreach (var nested in EnumerateTabOrder(child))
+					{
+						yield return nested;
+					}
+				}
+			}
 		}
 
 		[Fact]
@@ -314,7 +477,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void PlaylistOperations_ScaleCleanlyOn25000Items()
+		public void PlaylistInMemorySortIndexAndFilter_ScaleCleanlyOn25000Items()
 		{
 			const int count = 25_000;
 			var items = new List<VideoFileInfo>(count);
@@ -346,6 +509,61 @@ namespace MediaPlayer.Tests
 
 			var filtered = sorted.Where(f => PlaylistColumns.MatchesFilter(f, "codec:hevc", PlaylistFilterField.All)).ToList();
 			Assert.Equal(count / 3, filtered.Count);
+		}
+
+		[Fact]
+		[Trait("Category", "Scale")]
+		public void PlaylistListView_RefreshPlaylistViewAsync_ScalesCleanlyOn25000Items()
+		{
+			StaTestHelper.Run(() =>
+			{
+				var tempDir = Path.Combine(Path.GetTempPath(), $"mp_scale25k_{Guid.NewGuid():N}");
+				Directory.CreateDirectory(tempDir);
+				try
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					const int count = 25_000;
+					var items = new List<VideoFileInfo>(count);
+					for (int i = 0; i < count; i++)
+					{
+						items.Add(new VideoFileInfo
+						{
+							FilePath = $@"C:\Library\Sub{i / 500}\clip_{i:D5}.mp4",
+							Filename = $"clip_{i:D5}.mp4",
+							Extension = ".mp4",
+							Directory = $@"C:\Library\Sub{i / 500}",
+							DurationMs = (i % 600) * 1000L,
+							VideoCodec = (i % 3) switch { 0 => "h264", 1 => "hevc", _ => "vp9" },
+							Width = 1920,
+							Height = 1080
+						});
+					}
+
+					// Exercise real PlaylistDatabase batch upsert + real PlaylistListView RefreshPlaylistViewAsync.
+					using var db = new PlaylistDatabase(Path.Combine(tempDir, "playlist.db"));
+					var dbSw = System.Diagnostics.Stopwatch.StartNew();
+					var (succeeded, failed) = db.UpsertFilesAsync(items).GetAwaiter().GetResult();
+					dbSw.Stop();
+					Assert.Equal(count, succeeded);
+					Assert.Equal(0, failed);
+
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+
+					var uiSw = System.Diagnostics.Stopwatch.StartNew();
+					StaTestHelper.WaitPumping(form.RefreshPlaylistViewForTestsAsync(items, clearFirst: true), TimeSpan.FromSeconds(45));
+					uiSw.Stop();
+
+					Assert.Equal(count, form.PlaylistViewForTests.Items.Count);
+					Assert.True(uiSw.Elapsed < TimeSpan.FromSeconds(30),
+						$"RefreshPlaylistViewAsync for {count} items took {uiSw.Elapsed.TotalSeconds:F2}s (limit 30s).");
+				}
+				finally
+				{
+					try { Directory.Delete(tempDir, recursive: true); } catch { }
+				}
+			}, TimeSpan.FromSeconds(60));
 		}
 
 		[Fact]

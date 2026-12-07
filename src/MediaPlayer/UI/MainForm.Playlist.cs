@@ -838,6 +838,9 @@ namespace MediaPlayer
 			return item;
 		}
 
+		internal Task RefreshPlaylistViewForTestsAsync(List<VideoFileInfo> snapshot, bool clearFirst = true) =>
+			RefreshPlaylistViewAsync(snapshot, clearFirst);
+
 		private void UpdatePlaylistView(IEnumerable<VideoFileInfo>? files = null)
 		{
 			var snapshot = files?.ToList() ?? GetVisiblePlaylistSnapshot();
