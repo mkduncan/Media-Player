@@ -14,9 +14,9 @@ Status values:
 | Scope | Total Items | Closed (Code) | Closed (Doc) | In Progress / Pending High-Resource Run | Owner / External | Open |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Appendix 1 (Player, Library, UI, Security) | 40 | 34 | 0 | 0 | 0 | 6 |
-| Appendix 2 (Face Analysis, Eval, Privacy, Models) | 46 | 6 | 0 | 0 | 0 | 40 |
+| Appendix 2 (Face Analysis, Eval, Privacy, Models) | 46 | 16 | 0 | 4 | 0 | 26 |
 | Part A (CI, Licensing, Features, Release Hygiene) | 10 | 1 | 0 | 0 | 0 | 9 |
-| **Total** | **96** | **41** | **0** | **0** | **0** | **55** |
+| **Total** | **96** | **51** | **0** | **4** | **0** | **41** |
 
 ## Overlaps Reconciled
 
@@ -72,18 +72,18 @@ Status values:
 
 | ID | Finding / Req | Area | Status | Commit | Guarding Test / Notes |
 | --- | --- | --- | --- | --- | --- |
-| App1-E1 | F11 | Real `PlaylistListView` + DB scaling test (plus honestly named in-memory sort test) | CLOSED_CODE | phase4-tests-ci | `PlaylistInMemorySortIndexAndFilter_ScaleCleanlyOn25000Items`, `PlaylistListView_RefreshPlaylistViewAsync_ScalesCleanlyOn25000Items` (`Category=Scale`) |
-| App1-E2 | F11 | Remove fixed `Task.Delay` waits from coordinator, lifecycle, and cache-clearing tests; assert non-overlap | CLOSED_CODE | phase4-tests-ci | `BackgroundWorkCoordinatorTests.Enqueue_NeverOverlapsConcurrentJobs` (+ fixed atomic queue drain in `Cancel(kind)`), `PlaybackLifecycleTests`, `CacheClearingTests` |
-| App1-E3 | F11 / ARCH-R32 | Rebuild `v1.0.0`/`v1.1.0` migration fixtures from real released schemas + `UpsertFileAsync` | CLOSED_CODE | phase4-tests-ci | `MigrationAndFolderEdgeCaseTests.PlaylistDatabase_MigratesV10AndV11SchemasPreservingExistingRows` |
+| App1-E1 | F11 | Real `PlaylistListView` + DB scaling test (plus honestly named in-memory sort test) | CLOSED_CODE | `54298cd` | `PlaylistInMemorySortIndexAndFilter_ScaleCleanlyOn25000Items`, `PlaylistListView_RefreshPlaylistViewAsync_ScalesCleanlyOn25000Items` (`Category=Scale`) |
+| App1-E2 | F11 | Remove fixed `Task.Delay` waits from coordinator, lifecycle, and cache-clearing tests; assert non-overlap | CLOSED_CODE | `54298cd` | `BackgroundWorkCoordinatorTests.Enqueue_NeverOverlapsConcurrentJobs` (+ fixed atomic queue drain in `Cancel(kind)`), `PlaybackLifecycleTests`, `CacheClearingTests` |
+| App1-E3 | F11 / ARCH-R32 | Rebuild `v1.0.0`/`v1.1.0` migration fixtures from real released schemas + `UpsertFileAsync` | CLOSED_CODE | `54298cd` | `MigrationAndFolderEdgeCaseTests.PlaylistDatabase_MigratesV10AndV11SchemasPreservingExistingRows` |
 | App1-E4 | F11 | Add playback backend seam + unit tests (play/pause/stop/next/prev/repeat-one/retries/seek/speed) | CLOSED_CODE | `110b7c0` | `IPlaybackBackend` + `PlaybackBackendAndConformanceTests.MainForm_PlaybackSeam_CoversTransportRepeatErrorsSeekSpeedAndTracks` |
-| App1-E5 | F11 / RD-R75 | Key-handler tests for all documented shortcuts + README table sync test | CLOSED_CODE | phase4-tests-ci | `KeyboardShortcuts_ListsAllDocumentedShortcutsWithoutDuplicates_AndMatchesReadmeTable`, `MainForm_KeyDownAndMenuShortcuts_HandleAllDocumentedShortcuts` |
+| App1-E5 | F11 / RD-R75 | Key-handler tests for all documented shortcuts + README table sync test | CLOSED_CODE | `54298cd` | `KeyboardShortcuts_ListsAllDocumentedShortcutsWithoutDuplicates_AndMatchesReadmeTable`, `MainForm_KeyDownAndMenuShortcuts_HandleAllDocumentedShortcuts` |
 | App1-E6 | F11 / ARCH-R34 | `ThumbnailCache` fake-runner tests (mtime key, `.partial.png` cleanup, LRU eviction) | CLOSED_CODE | `efb8d9a` | `FfmpegProcessRunnerTests.ThumbnailCache_KeyTracksMtime_CleansPartialOnFailure_AndEvictsLru` |
-| App1-E7 | F11 / SEC-R2, SEC-R4 | Playlist format tests (100k limit, JSON depth 9, `$type`, UTF-16 M3U, metadata round-trip, atomic save failure) | CLOSED_CODE | phase4-tests-ci | `PlaylistFilesTests`: XSPF/JSON/M3U `MaxEntries`, depth 9, `$type`, UTF-16 M3U, metadata round-trip, atomic save failure |
+| App1-E7 | F11 / SEC-R2, SEC-R4 | Playlist format tests (100k limit, JSON depth 9, `$type`, UTF-16 M3U, metadata round-trip, atomic save failure) | CLOSED_CODE | `54298cd` | `PlaylistFilesTests`: XSPF/JSON/M3U `MaxEntries`, depth 9, `$type`, UTF-16 M3U, metadata round-trip, atomic save failure |
 | App1-E8 | F11 / SEC-R12, ARCH-R33 | SQLite code-11 page-corruption test (both DBs) and network `TRUNCATE` journal test | CLOSED_CODE | `110b7c0` | `PlaybackBackendAndConformanceTests.Databases_RecoverFromPostOpenCode11PageCorruption_AndNetworkCacheUsesTruncateJournal` |
-| App1-E9 | F11 / ARCH-R21 | Assert killed PID exited in timeout test; synchronous `IProgress<T>` in `NegativeTests` | CLOSED_CODE | phase4-tests-ci | `FfmpegProcessRunnerTests.RunAsync_TimesOutAndKillsProcess` + `NegativeTests.SynchronousProgress<T>` |
-| App1-E10 | F11 / A11Y-R1, A11Y-R3 | Live-control contrast test, `Panel` accessible-name check, and tab-order assertion | CLOSED_CODE | phase4-tests-ci | `RobustnessAndAccessibilityTests.MainForm_LiveControlColorsPanelsAndTabOrder_MeetAccessibilityRequirements` |
-| App1-E11 | CI | Parse `results.trx` in `ci.yml` and fail when `skipped != 0` | CLOSED_CODE | phase4-tests-ci | `.github/workflows/ci.yml` and `.github/workflows/release.yml` parse `TestResults/results.trx` |
-| App1-E12 | CI | Add published single-file executable smoke test job in `ci.yml` | CLOSED_CODE | phase4-tests-ci | `SmokeTests.ResolveBuiltExecutablePath` (`MEDIAPLAYER_SMOKE_EXE_PATH`) + `ci.yml`/`release.yml` smoke steps |
+| App1-E9 | F11 / ARCH-R21 | Assert killed PID exited in timeout test; synchronous `IProgress<T>` in `NegativeTests` | CLOSED_CODE | `54298cd` | `FfmpegProcessRunnerTests.RunAsync_TimesOutAndKillsProcess` + `NegativeTests.SynchronousProgress<T>` |
+| App1-E10 | F11 / A11Y-R1, A11Y-R3 | Live-control contrast test, `Panel` accessible-name check, and tab-order assertion | CLOSED_CODE | `54298cd` | `RobustnessAndAccessibilityTests.MainForm_LiveControlColorsPanelsAndTabOrder_MeetAccessibilityRequirements` |
+| App1-E11 | CI | Parse `results.trx` in `ci.yml` and fail when `skipped != 0` | CLOSED_CODE | `54298cd` | `.github/workflows/ci.yml` and `.github/workflows/release.yml` parse `TestResults/results.trx` |
+| App1-E12 | CI | Add published single-file executable smoke test job in `ci.yml` | CLOSED_CODE | `54298cd` | `SmokeTests.ResolveBuiltExecutablePath` (`MEDIAPLAYER_SMOKE_EXE_PATH`) + `ci.yml`/`release.yml` smoke steps |
 
 ### (F) Specification / Documentation Fixes
 
@@ -104,11 +104,11 @@ Status values:
 
 | ID | Finding / Req | Area | Status | Commit | Guarding Test / Notes |
 | --- | --- | --- | --- | --- | --- |
-| App2-A1 | EVL-R1, NUM-R1–R6 | Commit structured eval run records under `docs/eval/` + doc-vs-JSON consistency test | OPEN | — | — |
-| App2-A2 | EVL-R9 | 95% Wilson & bootstrap confidence intervals in `EvalMetrics.cs` + unit tests | OPEN | — | — |
-| App2-A3 | GRP-R13 | Add `--fit-grouping` genuine/impostor cosine distributions & F1 surface mode | OPEN | — | — |
-| App2-A4 | ALN-R6, NUM-R5 | Restore parameterized `--tune-align` CLI sweep (zoom, offsetX, offsetY, vertical stretch) | OPEN | — | — |
-| App2-A5 | EVL-R6, ATT-R6 | Subject-level attribute evaluation (accuracy, coverage, ECE) in `FaceEval` | OPEN | — | — |
+| App2-A1 | EVL-R1, NUM-R1–R6 | Commit structured eval run records under `docs/eval/` + doc-vs-JSON consistency test | IN_PROGRESS | phase2-eval-harness | `--write-json` structured schema implemented; awaiting high-resource eval run to commit `docs/eval/*.json` |
+| App2-A2 | EVL-R9 | 95% Wilson & bootstrap confidence intervals in `EvalMetrics.cs` + unit tests | CLOSED_CODE | phase2-eval-harness | `FaceEvalHarnessTests.WilsonInterval_MatchesKnownReferenceValues`, `BootstrapInterval_IsDeterministicAndBracketsEstimate` |
+| App2-A3 | GRP-R13 | Add `--fit-grouping` genuine/impostor cosine distributions & F1 surface mode | CLOSED_CODE | phase2-eval-harness | `FaceEval --fit-grouping` emits `grouping_fit.json` with FMR/FNMR/F1 surface |
+| App2-A4 | ALN-R6, NUM-R5 | Restore parameterized `--tune-align` CLI sweep (zoom, offsetX, offsetY, vertical stretch) | CLOSED_CODE | phase2-eval-harness | `FaceEval --tune-align` supports `--align-zooms`, `--align-offset-x`, `--align-offset-y`, `--align-stretch-y`, `--align-template`, `--fit-fairface-template` |
+| App2-A5 | EVL-R6, ATT-R6 | Subject-level attribute evaluation (accuracy, coverage, ECE) in `FaceEval` | CLOSED_CODE | phase2-eval-harness | `GroupingEvalReport.SubjectAttributes` scored on clustered `ClassifiedFaceSubject`s |
 | App2-A6 | Behaviour 13 | First-enable in-app consent dialog before any model download or scan | CLOSED_CODE | `f149e9a` | `FaceSubjectTrackingAndRegistryTests.FaceConsent_BlocksEnableAndScanUntilConfirmed` |
 
 ### (B) Deviations
@@ -138,7 +138,7 @@ Status values:
 
 | ID | Finding / Req | Area | Status | Commit | Guarding Test / Notes |
 | --- | --- | --- | --- | --- | --- |
-| App2-C1 | EVL-R7, EVL-R11 | Pin dataset revision and fail on SHA-256 mismatch in `fetch_eval_data.py` | OPEN | — | — |
+| App2-C1 | EVL-R7, EVL-R11 | Pin dataset revision and fail on SHA-256 mismatch in `fetch_eval_data.py` | CLOSED_CODE | phase2-eval-harness | Pinned `HF_REVISION = 54d573cd...`; `FaceEvalHarnessTests.FetchEvalDataScript_EnforcesDisjointFastSplit_AndExitsNonZeroOnSingleByteCorruption` |
 | App2-D1 | Behaviour 7 | Reconciled with App1-C1 (remove unused detection settings) | CLOSED_CODE | `ccdd545` | Removed 4 unwired settings; verified lossless `BuildUserSettingsSnapshot` round-trip |
 | App2-D2 | Behaviour 8 | Expose `Rescan Playlist for Faces` (`forceRescan: true`) menu command | CLOSED_CODE | `ccdd545` | `UiConformanceTests.MainMenu_SortByDuration_UpdatesSortStack_AndExposesKeyboardMenuItemsAndEllipses` |
 
@@ -146,15 +146,15 @@ Status values:
 
 | ID | Finding / Req | Area | Status | Commit | Guarding Test / Notes |
 | --- | --- | --- | --- | --- | --- |
-| App2-E1 | EVL-R5 | Real-video / multi-image product-path grouping benchmark (`--grouping-real`) counting unmatched detections | OPEN | — | — |
-| App2-E2 | EVL-R4 | Annotated real-frame detection benchmark (WIDER FACE / per-face boxes) reporting recall by size & FP/frame | OPEN | — | — |
-| App2-E3 | EVL-R3 | Disjoint `--fast` CI test split (strictly outside calibration rows 0-699) with assertion | OPEN | — | — |
-| App2-E4 | EVL-R8 | Strict floor check (fail on unknown/missing keys; coverage/ECE/FP/ratio/edge-case floors; gate `release.yml`) | OPEN | — | — |
-| App2-E5 | EVL-R6 | Construct `FaceEval` analyzer via exact product factory (`SkipAttributesOnLowQualityFaces = true`) + live config | OPEN | — | — |
+| App2-E1 | EVL-R5 | Real-video / multi-image product-path grouping benchmark (`--grouping-real`) counting unmatched detections | IN_PROGRESS | phase2-eval-harness | Product-path `--grouping-real` + `UnmatchedDetections` implemented (`FaceEvalHarnessTests.ComputeClusteringMetrics_TracksUnmatchedDetectionsSeparately`); awaiting high-resource eval run |
+| App2-E2 | EVL-R4 | Annotated real-frame detection benchmark (WIDER FACE / per-face boxes) reporting recall by size & FP/frame | IN_PROGRESS | phase2-eval-harness | `--det-manifest`, per-portrait boxes, duplicate detection count, FP/frame & CIs implemented; awaiting high-resource eval run |
+| App2-E3 | EVL-R3 | Disjoint `--fast` CI test split (strictly outside calibration rows 0-699) with assertion | CLOSED_CODE | phase2-eval-harness | `fetch_eval_data.py` `plan_split_ranges` + `assert_disjoint_splits` (`FaceEvalHarnessTests`) |
+| App2-E4 | EVL-R8 | Strict floor check (fail on unknown/missing keys; coverage/ECE/FP/ratio/edge-case floors; gate `release.yml`) | CLOSED_CODE | phase2-eval-harness | `AccuracyFloorChecker` + `FaceEvalHarnessTests.AccuracyFloorChecker_PassesValidFloorFile_AndRejectsMisspelledOrMissingKeys` + `release.yml` gate |
+| App2-E5 | EVL-R6 | Construct `FaceEval` analyzer via exact product factory (`SkipAttributesOnLowQualityFaces = true`) + live config | CLOSED_CODE | phase2-eval-harness | `FacialAnalyzer.CreateForPlaylistScan` / `CreateForLiveAnalysis` + `--live-config` |
 | App2-E6 | DET-R3, DET-R8, ALN-R1, ALN-R3 | Known-answer YuNet/SCRFD decode unit tests and pinned independent golden fixtures | OPEN | — | — |
-| App2-E7 | NUM-R7 | Multi-run warm median + spread speed benchmark (decode separate from inference) + live loop rate | OPEN | — | — |
-| App2-E8 | NUM-R8 | Report baseline ECE as `n/a` where baseline had no probabilities | OPEN | — | — |
-| App2-E9 | Code quality | Remove agent-deliberation comment at `tools/FaceEval/Program.cs:890-921` | OPEN | — | — |
+| App2-E7 | NUM-R7 | Multi-run warm median + spread speed benchmark (decode separate from inference) + live loop rate | IN_PROGRESS | phase2-eval-harness | `--speed-reps` warm median/min/max & decode separation implemented; awaiting high-resource timing run |
+| App2-E8 | NUM-R8 | Report baseline ECE as `n/a` where baseline had no probabilities | CLOSED_CODE | phase2-eval-harness | Nullable `ExpectedCalibrationError` + `FaceEvalHarnessTests.ComputeAttributeMetrics_ReportsNullEceWhenSamplesHaveNoProbabilities` |
+| App2-E9 | Code quality | Remove agent-deliberation comment at `tools/FaceEval/Program.cs:890-921` | CLOSED_CODE | phase2-eval-harness | Removed deliberation comment in `tools/FaceEval/Program.cs` |
 
 ### (F) Specification / Documentation Fixes
 
@@ -186,4 +186,4 @@ Status values:
 | PartA-7 | A.7 | Release hygiene: v1.1.0 notes draft, workflow checks, `gh api` branch protection commands | OPEN | — | — |
 | PartA-8 | A.8 | README accuracy summary, Privacy & Legal section (EU AI Act Art. 5(1)(g), BIPA), exact counts | OPEN | — | — |
 | PartA-9 | A.9 | v1.3.0 version bump, changelog, repo description proposal | OPEN | — | — |
-| PartA-10 | A.10 | Subtitle & audio-track selection, seek bar min-width & time value, `playlist.db` `user_version`, structured subject storage, CodeQL, pinned CI tools | CLOSED_CODE | phase4-tests-ci | All features and local workflow files (`ci.yml`, `release.yml`, `codeql.yml`, provenance attestation, coverage, pinned tools) implemented; remote CI stays disabled until authorized |
+| PartA-10 | A.10 | Subtitle & audio-track selection, seek bar min-width & time value, `playlist.db` `user_version`, structured subject storage, CodeQL, pinned CI tools | CLOSED_CODE | `54298cd` | All features and local workflow files (`ci.yml`, `release.yml`, `codeql.yml`, provenance attestation, coverage, pinned tools) implemented; remote CI stays disabled until authorized |

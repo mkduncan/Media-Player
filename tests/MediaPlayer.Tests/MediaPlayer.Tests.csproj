@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\MediaPlayer\MediaPlayer.csproj" />
+    <ProjectReference Include="..\..\tools\FaceEval\FaceEval.csproj" />
   </ItemGroup>
 
   <ItemGroup>

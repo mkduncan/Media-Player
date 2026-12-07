@@ -1,10 +1,18 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Text.Json;
 
 namespace MediaPlayer.FaceEval
 {
+	public readonly record struct ConfidenceInterval(double Lower, double Upper)
+	{
+		public string FormatPercent() => string.Create(CultureInfo.InvariantCulture, $"[{Lower:P1}, {Upper:P1}]");
+		public string FormatDecimal(string fmt = "F3") => string.Create(CultureInfo.InvariantCulture, $"[{Lower.ToString(fmt, CultureInfo.InvariantCulture)}, {Upper.ToString(fmt, CultureInfo.InvariantCulture)}]");
+	}
+
 	public sealed class DetectionBucketMetrics
 	{
 		public string Bucket { get; init; } = string.Empty;
@@ -12,10 +20,14 @@ namespace MediaPlayer.FaceEval
 		public int PredictedCount { get; set; }
 		public int TruePositives { get; set; }
 		public int FalsePositives { get; set; }
+		public int DuplicateDetections { get; set; }
 		public int FalseNegatives { get; set; }
 		public double Precision => TruePositives + FalsePositives == 0 ? 1.0 : TruePositives / (double)(TruePositives + FalsePositives);
 		public double Recall => GroundTruthCount == 0 ? 1.0 : TruePositives / (double)GroundTruthCount;
 		public double F1 => Precision + Recall <= 0 ? 0.0 : 2.0 * Precision * Recall / (Precision + Recall);
+		public ConfidenceInterval? PrecisionCi { get; set; }
+		public ConfidenceInterval? RecallCi { get; set; }
+		public ConfidenceInterval? F1Ci { get; set; }
 	}
 
 	public sealed class DetectionEvalReport
@@ -24,6 +36,7 @@ namespace MediaPlayer.FaceEval
 		public int TotalScenes { get; set; }
 		public int NegativeScenes { get; set; }
 		public int NegativeFalsePositives { get; set; }
+		public double FalsePositivesPerFrame => TotalScenes == 0 ? 0.0 : Overall.FalsePositives / (double)TotalScenes;
 		public DetectionBucketMetrics Overall { get; set; } = new() { Bucket = "overall" };
 		public List<DetectionBucketMetrics> BySize { get; init; } = new();
 	}
@@ -32,10 +45,12 @@ namespace MediaPlayer.FaceEval
 	{
 		public string GroundTruth { get; init; } = string.Empty;
 		public string Predicted { get; init; } = string.Empty;
-		public double Confidence { get; init; } = 1.0;
+		public double? Confidence { get; init; } = 1.0;
 		public bool IsUncertain { get; init; }
 		public string? Group { get; init; }
 		public double? PredictedAgeYears { get; init; }
+		public int? PredictedAgeMin { get; init; }
+		public int? PredictedAgeMax { get; init; }
 	}
 
 	public sealed class AttributeHeadMetrics
@@ -45,15 +60,24 @@ namespace MediaPlayer.FaceEval
 		public int ConfidentCount { get; set; }
 		public int UncertainCount { get; set; }
 		public double Coverage => TotalEvaluated == 0 ? 0.0 : ConfidentCount / (double)TotalEvaluated;
+		public ConfidenceInterval? CoverageCi { get; set; }
 		public double OverallAccuracy { get; set; }
 		public double Top1Accuracy { get; set; }
+		public ConfidenceInterval? Top1AccuracyCi { get; set; }
 		public double Top1MacroF1 { get; set; }
+		public ConfidenceInterval? Top1MacroF1Ci { get; set; }
 		public double SelectiveAccuracy { get; set; }
+		public ConfidenceInterval? SelectiveAccuracyCi { get; set; }
 		public double MacroF1 { get; set; }
-		public double ExpectedCalibrationError { get; set; }
+		/// <summary>Null when the evaluated model emitted no probabilities (rendered as "not applicable").</summary>
+		public double? ExpectedCalibrationError { get; set; }
+		public ConfidenceInterval? EceCi { get; set; }
 		public double? AdjacentBucketAccuracy { get; set; }
 		public double? Top1AdjacentBucketAccuracy { get; set; }
 		public double? MidpointMaeYears { get; set; }
+		public ConfidenceInterval? MidpointMaeCi { get; set; }
+		/// <summary>Fraction of samples whose ground-truth bucket midpoint lies within [PredictedAgeMin, PredictedAgeMax].</summary>
+		public double? AgeIntervalCoverage { get; set; }
 		public Dictionary<string, double> PerGroupAccuracy { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 		public Dictionary<string, double> Top1PerGroupAccuracy { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 		public Dictionary<string, Dictionary<string, int>> ConfusionMatrix { get; init; } = new(StringComparer.OrdinalIgnoreCase);
@@ -66,6 +90,7 @@ namespace MediaPlayer.FaceEval
 		public int TotalImages { get; set; }
 		public int FacesDetected { get; set; }
 		public double DetectionRate => TotalImages == 0 ? 0.0 : FacesDetected / (double)TotalImages;
+		public ConfidenceInterval? DetectionRateCi { get; set; }
 		public AttributeHeadMetrics Race { get; set; } = new() { Name = "race" };
 		public AttributeHeadMetrics Gender { get; set; } = new() { Name = "gender" };
 		public AttributeHeadMetrics Age { get; set; } = new() { Name = "age" };
@@ -77,6 +102,8 @@ namespace MediaPlayer.FaceEval
 		public int TrueSubjects { get; set; }
 		public int PredictedSubjects { get; set; }
 		public int MatchedObservations { get; set; }
+		/// <summary>Detections that matched no labelled ground-truth person (counted as an explicit error class).</summary>
+		public int UnmatchedDetections { get; set; }
 		public double PairwisePrecision { get; set; }
 		public double PairwiseRecall { get; set; }
 		public double PairwiseF1 => PairwisePrecision + PairwiseRecall <= 0 ? 0.0 : 2.0 * PairwisePrecision * PairwiseRecall / (PairwisePrecision + PairwiseRecall);
@@ -101,6 +128,7 @@ namespace MediaPlayer.FaceEval
 		public string Dataset { get; init; } = string.Empty;
 		public List<ClipGroupingMetrics> Clips { get; init; } = new();
 		public List<VideoEdgeCaseResult> VideoEdgeCases { get; init; } = new();
+		public AttributeEvalReport? SubjectAttributes { get; set; }
 		public double MeanPairwisePrecision => Clips.Count == 0 ? 0 : Clips.Average(c => c.PairwisePrecision);
 		public double MeanPairwiseRecall => Clips.Count == 0 ? 0 : Clips.Average(c => c.PairwiseRecall);
 		public double MeanPairwiseF1 => Clips.Count == 0 ? 0 : Clips.Average(c => c.PairwiseF1);
@@ -111,13 +139,22 @@ namespace MediaPlayer.FaceEval
 		public double MeanOverMergeRate => Clips.Count == 0 ? 0 : Clips.Average(c => c.OverMergeRate);
 		public int TotalTrueSubjects => Clips.Sum(c => c.TrueSubjects);
 		public int TotalPredictedSubjects => Clips.Sum(c => c.PredictedSubjects);
+		public int TotalUnmatchedDetections => Clips.Sum(c => c.UnmatchedDetections);
+		public double PredToTrueSubjectRatio => TotalTrueSubjects == 0 ? 1.0 : TotalPredictedSubjects / (double)TotalTrueSubjects;
 		public int EdgeCasesPassed => VideoEdgeCases.Count(e => e.Passed);
 	}
 
 	public sealed class SpeedEvalReport
 	{
 		public string ExecutionProvider { get; init; } = "CPUExecutionProvider";
+		public string HardwareDescription { get; init; } = $"{Environment.ProcessorCount}-core {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}";
+		public int WarmRepetitions { get; set; } = 1;
+		public double DecodeMsMedian { get; set; }
+		public double DecodeMsMin { get; set; }
+		public double DecodeMsMax { get; set; }
 		public double DetectionFps { get; set; }
+		public double DetectionFpsMin { get; set; }
+		public double DetectionFpsMax { get; set; }
 		public double EmbeddingFps { get; set; }
 		public double AttributeFps { get; set; }
 		public double EndToEndFrameFps { get; set; }
@@ -127,16 +164,149 @@ namespace MediaPlayer.FaceEval
 
 	public sealed class FullEvalReport
 	{
+		public string SchemaVersion { get; init; } = "1.3.0";
 		public string RunLabel { get; init; } = string.Empty;
 		public string GitCommit { get; init; } = string.Empty;
 		public string TimestampUtc { get; init; } = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
 		public string OperatingSystem { get; init; } = Environment.OSVersion.ToString();
 		public Dictionary<string, string> ModelVersions { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+		public Dictionary<string, string> DatasetChecksums { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 		public DetectionEvalReport Detection { get; set; } = new();
 		public AttributeEvalReport AttributesFullFrame { get; set; } = new();
 		public AttributeEvalReport AttributesAlignedCrop { get; set; } = new();
 		public GroupingEvalReport Grouping { get; set; } = new();
 		public SpeedEvalReport Speed { get; set; } = new();
+	}
+
+	public sealed record AccuracyFloorResult(bool Passed, IReadOnlyList<string> Failures, int CheckedCount);
+
+	/// <summary>
+	/// Strict accuracy-floor validator (EVL-R8): fails non-zero on ANY unknown/misspelled key or missing required key,
+	/// and checks both minimum lower-bound floors and maximum upper-bound ceilings (ECE, negative-scene FP, pred/true ratio).
+	/// </summary>
+	public static class AccuracyFloorChecker
+	{
+		private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
+
+		public static readonly IReadOnlySet<string> LowerBoundKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+		{
+			"detection_f1",
+			"detection_recall",
+			"race_accuracy",
+			"race_selective_accuracy",
+			"race_macro_f1",
+			"race_coverage",
+			"gender_accuracy",
+			"gender_selective_accuracy",
+			"gender_coverage",
+			"age_bucket_accuracy",
+			"age_adjacent_accuracy",
+			"age_coverage",
+			"grouping_bcubed_f1",
+			"grouping_pairwise_f1",
+			"grouping_pred_true_ratio_min",
+			"edge_cases_passed"
+		};
+
+		public static readonly IReadOnlySet<string> UpperBoundKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+		{
+			"max_race_ece",
+			"max_gender_ece",
+			"max_age_ece",
+			"max_negative_fp",
+			"grouping_pred_true_ratio_max"
+		};
+
+		public static IReadOnlySet<string> AllRequiredKeys { get; } = new HashSet<string>(
+			LowerBoundKeys.Concat(UpperBoundKeys),
+			StringComparer.OrdinalIgnoreCase);
+
+		public static AccuracyFloorResult EvaluateFile(FullEvalReport report, string floorFilePath)
+		{
+			var json = File.ReadAllText(floorFilePath);
+			return EvaluateJson(report, json);
+		}
+
+		public static AccuracyFloorResult EvaluateJson(FullEvalReport report, string floorJson)
+		{
+			Dictionary<string, double>? floors;
+			try
+			{
+				floors = JsonSerializer.Deserialize<Dictionary<string, double>>(floorJson, JsonOptions);
+			}
+			catch (JsonException ex)
+			{
+				return new AccuracyFloorResult(false, new[] { $"Invalid floor JSON: {ex.Message}" }, 0);
+			}
+
+			if (floors == null || floors.Count == 0)
+			{
+				return new AccuracyFloorResult(false, new[] { "Accuracy floor file is empty." }, 0);
+			}
+
+			var failures = new List<string>();
+			foreach (var key in floors.Keys)
+			{
+				if (!AllRequiredKeys.Contains(key))
+				{
+					failures.Add($"Unknown floor key '{key}' (check spelling).");
+				}
+			}
+			foreach (var required in AllRequiredKeys)
+			{
+				if (!floors.Keys.Any(k => string.Equals(k, required, StringComparison.OrdinalIgnoreCase)))
+				{
+					failures.Add($"Missing required floor key '{required}'.");
+				}
+			}
+			if (failures.Count > 0)
+			{
+				return new AccuracyFloorResult(false, failures, floors.Count);
+			}
+
+			var actuals = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+			{
+				["detection_f1"] = report.Detection.Overall.F1,
+				["detection_recall"] = report.Detection.Overall.Recall,
+				["race_accuracy"] = report.AttributesFullFrame.Race.Top1Accuracy,
+				["race_selective_accuracy"] = report.AttributesFullFrame.Race.SelectiveAccuracy,
+				["race_macro_f1"] = report.AttributesFullFrame.Race.Top1MacroF1,
+				["race_coverage"] = report.AttributesFullFrame.Race.Coverage,
+				["gender_accuracy"] = report.AttributesFullFrame.Gender.Top1Accuracy,
+				["gender_selective_accuracy"] = report.AttributesFullFrame.Gender.SelectiveAccuracy,
+				["gender_coverage"] = report.AttributesFullFrame.Gender.Coverage,
+				["age_bucket_accuracy"] = report.AttributesFullFrame.Age.Top1Accuracy,
+				["age_adjacent_accuracy"] = report.AttributesFullFrame.Age.Top1AdjacentBucketAccuracy ?? 0.0,
+				["age_coverage"] = report.AttributesFullFrame.Age.Coverage,
+				["grouping_bcubed_f1"] = report.Grouping.MeanBCubedF1,
+				["grouping_pairwise_f1"] = report.Grouping.MeanPairwiseF1,
+				["grouping_pred_true_ratio_min"] = report.Grouping.PredToTrueSubjectRatio,
+				["grouping_pred_true_ratio_max"] = report.Grouping.PredToTrueSubjectRatio,
+				["edge_cases_passed"] = report.Grouping.EdgeCasesPassed,
+				["max_race_ece"] = report.AttributesFullFrame.Race.ExpectedCalibrationError ?? double.PositiveInfinity,
+				["max_gender_ece"] = report.AttributesFullFrame.Gender.ExpectedCalibrationError ?? double.PositiveInfinity,
+				["max_age_ece"] = report.AttributesFullFrame.Age.ExpectedCalibrationError ?? double.PositiveInfinity,
+				["max_negative_fp"] = report.Detection.NegativeFalsePositives
+			};
+
+			foreach (var (metric, bound) in floors)
+			{
+				var actual = actuals[metric];
+				if (UpperBoundKeys.Contains(metric))
+				{
+					if (actual > bound)
+					{
+						failures.Add($"{metric}: actual {actual:F4} > ceiling {bound:F4}");
+					}
+				}
+				else if (actual < bound)
+				{
+					failures.Add($"{metric}: actual {actual:F4} < floor {bound:F4}");
+				}
+			}
+
+			return new AccuracyFloorResult(failures.Count == 0, failures, floors.Count);
+		}
 	}
 
 	public static class EvalMetricsCalculator
@@ -160,6 +330,59 @@ namespace MediaPlayer.FaceEval
 		};
 
 		private static readonly double[] AgeMidpoints = { 1.0, 6.0, 14.5, 24.5, 34.5, 44.5, 54.5, 64.5, 75.0 };
+
+		/// <summary>Computes the two-sided Wilson score confidence interval for a binomial proportion (default 95%, z = 1.95996).</summary>
+		public static ConfidenceInterval WilsonInterval(int successes, int total, double z = 1.959963984540054)
+		{
+			if (total <= 0) return new ConfidenceInterval(0.0, 1.0);
+			int k = Math.Clamp(successes, 0, total);
+			double n = total;
+			double p = k / n;
+			double z2 = z * z;
+			double denom = 1.0 + z2 / n;
+			double center = (p + z2 / (2.0 * n)) / denom;
+			double half = (z * Math.Sqrt((p * (1.0 - p) + z2 / (4.0 * n)) / n)) / denom;
+			return new ConfidenceInterval(Math.Clamp(center - half, 0.0, 1.0), Math.Clamp(center + half, 0.0, 1.0));
+		}
+
+		/// <summary>Computes a deterministic seeded percentile bootstrap confidence interval (default 95%, 1000 resamples).</summary>
+		public static ConfidenceInterval BootstrapInterval<T>(
+			IReadOnlyList<T> items,
+			Func<IReadOnlyList<T>, double> statistic,
+			int resamples = 1000,
+			int seed = 20261207,
+			double alpha = 0.05)
+		{
+			if (items.Count == 0 || resamples <= 0)
+			{
+				return new ConfidenceInterval(0.0, 0.0);
+			}
+
+			var rng = new Random(seed);
+			var estimates = new double[resamples];
+			var sample = new T[items.Count];
+			for (int r = 0; r < resamples; r++)
+			{
+				for (int i = 0; i < items.Count; i++)
+				{
+					sample[i] = items[rng.Next(items.Count)];
+				}
+				estimates[r] = statistic(sample);
+			}
+			Array.Sort(estimates);
+			int loIdx = Math.Clamp((int)Math.Floor((alpha * 0.5) * resamples), 0, resamples - 1);
+			int hiIdx = Math.Clamp((int)Math.Ceiling((1.0 - alpha * 0.5) * resamples) - 1, 0, resamples - 1);
+			return new ConfidenceInterval(estimates[loIdx], estimates[hiIdx]);
+		}
+
+		/// <summary>Computes the median of a non-empty sequence of numbers.</summary>
+		public static double Median(IReadOnlyList<double> values)
+		{
+			if (values.Count == 0) return 0.0;
+			var sorted = values.OrderBy(v => v).ToArray();
+			int mid = sorted.Length / 2;
+			return sorted.Length % 2 == 1 ? sorted[mid] : 0.5 * (sorted[mid - 1] + sorted[mid]);
+		}
 
 		public static string NormalizeRace(string? label)
 		{
@@ -247,7 +470,8 @@ namespace MediaPlayer.FaceEval
 			string name,
 			IReadOnlyList<ClassificationSample> samples,
 			IReadOnlyList<string> classes,
-			bool computeAgeMetrics = false)
+			bool computeAgeMetrics = false,
+			int bootstrapResamples = 500)
 		{
 			var metrics = new AttributeHeadMetrics
 			{
@@ -278,6 +502,8 @@ namespace MediaPlayer.FaceEval
 			int top1AdjacentCorrect = 0;
 			double maeSum = 0;
 			int maeCount = 0;
+			int intervalTotal = 0;
+			int intervalCovered = 0;
 
 			var groupTotals = new Dictionary<string, (int CorrectConf, int CorrectTop1, int TotalConf, int Total)>(StringComparer.OrdinalIgnoreCase);
 			var top1ConfMat = new Dictionary<string, Dictionary<string, int>>(StringComparer.OrdinalIgnoreCase);
@@ -338,20 +564,34 @@ namespace MediaPlayer.FaceEval
 					double gtYears = BucketToMidpointYears(gt);
 					maeSum += Math.Abs(predYears - gtYears);
 					maeCount++;
+
+					if (s.PredictedAgeMin.HasValue && s.PredictedAgeMax.HasValue)
+					{
+						intervalTotal++;
+						if (gtYears >= s.PredictedAgeMin.Value && gtYears <= s.PredictedAgeMax.Value)
+						{
+							intervalCovered++;
+						}
+					}
 				}
 			}
 
 			metrics.ConfidentCount = confident;
 			metrics.UncertainCount = samples.Count - confident;
+			metrics.CoverageCi = WilsonInterval(confident, samples.Count);
 			metrics.OverallAccuracy = correctAll / (double)samples.Count;
 			metrics.Top1Accuracy = correctTop1 / (double)samples.Count;
+			metrics.Top1AccuracyCi = WilsonInterval(correctTop1, samples.Count);
 			metrics.SelectiveAccuracy = confident == 0 ? 0.0 : correctConfident / (double)confident;
+			metrics.SelectiveAccuracyCi = confident == 0 ? null : WilsonInterval(correctConfident, confident);
 
-			// Macro-F1 across all canonical classes (both post-abstention and raw Top-1)
 			metrics.MacroF1 = ComputeMacroF1(metrics.ConfusionMatrix, classes);
 			metrics.Top1MacroF1 = ComputeMacroF1(top1ConfMat, classes);
+			if (bootstrapResamples > 0)
+			{
+				metrics.Top1MacroF1Ci = BootstrapInterval(samples, sub => ComputeTop1MacroF1FromSamples(sub, classes), bootstrapResamples);
+			}
 
-			// Per-group accuracy (selective on confident predictions, and Top-1 across all images)
 			foreach (var kvp in groupTotals.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
 			{
 				metrics.PerGroupAccuracy[kvp.Key] = kvp.Value.TotalConf == 0 ? 0.0 : kvp.Value.CorrectConf / (double)kvp.Value.TotalConf;
@@ -363,11 +603,54 @@ namespace MediaPlayer.FaceEval
 				metrics.AdjacentBucketAccuracy = confident == 0 ? 0.0 : adjacentCorrect / (double)confident;
 				metrics.Top1AdjacentBucketAccuracy = samples.Count == 0 ? 0.0 : top1AdjacentCorrect / (double)samples.Count;
 				metrics.MidpointMaeYears = maeCount == 0 ? 0.0 : maeSum / maeCount;
+				if (intervalTotal > 0)
+				{
+					metrics.AgeIntervalCoverage = intervalCovered / (double)intervalTotal;
+				}
+				if (bootstrapResamples > 0)
+				{
+					metrics.MidpointMaeCi = BootstrapInterval(samples, sub =>
+						sub.Average(x => Math.Abs((x.PredictedAgeYears ?? BucketToMidpointYears(x.Predicted)) - BucketToMidpointYears(x.GroundTruth))),
+						bootstrapResamples);
+				}
 			}
 
-			// 10-bin Expected Calibration Error (ECE) on all samples with a predicted probability
-			metrics.ExpectedCalibrationError = ComputeEce(samples, bins: 10);
+			// Report ECE only when samples actually carry calibrated probabilities (NUM-R8).
+			var probSamples = samples.Where(s => s.Confidence.HasValue && double.IsFinite(s.Confidence.Value)).ToList();
+			if (probSamples.Count == samples.Count)
+			{
+				metrics.ExpectedCalibrationError = ComputeEce(probSamples, bins: 10);
+				if (bootstrapResamples > 0)
+				{
+					metrics.EceCi = BootstrapInterval(probSamples, sub => ComputeEce(sub, bins: 10), bootstrapResamples);
+				}
+			}
+			else
+			{
+				metrics.ExpectedCalibrationError = null;
+				metrics.EceCi = null;
+			}
+
 			return metrics;
+		}
+
+		private static double ComputeTop1MacroF1FromSamples(IReadOnlyList<ClassificationSample> samples, IReadOnlyList<string> classes)
+		{
+			var matrix = new Dictionary<string, Dictionary<string, int>>(StringComparer.OrdinalIgnoreCase);
+			foreach (var cls in classes)
+			{
+				matrix[cls] = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+				foreach (var pred in classes) matrix[cls][pred] = 0;
+			}
+			foreach (var s in samples)
+			{
+				if (matrix.TryGetValue(s.GroundTruth, out var row) && !string.IsNullOrWhiteSpace(s.Predicted))
+				{
+					if (!row.ContainsKey(s.Predicted)) row[s.Predicted] = 0;
+					row[s.Predicted]++;
+				}
+			}
+			return ComputeMacroF1(matrix, classes);
 		}
 
 		private static double ComputeMacroF1(
@@ -399,48 +682,53 @@ namespace MediaPlayer.FaceEval
 			var binAcc = new double[bins];
 			var binConf = new double[bins];
 			var binCount = new int[bins];
+			int counted = 0;
 
 			foreach (var s in samples)
 			{
-				double conf = Math.Clamp(s.Confidence, 0.0, 1.0);
+				if (!s.Confidence.HasValue || !double.IsFinite(s.Confidence.Value)) continue;
+				double conf = Math.Clamp(s.Confidence.Value, 0.0, 1.0);
 				int b = Math.Min(bins - 1, (int)(conf * bins));
 				bool correct = string.Equals(s.GroundTruth, s.Predicted, StringComparison.OrdinalIgnoreCase);
 				binCount[b]++;
 				binConf[b] += conf;
 				binAcc[b] += correct ? 1.0 : 0.0;
+				counted++;
 			}
 
+			if (counted == 0) return 0.0;
 			double ece = 0.0;
 			for (int b = 0; b < bins; b++)
 			{
 				if (binCount[b] == 0) continue;
 				double avgConf = binConf[b] / binCount[b];
 				double avgAcc = binAcc[b] / binCount[b];
-				ece += (binCount[b] / (double)samples.Count) * Math.Abs(avgAcc - avgConf);
+				ece += (binCount[b] / (double)counted) * Math.Abs(avgAcc - avgConf);
 			}
 			return ece;
 		}
 
 		/// <summary>
-		/// Computes pairwise P/R/F1, BCubed P/R/F1, over-split rate, and over-merge rate given matched
-		/// (predictedClusterId, truePersonId) pairs.
+		/// Computes pairwise P/R/F1, BCubed P/R/F1, over-split rate, over-merge rate, and records unmatched detections
+		/// as their own error class.
 		/// </summary>
 		public static void ComputeClusteringMetrics(
 			IReadOnlyList<(int PredictedCluster, string TruePerson)> assignments,
 			int trueSubjectCount,
 			int predictedSubjectCount,
-			ClipGroupingMetrics target)
+			ClipGroupingMetrics target,
+			int unmatchedDetections = 0)
 		{
 			target.TrueSubjects = trueSubjectCount;
 			target.PredictedSubjects = predictedSubjectCount;
 			target.MatchedObservations = assignments.Count;
+			target.UnmatchedDetections = Math.Max(0, unmatchedDetections);
 
 			if (assignments.Count == 0)
 			{
 				return;
 			}
 
-			// Pairwise precision & recall
 			long tp = 0, fp = 0, fn = 0;
 			for (int i = 0; i < assignments.Count; i++)
 			{
@@ -457,7 +745,6 @@ namespace MediaPlayer.FaceEval
 			target.PairwisePrecision = tp + fp == 0 ? 1.0 : tp / (double)(tp + fp);
 			target.PairwiseRecall = tp + fn == 0 ? 1.0 : tp / (double)(tp + fn);
 
-			// BCubed precision & recall
 			var byCluster = assignments.GroupBy(a => a.PredictedCluster).ToDictionary(g => g.Key, g => g.ToList());
 			var byPerson = assignments.GroupBy(a => a.TruePerson, StringComparer.OrdinalIgnoreCase)
 				.ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
@@ -476,11 +763,9 @@ namespace MediaPlayer.FaceEval
 			target.BCubedPrecision = bcPrecSum / assignments.Count;
 			target.BCubedRecall = bcRecSum / assignments.Count;
 
-			// Over-split: fraction of true identities spread across >1 predicted cluster
 			int splitIdentities = byPerson.Values.Count(items => items.Select(x => x.PredictedCluster).Distinct().Count() > 1);
 			target.OverSplitRate = byPerson.Count == 0 ? 0.0 : splitIdentities / (double)byPerson.Count;
 
-			// Over-merge: fraction of predicted clusters containing >1 true identity
 			int mergedClusters = byCluster.Values.Count(items => items.Select(x => x.TruePerson).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1);
 			target.OverMergeRate = byCluster.Count == 0 ? 0.0 : mergedClusters / (double)byCluster.Count;
 		}

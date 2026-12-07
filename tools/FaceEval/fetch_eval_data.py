@@ -32,7 +32,16 @@ import requests
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
 HF_DATASET = "HuggingFaceM4/FairFace"
+# Pinned immutable HuggingFace dataset repository commit SHA (EVL-R11).
+HF_REVISION = "54d573cdb8b5af490ba8da9da2799628f6e5c496"
 HF_ROWS_URL = "https://datasets-server.huggingface.co/rows"
+
+# Calibration always occupies rows [0, 700). Held-out test rows ALWAYS start at >= 700,
+# including in --fast CI mode, so test rows never overlap calibration rows (EVL-R3).
+CALIBRATION_START = 0
+CALIBRATION_RESERVED_END = 700
+TEST_START = 700
+POOL_START = 1400
 
 # Exact label maps from HuggingFaceM4/FairFace cardData
 HF_AGE_NAMES = ["0-2", "3-9", "10-19", "20-29", "30-39", "40-49", "50-59", "60-69", "70+"]
@@ -60,6 +69,71 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def assert_disjoint_splits(
+    cal_indices: list[int],
+    test_indices: list[int],
+    pool_indices: list[int],
+) -> None:
+    """Fails loudly if any two splits share a validation row index or if test rows overlap calibration [0..699]."""
+    cal_set = set(cal_indices)
+    test_set = set(test_indices)
+    pool_set = set(pool_indices)
+    if cal_set & test_set:
+        raise ValueError(f"Calibration and test splits overlap on {len(cal_set & test_set)} row(s).")
+    if cal_set & pool_set:
+        raise ValueError(f"Calibration and pool splits overlap on {len(cal_set & pool_set)} row(s).")
+    if test_set & pool_set:
+        raise ValueError(f"Test and pool splits overlap on {len(test_set & pool_set)} row(s).")
+    leaked_cal = [idx for idx in test_indices if idx < CALIBRATION_RESERVED_END]
+    if leaked_cal:
+        raise ValueError(
+            f"Test split leaks into reserved calibration range [0..{CALIBRATION_RESERVED_END - 1}]: "
+            f"first offending row_idx={leaked_cal[0]}"
+        )
+
+
+def plan_split_ranges(cal_count: int, test_count: int, pool_count: int, fast: bool) -> dict[str, tuple[int, int]]:
+    """Returns deterministic (start, count) index ranges guaranteeing strict disjointness in both full and --fast modes."""
+    if fast:
+        cal_range = (CALIBRATION_START, 140)
+        test_range = (TEST_START, 140)
+        pool_range = (POOL_START, 60)
+    else:
+        if cal_count > CALIBRATION_RESERVED_END:
+            raise ValueError(f"--cal cannot exceed reserved calibration ceiling {CALIBRATION_RESERVED_END}.")
+        cal_range = (CALIBRATION_START, cal_count)
+        test_range = (TEST_START, test_count)
+        pool_range = (max(POOL_START, TEST_START + test_count), pool_count)
+
+    assert_disjoint_splits(
+        list(range(cal_range[0], cal_range[0] + cal_range[1])),
+        list(range(test_range[0], test_range[0] + test_range[1])),
+        list(range(pool_range[0], pool_range[0] + pool_range[1])),
+    )
+    return {"cal": cal_range, "test": test_range, "pool": pool_range}
+
+
+def verify_checksum_manifest(dataset_root: Path, manifest_path: Path) -> tuple[bool, list[str]]:
+    """Verifies SHA-256 of every file listed in a checksum manifest (relative_path -> expected_hex)."""
+    errors: list[str] = []
+    if not manifest_path.exists():
+        return False, [f"Checksum manifest not found: {manifest_path}"]
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    files_map: dict[str, str] = data.get("files", data)
+    if not isinstance(files_map, dict) or not files_map:
+        return False, ["Checksum manifest contains no file entries."]
+
+    for rel_path, expected_sha in sorted(files_map.items()):
+        target = dataset_root / rel_path
+        if not target.exists():
+            errors.append(f"MISSING: {rel_path}")
+            continue
+        actual_sha = sha256_file(target)
+        if actual_sha.lower() != str(expected_sha).lower():
+            errors.append(f"SHA-256 MISMATCH for {rel_path}: expected {expected_sha}, got {actual_sha}")
+    return len(errors) == 0, errors
+
+
 def fetch_hf_rows(config: str, start: int, count: int) -> list[dict]:
     rows: list[dict] = []
     session = requests.Session()
@@ -73,6 +147,7 @@ def fetch_hf_rows(config: str, start: int, count: int) -> list[dict]:
             "split": "validation",
             "offset": offset,
             "length": batch,
+            "revision": HF_REVISION,
         }
         resp = session.get(HF_ROWS_URL, params=params, timeout=30)
         resp.raise_for_status()
@@ -172,6 +247,7 @@ def paste_feathered_portrait(
     dest_x: int,
     dest_y: int,
     tile_size: int,
+    rel_box: tuple[float, float, float, float] | None = None,
 ) -> tuple[float, float, float, float]:
     resized = portrait.resize((tile_size, tile_size), Image.Resampling.BICUBIC)
     # Soft vignette mask so portrait edges blend smoothly without artificial sharp square borders
@@ -182,7 +258,7 @@ def paste_feathered_portrait(
     mask = mask.filter(ImageFilter.GaussianBlur(radius=max(1.5, tile_size / 18.0)))
     canvas.paste(resized, (dest_x, dest_y), mask)
 
-    rx, ry, rw, rh = FAIRFACE_125_REL_BOX
+    rx, ry, rw, rh = rel_box if rel_box is not None else FAIRFACE_125_REL_BOX
     return (
         dest_x + rx * tile_size,
         dest_y + ry * tile_size,
@@ -196,6 +272,7 @@ def build_detection_benchmark(
     pool_dir: Path,
     out_dir: Path,
     seed: int = 20261206,
+    portrait_boxes: dict[int, tuple[float, float, float, float]] | None = None,
 ) -> dict:
     """
     Creates 70 deterministic multi-scale face-detection benchmark scenes (60 positive + 10 negative)
@@ -242,7 +319,8 @@ def build_detection_benchmark(
                         for ox, oy, _ in placed_tiles
                     ):
                         placed_tiles.append((tx, ty, tile_size))
-                        bx, by, bw, bh = paste_feathered_portrait(canvas, portrait, tx, ty, tile_size)
+                        rel_box = portrait_boxes.get(rec["row_idx"]) if portrait_boxes else None
+                        bx, by, bw, bh = paste_feathered_portrait(canvas, portrait, tx, ty, tile_size, rel_box=rel_box)
                         gt_boxes.append(
                             {
                                 "x": round(bx, 2),
@@ -594,43 +672,62 @@ def build_grouping_benchmark(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Fetch checksum-verified CC-BY-4.0 evaluation datasets for FaceEval.")
     parser.add_argument("--out", default="artifacts/face-eval/datasets", help="Output dataset root directory")
-    parser.add_argument("--cal", type=int, default=700, help="Number of FairFace validation images for calibration split")
-    parser.add_argument("--test", type=int, default=700, help="Number of FairFace validation images for held-out test split")
-    parser.add_argument("--fast", action="store_true", help="Compact subset (140 cal + 140 test + 60 pool) for CI accuracy-floor checks")
+    parser.add_argument("--cal", type=int, default=700, help="Number of FairFace validation images for calibration split (rows 0..699)")
+    parser.add_argument("--test", type=int, default=700, help="Number of FairFace validation images for held-out test split (rows 700..)")
+    parser.add_argument("--fast", action="store_true", help="Compact disjoint subset (cal 0..139, test 700..839, pool 1400..1459) for CI accuracy-floor checks")
+    parser.add_argument("--portrait-boxes", default=None, help="Optional JSON mapping FairFace row_idx -> [rx, ry, rw, rh] per-portrait boxes")
+    parser.add_argument("--checksum-manifest", default=None, help="Optional SHA-256 checksum manifest to verify against (exits 1 on any mismatch)")
+    parser.add_argument("--verify-only", action="store_true", help="Verify existing files under --out against --checksum-manifest without downloading")
     args = parser.parse_args()
 
-    if args.fast:
-        cal_count = 140
-        test_count = 140
-        pool_count = 60
-        tight_count = 140
-    else:
-        cal_count = args.cal
-        test_count = args.test
-        pool_count = 120
-        tight_count = min(350, test_count)
-
     out_root = Path(args.out)
+
+    if args.verify_only:
+        if not args.checksum_manifest:
+            print("ERROR: --verify-only requires --checksum-manifest <path>", file=sys.stderr)
+            return 2
+        ok, errs = verify_checksum_manifest(out_root, Path(args.checksum_manifest))
+        if not ok:
+            print("SHA-256 DATASET VERIFICATION FAILED:", file=sys.stderr)
+            for e in errs:
+                print(f"  - {e}", file=sys.stderr)
+            return 1
+        print(f"SHA-256 dataset verification PASSED ({args.checksum_manifest}).")
+        return 0
+
+    ranges = plan_split_ranges(args.cal, args.test, 120, fast=args.fast)
+    cal_start, cal_count = ranges["cal"]
+    test_start, test_count = ranges["test"]
+    pool_start, pool_count = ranges["pool"]
+    tight_count = 140 if args.fast else min(350, test_count)
+
     out_root.mkdir(parents=True, exist_ok=True)
-
-    total_125 = cal_count + test_count + pool_count
-    print(f"[1/4] Fetching {total_125} FairFace 1.25 validation metadata rows (CC-BY-4.0)...")
-    rows_125 = fetch_hf_rows("1.25", 0, total_125)
-    print(f"[2/4] Downloading {len(rows_125)} FairFace 1.25 validation images...")
     dir_125 = out_root / "fairface_val_125"
-    recs_125 = download_split("1.25", rows_125, dir_125)
 
-    cal_recs = recs_125[:cal_count]
-    test_recs = recs_125[cal_count : cal_count + test_count]
-    pool_recs = recs_125[cal_count + test_count :]
+    print(f"[1/4] Fetching FairFace 1.25 validation splits @ revision {HF_REVISION[:12]} (cal={cal_start}..{cal_start+cal_count-1}, test={test_start}..{test_start+test_count-1}, pool={pool_start}..{pool_start+pool_count-1})...")
+    cal_rows = fetch_hf_rows("1.25", cal_start, cal_count)
+    test_rows = fetch_hf_rows("1.25", test_start, test_count)
+    pool_rows = fetch_hf_rows("1.25", pool_start, pool_count)
 
-    print(f"[3/4] Fetching {tight_count} matching FairFace 0.25 tight aligned crops for test split...")
-    rows_025 = fetch_hf_rows("0.25", cal_count, tight_count)
+    assert_disjoint_splits(
+        [r["row_idx"] for r in cal_rows],
+        [r["row_idx"] for r in test_rows],
+        [r["row_idx"] for r in pool_rows],
+    )
+
+    print(f"[2/4] Downloading {len(cal_rows) + len(test_rows) + len(pool_rows)} FairFace 1.25 validation images...")
+    cal_recs = download_split("1.25", cal_rows, dir_125)
+    test_recs = download_split("1.25", test_rows, dir_125)
+    pool_recs = download_split("1.25", pool_rows, dir_125)
+
+    print(f"[3/4] Fetching {tight_count} matching FairFace 0.25 tight aligned crops for test split (start={test_start})...")
+    rows_025 = fetch_hf_rows("0.25", test_start, tight_count)
     dir_025 = out_root / "fairface_val_025"
     recs_025 = download_split("0.25", rows_025, dir_025)
 
     attr_manifest = {
         "dataset": HF_DATASET,
+        "revision": HF_REVISION,
         "license": "CC-BY-4.0",
         "split": "validation",
         "calibration_125": cal_recs,
@@ -639,14 +736,22 @@ def main() -> int:
     }
     (out_root / "attributes_manifest.json").write_text(json.dumps(attr_manifest, indent=2), encoding="utf-8")
 
+    portrait_boxes = None
+    if args.portrait_boxes and Path(args.portrait_boxes).exists():
+        raw_boxes = json.loads(Path(args.portrait_boxes).read_text(encoding="utf-8"))
+        portrait_boxes = {int(k): tuple(v) for k, v in raw_boxes.items()}
+
     print("[4/4] Building deterministic multi-scale detection & multi-shot MP4 grouping benchmarks...")
-    det_meta = build_detection_benchmark(pool_recs, dir_125, out_root / "detection")
+    det_meta = build_detection_benchmark(pool_recs, dir_125, out_root / "detection", portrait_boxes=portrait_boxes)
     grp_meta = build_grouping_benchmark(pool_recs, dir_125, out_root / "grouping")
 
-    # Write top-level SHA-256 verification summary
     summary = {
         "dataset": HF_DATASET,
+        "revision": HF_REVISION,
         "license": "CC-BY-4.0",
+        "calibration_range": [cal_start, cal_start + cal_count - 1],
+        "test_range": [test_start, test_start + test_count - 1],
+        "pool_range": [pool_start, pool_start + pool_count - 1],
         "calibration_count": len(cal_recs),
         "test_125_count": len(test_recs),
         "test_025_count": len(recs_025),
@@ -660,6 +765,15 @@ def main() -> int:
         },
     }
     (out_root / "dataset_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+
+    if args.checksum_manifest:
+        ok, errs = verify_checksum_manifest(out_root, Path(args.checksum_manifest))
+        if not ok:
+            print("SHA-256 DATASET VERIFICATION FAILED:", file=sys.stderr)
+            for e in errs:
+                print(f"  - {e}", file=sys.stderr)
+            return 1
+
     print("Dataset ready:", json.dumps(summary, indent=2))
     return 0
 

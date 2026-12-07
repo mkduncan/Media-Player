@@ -32,6 +32,7 @@ namespace MediaPlayer
 		public const float FaceSubjectMatchCosineThreshold = 0.40f;
 		public const float FaceSubjectMergeCosineThreshold = 0.48f;
 		public const float FaceScanMinDetectionScore = 0.65f;
+		public const float FaceLiveMinDetectionScore = 0.65f;
 		public const float FaceScanMinFaceSizePx = 18f;
 		public const int FaceScanDefaultMaxFramesPerVideo = 24;
 		public const int FaceScanFfmpegTimeoutSeconds = 90;

@@ -17,9 +17,19 @@ namespace MediaPlayer.FaceAnalysis
 		public Matrix ToDrawingMatrix() => new(A, B, -B, A, Tx, Ty);
 	}
 
+	/// <summary>Selects the canonical 5-point reference geometry used for FairFace 224×224 chips.</summary>
+	public enum FairFaceAlignmentTemplate
+	{
+		/// <summary>Scaled ArcFace 112×112 reference coordinates mapped to 224×224.</summary>
+		ArcFaceScaled = 0,
+
+		/// <summary>Dlib <c>get_face_chip(size=224, padding=0.25)</c> 5-point canonical geometry matching FairFace training data.</summary>
+		DlibPadding025 = 1
+	}
+
 	/// <summary>
 	/// Aligns detected faces to canonical reference geometries for ArcFace (112×112), FairFace (224×224),
-	/// and InsightFace GenderAge (96×96) using SCRFD 5-point landmarks, with centered square-crop fallbacks
+	/// and InsightFace GenderAge (96×96) using 5-point landmarks, with centered square-crop fallbacks
 	/// when landmarks are missing or degenerate.
 	/// </summary>
 	public static class FaceAligner
@@ -29,11 +39,12 @@ namespace MediaPlayer.FaceAnalysis
 		public const int GenderAgeAlignedSize = 96;
 
 		/// <summary>
-		/// Default 5-point landmark zoom and vertical offset matching FairFace's 224×224 dlib alignment
-		/// (padding = 0.25 chip geometry, eye span ≈ 36% of chip width; tuned on FairFace calibration_125).
+		/// Default 5-point landmark zoom and offsets for FairFace 224×224 alignment.
 		/// </summary>
 		public const float DefaultFairFaceZoom = 1.15f;
+		public const float DefaultFairFaceOffsetX = 0.0f;
 		public const float DefaultFairFaceOffsetY = 0.0f;
+		public const float DefaultFairFaceVerticalStretch = 1.0f;
 
 		/// <summary>
 		/// Standard InsightFace/ArcFace 112x112 reference coordinates:
@@ -49,25 +60,53 @@ namespace MediaPlayer.FaceAnalysis
 		};
 
 		/// <summary>
+		/// Dlib <c>get_face_chip(size=224, padding=0.25)</c> canonical 5-point reference landmarks
+		/// (derived from dlib's normalized mean face shape mapped by <c>(0.25 + u) / 1.5 * 224</c>:
+		/// left eye, right eye, nose tip, left mouth corner, right mouth corner).
+		/// </summary>
+		public static readonly PointF[] FairFaceDlib025Reference224 =
+		{
+			new(79.10f, 96.40f),
+			new(144.90f, 96.40f),
+			new(112.00f, 126.80f),
+			new(85.30f, 159.20f),
+			new(138.70f, 159.20f)
+		};
+
+		/// <summary>
 		/// Canonical 224×224 5-point reference landmarks for FairFace attribute classification.
 		/// </summary>
 		public static readonly PointF[] FairFaceReference224 = BuildFairFaceReference224(
 			DefaultFairFaceZoom,
-			DefaultFairFaceOffsetY);
+			DefaultFairFaceOffsetY,
+			DefaultFairFaceOffsetX,
+			DefaultFairFaceVerticalStretch,
+			FairFaceAlignmentTemplate.ArcFaceScaled);
 
 		/// <summary>
-		/// Builds scaled 224×224 5-point reference landmarks around canvas center (112, 112) from
-		/// <see cref="ArcFaceReference112"/> so FairFace receives consistent dlib-style framing.
+		/// Builds scaled 224×224 5-point reference landmarks around canvas center (112, 112) from either
+		/// <see cref="ArcFaceReference112"/> or <see cref="FairFaceDlib025Reference224"/>.
 		/// </summary>
-		public static PointF[] BuildFairFaceReference224(float zoom = DefaultFairFaceZoom, float offsetY = DefaultFairFaceOffsetY)
+		public static PointF[] BuildFairFaceReference224(
+			float zoom = DefaultFairFaceZoom,
+			float offsetY = DefaultFairFaceOffsetY,
+			float offsetX = DefaultFairFaceOffsetX,
+			float verticalStretch = DefaultFairFaceVerticalStretch,
+			FairFaceAlignmentTemplate template = FairFaceAlignmentTemplate.ArcFaceScaled)
 		{
 			const float half = FairFaceAlignedSize * 0.5f;
 			const float baseScale = FairFaceAlignedSize / (float)AlignedSize;
 			var points = new PointF[ArcFaceReference112.Length];
 			for (int i = 0; i < points.Length; i++)
 			{
-				float x = half + ((ArcFaceReference112[i].X * baseScale) - half) * zoom;
-				float y = half + ((ArcFaceReference112[i].Y * baseScale) - half) * zoom + offsetY;
+				float baseX = template == FairFaceAlignmentTemplate.DlibPadding025
+					? FairFaceDlib025Reference224[i].X
+					: ArcFaceReference112[i].X * baseScale;
+				float baseY = template == FairFaceAlignmentTemplate.DlibPadding025
+					? FairFaceDlib025Reference224[i].Y
+					: ArcFaceReference112[i].Y * baseScale;
+				float x = half + (baseX - half) * zoom + offsetX;
+				float y = half + (baseY - half) * zoom * verticalStretch + offsetY;
 				points[i] = new PointF(x, y);
 			}
 
@@ -157,11 +196,18 @@ namespace MediaPlayer.FaceAnalysis
 			Bitmap source,
 			FaceBox face,
 			float zoom = DefaultFairFaceZoom,
-			float offsetY = DefaultFairFaceOffsetY)
+			float offsetY = DefaultFairFaceOffsetY,
+			float offsetX = DefaultFairFaceOffsetX,
+			float verticalStretch = DefaultFairFaceVerticalStretch,
+			FairFaceAlignmentTemplate template = FairFaceAlignmentTemplate.ArcFaceScaled)
 		{
-			var reference = MathF.Abs(zoom - DefaultFairFaceZoom) < 1e-5f && MathF.Abs(offsetY - DefaultFairFaceOffsetY) < 1e-5f
+			var reference = template == FairFaceAlignmentTemplate.ArcFaceScaled
+				&& MathF.Abs(zoom - DefaultFairFaceZoom) < 1e-5f
+				&& MathF.Abs(offsetY - DefaultFairFaceOffsetY) < 1e-5f
+				&& MathF.Abs(offsetX - DefaultFairFaceOffsetX) < 1e-5f
+				&& MathF.Abs(verticalStretch - DefaultFairFaceVerticalStretch) < 1e-5f
 				? FairFaceReference224
-				: BuildFairFaceReference224(zoom, offsetY);
+				: BuildFairFaceReference224(zoom, offsetY, offsetX, verticalStretch, template);
 			return AlignToReference(source, face, FairFaceAlignedSize, reference, fallbackExpandFactor: 1.45f);
 		}
 

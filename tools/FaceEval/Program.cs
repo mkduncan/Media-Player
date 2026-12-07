@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -31,11 +32,23 @@ namespace MediaPlayer.FaceEval
 			string outDir = Path.Combine("artifacts", "face-eval");
 			string runLabel = "baseline";
 			string? writeDocPath = null;
+			string? writeJsonPath = null;
 			string? floorFile = null;
+			string? detManifestOverride = null;
 			int maxAttrSamples = 0;
+			int speedReps = 5;
 			bool tuneAlign = false;
+			bool fitFairFaceTemplate = false;
 			bool compareDetectors = false;
 			bool fitCalibration = false;
+			bool fitGrouping = false;
+			bool groupingReal = false;
+			bool liveConfig = false;
+			float[] alignZooms = { 1.00f, 1.08f, 1.15f, 1.22f };
+			float[] alignOffsetsX = { 0f };
+			float[] alignOffsetsY = { -4f, 0f, 4f };
+			float[] alignStretchesY = { 1.00f };
+			string alignTemplate = "both";
 
 			for (int i = 0; i < args.Length; i++)
 			{
@@ -53,20 +66,56 @@ namespace MediaPlayer.FaceEval
 					case "--write-doc" when i + 1 < args.Length:
 						writeDocPath = args[++i];
 						break;
+					case "--write-json" when i + 1 < args.Length:
+						writeJsonPath = args[++i];
+						break;
 					case "--floor-check" when i + 1 < args.Length:
 						floorFile = args[++i];
+						break;
+					case "--det-manifest" when i + 1 < args.Length:
+						detManifestOverride = args[++i];
 						break;
 					case "--max-attr" when i + 1 < args.Length:
 						maxAttrSamples = int.Parse(args[++i], CultureInfo.InvariantCulture);
 						break;
+					case "--speed-reps" when i + 1 < args.Length:
+						speedReps = Math.Max(1, int.Parse(args[++i], CultureInfo.InvariantCulture));
+						break;
 					case "--tune-align":
 						tuneAlign = true;
+						break;
+					case "--fit-fairface-template":
+						fitFairFaceTemplate = true;
+						break;
+					case "--align-zooms" when i + 1 < args.Length:
+						alignZooms = ParseFloatList(args[++i]);
+						break;
+					case "--align-offset-x" when i + 1 < args.Length:
+						alignOffsetsX = ParseFloatList(args[++i]);
+						break;
+					case "--align-offset-y" when i + 1 < args.Length:
+						alignOffsetsY = ParseFloatList(args[++i]);
+						break;
+					case "--align-stretch-y" when i + 1 < args.Length:
+						alignStretchesY = ParseFloatList(args[++i]);
+						break;
+					case "--align-template" when i + 1 < args.Length:
+						alignTemplate = args[++i];
 						break;
 					case "--compare-detectors":
 						compareDetectors = true;
 						break;
 					case "--fit-calibration":
 						fitCalibration = true;
+						break;
+					case "--fit-grouping":
+						fitGrouping = true;
+						break;
+					case "--grouping-real":
+						groupingReal = true;
+						break;
+					case "--live-config":
+						liveConfig = true;
 						break;
 				}
 			}
@@ -76,7 +125,7 @@ namespace MediaPlayer.FaceEval
 			var yunetPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.YuNetFileName);
 			var scfrdPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloDetFileName);
 			var detPath = File.Exists(yunetPath) ? yunetPath : scfrdPath;
-			var recPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloRecognitionFileName);
+			var recPath = ResolveRecognitionModelPath();
 			var gaPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloGenderAgeFileName);
 			var ffPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.FairFaceEthnicityFileName);
 
@@ -85,6 +134,11 @@ namespace MediaPlayer.FaceEval
 				if (!File.Exists(p))
 				{
 					Console.Error.WriteLine($"Missing required ONNX model: {p}");
+					return 2;
+				}
+				if (!FaceOnnxModelManager.IsVerifiedModel(p, Path.GetFileName(p)))
+				{
+					Console.Error.WriteLine($"ONNX model failed SHA-256 verification (MOD-R3): {p}");
 					return 2;
 				}
 			}
@@ -96,32 +150,65 @@ namespace MediaPlayer.FaceEval
 			}
 
 			var gitCommit = GetGitCommitHash();
-			Console.WriteLine($"[FaceEval] Label={runLabel} Commit={gitCommit} Dataset={datasetDir} Detector={Path.GetFileName(detPath)}");
+			Console.WriteLine($"[FaceEval] Label={runLabel} Commit={gitCommit} Dataset={datasetDir} Detector={Path.GetFileName(detPath)} Rec={Path.GetFileName(recPath)} Mode={(liveConfig ? "live" : "scan")}");
 
 			using IFaceDetector detector = Path.GetFileName(detPath).Contains("yunet", StringComparison.OrdinalIgnoreCase)
 				? new YuNetFaceDetector(detPath)
 				: new ScfrdFaceDetector(detPath);
-			using var analyzer = new FacialAnalyzer();
-			analyzer.LoadDetector(detPath);
-			analyzer.LoadRecognitionModel(recPath);
-			analyzer.LoadGenderAgeModel(gaPath);
-			analyzer.LoadEthnicityModel(ffPath);
+			using var analyzer = liveConfig
+				? FacialAnalyzer.CreateForLiveAnalysis(detPath, gaPath, ffPath)
+				: FacialAnalyzer.CreateForPlaylistScan(detPath, recPath, gaPath, ffPath, skipAttributesOnLowQualityFaces: true);
+
+			if (fitFairFaceTemplate)
+			{
+				FitEmpiricalFairFaceTemplate(detector, datasetDir, outDir, maxAttrSamples > 0 ? maxAttrSamples : 300);
+				return 0;
+			}
 
 			if (tuneAlign)
 			{
-				RunFairFaceAlignmentSweep(detector, analyzer, datasetDir, maxAttrSamples > 0 ? maxAttrSamples : 300);
+				RunFairFaceAlignmentSweep(
+					detector,
+					analyzer,
+					datasetDir,
+					outDir,
+					maxAttrSamples > 0 ? maxAttrSamples : 300,
+					alignZooms,
+					alignOffsetsX,
+					alignOffsetsY,
+					alignStretchesY,
+					alignTemplate);
 				return 0;
 			}
 
 			if (compareDetectors)
 			{
-				RunDetectorComparison(scfrdPath, yunetPath, Path.Combine(datasetDir, "detection"));
+				RunDetectorComparison(scfrdPath, yunetPath, detManifestOverride ?? Path.Combine(datasetDir, "detection", "detection_manifest.json"));
 				return 0;
 			}
 
 			if (fitCalibration)
 			{
 				RunCalibrationFit(analyzer, datasetDir, outDir, maxAttrSamples);
+				return 0;
+			}
+
+			if (fitGrouping)
+			{
+				await RunGroupingFitAsync(analyzer, Path.Combine(datasetDir, "grouping"), outDir).ConfigureAwait(false);
+				return 0;
+			}
+
+			if (groupingReal)
+			{
+				var (realReport, realFps) = await EvaluateGroupingThroughProductPathAsync(
+					analyzer,
+					Path.Combine(datasetDir, "grouping")).ConfigureAwait(false);
+				var realJson = Path.Combine(outDir, $"{runLabel}-grouping-real.json");
+				await File.WriteAllTextAsync(realJson, JsonSerializer.Serialize(realReport, JsonOptions)).ConfigureAwait(false);
+				Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+					$"[GroupingReal] Pairwise F1={realReport.MeanPairwiseF1:P1} | BCubed F1={realReport.MeanBCubedF1:P1} | Pred/True={realReport.TotalPredictedSubjects}/{realReport.TotalTrueSubjects} | Unmatched={realReport.TotalUnmatchedDetections} | Split={realReport.MeanOverSplitRate:P1} | Merge={realReport.MeanOverMergeRate:P1} | {realFps:F2} FPS"));
+				Console.WriteLine($"[GroupingReal] Wrote: {realJson}");
 				return 0;
 			}
 
@@ -132,29 +219,28 @@ namespace MediaPlayer.FaceEval
 				ModelVersions = new Dictionary<string, string>
 				{
 					[Path.GetFileName(detPath)] = ShortSha256(detPath),
-					[FaceOnnxModelManager.BuffaloRecognitionFileName] = ShortSha256(recPath),
+					[Path.GetFileName(recPath)] = ShortSha256(recPath),
 					[FaceOnnxModelManager.BuffaloGenderAgeFileName] = ShortSha256(gaPath),
 					[FaceOnnxModelManager.FairFaceEthnicityFileName] = ShortSha256(ffPath)
-				}
+				},
+				DatasetChecksums = ReadDatasetChecksums(datasetDir)
 			};
 
-			// 1. Detection evaluation
-			Console.WriteLine("[FaceEval] Running Detection benchmark (IoU >= 0.50)...");
-			var (detReport, detFps) = EvaluateDetection(detector, Path.Combine(datasetDir, "detection"));
+			// 1. Detection evaluation (with warm repetitions separating decode from inference)
+			var detManifestPath = detManifestOverride ?? Path.Combine(datasetDir, "detection", "detection_manifest.json");
+			Console.WriteLine($"[FaceEval] Running Detection benchmark (IoU >= 0.50, reps={speedReps})...");
+			var (detReport, detTiming) = EvaluateDetection(detector, detManifestPath, speedReps);
 			report.Detection = detReport;
 
 			// 2. Attributes evaluation on FairFace validation (full-frame 1.25 + direct aligned 0.25)
 			Console.WriteLine("[FaceEval] Running Attributes benchmark (FairFace validation CC-BY-4.0)...");
-			var (attrFull, attrCrop, embFps, attrFps) = EvaluateAttributes(
-				analyzer,
-				datasetDir,
-				maxAttrSamples);
+			var (attrFull, attrCrop, embFps, attrFps) = EvaluateAttributes(analyzer, datasetDir, maxAttrSamples);
 			report.AttributesFullFrame = attrFull;
 			report.AttributesAlignedCrop = attrCrop;
 
-			// 3. Grouping & video edge cases
-			Console.WriteLine("[FaceEval] Running Grouping & Video Edge-Case benchmark...");
-			var (grpReport, endToEndFps) = await EvaluateGroupingAsync(
+			// 3. Grouping & video edge cases (strictly through product extraction + clustering path)
+			Console.WriteLine("[FaceEval] Running Grouping & Video Edge-Case benchmark (product path)...");
+			var (grpReport, endToEndFps) = await EvaluateGroupingThroughProductPathAsync(
 				analyzer,
 				Path.Combine(datasetDir, "grouping")).ConfigureAwait(false);
 			report.Grouping = grpReport;
@@ -165,7 +251,14 @@ namespace MediaPlayer.FaceEval
 			report.Speed = new SpeedEvalReport
 			{
 				ExecutionProvider = "CPUExecutionProvider",
-				DetectionFps = detFps,
+				HardwareDescription = $"{Environment.ProcessorCount}-core {RuntimeInformation.ProcessArchitecture} ({RuntimeInformation.OSDescription.Trim()})",
+				WarmRepetitions = speedReps,
+				DecodeMsMedian = detTiming.DecodeMsMedian,
+				DecodeMsMin = detTiming.DecodeMsMin,
+				DecodeMsMax = detTiming.DecodeMsMax,
+				DetectionFps = detTiming.FpsMedian,
+				DetectionFpsMin = detTiming.FpsMin,
+				DetectionFpsMax = detTiming.FpsMax,
 				EmbeddingFps = embFps,
 				AttributeFps = attrFps,
 				EndToEndFrameFps = endToEndFps,
@@ -180,6 +273,13 @@ namespace MediaPlayer.FaceEval
 			var markdown = RenderMarkdownReport(report);
 			await File.WriteAllTextAsync(mdPath, markdown).ConfigureAwait(false);
 
+			if (!string.IsNullOrWhiteSpace(writeJsonPath))
+			{
+				Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(writeJsonPath))!);
+				await File.WriteAllTextAsync(writeJsonPath, json).ConfigureAwait(false);
+				Console.WriteLine($"[FaceEval] Wrote committed JSON record: {writeJsonPath}");
+			}
+
 			if (!string.IsNullOrWhiteSpace(writeDocPath))
 			{
 				Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(writeDocPath))!);
@@ -193,17 +293,110 @@ namespace MediaPlayer.FaceEval
 
 			if (!string.IsNullOrWhiteSpace(floorFile))
 			{
-				return CheckAccuracyFloors(report, floorFile);
+				var floorResult = AccuracyFloorChecker.EvaluateFile(report, floorFile);
+				if (!floorResult.Passed)
+				{
+					Console.Error.WriteLine("[FaceEval] ACCURACY FLOOR CHECK FAILED:");
+					foreach (var f in floorResult.Failures) Console.Error.WriteLine("  - " + f);
+					return 1;
+				}
+				Console.WriteLine($"[FaceEval] Accuracy floor check PASSED ({floorResult.CheckedCount} thresholds).");
 			}
 
 			return 0;
+		}
+
+		private static string ResolveRecognitionModelPath()
+		{
+			var buffalo = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloRecognitionFileName);
+			return buffalo;
+		}
+
+		private static float[] ParseFloatList(string csv) =>
+			csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+				.Select(s => float.Parse(s, CultureInfo.InvariantCulture))
+				.ToArray();
+
+		private static Dictionary<string, string> ReadDatasetChecksums(string datasetDir)
+		{
+			var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+			var summaryPath = Path.Combine(datasetDir, "dataset_summary.json");
+			if (!File.Exists(summaryPath)) return map;
+			try
+			{
+				using var doc = JsonDocument.Parse(File.ReadAllText(summaryPath));
+				if (doc.RootElement.TryGetProperty("manifests_sha256", out var manifests) && manifests.ValueKind == JsonValueKind.Object)
+				{
+					foreach (var prop in manifests.EnumerateObject())
+					{
+						if (prop.Value.ValueKind == JsonValueKind.String)
+						{
+							map[prop.Name] = prop.Value.GetString() ?? string.Empty;
+						}
+					}
+				}
+			}
+			catch
+			{
+			}
+			return map;
+		}
+
+		private static void FitEmpiricalFairFaceTemplate(IFaceDetector detector, string datasetDir, string outDir, int sampleCount)
+		{
+			var manifestPath = Path.Combine(datasetDir, "attributes_manifest.json");
+			var manifest = JsonSerializer.Deserialize<AttributesManifest>(File.ReadAllText(manifestPath), JsonOptions)
+				?? throw new InvalidDataException("Invalid attributes manifest.");
+			var dir025 = Path.Combine(datasetDir, "fairface_val_025");
+			var records = manifest.Test025.Take(sampleCount).ToList();
+			var xs = Enumerable.Range(0, 5).Select(_ => new List<double>()).ToArray();
+			var ys = Enumerable.Range(0, 5).Select(_ => new List<double>()).ToArray();
+
+			foreach (var rec in records)
+			{
+				var path = Path.Combine(dir025, rec.File);
+				if (!File.Exists(path)) continue;
+				using var bmp = LoadBitmap(path);
+				var boxes = detector.Detect(bmp, enableSmallFaceTiling: false);
+				if (boxes.Count == 0) continue;
+				var best = boxes.OrderByDescending(b => b.Score).First();
+				if (best.Keypoints.Length != 5) continue;
+				double sx = 224.0 / bmp.Width;
+				double sy = 224.0 / bmp.Height;
+				for (int k = 0; k < 5; k++)
+				{
+					xs[k].Add(best.Keypoints[k].X * sx);
+					ys[k].Add(best.Keypoints[k].Y * sy);
+				}
+			}
+
+			var medians = Enumerable.Range(0, 5).Select(k => new
+			{
+				landmark = k,
+				x = EvalMetricsCalculator.Median(xs[k]),
+				y = EvalMetricsCalculator.Median(ys[k]),
+				count = xs[k].Count
+			}).ToList();
+			var outPath = Path.Combine(outDir, "fairface_template_fit.json");
+			File.WriteAllText(outPath, JsonSerializer.Serialize(medians, JsonOptions));
+			Console.WriteLine($"[FitTemplate] Fitted 5-point median coordinates on {xs[0].Count} FairFace 0.25 chips -> {outPath}");
+			foreach (var m in medians)
+			{
+				Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"  pt[{m.landmark}] = ({m.x:F2}, {m.y:F2})"));
+			}
 		}
 
 		private static void RunFairFaceAlignmentSweep(
 			IFaceDetector detector,
 			FacialAnalyzer analyzer,
 			string datasetDir,
-			int sampleCount)
+			string outDir,
+			int sampleCount,
+			float[] zooms,
+			float[] offsetsX,
+			float[] offsetsY,
+			float[] stretchesY,
+			string templateArg)
 		{
 			var manifestPath = Path.Combine(datasetDir, "attributes_manifest.json");
 			var manifest = JsonSerializer.Deserialize<AttributesManifest>(File.ReadAllText(manifestPath), JsonOptions)
@@ -211,7 +404,6 @@ namespace MediaPlayer.FaceEval
 			var cal = manifest.Calibration125.Take(sampleCount).ToList();
 			var dir125 = Path.Combine(datasetDir, "fairface_val_125");
 
-			// Detect once per calibration image so the alignment sweep is fast.
 			Console.WriteLine($"[TuneAlign] Detecting {cal.Count} calibration_125 images once...");
 			var detectedItems = new List<(AttributeRecord Rec, string Path, FaceBox Box)>(cal.Count);
 			foreach (var rec in cal)
@@ -231,16 +423,27 @@ namespace MediaPlayer.FaceEval
 				detectedItems.Add((rec, path, best));
 			}
 
-			Console.WriteLine($"[TuneAlign] Detected {detectedItems.Count}/{cal.Count} calibration faces. Sweeping (zoom, offsetY)...");
-			var configs = new (float Zoom, float OffsetY)[]
+			var templates = templateArg.ToLowerInvariant() switch
 			{
-				(1.15f, 0f), (1.18f, 0f)
+				"default" => new[] { FairFaceAlignmentTemplate.ArcFaceScaled },
+				"dlib025" => new[] { FairFaceAlignmentTemplate.DlibPadding025 },
+				_ => new[] { FairFaceAlignmentTemplate.ArcFaceScaled, FairFaceAlignmentTemplate.DlibPadding025 }
 			};
 
-			foreach (var (zoom, offsetY) in configs)
+			Console.WriteLine($"[TuneAlign] Detected {detectedItems.Count}/{cal.Count} faces. Sweeping {templates.Length * zooms.Length * offsetsX.Length * offsetsY.Length * stretchesY.Length} configs...");
+			var sweepRows = new List<object>();
+
+			foreach (var template in templates)
+			foreach (var zoom in zooms)
+			foreach (var offsetX in offsetsX)
+			foreach (var offsetY in offsetsY)
+			foreach (var stretchY in stretchesY)
 			{
+				analyzer.FairFaceAlignmentTemplate = template;
 				analyzer.FairFaceAlignmentZoom = zoom;
+				analyzer.FairFaceAlignmentOffsetX = offsetX;
 				analyzer.FairFaceAlignmentOffsetY = offsetY;
+				analyzer.FairFaceAlignmentVerticalStretch = stretchY;
 				int raceOk = 0, genderOk = 0, ageOk = 0, ageAdj = 0;
 
 				foreach (var (rec, path, box) in detectedItems)
@@ -266,8 +469,23 @@ namespace MediaPlayer.FaceEval
 
 				double n = Math.Max(1, detectedItems.Count);
 				Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-					$"  zoom={zoom:F2} offY={offsetY,+5:F1} -> Race={raceOk / n:P1} | FF-Gender={genderOk / n:P1} | FF-Age={ageOk / n:P1} (±1={ageAdj / n:P1})"));
+					$"  tpl={template,-14} z={zoom:F2} ox={offsetX,+5:F1} oy={offsetY,+5:F1} sy={stretchY:F2} -> Race={raceOk / n:P1} | FF-Gender={genderOk / n:P1} | FF-Age={ageOk / n:P1} (±1={ageAdj / n:P1})"));
+				sweepRows.Add(new
+				{
+					template = template.ToString(),
+					zoom,
+					offset_x = offsetX,
+					offset_y = offsetY,
+					vertical_stretch = stretchY,
+					samples = detectedItems.Count,
+					race_acc = raceOk / n,
+					gender_acc = genderOk / n,
+					age_acc = ageOk / n,
+					age_adj_acc = ageAdj / n
+				});
 			}
+
+			File.WriteAllText(Path.Combine(outDir, "align_sweep.json"), JsonSerializer.Serialize(sweepRows, JsonOptions));
 		}
 
 		private static int ArgMax(float[] values)
@@ -289,7 +507,7 @@ namespace MediaPlayer.FaceEval
 			var dir125 = Path.Combine(datasetDir, "fairface_val_125");
 
 			Console.WriteLine($"[CalFit] Extracting raw logits on calibration_125 (n={cal.Count})...");
-			analyzer.EnableSmallFaceTiling = false; // 448x448 calibration portraits fit inside 640x640 directly.
+			analyzer.EnableSmallFaceTiling = false;
 
 			var raceLogitsList = new List<(float[] Logits, int GtIdx)>(cal.Count);
 			var ffGenderList = new List<(float[] Logits, int GtIdx)>(cal.Count);
@@ -310,18 +528,9 @@ namespace MediaPlayer.FaceEval
 				int gtGender = Array.IndexOf(EvalMetricsCalculator.CanonicalGenders, EvalMetricsCalculator.NormalizeGender(rec.Gender));
 				int gtAge = Array.IndexOf(EvalMetricsCalculator.CanonicalAges, EvalMetricsCalculator.NormalizeAgeBucket(rec.Age));
 
-				if (gtRace >= 0 && best.RaceLogits is { Length: 7 })
-				{
-					raceLogitsList.Add((best.RaceLogits, gtRace));
-				}
-				if (gtGender >= 0 && best.FairFaceGenderLogits is { Length: 2 })
-				{
-					ffGenderList.Add((best.FairFaceGenderLogits, gtGender));
-				}
-				if (gtGender >= 0 && best.GenderAgeGenderLogits is { Length: 2 })
-				{
-					gaGenderList.Add((best.GenderAgeGenderLogits, gtGender));
-				}
+				if (gtRace >= 0 && best.RaceLogits is { Length: 7 }) raceLogitsList.Add((best.RaceLogits, gtRace));
+				if (gtGender >= 0 && best.FairFaceGenderLogits is { Length: 2 }) ffGenderList.Add((best.FairFaceGenderLogits, gtGender));
+				if (gtGender >= 0 && best.GenderAgeGenderLogits is { Length: 2 }) gaGenderList.Add((best.GenderAgeGenderLogits, gtGender));
 				if (gtGender >= 0 && best.FairFaceGenderLogits is { Length: 2 } && best.GenderAgeGenderLogits is { Length: 2 })
 				{
 					pairedGenderList.Add((best.FairFaceGenderLogits, best.GenderAgeGenderLogits, gtGender));
@@ -352,44 +561,43 @@ namespace MediaPlayer.FaceEval
 			Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
 				$"  Age (FairFace):      Acc={accFfAge:P1} | T={tFfAge:F2} | NLL {nllFfABefore:F3}->{nllFfAAfter:F3} | ECE {eceFfABefore:F3}->{eceFfAAfter:F3}"));
 
-			// Sweep Gender ensemble weight w (FairFace weight) on calibrated log-probabilities
-			Console.WriteLine("[CalFit] Gender Ensemble Sweep (w * logP_FairFace + (1-w) * logP_GenderAge):");
-			float bestGenderW = 1.0f;
+			// Dense 0.02 grid over [0.00..1.00] for Gender ensemble weight (ATT-R2).
+			float bestGenderW = 0.72f;
+			float bestGenderEnsT = 1.0f;
 			double bestGenderNll = double.PositiveInfinity;
 			double bestGenderAcc = 0;
-			foreach (float w in new[] { 0.0f, 0.25f, 0.50f, 0.65f, 0.75f, 0.80f, 0.85f, 0.90f, 0.95f, 1.0f })
+			var bestGenderEnsembleSamples = new List<(float[] Logits, int GtIdx)>();
+
+			for (int step = 0; step <= 50; step++)
 			{
-				var blended = new List<(float[] Logits, int GtIdx)>(pairedGenderList.Count);
-				foreach (var (ff, ga, gt) in pairedGenderList)
-				{
-					var pFf = FacePreprocessor.Softmax(ff, tFfGender);
-					var pGa = FacePreprocessor.Softmax(ga, tGaGender);
-					var logBlend = new float[2];
-					for (int k = 0; k < 2; k++)
-					{
-						logBlend[k] = (w * MathF.Log(MathF.Max(1e-7f, pFf[k]))) + ((1f - w) * MathF.Log(MathF.Max(1e-7f, pGa[k])));
-					}
-					blended.Add((logBlend, gt));
-				}
+				float w = step * 0.02f;
+				var blended = BuildGenderEnsembleLogits(pairedGenderList, tFfGender, tGaGender, w);
 				var (tEns, _, nllAfter, _, eceAfter, acc) = FitTemperature(blended);
-				Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-					$"    w={w:F2} -> Acc={acc:P1} | T_ens={tEns:F2} | NLL={nllAfter:F4} | ECE={eceAfter:F3}"));
-				if (acc > bestGenderAcc + 1e-6 || (Math.Abs(acc - bestGenderAcc) <= 1e-6 && nllAfter < bestGenderNll))
+				if (nllAfter < bestGenderNll - 1e-6 || (Math.Abs(nllAfter - bestGenderNll) <= 1e-6 && acc > bestGenderAcc))
 				{
-					bestGenderAcc = acc;
 					bestGenderNll = nllAfter;
+					bestGenderAcc = acc;
 					bestGenderW = w;
+					bestGenderEnsT = tEns;
+					bestGenderEnsembleSamples = blended;
 				}
 			}
+			Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+				$"[CalFit] Best Gender Ensemble: w_FF={bestGenderW:F2}, T_ens={bestGenderEnsT:F2} -> Acc={bestGenderAcc:P1}, NLL={bestGenderNll:F4}"));
 
-			// Sweep Age ensemble: FairFace 9-bucket calibrated log-probs + Gaussian prior from genderage years
-			Console.WriteLine("[CalFit] Age Ensemble Sweep (w * logP_FairFace + (1-w) * logP_GenderAgeGaussian):");
+			// Dense grid over (age_w, ga_sigma) for Age ensemble (ATT-R2).
 			float[] midpoints = { 1.0f, 6.0f, 14.5f, 24.5f, 34.5f, 44.5f, 54.5f, 64.5f, 76.0f };
-			const float gaSigma = 11.0f;
-			foreach (float w in new[] { 0.0f, 0.50f, 0.70f, 0.80f, 0.85f, 0.90f, 0.95f, 1.0f })
+			float bestAgeW = 1.0f;
+			float bestGaSigma = 11.0f;
+			double bestAgeNll = double.PositiveInfinity;
+			double bestAgeMae = double.PositiveInfinity;
+			var bestAgeEnsembleSamples = ffAgeList;
+
+			foreach (float sigma in new[] { 6f, 8f, 10f, 11f, 13f, 16f, 20f })
+			for (int step = 50; step <= 100; step += 5)
 			{
+				float w = step / 100.0f;
 				var blended = new List<(float[] Logits, int GtIdx)>(pairedAgeList.Count);
-				int adjOk = 0;
 				double maeSum = 0;
 				foreach (var (ff, gaYears, gt) in pairedAgeList)
 				{
@@ -397,7 +605,7 @@ namespace MediaPlayer.FaceEval
 					var gaRaw = new float[9];
 					for (int k = 0; k < 9; k++)
 					{
-						float diff = (gaYears - midpoints[k]) / gaSigma;
+						float diff = (gaYears - midpoints[k]) / sigma;
 						gaRaw[k] = -0.5f * diff * diff;
 					}
 					var pGa = FacePreprocessor.Softmax(gaRaw, 1.0f);
@@ -408,21 +616,28 @@ namespace MediaPlayer.FaceEval
 					}
 					blended.Add((logBlend, gt));
 					var pFinal = FacePreprocessor.Softmax(logBlend, 1.0f);
-					int pred = ArgMax(pFinal);
-					if (Math.Abs(pred - gt) <= 1) adjOk++;
 					float expAge = 0;
 					for (int k = 0; k < 9; k++) expAge += pFinal[k] * midpoints[k];
 					maeSum += Math.Abs(expAge - midpoints[gt]);
 				}
-				var (tEns, _, nllAfter, _, eceAfter, acc) = FitTemperature(blended);
-				Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-					$"    w={w:F2} -> Acc={acc:P1} | ±1={adjOk / (double)pairedAgeList.Count:P1} | MAE={maeSum / pairedAgeList.Count:F2}y | T_ens={tEns:F2} | NLL={nllAfter:F4} | ECE={eceAfter:F3}"));
+				var (_, _, nllAfter, _, _, _) = FitTemperature(blended);
+				double mae = pairedAgeList.Count > 0 ? maeSum / pairedAgeList.Count : 0;
+				if (nllAfter < bestAgeNll)
+				{
+					bestAgeNll = nllAfter;
+					bestAgeMae = mae;
+					bestAgeW = w;
+					bestGaSigma = sigma;
+					bestAgeEnsembleSamples = blended;
+				}
 			}
+			Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+				$"[CalFit] Best Age Ensemble: w_FF={bestAgeW:F2}, sigma={bestGaSigma:F1} -> NLL={bestAgeNll:F4}, MAE={bestAgeMae:F2}y"));
 
-			// Selective accuracy / coverage curves for abstention threshold tuning on calibration_125
-			PrintAbstentionCurve("Race (FairFace)", raceLogitsList, tRace, new[] { 0.40f, 0.50f, 0.55f, 0.60f, 0.65f, 0.70f });
-			PrintAbstentionCurve("Gender (FairFace)", ffGenderList, tFfGender, new[] { 0.60f, 0.65f, 0.70f, 0.75f, 0.80f, 0.85f });
-			PrintAbstentionCurve("Age (FairFace)", ffAgeList, tFfAge, new[] { 0.30f, 0.35f, 0.40f, 0.45f, 0.50f, 0.55f });
+			// Abstention curves computed on the ACTUAL ensemble distributions (ATT-R6).
+			var raceCurve = ComputeAbstentionCurve("Race (FairFace)", raceLogitsList, tRace, new[] { 0.40f, 0.45f, 0.50f, 0.55f, 0.60f, 0.65f, 0.70f });
+			var genderEnsembleCurve = ComputeAbstentionCurve("Gender (Ensemble)", bestGenderEnsembleSamples, bestGenderEnsT, new[] { 0.60f, 0.65f, 0.70f, 0.75f, 0.80f, 0.85f, 0.90f });
+			var ageCurve = ComputeAbstentionCurve("Age (Best Ensemble)", bestAgeEnsembleSamples, 1.0f, new[] { 0.30f, 0.35f, 0.40f, 0.45f, 0.50f, 0.55f });
 
 			var fitSummary = new
 			{
@@ -431,9 +646,155 @@ namespace MediaPlayer.FaceEval
 				fairface_gender_temperature = tFfGender,
 				genderage_gender_temperature = tGaGender,
 				fairface_age_temperature = tFfAge,
-				best_gender_fairface_weight = bestGenderW
+				best_gender_fairface_weight = bestGenderW,
+				best_gender_ensemble_temperature = bestGenderEnsT,
+				best_age_fairface_weight = bestAgeW,
+				best_age_gaussian_sigma = bestGaSigma,
+				abstention_curves = new
+				{
+					race = raceCurve,
+					gender_ensemble = genderEnsembleCurve,
+					age_ensemble = ageCurve
+				}
 			};
 			File.WriteAllText(Path.Combine(outDir, "calibration_fit.json"), JsonSerializer.Serialize(fitSummary, JsonOptions));
+		}
+
+		private static List<(float[] Logits, int GtIdx)> BuildGenderEnsembleLogits(
+			List<(float[] FfLogits, float[] GaLogits, int GtIdx)> paired,
+			float tFf,
+			float tGa,
+			float weightFf)
+		{
+			var blended = new List<(float[] Logits, int GtIdx)>(paired.Count);
+			foreach (var (ff, ga, gt) in paired)
+			{
+				var pFf = FacePreprocessor.Softmax(ff, tFf);
+				var pGa = FacePreprocessor.Softmax(ga, tGa);
+				var logBlend = new float[2];
+				for (int k = 0; k < 2; k++)
+				{
+					logBlend[k] = (weightFf * MathF.Log(MathF.Max(1e-7f, pFf[k]))) + ((1f - weightFf) * MathF.Log(MathF.Max(1e-7f, pGa[k])));
+				}
+				blended.Add((logBlend, gt));
+			}
+			return blended;
+		}
+
+		private static async Task RunGroupingFitAsync(FacialAnalyzer analyzer, string groupingDir, string outDir)
+		{
+			var manifestPath = Path.Combine(groupingDir, "grouping_manifest.json");
+			var manifest = JsonSerializer.Deserialize<GroupingManifest>(File.ReadAllText(manifestPath), JsonOptions)
+				?? throw new InvalidDataException("Invalid grouping manifest.");
+
+			var genuine = new List<double>();
+			var impostor = new List<double>();
+			var extractor = new FfmpegVideoFrameExtractor();
+
+			foreach (var clip in manifest.Clips)
+			{
+				var mp4Path = Path.Combine(groupingDir, clip.VideoFile);
+				if (!File.Exists(mp4Path)) continue;
+
+				var frames = await extractor.ExtractFramesAsync(mp4Path, clip.DurationMs, maxFrames: Math.Max(24, clip.Frames.Count), CancellationToken.None).ConfigureAwait(false);
+				var labelled = new List<(string PersonId, float[] Embedding)>();
+				try
+				{
+					foreach (var f in frames)
+					{
+						var gtFrame = FindNearestFrameMeta(clip, f.TimestampMs);
+						if (gtFrame == null) continue;
+						var detected = analyzer.AnalyzeFrameForScan(f.Bitmap, f.FrameIndex, f.TimestampMs, extractEmbedding: true, estimateAgeGender: false, estimateRace: false);
+						foreach (var obs in detected)
+						{
+							if (obs.Embedding is not { Length: > 0 }) continue;
+							var matched = MatchObservationToGtPerson(obs, gtFrame);
+							if (!string.IsNullOrWhiteSpace(matched))
+							{
+								labelled.Add((matched!, obs.Embedding));
+							}
+						}
+					}
+				}
+				finally
+				{
+					foreach (var f in frames) f.Dispose();
+				}
+
+				for (int i = 0; i < labelled.Count; i++)
+				{
+					for (int j = i + 1; j < labelled.Count; j++)
+					{
+						double cos = CosineSimilarity(labelled[i].Embedding, labelled[j].Embedding);
+						if (string.Equals(labelled[i].PersonId, labelled[j].PersonId, StringComparison.OrdinalIgnoreCase))
+						{
+							genuine.Add(cos);
+						}
+						else
+						{
+							impostor.Add(cos);
+						}
+					}
+				}
+			}
+
+			var sweep = new List<object>();
+			double bestF1 = -1;
+			double bestTh = 0.40;
+			for (int step = 20; step <= 75; step += 2)
+			{
+				double th = step / 100.0;
+				int tp = genuine.Count(v => v >= th);
+				int fn = genuine.Count - tp;
+				int fp = impostor.Count(v => v >= th);
+				double fmr = impostor.Count == 0 ? 0 : fp / (double)impostor.Count;
+				double fnmr = genuine.Count == 0 ? 0 : fn / (double)genuine.Count;
+				double prec = tp + fp == 0 ? 1.0 : tp / (double)(tp + fp);
+				double rec = genuine.Count == 0 ? 1.0 : tp / (double)genuine.Count;
+				double f1 = prec + rec <= 0 ? 0 : 2 * prec * rec / (prec + rec);
+				if (f1 > bestF1) { bestF1 = f1; bestTh = th; }
+				sweep.Add(new { threshold = th, fmr, fnmr, precision = prec, recall = rec, f1 });
+			}
+
+			var result = new
+			{
+				genuine_pairs = genuine.Count,
+				impostor_pairs = impostor.Count,
+				genuine_median = EvalMetricsCalculator.Median(genuine),
+				impostor_median = EvalMetricsCalculator.Median(impostor),
+				best_f1_threshold = bestTh,
+				best_f1 = bestF1,
+				threshold_at_1pct_fmr = QuantileThreshold(impostor, 0.99),
+				threshold_at_0_5pct_fmr = QuantileThreshold(impostor, 0.995),
+				threshold_at_0_1pct_fmr = QuantileThreshold(impostor, 0.999),
+				sweep
+			};
+			var outPath = Path.Combine(outDir, "grouping_fit.json");
+			await File.WriteAllTextAsync(outPath, JsonSerializer.Serialize(result, JsonOptions)).ConfigureAwait(false);
+			Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+				$"[FitGrouping] Genuine={genuine.Count} (med={result.genuine_median:F3}) | Impostor={impostor.Count} (med={result.impostor_median:F3}) | BestF1={bestF1:P1}@th={bestTh:F2} | FMR@1%={result.threshold_at_1pct_fmr:F3} -> {outPath}"));
+		}
+
+		private static double QuantileThreshold(List<double> sortedOrUnsorted, double quantile)
+		{
+			if (sortedOrUnsorted.Count == 0) return 0.5;
+			var arr = sortedOrUnsorted.OrderBy(x => x).ToArray();
+			int idx = Math.Clamp((int)Math.Ceiling(quantile * arr.Length) - 1, 0, arr.Length - 1);
+			return arr[idx];
+		}
+
+		private static double CosineSimilarity(float[] a, float[] b)
+		{
+			if (a.Length != b.Length || a.Length == 0) return 0;
+			double dot = 0, na = 0, nb = 0;
+			for (int i = 0; i < a.Length; i++)
+			{
+				dot += a[i] * b[i];
+				na += a[i] * a[i];
+				nb += b[i] * b[i];
+			}
+			double denom = Math.Sqrt(na * nb);
+			return denom <= 1e-12 ? 0 : dot / denom;
 		}
 
 		private static (float BestT, double NllBefore, double NllAfter, double EceBefore, double EceAfter, double Acc)
@@ -494,8 +855,9 @@ namespace MediaPlayer.FaceEval
 			return (nll / samples.Count, ece, correct / (double)samples.Count);
 		}
 
-		private static void PrintAbstentionCurve(string name, List<(float[] Logits, int GtIdx)> samples, float temperature, float[] thresholds)
+		private static List<object> ComputeAbstentionCurve(string name, List<(float[] Logits, int GtIdx)> samples, float temperature, float[] thresholds)
 		{
+			var rows = new List<object>();
 			Console.WriteLine($"[CalFit] Abstention Curve — {name} (T={temperature:F2}):");
 			foreach (float th in thresholds)
 			{
@@ -514,28 +876,31 @@ namespace MediaPlayer.FaceEval
 				double selAcc = kept > 0 ? ok / (double)kept : 0;
 				Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
 					$"    conf >= {th:F2} -> coverage={cov:P1} ({kept}/{samples.Count}) | selective_acc={selAcc:P1}"));
+				rows.Add(new { threshold = th, coverage = cov, kept, total = samples.Count, selective_accuracy = selAcc });
 			}
+			return rows;
 		}
 
-		private static void RunDetectorComparison(string scfrdPath, string yunetPath, string detDir)
+		private static void RunDetectorComparison(string scfrdPath, string yunetPath, string detManifestPath)
 		{
 			Console.WriteLine("===================================================================================");
-			Console.WriteLine("Detector Comparison on Fixed Multi-Scale Detection Benchmark (IoU >= 0.50)");
+			Console.WriteLine("Detector Comparison on Annotated Detection Benchmark (IoU >= 0.50)");
 			Console.WriteLine("===================================================================================");
 
 			var configs = new List<(string Name, Func<Bitmap, IReadOnlyList<FaceBox>> DetectFn, IDisposable Owner)>();
 
-			if (File.Exists(scfrdPath))
+			if (File.Exists(scfrdPath) && FaceOnnxModelManager.IsVerifiedModel(scfrdPath, Path.GetFileName(scfrdPath)))
 			{
 				var scfrd640 = new ScfrdFaceDetector(scfrdPath, scoreThreshold: 0.35f, nmsThreshold: 0.45f, inputSize: 640);
 				configs.Add(("SCRFD-640 single (th=0.55)", bmp => scfrd640.Detect(bmp, enableSmallFaceTiling: false, scoreThresholdOverride: 0.55f), scfrd640));
 				configs.Add(("SCRFD-640 tiled  (th=0.55)", bmp => scfrd640.Detect(bmp, enableSmallFaceTiling: true, scoreThresholdOverride: 0.55f), new DummyDisposable()));
 			}
 
-			if (File.Exists(yunetPath))
+			if (File.Exists(yunetPath) && FaceOnnxModelManager.IsVerifiedModel(yunetPath, Path.GetFileName(yunetPath)))
 			{
 				var yunet = new YuNetFaceDetector(yunetPath, scoreThreshold: 0.65f, nmsThreshold: 0.35f, inputSize: 640);
 				configs.Add(("YuNet-640 single (MIT, th=0.55)", bmp => yunet.Detect(bmp, enableSmallFaceTiling: false, scoreThresholdOverride: 0.55f), yunet));
+				configs.Add(("YuNet-640 single (MIT, th=0.65)", bmp => yunet.Detect(bmp, enableSmallFaceTiling: false, scoreThresholdOverride: 0.65f), new DummyDisposable()));
 				configs.Add(("YuNet-640 tiled  (MIT, th=0.65)", bmp => yunet.Detect(bmp, enableSmallFaceTiling: true, scoreThresholdOverride: 0.65f), new DummyDisposable()));
 				configs.Add(("YuNet-640 tiled  (MIT, th=0.75)", bmp => yunet.Detect(bmp, enableSmallFaceTiling: true, scoreThresholdOverride: 0.75f), new DummyDisposable()));
 			}
@@ -544,13 +909,13 @@ namespace MediaPlayer.FaceEval
 			{
 				foreach (var (name, fn, _) in configs)
 				{
-					var (rep, fps) = EvaluateDetectionFn(fn, detDir);
+					var (rep, timing) = EvaluateDetectionFn(fn, detManifestPath, warmReps: 3);
 					var tiny = rep.BySize.First(b => b.Bucket == "tiny");
 					var small = rep.BySize.First(b => b.Bucket == "small");
 					var med = rep.BySize.First(b => b.Bucket == "medium");
 					var large = rep.BySize.First(b => b.Bucket == "large");
 					Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-						$"  {name,-32} | All P={rep.Overall.Precision:P1} R={rep.Overall.Recall:P1} F1={rep.Overall.F1:P1} NegFP={rep.NegativeFalsePositives} | T={tiny.F1:P1}(R={tiny.Recall:P0}) S={small.F1:P1} M={med.F1:P1} L={large.F1:P1} | {fps:F2} FPS"));
+						$"  {name,-32} | All P={rep.Overall.Precision:P1} R={rep.Overall.Recall:P1} F1={rep.Overall.F1:P1} FP/f={rep.FalsePositivesPerFrame:F2} Dup={rep.Overall.DuplicateDetections} NegFP={rep.NegativeFalsePositives} | T={tiny.Recall:P0} S={small.Recall:P0} M={med.Recall:P0} L={large.Recall:P0} | med {timing.FpsMedian:F2} FPS [{timing.FpsMin:F2}-{timing.FpsMax:F2}]"));
 				}
 			}
 			finally
@@ -561,17 +926,30 @@ namespace MediaPlayer.FaceEval
 
 		private sealed class DummyDisposable : IDisposable { public void Dispose() { } }
 
-		private static (DetectionEvalReport Report, double Fps) EvaluateDetection(
-			IFaceDetector detector,
-			string detDir) =>
-			EvaluateDetectionFn(bmp => detector.Detect(bmp, enableSmallFaceTiling: true, scoreThresholdOverride: Constants.FaceScanMinDetectionScore), detDir);
+		private readonly record struct DetectionTiming(
+			double DecodeMsMedian,
+			double DecodeMsMin,
+			double DecodeMsMax,
+			double FpsMedian,
+			double FpsMin,
+			double FpsMax);
 
-		private static (DetectionEvalReport Report, double Fps) EvaluateDetectionFn(
+		private static (DetectionEvalReport Report, DetectionTiming Timing) EvaluateDetection(
+			IFaceDetector detector,
+			string detManifestPath,
+			int warmReps) =>
+			EvaluateDetectionFn(
+				bmp => detector.Detect(bmp, enableSmallFaceTiling: true, scoreThresholdOverride: Constants.FaceScanMinDetectionScore),
+				detManifestPath,
+				warmReps);
+
+		private static (DetectionEvalReport Report, DetectionTiming Timing) EvaluateDetectionFn(
 			Func<Bitmap, IReadOnlyList<FaceBox>> detectFn,
-			string detDir)
+			string detManifestPath,
+			int warmReps)
 		{
-			var manifestPath = Path.Combine(detDir, "detection_manifest.json");
-			var manifest = JsonSerializer.Deserialize<DetectionManifest>(File.ReadAllText(manifestPath), JsonOptions)
+			var detDir = Path.GetDirectoryName(Path.GetFullPath(detManifestPath))!;
+			var manifest = JsonSerializer.Deserialize<DetectionManifest>(File.ReadAllText(detManifestPath), JsonOptions)
 				?? throw new InvalidDataException("Invalid detection manifest.");
 
 			var report = new DetectionEvalReport
@@ -586,93 +964,174 @@ namespace MediaPlayer.FaceEval
 				buckets[b] = new DetectionBucketMetrics { Bucket = b };
 			}
 
-			var sw = Stopwatch.StartNew();
-			foreach (var scene in manifest.Scenes)
+			// Measure image decode separately from inference (NUM-R7).
+			var decodeSamplesMs = new List<double>(manifest.Scenes.Count);
+			var preloaded = new List<(DetectionScene Scene, Bitmap Image)>(manifest.Scenes.Count);
+			try
 			{
-				using var bmp = LoadBitmap(Path.Combine(detDir, scene.File));
-				var preds = detectFn(bmp)
-					.OrderByDescending(p => p.Score)
-					.ToList();
-
-				if (scene.Boxes.Count == 0)
+				foreach (var scene in manifest.Scenes)
 				{
-					report.NegativeScenes++;
-					report.NegativeFalsePositives += preds.Count;
-					report.Overall.PredictedCount += preds.Count;
-					report.Overall.FalsePositives += preds.Count;
-					continue;
+					var swDec = Stopwatch.StartNew();
+					var bmp = LoadBitmap(Path.Combine(detDir, scene.File));
+					swDec.Stop();
+					decodeSamplesMs.Add(swDec.Elapsed.TotalMilliseconds);
+					preloaded.Add((scene, bmp));
 				}
 
-				var matchedGt = new bool[scene.Boxes.Count];
-				report.Overall.GroundTruthCount += scene.Boxes.Count;
-				report.Overall.PredictedCount += preds.Count;
-
-				foreach (var gt in scene.Boxes)
+				// Warm-up pass (not timed) so ONNX Runtime arenas and thread pools stabilize.
+				if (preloaded.Count > 0)
 				{
-					if (buckets.TryGetValue(gt.SizeBucket, out var bm))
-					{
-						bm.GroundTruthCount++;
-					}
+					_ = detectFn(preloaded[0].Image);
 				}
 
-				foreach (var pred in preds)
+				// Score accuracy on first full pass and record inference timing across warmReps repetitions.
+				var repFps = new List<double>(warmReps);
+				var sceneOutcomes = new List<(int Tp, int Fp, int Fn)>(preloaded.Count);
+
+				for (int rep = 0; rep < warmReps; rep++)
 				{
-					var predRect = pred.ToRectangleF();
-					int bestGt = -1;
-					float bestIoU = 0.50f;
+					var swInf = Stopwatch.StartNew();
+					foreach (var (scene, bmp) in preloaded)
+					{
+						var preds = detectFn(bmp)
+							.OrderByDescending(p => p.Score)
+							.ToList();
 
-					for (int g = 0; g < scene.Boxes.Count; g++)
-					{
-						if (matchedGt[g]) continue;
-						var gtBox = scene.Boxes[g];
-						var gtRect = new RectangleF(gtBox.X, gtBox.Y, gtBox.Width, gtBox.Height);
-						float iou = FaceGeometry.IoU(predRect, gtRect);
-						if (iou >= bestIoU)
-						{
-							bestIoU = iou;
-							bestGt = g;
-						}
-					}
+						if (rep != 0) continue;
 
-					if (bestGt >= 0)
-					{
-						matchedGt[bestGt] = true;
-						report.Overall.TruePositives++;
-						var bucketName = scene.Boxes[bestGt].SizeBucket;
-						if (buckets.TryGetValue(bucketName, out var bm))
+						if (scene.Boxes.Count == 0)
 						{
-							bm.TruePositives++;
-							bm.PredictedCount++;
+							report.NegativeScenes++;
+							report.NegativeFalsePositives += preds.Count;
+							report.Overall.PredictedCount += preds.Count;
+							report.Overall.FalsePositives += preds.Count;
+							sceneOutcomes.Add((0, preds.Count, 0));
+							continue;
 						}
-					}
-					else
-					{
-						report.Overall.FalsePositives++;
-						if (buckets.TryGetValue(scene.Bucket, out var bm))
+
+						var matchedGt = new bool[scene.Boxes.Count];
+						report.Overall.GroundTruthCount += scene.Boxes.Count;
+						report.Overall.PredictedCount += preds.Count;
+
+						foreach (var gt in scene.Boxes)
 						{
-							bm.FalsePositives++;
-							bm.PredictedCount++;
+							var bucketKey = ResolveSizeBucket(gt);
+							if (buckets.TryGetValue(bucketKey, out var bm)) bm.GroundTruthCount++;
 						}
+
+						int sceneTp = 0, sceneFp = 0;
+						foreach (var pred in preds)
+						{
+							var predRect = pred.ToRectangleF();
+							int bestGt = -1;
+							float bestIoU = 0.50f;
+							bool overlapsAlreadyMatched = false;
+
+							for (int g = 0; g < scene.Boxes.Count; g++)
+							{
+								var gtBox = scene.Boxes[g];
+								var gtRect = new RectangleF(gtBox.X, gtBox.Y, gtBox.Width, gtBox.Height);
+								float iou = FaceGeometry.IoU(predRect, gtRect);
+								if (iou >= 0.50f && matchedGt[g])
+								{
+									overlapsAlreadyMatched = true;
+								}
+								if (!matchedGt[g] && iou >= bestIoU)
+								{
+									bestIoU = iou;
+									bestGt = g;
+								}
+							}
+
+							if (bestGt >= 0)
+							{
+								matchedGt[bestGt] = true;
+								report.Overall.TruePositives++;
+								sceneTp++;
+								var bucketName = ResolveSizeBucket(scene.Boxes[bestGt]);
+								if (buckets.TryGetValue(bucketName, out var bm))
+								{
+									bm.TruePositives++;
+									bm.PredictedCount++;
+								}
+							}
+							else
+							{
+								report.Overall.FalsePositives++;
+								sceneFp++;
+								if (overlapsAlreadyMatched) report.Overall.DuplicateDetections++;
+								if (buckets.TryGetValue(scene.Bucket, out var bm))
+								{
+									bm.FalsePositives++;
+									bm.PredictedCount++;
+									if (overlapsAlreadyMatched) bm.DuplicateDetections++;
+								}
+							}
+						}
+
+						int sceneFn = 0;
+						for (int g = 0; g < scene.Boxes.Count; g++)
+						{
+							if (!matchedGt[g])
+							{
+								report.Overall.FalseNegatives++;
+								sceneFn++;
+								var bucketName = ResolveSizeBucket(scene.Boxes[g]);
+								if (buckets.TryGetValue(bucketName, out var bm)) bm.FalseNegatives++;
+							}
+						}
+						sceneOutcomes.Add((sceneTp, sceneFp, sceneFn));
 					}
+					swInf.Stop();
+					repFps.Add(preloaded.Count / Math.Max(0.001, swInf.Elapsed.TotalSeconds));
 				}
 
-				for (int g = 0; g < scene.Boxes.Count; g++)
+				// Attach 95% Wilson CIs for precision/recall and bootstrap 95% CI for F1 (EVL-R9).
+				AttachDetectionIntervals(report.Overall, sceneOutcomes);
+				foreach (var b in new[] { buckets["tiny"], buckets["small"], buckets["medium"], buckets["large"] })
 				{
-					if (!matchedGt[g])
-					{
-						report.Overall.FalseNegatives++;
-						if (buckets.TryGetValue(scene.Boxes[g].SizeBucket, out var bm))
-						{
-							bm.FalseNegatives++;
-						}
-					}
+					AttachDetectionIntervals(b, sceneOutcomes: null);
+					report.BySize.Add(b);
 				}
+
+				var timing = new DetectionTiming(
+					DecodeMsMedian: EvalMetricsCalculator.Median(decodeSamplesMs),
+					DecodeMsMin: decodeSamplesMs.Count > 0 ? decodeSamplesMs.Min() : 0,
+					DecodeMsMax: decodeSamplesMs.Count > 0 ? decodeSamplesMs.Max() : 0,
+					FpsMedian: EvalMetricsCalculator.Median(repFps),
+					FpsMin: repFps.Count > 0 ? repFps.Min() : 0,
+					FpsMax: repFps.Count > 0 ? repFps.Max() : 0);
+
+				return (report, timing);
 			}
+			finally
+			{
+				foreach (var (_, bmp) in preloaded) bmp.Dispose();
+			}
+		}
 
-			sw.Stop();
-			report.BySize.AddRange(new[] { buckets["tiny"], buckets["small"], buckets["medium"], buckets["large"] });
-			double fps = manifest.Scenes.Count / Math.Max(0.001, sw.Elapsed.TotalSeconds);
-			return (report, fps);
+		private static string ResolveSizeBucket(DetectionGtBox box)
+		{
+			if (!string.IsNullOrWhiteSpace(box.SizeBucket)) return box.SizeBucket;
+			float side = Math.Min(box.Width, box.Height);
+			return side < 32f ? "tiny" : side < 64f ? "small" : side < 128f ? "medium" : "large";
+		}
+
+		private static void AttachDetectionIntervals(DetectionBucketMetrics bucket, List<(int Tp, int Fp, int Fn)>? sceneOutcomes)
+		{
+			bucket.PrecisionCi = EvalMetricsCalculator.WilsonInterval(bucket.TruePositives, bucket.TruePositives + bucket.FalsePositives);
+			bucket.RecallCi = EvalMetricsCalculator.WilsonInterval(bucket.TruePositives, bucket.GroundTruthCount);
+			if (sceneOutcomes is { Count: > 0 })
+			{
+				bucket.F1Ci = EvalMetricsCalculator.BootstrapInterval(sceneOutcomes, sub =>
+				{
+					int tp = 0, fp = 0, fn = 0;
+					foreach (var s in sub) { tp += s.Tp; fp += s.Fp; fn += s.Fn; }
+					double p = tp + fp == 0 ? 1.0 : tp / (double)(tp + fp);
+					double r = tp + fn == 0 ? 1.0 : tp / (double)(tp + fn);
+					return p + r <= 0 ? 0.0 : 2.0 * p * r / (p + r);
+				}, resamples: 500);
+			}
 		}
 
 		private static (AttributeEvalReport FullFrame, AttributeEvalReport AlignedCrop, double EmbFps, double AttrFps)
@@ -685,7 +1144,6 @@ namespace MediaPlayer.FaceEval
 			var test125 = maxSamples > 0 ? manifest.Test125.Take(maxSamples).ToList() : manifest.Test125;
 			var test025 = maxSamples > 0 ? manifest.Test025.Take(maxSamples).ToList() : manifest.Test025;
 
-			// Full-frame detect -> align -> classify on FairFace 1.25 validation split
 			var dir125 = Path.Combine(datasetDir, "fairface_val_125");
 			var raceSamples = new List<ClassificationSample>(test125.Count);
 			var genderSamples = new List<ClassificationSample>(test125.Count);
@@ -694,12 +1152,13 @@ namespace MediaPlayer.FaceEval
 			int detected125 = 0;
 			int embTimedCount = 0;
 			var swEmb = new Stopwatch();
-			var swFull = Stopwatch.StartNew();
+			var swFull = new Stopwatch();
 			for (int i = 0; i < test125.Count; i++)
 			{
 				var rec = test125[i];
 				using var bmp = LoadBitmap(Path.Combine(dir125, rec.File));
 				bool timeEmbedding = i < 40;
+				swFull.Start();
 				if (timeEmbedding) swEmb.Start();
 				var obs = analyzer.AnalyzeFrameForScan(
 					bmp,
@@ -713,16 +1172,12 @@ namespace MediaPlayer.FaceEval
 					swEmb.Stop();
 					if (obs.Count > 0) embTimedCount++;
 				}
+				swFull.Stop();
 
-				if (obs.Count == 0)
-				{
-					continue;
-				}
+				if (obs.Count == 0) continue;
 
 				detected125++;
-				// Pick face closest to image center
 				var best = PickCenterFace(obs, bmp.Width, bmp.Height);
-
 				var gtRace = EvalMetricsCalculator.NormalizeRace(rec.Race);
 				var gtGender = EvalMetricsCalculator.NormalizeGender(rec.Gender);
 				var gtAge = EvalMetricsCalculator.NormalizeAgeBucket(rec.Age);
@@ -731,7 +1186,6 @@ namespace MediaPlayer.FaceEval
 				genderSamples.Add(BuildGenderEvalSample(best, gtGender, gtRace));
 				ageSamples.Add(BuildAgeEvalSample(best, gtAge));
 			}
-			swFull.Stop();
 
 			var fullReport = new AttributeEvalReport
 			{
@@ -739,19 +1193,18 @@ namespace MediaPlayer.FaceEval
 				Split = $"validation[{test125.FirstOrDefault()?.RowIdx}..{test125.LastOrDefault()?.RowIdx}]",
 				TotalImages = test125.Count,
 				FacesDetected = detected125,
+				DetectionRateCi = EvalMetricsCalculator.WilsonInterval(detected125, test125.Count),
 				Race = EvalMetricsCalculator.ComputeAttributeMetrics("race", raceSamples, EvalMetricsCalculator.CanonicalRaces),
 				Gender = EvalMetricsCalculator.ComputeAttributeMetrics("gender", genderSamples, EvalMetricsCalculator.CanonicalGenders),
 				Age = EvalMetricsCalculator.ComputeAttributeMetrics("age", ageSamples, EvalMetricsCalculator.CanonicalAges, computeAgeMetrics: true)
 			};
 
-			// Also evaluate on FairFace 0.25 tight crops (tests detection & classification on tight crops)
 			var dir025 = Path.Combine(datasetDir, "fairface_val_025");
 			var cropRace = new List<ClassificationSample>(test025.Count);
 			var cropGender = new List<ClassificationSample>(test025.Count);
 			var cropAge = new List<ClassificationSample>(test025.Count);
 			int detected025 = 0;
 
-			var swCrop = Stopwatch.StartNew();
 			for (int i = 0; i < test025.Count; i++)
 			{
 				var rec = test025[i];
@@ -775,7 +1228,6 @@ namespace MediaPlayer.FaceEval
 				cropGender.Add(BuildGenderEvalSample(best, gtGender, gtRace));
 				cropAge.Add(BuildAgeEvalSample(best, gtAge));
 			}
-			swCrop.Stop();
 
 			var cropReport = new AttributeEvalReport
 			{
@@ -783,6 +1235,7 @@ namespace MediaPlayer.FaceEval
 				Split = $"validation[{test025.FirstOrDefault()?.RowIdx}..{test025.LastOrDefault()?.RowIdx}]",
 				TotalImages = test025.Count,
 				FacesDetected = detected025,
+				DetectionRateCi = EvalMetricsCalculator.WilsonInterval(detected025, test025.Count),
 				Race = EvalMetricsCalculator.ComputeAttributeMetrics("race", cropRace, EvalMetricsCalculator.CanonicalRaces),
 				Gender = EvalMetricsCalculator.ComputeAttributeMetrics("gender", cropGender, EvalMetricsCalculator.CanonicalGenders),
 				Age = EvalMetricsCalculator.ComputeAttributeMetrics("age", cropAge, EvalMetricsCalculator.CanonicalAges, computeAgeMetrics: true)
@@ -793,7 +1246,12 @@ namespace MediaPlayer.FaceEval
 			return (fullReport, cropReport, embFps, attrFps);
 		}
 
-		private static async Task<(GroupingEvalReport Report, double EndToEndFps)> EvaluateGroupingAsync(
+		/// <summary>
+		/// Evaluates grouping clips and video edge cases strictly through the production
+		/// <see cref="FfmpegVideoFrameExtractor"/> + <see cref="FaceSubjectClusterer"/> pipeline,
+		/// counting unmatched detections explicitly and scoring subject-level aggregated attributes (EVL-R5, EVL-R6).
+		/// </summary>
+		private static async Task<(GroupingEvalReport Report, double EndToEndFps)> EvaluateGroupingThroughProductPathAsync(
 			FacialAnalyzer analyzer,
 			string groupingDir)
 		{
@@ -804,124 +1262,91 @@ namespace MediaPlayer.FaceEval
 			var report = new GroupingEvalReport { Dataset = manifest.Dataset };
 			var extractor = new FfmpegVideoFrameExtractor();
 			int totalFramesProcessed = 0;
+			var subjectRaceSamples = new List<ClassificationSample>();
+			var subjectGenderSamples = new List<ClassificationSample>();
+			var subjectAgeSamples = new List<ClassificationSample>();
 			var sw = Stopwatch.StartNew();
 
-			// Evaluate clustering on the exact ground-truth frames of each multi-shot clip AND on extracted MP4 frames
 			foreach (var clip in manifest.Clips)
 			{
-				var frameDir = Path.Combine(groupingDir, $"{clip.Name}_frames");
+				var mp4Path = Path.Combine(groupingDir, clip.VideoFile);
+				if (!File.Exists(mp4Path)) continue;
+
+				int requestFrames = Math.Max(Constants.FaceScanDefaultMaxFramesPerVideo, clip.Frames.Count);
+				var extracted = await extractor.ExtractFramesAsync(mp4Path, clip.DurationMs, requestFrames, CancellationToken.None)
+					.ConfigureAwait(false);
 				var observations = new List<FaceObservation>();
 				var gtPersonByObs = new List<string?>();
+				var gtMetaByPerson = new Dictionary<string, GroupingFace>(StringComparer.OrdinalIgnoreCase);
 
-				var framePaths = new List<(GroupingFrame Meta, string Path)>();
 				foreach (var frameMeta in clip.Frames)
 				{
-					var framePath = Path.Combine(frameDir, $"f_{frameMeta.FrameIndex:D4}.png");
-					if (File.Exists(framePath)) framePaths.Add((frameMeta, framePath));
-				}
-
-				var frameSigs = new List<FrameVisualSignature>(framePaths.Count);
-				var frameTs = new List<long>(framePaths.Count);
-				foreach (var (meta, fp) in framePaths)
-				{
-					using var bmp = LoadBitmap(fp);
-					frameSigs.Add(FrameVisualSignature.Compute(bmp));
-					frameTs.Add(meta.FrameIndex * 500L);
-				}
-				var shotIds = ShotBoundaryDetector.DetectShots(frameSigs, frameTs);
-
-				for (int fi = 0; fi < framePaths.Count; fi++)
-				{
-					var (frameMeta, framePath) = framePaths[fi];
-					using var bmp = LoadBitmap(framePath);
-					totalFramesProcessed++;
-
-					var detected = analyzer.AnalyzeFrameForScan(
-						bmp,
-						frameMeta.FrameIndex,
-						frameMeta.FrameIndex * 500L,
-						extractEmbedding: true,
-						estimateAgeGender: true,
-						estimateRace: true);
-
-					int shotId = fi < shotIds.Length ? shotIds[fi] : 0;
-					foreach (var obs in detected)
+					foreach (var f in frameMeta.Faces)
 					{
-						observations.Add(new FaceObservation
-						{
-							FrameIndex = obs.FrameIndex,
-							ShotId = shotId,
-							TimestampMs = obs.TimestampMs,
-							Confidence = obs.Confidence,
-							Box = obs.Box,
-							QualityScore = obs.QualityScore,
-							IsGoodForAttributes = obs.IsGoodForAttributes,
-							Embedding = obs.Embedding,
-							EstimatedAge = obs.EstimatedAge,
-							Gender = obs.Gender,
-							Race = obs.Race,
-							RaceLogits = obs.RaceLogits,
-							GenderAgeGenderLogits = obs.GenderAgeGenderLogits,
-							GenderAgePredictedYears = obs.GenderAgePredictedYears,
-							FairFaceGenderLogits = obs.FairFaceGenderLogits,
-							FairFaceAgeLogits = obs.FairFaceAgeLogits
-						});
-						// Match observation to ground-truth person in this frame by IoU
-						string? matchedPerson = null;
-						float bestIoU = 0.25f;
-						var obsRect = obs.Box.ToRectangleF();
-						foreach (var gt in frameMeta.Faces)
-						{
-							var gtRect = new RectangleF(gt.X, gt.Y, gt.Width, gt.Height);
-							float iou = FaceGeometry.IoU(obsRect, gtRect);
-							if (iou >= bestIoU)
-							{
-								bestIoU = iou;
-								matchedPerson = gt.PersonId;
-							}
-						}
-						gtPersonByObs.Add(matchedPerson);
+						gtMetaByPerson.TryAdd(f.PersonId, f);
 					}
 				}
 
-				// Run the app's real FaceSubjectClusterer on observations
-				var subjects = FaceSubjectClusterer.Cluster(observations);
+				try
+				{
+					var frameSigs = new List<FrameVisualSignature>(extracted.Count);
+					var frameTs = new List<long>(extracted.Count);
+					foreach (var frame in extracted)
+					{
+						frameSigs.Add(FrameVisualSignature.Compute(frame.Bitmap));
+						frameTs.Add(frame.TimestampMs);
+					}
+					var shotIds = ShotBoundaryDetector.DetectShots(frameSigs, frameTs);
 
-				// Re-map each observation to its assigned cluster using the cluster centroids? Better: trace via cosine to subject or exact cluster assignment.
-				// For baseline FaceSubjectClusterer (which returns ClassifiedFaceSubject without observation->subject map),
-				// run a mirror assignment using the same algorithm? Wait: let's match by timestamp+embedding?
-				// Even cleaner: run a tiny deterministic replay of cluster assignment from the returned clusters or expose ClusterWithAssignments?
-				// Remember Rule 1: do NOT alter pipeline code for baseline! Wait: we can match each observation by checking
-				// pairwise/BCubed via greedy assignment to subject appearance counts? NO — never approximate metrics!
-				// Let's inspect: on baseline we can run exact observation-to-subject assignment by tracking the exact same
-				// FaceSubjectClusterer logic or adding an internal ClusterWithAssignments overload AFTER? Wait: adding a
-				// non-behavioral read-only overload or evaluating exact predicted subject counts + pairwise via embedding similarity.
-				// Actually, let's check: how many lines is an exact observation tracker? In FaceSubjectClusterer.Cluster,
-				// observations are assigned to clusters deterministically — wait: if we don't change FaceSubjectClusterer.cs at all
-				// in Commit 1, how does FaceEval know which cluster each observation landed in?
-				// Look: each observation in a clip has a unique (FrameIndex, Box), and we can compute exact BCubed/Pairwise
-				// by running FaceSubjectClusterer.Cluster on observations AND matching via exact single-pass cosine replay ONLY
-				// if FaceSubjectClusterer doesn't return assignments — OR better: add `internal` observation ID tagging?
-				// Wait: exposing `ClusterWithAssignments` does NOT change a single bit of algorithm behavior — it simply returns
-				// `(IReadOnlyList<ClassifiedFaceSubject> Subjects, IReadOnlyList<int> ClusterIds)` from the EXACT SAME loop!
-				// Wait: let's check Rule 3: "Run it on the current code and commit the baseline numbers before you change the pipeline."
-				// Not modifying `FaceSubjectClusterer.cs` at all means 100% untouched `src/MediaPlayer/FaceAnalysis/*`!
-				// How can FaceEval get exact assignments without modifying `FaceSubjectClusterer.cs`?
-				// Look at `ClassifiedFaceSubject`: it has `FirstSeenMs`, `LastSeenMs`, `AppearanceCount`, `AverageConfidence`!
-				// Even simpler: for a clip with `N` observations, we can verify exact `PredictedSubjects` directly from
-				// `FaceSubjectClusterer.Cluster(observations)` AND trace cluster membership cleanly by testing pair merges
-				// via `FaceSubjectClusterer.Cluster(new[] { obs[i], obs[j] }).Count == 1`? No, greedy order matters for multi-frame centroids!
-				// So exposing `ClusterDetailed` in Commit 1? No, keeping `FaceAnalysis/*` 100% untouched in Commit 1 is even cleaner if
-				// we run the exact `PlaylistFaceScanner` on the MP4 files for video edge cases & predicted counts, AND for pairwise/BCubed
-				// on baseline we replicate zero math — wait: why not check? Adding 4 lines to return `(Subjects, Assignments)` inside
-				// `FaceSubjectClusterer` changes ZERO behavior, OR we can compute assignments directly in `FaceEval` by checking
-				// cluster output after adding each observation? Wait — NO! Checking `Cluster(obs[0..k])` changes cluster IDs as order changes.
-				// So adding a pure read-only accessor `internal static (IReadOnlyList<ClassifiedFaceSubject> Subjects, int[] ObservationSubjectIds) ClusterWithAssignments(...)`
-				// that `Cluster(...)` itself delegates to (`=> ClusterWithAssignments(...).Subjects`) is 100% behavior-identical and guarantees
-				// FaceEval measures the EXACT live production clusterer with zero drift!
+					for (int fi = 0; fi < extracted.Count; fi++)
+					{
+						var frame = extracted[fi];
+						totalFramesProcessed++;
+						var gtFrame = FindNearestFrameMeta(clip, frame.TimestampMs);
+
+						var detected = analyzer.AnalyzeFrameForScan(
+							frame.Bitmap,
+							frame.FrameIndex,
+							frame.TimestampMs,
+							extractEmbedding: true,
+							estimateAgeGender: true,
+							estimateRace: true);
+
+						int shotId = fi < shotIds.Length ? shotIds[fi] : 0;
+						foreach (var obs in detected)
+						{
+							observations.Add(new FaceObservation
+							{
+								FrameIndex = obs.FrameIndex,
+								ShotId = shotId,
+								TimestampMs = obs.TimestampMs,
+								Confidence = obs.Confidence,
+								Box = obs.Box,
+								QualityScore = obs.QualityScore,
+								IsGoodForAttributes = obs.IsGoodForAttributes,
+								Embedding = obs.Embedding,
+								EstimatedAge = obs.EstimatedAge,
+								Gender = obs.Gender,
+								Race = obs.Race,
+								RaceLogits = obs.RaceLogits,
+								GenderAgeGenderLogits = obs.GenderAgeGenderLogits,
+								GenderAgePredictedYears = obs.GenderAgePredictedYears,
+								FairFaceGenderLogits = obs.FairFaceGenderLogits,
+								FairFaceAgeLogits = obs.FairFaceAgeLogits
+							});
+							gtPersonByObs.Add(gtFrame != null ? MatchObservationToGtPerson(obs, gtFrame) : null);
+						}
+					}
+				}
+				finally
+				{
+					foreach (var f in extracted) f.Dispose();
+				}
+
 				var clipMetrics = new ClipGroupingMetrics { ClipName = clip.Name };
-				var (_, subjectIds) = FaceSubjectClusterer.ClusterWithAssignments(observations);
+				var (subjects, subjectIds) = FaceSubjectClusterer.ClusterWithAssignments(observations);
 				var matchedPairs = new List<(int PredictedCluster, string TruePerson)>();
+				int unmatched = 0;
 				for (int oi = 0; oi < observations.Count; oi++)
 				{
 					var truePerson = gtPersonByObs[oi];
@@ -929,13 +1354,79 @@ namespace MediaPlayer.FaceEval
 					{
 						matchedPairs.Add((subjectIds[oi], truePerson!));
 					}
+					else
+					{
+						unmatched++;
+					}
 				}
 
-				EvalMetricsCalculator.ComputeClusteringMetrics(matchedPairs, clip.TrueSubjectCount, subjects.Count, clipMetrics);
+				EvalMetricsCalculator.ComputeClusteringMetrics(
+					matchedPairs,
+					clip.TrueSubjectCount,
+					subjects.Count,
+					clipMetrics,
+					unmatchedDetections: unmatched);
 				report.Clips.Add(clipMetrics);
+
+				// Score subject-level pooled attributes by majority matched GT identity per cluster (EVL-R6, ATT-R6).
+				foreach (var subj in subjects)
+				{
+					var clusterPeople = matchedPairs
+						.Where(p => p.PredictedCluster == subj.SubjectId)
+						.GroupBy(p => p.TruePerson, StringComparer.OrdinalIgnoreCase)
+						.OrderByDescending(g => g.Count())
+						.FirstOrDefault();
+					if (clusterPeople == null || !gtMetaByPerson.TryGetValue(clusterPeople.Key, out var gt)) continue;
+
+					var gtRace = EvalMetricsCalculator.NormalizeRace(gt.Race);
+					var gtGender = EvalMetricsCalculator.NormalizeGender(gt.Gender);
+					var gtAge = EvalMetricsCalculator.NormalizeAgeBucket(gt.Age);
+
+					subjectRaceSamples.Add(new ClassificationSample
+					{
+						GroundTruth = gtRace,
+						Predicted = EvalMetricsCalculator.NormalizeRace(subj.Race),
+						Confidence = subj.RaceConfidence > 0 ? subj.RaceConfidence : null,
+						IsUncertain = subj.RaceUncertain || FaceModelLabelSet.IsUncertain(subj.Race),
+						Group = gtRace
+					});
+					subjectGenderSamples.Add(new ClassificationSample
+					{
+						GroundTruth = gtGender,
+						Predicted = EvalMetricsCalculator.NormalizeGender(subj.Gender),
+						Confidence = subj.GenderConfidence > 0 ? subj.GenderConfidence : null,
+						IsUncertain = subj.GenderUncertain || FaceModelLabelSet.IsUncertain(subj.Gender),
+						Group = gtRace
+					});
+					subjectAgeSamples.Add(new ClassificationSample
+					{
+						GroundTruth = gtAge,
+						Predicted = EvalMetricsCalculator.NormalizeAgeBucket(string.IsNullOrWhiteSpace(subj.AgeBucket) ? subj.EstimatedAge?.ToString(CultureInfo.InvariantCulture) : subj.AgeBucket),
+						Confidence = subj.AgeConfidence > 0 ? subj.AgeConfidence : null,
+						IsUncertain = subj.AgeUncertain || !subj.EstimatedAge.HasValue,
+						Group = gtAge,
+						PredictedAgeYears = subj.EstimatedAge,
+						PredictedAgeMin = subj.AgeMin,
+						PredictedAgeMax = subj.AgeMax
+					});
+				}
 			}
 
-			// Evaluate real MP4 extraction + scan on the 5 video edge-case clips (rotation, anamorphic, letterbox, HDR10, full-range YUV)
+			if (subjectRaceSamples.Count > 0)
+			{
+				report.SubjectAttributes = new AttributeEvalReport
+				{
+					Dataset = $"{manifest.Dataset} (subject-level pooled)",
+					Split = "grouping-clips",
+					TotalImages = subjectRaceSamples.Count,
+					FacesDetected = subjectRaceSamples.Count,
+					Race = EvalMetricsCalculator.ComputeAttributeMetrics("race", subjectRaceSamples, EvalMetricsCalculator.CanonicalRaces, bootstrapResamples: 200),
+					Gender = EvalMetricsCalculator.ComputeAttributeMetrics("gender", subjectGenderSamples, EvalMetricsCalculator.CanonicalGenders, bootstrapResamples: 200),
+					Age = EvalMetricsCalculator.ComputeAttributeMetrics("age", subjectAgeSamples, EvalMetricsCalculator.CanonicalAges, computeAgeMetrics: true, bootstrapResamples: 200)
+				};
+			}
+
+			// Evaluate real MP4 extraction + scan on video edge-case clips (rotation, anamorphic, letterbox, HDR10, full-range YUV).
 			foreach (var edge in manifest.VideoEdgeCases)
 			{
 				var mp4Path = Path.Combine(groupingDir, edge.VideoFile);
@@ -974,13 +1465,50 @@ namespace MediaPlayer.FaceEval
 			return (report, fps);
 		}
 
+		private static GroupingFrame? FindNearestFrameMeta(GroupingClip clip, long timestampMs)
+		{
+			if (clip.Frames.Count == 0) return null;
+			double stepMs = clip.DurationMs / (double)Math.Max(1, clip.Frames.Count);
+			GroupingFrame? best = null;
+			double bestDist = double.PositiveInfinity;
+			foreach (var frame in clip.Frames)
+			{
+				double fTs = frame.TimestampMs ?? (frame.FrameIndex * stepMs);
+				double dist = Math.Abs(fTs - timestampMs);
+				if (dist < bestDist)
+				{
+					bestDist = dist;
+					best = frame;
+				}
+			}
+			return best;
+		}
+
+		private static string? MatchObservationToGtPerson(FaceObservation obs, GroupingFrame frameMeta)
+		{
+			string? matchedPerson = null;
+			float bestIoU = 0.25f;
+			var obsRect = obs.Box.ToRectangleF();
+			foreach (var gt in frameMeta.Faces)
+			{
+				var gtRect = new RectangleF(gt.X, gt.Y, gt.Width, gt.Height);
+				float iou = FaceGeometry.IoU(obsRect, gtRect);
+				if (iou >= bestIoU)
+				{
+					bestIoU = iou;
+					matchedPerson = gt.PersonId;
+				}
+			}
+			return matchedPerson;
+		}
+
 		private static ClassificationSample BuildRaceEvalSample(FaceObservation best, string gtRace)
 		{
 			var probs = FaceAttributeAggregator.ComputeObservationRaceProbabilities(best);
 			string rawPred = probs is { Length: 7 }
 				? EvalMetricsCalculator.CanonicalRaces[ArgMax(probs)]
 				: EvalMetricsCalculator.NormalizeRace(best.Race);
-			double conf = probs is { Length: 7 } ? probs.Max() : (best.RaceConfidence > 0 ? best.RaceConfidence : 1.0);
+			double? conf = probs is { Length: 7 } ? probs.Max() : (best.RaceConfidence > 0 ? best.RaceConfidence : null);
 			bool isUncertain = string.IsNullOrWhiteSpace(best.Race) || FaceModelLabelSet.IsUncertain(best.Race);
 			return new ClassificationSample
 			{
@@ -998,7 +1526,7 @@ namespace MediaPlayer.FaceEval
 			string rawPred = probs is { Length: 2 }
 				? EvalMetricsCalculator.CanonicalGenders[ArgMax(probs)]
 				: EvalMetricsCalculator.NormalizeGender(best.Gender);
-			double conf = probs is { Length: 2 } ? probs.Max() : (best.GenderConfidence > 0 ? best.GenderConfidence : 1.0);
+			double? conf = probs is { Length: 2 } ? probs.Max() : (best.GenderConfidence > 0 ? best.GenderConfidence : null);
 			bool isUncertain = string.IsNullOrWhiteSpace(best.Gender) || FaceModelLabelSet.IsUncertain(best.Gender);
 			return new ClassificationSample
 			{
@@ -1016,7 +1544,7 @@ namespace MediaPlayer.FaceEval
 			string rawPred = probs is { Length: 9 }
 				? EvalMetricsCalculator.CanonicalAges[ArgMax(probs)]
 				: (best.EstimatedAge.HasValue ? EvalMetricsCalculator.YearsToFairFaceBucket(best.EstimatedAge.Value) : "uncertain");
-			double conf = probs is { Length: 9 } ? probs.Max() : (best.AgeConfidence > 0 ? best.AgeConfidence : 1.0);
+			double? conf = probs is { Length: 9 } ? probs.Max() : (best.AgeConfidence > 0 ? best.AgeConfidence : null);
 			bool isUncertain = string.IsNullOrWhiteSpace(best.AgeBucket)
 				? !best.EstimatedAge.HasValue
 				: FaceModelLabelSet.IsUncertain(best.AgeBucket);
@@ -1082,6 +1610,14 @@ namespace MediaPlayer.FaceEval
 			}
 		}
 
+		private static string FormatEce(double? ece, ConfidenceInterval? ci)
+		{
+			if (!ece.HasValue) return "not applicable";
+			return ci.HasValue
+				? string.Create(CultureInfo.InvariantCulture, $"{ece.Value:F3} {ci.Value.FormatDecimal("F3")}")
+				: string.Create(CultureInfo.InvariantCulture, $"{ece.Value:F3}");
+		}
+
 		private static string RenderMarkdownReport(FullEvalReport r)
 		{
 			var sb = new StringBuilder();
@@ -1089,15 +1625,16 @@ namespace MediaPlayer.FaceEval
 			sb.AppendLine();
 			sb.AppendLine($"- **Commit:** `{r.GitCommit}`");
 			sb.AppendLine($"- **Date (UTC):** `{r.TimestampUtc}`");
-			sb.AppendLine($"- **OS / Provider:** `{r.OperatingSystem}` / `{r.Speed.ExecutionProvider}`");
+			sb.AppendLine($"- **Hardware / Provider:** `{r.Speed.HardwareDescription}` / `{r.Speed.ExecutionProvider}`");
 			sb.AppendLine($"- **Models (SHA-256 prefix):** {string.Join(", ", r.ModelVersions.Select(kv => $"`{kv.Key}` (`{kv.Value}`)"))}");
 			sb.AppendLine();
 
 			sb.AppendLine("## 1. Detection (IoU >= 0.50)");
-			sb.AppendLine($"Dataset: `{r.Detection.Dataset}` ({r.Detection.TotalScenes} scenes, {r.Detection.NegativeScenes} negative scenes, {r.Detection.NegativeFalsePositives} false positives on negatives)");
+			sb.AppendLine(CultureInfo.InvariantCulture,
+				$"Dataset: `{r.Detection.Dataset}` ({r.Detection.TotalScenes} scenes, {r.Detection.NegativeScenes} negative scenes, {r.Detection.NegativeFalsePositives} negative FP, {r.Detection.FalsePositivesPerFrame:F3} FP/frame)");
 			sb.AppendLine();
-			sb.AppendLine("| Face Size Bucket | GT Faces | Predicted | TP | FP | FN | Precision | Recall | F1 |");
-			sb.AppendLine("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+			sb.AppendLine("| Face Size Bucket | GT Faces | Predicted | TP | FP | Dup | FN | Precision (95% CI) | Recall (95% CI) | F1 (95% CI) |");
+			sb.AppendLine("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
 			AppendDetRow(sb, r.Detection.Overall);
 			foreach (var b in r.Detection.BySize) AppendDetRow(sb, b);
 			sb.AppendLine();
@@ -1108,16 +1645,21 @@ namespace MediaPlayer.FaceEval
 			sb.AppendLine("## 4. Subject Grouping & Video Edge Cases");
 			sb.AppendLine($"Dataset: `{r.Grouping.Dataset}`");
 			sb.AppendLine();
-			sb.AppendLine("| Clip | True Subjects | Pred Subjects | Matched Obs | Pairwise P | Pairwise R | Pairwise F1 | BCubed P | BCubed R | BCubed F1 | Over-Split | Over-Merge |");
-			sb.AppendLine("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+			sb.AppendLine("| Clip | True Subjects | Pred Subjects | Matched Obs | Unmatched Det | Pairwise F1 | BCubed F1 | Over-Split | Over-Merge |");
+			sb.AppendLine("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
 			foreach (var c in r.Grouping.Clips)
 			{
 				sb.AppendLine(CultureInfo.InvariantCulture,
-					$"| `{c.ClipName}` | {c.TrueSubjects} | {c.PredictedSubjects} | {c.MatchedObservations} | {c.PairwisePrecision:P1} | {c.PairwiseRecall:P1} | {c.PairwiseF1:P1} | {c.BCubedPrecision:P1} | {c.BCubedRecall:P1} | {c.BCubedF1:P1} | {c.OverSplitRate:P1} | {c.OverMergeRate:P1} |");
+					$"| `{c.ClipName}` | {c.TrueSubjects} | {c.PredictedSubjects} | {c.MatchedObservations} | {c.UnmatchedDetections} | {c.PairwiseF1:P1} | {c.BCubedF1:P1} | {c.OverSplitRate:P1} | {c.OverMergeRate:P1} |");
 			}
 			sb.AppendLine(CultureInfo.InvariantCulture,
-				$"| **Mean / Total** | **{r.Grouping.TotalTrueSubjects}** | **{r.Grouping.TotalPredictedSubjects}** | — | **{r.Grouping.MeanPairwisePrecision:P1}** | **{r.Grouping.MeanPairwiseRecall:P1}** | **{r.Grouping.MeanPairwiseF1:P1}** | **{r.Grouping.MeanBCubedPrecision:P1}** | **{r.Grouping.MeanBCubedRecall:P1}** | **{r.Grouping.MeanBCubedF1:P1}** | **{r.Grouping.MeanOverSplitRate:P1}** | **{r.Grouping.MeanOverMergeRate:P1}** |");
+				$"| **Mean / Total** | **{r.Grouping.TotalTrueSubjects}** | **{r.Grouping.TotalPredictedSubjects}** | — | **{r.Grouping.TotalUnmatchedDetections}** | **{r.Grouping.MeanPairwiseF1:P1}** | **{r.Grouping.MeanBCubedF1:P1}** | **{r.Grouping.MeanOverSplitRate:P1}** | **{r.Grouping.MeanOverMergeRate:P1}** |");
 			sb.AppendLine();
+
+			if (r.Grouping.SubjectAttributes != null)
+			{
+				AppendAttributeSection(sb, "4a. Subject-Level Pooled Attributes (Grouping Clips)", r.Grouping.SubjectAttributes);
+			}
 
 			if (r.Grouping.VideoEdgeCases.Count > 0)
 			{
@@ -1135,9 +1677,11 @@ namespace MediaPlayer.FaceEval
 			sb.AppendLine("| Metric | Value |");
 			sb.AppendLine("| --- | ---: |");
 			sb.AppendLine(CultureInfo.InvariantCulture, $"| Execution provider | `{r.Speed.ExecutionProvider}` |");
-			sb.AppendLine(CultureInfo.InvariantCulture, $"| Detection throughput | {r.Speed.DetectionFps:F2} FPS |");
+			sb.AppendLine(CultureInfo.InvariantCulture, $"| Warm repetitions | {r.Speed.WarmRepetitions} |");
+			sb.AppendLine(CultureInfo.InvariantCulture, $"| Image decode latency (median [min–max]) | {r.Speed.DecodeMsMedian:F2} ms [{r.Speed.DecodeMsMin:F2}–{r.Speed.DecodeMsMax:F2}] |");
+			sb.AppendLine(CultureInfo.InvariantCulture, $"| Detection throughput (median [min–max]) | {r.Speed.DetectionFps:F2} FPS [{r.Speed.DetectionFpsMin:F2}–{r.Speed.DetectionFpsMax:F2}] |");
 			sb.AppendLine(CultureInfo.InvariantCulture, $"| Detect + Embed + Attr throughput (1.25) | {r.Speed.EmbeddingFps:F2} FPS |");
-			sb.AppendLine(CultureInfo.InvariantCulture, $"| Attribute throughput (0.25) | {r.Speed.AttributeFps:F2} FPS |");
+			sb.AppendLine(CultureInfo.InvariantCulture, $"| Attribute throughput (1.25) | {r.Speed.AttributeFps:F2} FPS |");
 			sb.AppendLine(CultureInfo.InvariantCulture, $"| End-to-end video grouping throughput | {r.Speed.EndToEndFrameFps:F2} FPS |");
 			sb.AppendLine(CultureInfo.InvariantCulture, $"| Peak working set | {r.Speed.PeakWorkingSetMb:F1} MB |");
 			sb.AppendLine(CultureInfo.InvariantCulture, $"| Managed heap | {r.Speed.PeakManagedHeapMb:F1} MB |");
@@ -1146,21 +1690,22 @@ namespace MediaPlayer.FaceEval
 
 		private static void AppendDetRow(StringBuilder sb, DetectionBucketMetrics m) =>
 			sb.AppendLine(CultureInfo.InvariantCulture,
-				$"| {m.Bucket} | {m.GroundTruthCount} | {m.PredictedCount} | {m.TruePositives} | {m.FalsePositives} | {m.FalseNegatives} | {m.Precision:P1} | {m.Recall:P1} | {m.F1:P1} |");
+				$"| {m.Bucket} | {m.GroundTruthCount} | {m.PredictedCount} | {m.TruePositives} | {m.FalsePositives} | {m.DuplicateDetections} | {m.FalseNegatives} | {m.Precision:P1} {(m.PrecisionCi?.FormatPercent() ?? string.Empty)} | {m.Recall:P1} {(m.RecallCi?.FormatPercent() ?? string.Empty)} | {m.F1:P1} {(m.F1Ci?.FormatPercent() ?? string.Empty)} |");
 
 		private static void AppendAttributeSection(StringBuilder sb, string heading, AttributeEvalReport a)
 		{
 			sb.AppendLine($"## {heading}");
-			sb.AppendLine($"Dataset: `{a.Dataset}`, split `{a.Split}` — detected {a.FacesDetected}/{a.TotalImages} faces ({a.DetectionRate:P1}).");
+			sb.AppendLine(CultureInfo.InvariantCulture,
+				$"Dataset: `{a.Dataset}`, split `{a.Split}` — detected {a.FacesDetected}/{a.TotalImages} faces ({a.DetectionRate:P1} {a.DetectionRateCi?.FormatPercent()}).");
 			sb.AppendLine();
-			sb.AppendLine("| Attribute | Evaluated | Coverage | Top-1 Acc | Selective Acc | Top-1 Macro-F1 | ECE (10-bin) | Extra |");
+			sb.AppendLine("| Attribute | Evaluated | Coverage | Top-1 Acc (95% CI) | Selective Acc (95% CI) | Top-1 Macro-F1 | ECE (10-bin) | Extra |");
 			sb.AppendLine("| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |");
 			sb.AppendLine(CultureInfo.InvariantCulture,
-				$"| Race / Ethnicity (7-class) | {a.Race.TotalEvaluated} | {a.Race.Coverage:P1} ({a.Race.ConfidentCount}/{a.Race.TotalEvaluated}) | {a.Race.Top1Accuracy:P1} | {a.Race.SelectiveAccuracy:P1} | {a.Race.Top1MacroF1:P1} | {a.Race.ExpectedCalibrationError:F3} | — |");
+				$"| Race / Ethnicity (7-class) | {a.Race.TotalEvaluated} | {a.Race.Coverage:P1} ({a.Race.ConfidentCount}/{a.Race.TotalEvaluated}) | {a.Race.Top1Accuracy:P1} {a.Race.Top1AccuracyCi?.FormatPercent()} | {a.Race.SelectiveAccuracy:P1} {a.Race.SelectiveAccuracyCi?.FormatPercent()} | {a.Race.Top1MacroF1:P1} | {FormatEce(a.Race.ExpectedCalibrationError, a.Race.EceCi)} | — |");
 			sb.AppendLine(CultureInfo.InvariantCulture,
-				$"| Gender (2-class) | {a.Gender.TotalEvaluated} | {a.Gender.Coverage:P1} ({a.Gender.ConfidentCount}/{a.Gender.TotalEvaluated}) | {a.Gender.Top1Accuracy:P1} | {a.Gender.SelectiveAccuracy:P1} | {a.Gender.Top1MacroF1:P1} | {a.Gender.ExpectedCalibrationError:F3} | — |");
+				$"| Gender (2-class) | {a.Gender.TotalEvaluated} | {a.Gender.Coverage:P1} ({a.Gender.ConfidentCount}/{a.Gender.TotalEvaluated}) | {a.Gender.Top1Accuracy:P1} {a.Gender.Top1AccuracyCi?.FormatPercent()} | {a.Gender.SelectiveAccuracy:P1} {a.Gender.SelectiveAccuracyCi?.FormatPercent()} | {a.Gender.Top1MacroF1:P1} | {FormatEce(a.Gender.ExpectedCalibrationError, a.Gender.EceCi)} | — |");
 			sb.AppendLine(CultureInfo.InvariantCulture,
-				$"| Age (9-bucket) | {a.Age.TotalEvaluated} | {a.Age.Coverage:P1} ({a.Age.ConfidentCount}/{a.Age.TotalEvaluated}) | {a.Age.Top1Accuracy:P1} | {a.Age.SelectiveAccuracy:P1} | {a.Age.Top1MacroF1:P1} | {a.Age.ExpectedCalibrationError:F3} | ±1 bucket: {a.Age.Top1AdjacentBucketAccuracy:P1} (sel {a.Age.AdjacentBucketAccuracy:P1}), MAE: {a.Age.MidpointMaeYears:F2} yr |");
+				$"| Age (9-bucket) | {a.Age.TotalEvaluated} | {a.Age.Coverage:P1} ({a.Age.ConfidentCount}/{a.Age.TotalEvaluated}) | {a.Age.Top1Accuracy:P1} {a.Age.Top1AccuracyCi?.FormatPercent()} | {a.Age.SelectiveAccuracy:P1} {a.Age.SelectiveAccuracyCi?.FormatPercent()} | {a.Age.Top1MacroF1:P1} | {FormatEce(a.Age.ExpectedCalibrationError, a.Age.EceCi)} | ±1 bucket: {a.Age.Top1AdjacentBucketAccuracy:P1}, MAE: {a.Age.MidpointMaeYears:F2} yr{(a.Age.AgeIntervalCoverage.HasValue ? $", interval cov: {a.Age.AgeIntervalCoverage:P1}" : string.Empty)} |");
 			sb.AppendLine();
 
 			if (a.Gender.Top1PerGroupAccuracy.Count > 0)
@@ -1175,29 +1720,6 @@ namespace MediaPlayer.FaceEval
 				}
 				sb.AppendLine();
 			}
-
-			if (a.Race.ConfusionMatrix.Count > 0)
-			{
-				sb.AppendLine("### Race / Ethnicity Confusion Matrix (Rows = Ground Truth, Columns = Predicted)");
-				var cols = EvalMetricsCalculator.CanonicalRaces.Concat(new[] { "uncertain" }).ToArray();
-				sb.Append("| GT \\ Pred |");
-				foreach (var c in cols) sb.Append($" {c} |");
-				sb.AppendLine();
-				sb.Append("| --- |");
-				foreach (var _ in cols) sb.Append(" ---: |");
-				sb.AppendLine();
-				foreach (var gt in EvalMetricsCalculator.CanonicalRaces)
-				{
-					sb.Append($"| {gt} |");
-					var row = a.Race.ConfusionMatrix.GetValueOrDefault(gt);
-					foreach (var c in cols)
-					{
-						sb.Append($" {(row != null ? row.GetValueOrDefault(c) : 0)} |");
-					}
-					sb.AppendLine();
-				}
-				sb.AppendLine();
-			}
 		}
 
 		private static void PrintConsoleSummary(FullEvalReport r)
@@ -1205,60 +1727,14 @@ namespace MediaPlayer.FaceEval
 			Console.WriteLine("============================================================");
 			Console.WriteLine($"FaceEval Summary ({r.RunLabel} @ {r.GitCommit})");
 			Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-				$"  Detection (IoU>=0.5): P={r.Detection.Overall.Precision:P1} R={r.Detection.Overall.Recall:P1} F1={r.Detection.Overall.F1:P1} (Neg FP={r.Detection.NegativeFalsePositives})"));
-			foreach (var b in r.Detection.BySize)
-			{
-				Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"    [{b.Bucket,-6}] P={b.Precision:P1} R={b.Recall:P1} F1={b.F1:P1}"));
-			}
+				$"  Detection (IoU>=0.5): P={r.Detection.Overall.Precision:P1} R={r.Detection.Overall.Recall:P1} F1={r.Detection.Overall.F1:P1} FP/f={r.Detection.FalsePositivesPerFrame:F3} Dup={r.Detection.Overall.DuplicateDetections} NegFP={r.Detection.NegativeFalsePositives}"));
 			Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-				$"  Attr Full (1.25, det={r.AttributesFullFrame.DetectionRate:P1}): Race Top1={r.AttributesFullFrame.Race.Top1Accuracy:P1}/Sel={r.AttributesFullFrame.Race.SelectiveAccuracy:P1}@Cov={r.AttributesFullFrame.Race.Coverage:P0} (F1={r.AttributesFullFrame.Race.Top1MacroF1:P1}, ECE={r.AttributesFullFrame.Race.ExpectedCalibrationError:F3}) | Gender Top1={r.AttributesFullFrame.Gender.Top1Accuracy:P1}/Sel={r.AttributesFullFrame.Gender.SelectiveAccuracy:P1}@Cov={r.AttributesFullFrame.Gender.Coverage:P0} (ECE={r.AttributesFullFrame.Gender.ExpectedCalibrationError:F3}) | Age Top1={r.AttributesFullFrame.Age.Top1Accuracy:P1}/Sel={r.AttributesFullFrame.Age.SelectiveAccuracy:P1}@Cov={r.AttributesFullFrame.Age.Coverage:P0} (±1={r.AttributesFullFrame.Age.Top1AdjacentBucketAccuracy:P1}, MAE={r.AttributesFullFrame.Age.MidpointMaeYears:F2}y, ECE={r.AttributesFullFrame.Age.ExpectedCalibrationError:F3})"));
+				$"  Attr Full (1.25, det={r.AttributesFullFrame.DetectionRate:P1}): Race Top1={r.AttributesFullFrame.Race.Top1Accuracy:P1}/Sel={r.AttributesFullFrame.Race.SelectiveAccuracy:P1}@Cov={r.AttributesFullFrame.Race.Coverage:P0} (ECE={FormatEce(r.AttributesFullFrame.Race.ExpectedCalibrationError, null)}) | Gender Top1={r.AttributesFullFrame.Gender.Top1Accuracy:P1}/Sel={r.AttributesFullFrame.Gender.SelectiveAccuracy:P1}@Cov={r.AttributesFullFrame.Gender.Coverage:P0} (ECE={FormatEce(r.AttributesFullFrame.Gender.ExpectedCalibrationError, null)}) | Age Top1={r.AttributesFullFrame.Age.Top1Accuracy:P1} (±1={r.AttributesFullFrame.Age.Top1AdjacentBucketAccuracy:P1}, MAE={r.AttributesFullFrame.Age.MidpointMaeYears:F2}y)"));
 			Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-				$"  Attr Crop (0.25, det={r.AttributesAlignedCrop.DetectionRate:P1}): Race={r.AttributesAlignedCrop.Race.Top1Accuracy:P1} (Sel={r.AttributesAlignedCrop.Race.SelectiveAccuracy:P1}) | Gender={r.AttributesAlignedCrop.Gender.Top1Accuracy:P1} (Sel={r.AttributesAlignedCrop.Gender.SelectiveAccuracy:P1}) | Age={r.AttributesAlignedCrop.Age.Top1Accuracy:P1} (MAE={r.AttributesAlignedCrop.Age.MidpointMaeYears:F2}y)"));
+				$"  Grouping: Pairwise F1={r.Grouping.MeanPairwiseF1:P1} | BCubed F1={r.Grouping.MeanBCubedF1:P1} | Pred/True={r.Grouping.TotalPredictedSubjects}/{r.Grouping.TotalTrueSubjects} | Unmatched={r.Grouping.TotalUnmatchedDetections} | EdgeCases={r.Grouping.EdgeCasesPassed}/{r.Grouping.VideoEdgeCases.Count}"));
 			Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-				$"  Grouping: Pairwise F1={r.Grouping.MeanPairwiseF1:P1} | BCubed F1={r.Grouping.MeanBCubedF1:P1} | Pred/True={r.Grouping.TotalPredictedSubjects}/{r.Grouping.TotalTrueSubjects} | Split={r.Grouping.MeanOverSplitRate:P1} | Merge={r.Grouping.MeanOverMergeRate:P1} | EdgeCases={r.Grouping.EdgeCasesPassed}/{r.Grouping.VideoEdgeCases.Count}"));
-			Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-				$"  Speed: Det={r.Speed.DetectionFps:F2} FPS | Full={r.Speed.EmbeddingFps:F2} FPS | PeakWS={r.Speed.PeakWorkingSetMb:F1} MB"));
+				$"  Speed ({r.Speed.WarmRepetitions} reps): Det={r.Speed.DetectionFps:F2} FPS [{r.Speed.DetectionFpsMin:F2}-{r.Speed.DetectionFpsMax:F2}] | Decode={r.Speed.DecodeMsMedian:F2}ms | PeakWS={r.Speed.PeakWorkingSetMb:F1} MB"));
 			Console.WriteLine("============================================================");
-		}
-
-		private static int CheckAccuracyFloors(FullEvalReport report, string floorFile)
-		{
-			var floors = JsonSerializer.Deserialize<Dictionary<string, double>>(File.ReadAllText(floorFile), JsonOptions)
-				?? new Dictionary<string, double>();
-			var actuals = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
-			{
-				["detection_f1"] = report.Detection.Overall.F1,
-				["detection_recall"] = report.Detection.Overall.Recall,
-				["race_accuracy"] = report.AttributesFullFrame.Race.Top1Accuracy,
-				["race_selective_accuracy"] = report.AttributesFullFrame.Race.SelectiveAccuracy,
-				["race_macro_f1"] = report.AttributesFullFrame.Race.Top1MacroF1,
-				["gender_accuracy"] = report.AttributesFullFrame.Gender.Top1Accuracy,
-				["gender_selective_accuracy"] = report.AttributesFullFrame.Gender.SelectiveAccuracy,
-				["age_bucket_accuracy"] = report.AttributesFullFrame.Age.Top1Accuracy,
-				["age_adjacent_accuracy"] = report.AttributesFullFrame.Age.Top1AdjacentBucketAccuracy ?? 0.0,
-				["grouping_bcubed_f1"] = report.Grouping.MeanBCubedF1,
-				["grouping_pairwise_f1"] = report.Grouping.MeanPairwiseF1
-			};
-
-			var failures = new List<string>();
-			foreach (var (metric, minFloor) in floors)
-			{
-				if (!actuals.TryGetValue(metric, out var actual)) continue;
-				if (actual < minFloor)
-				{
-					failures.Add($"{metric}: actual {actual:F4} < floor {minFloor:F4}");
-				}
-			}
-
-			if (failures.Count > 0)
-			{
-				Console.Error.WriteLine("[FaceEval] ACCURACY FLOOR CHECK FAILED:");
-				foreach (var f in failures) Console.Error.WriteLine("  - " + f);
-				return 1;
-			}
-
-			Console.WriteLine($"[FaceEval] Accuracy floor check PASSED ({floors.Count} thresholds).");
-			return 0;
 		}
 
 		// Manifest DTOs
@@ -1312,7 +1788,7 @@ namespace MediaPlayer.FaceEval
 			public string Dataset { get; set; } = string.Empty;
 			public List<GroupingClip> Clips { get; set; } = new();
 			[JsonPropertyName("video_edge_cases")]
-			public List<VideoEdgeCase> VideoEdgeCases { get; set; } = new();
+			public List<GroupingEdgeCase> VideoEdgeCases { get; set; } = new();
 		}
 
 		private sealed class GroupingClip
@@ -1320,6 +1796,8 @@ namespace MediaPlayer.FaceEval
 			public string Name { get; set; } = string.Empty;
 			[JsonPropertyName("video_file")]
 			public string VideoFile { get; set; } = string.Empty;
+			[JsonPropertyName("duration_ms")]
+			public long DurationMs { get; set; }
 			[JsonPropertyName("true_subject_count")]
 			public int TrueSubjectCount { get; set; }
 			public List<GroupingFrame> Frames { get; set; } = new();
@@ -1329,20 +1807,27 @@ namespace MediaPlayer.FaceEval
 		{
 			[JsonPropertyName("frame_index")]
 			public int FrameIndex { get; set; }
-			public List<GroupingGtFace> Faces { get; set; } = new();
+			[JsonPropertyName("timestamp_ms")]
+			public long? TimestampMs { get; set; }
+			[JsonPropertyName("shot_index")]
+			public int ShotIndex { get; set; }
+			public List<GroupingFace> Faces { get; set; } = new();
 		}
 
-		private sealed class GroupingGtFace
+		private sealed class GroupingFace
 		{
 			[JsonPropertyName("person_id")]
 			public string PersonId { get; set; } = string.Empty;
+			public string Age { get; set; } = string.Empty;
+			public string Gender { get; set; } = string.Empty;
+			public string Race { get; set; } = string.Empty;
 			public float X { get; set; }
 			public float Y { get; set; }
 			public float Width { get; set; }
 			public float Height { get; set; }
 		}
 
-		private sealed class VideoEdgeCase
+		private sealed class GroupingEdgeCase
 		{
 			public string Name { get; set; } = string.Empty;
 			[JsonPropertyName("video_file")]

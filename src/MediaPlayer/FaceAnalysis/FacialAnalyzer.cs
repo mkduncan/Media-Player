@@ -59,11 +59,60 @@ namespace MediaPlayer.FaceAnalysis
 		public bool HasGenderAgeModel => _genderAgeSession != null;
 		public bool HasEthnicityModel => _fairFaceSession != null;
 
-		/// <summary>5-point alignment zoom for FairFace 224×224 crops (default tuned on FairFace validation calibration split).</summary>
+		/// <summary>5-point alignment zoom for FairFace 224×224 crops.</summary>
 		public float FairFaceAlignmentZoom { get; set; } = FaceAligner.DefaultFairFaceZoom;
+
+		/// <summary>5-point alignment horizontal offset (pixels) for FairFace 224×224 crops.</summary>
+		public float FairFaceAlignmentOffsetX { get; set; } = FaceAligner.DefaultFairFaceOffsetX;
 
 		/// <summary>5-point alignment vertical offset (pixels) for FairFace 224×224 crops.</summary>
 		public float FairFaceAlignmentOffsetY { get; set; } = FaceAligner.DefaultFairFaceOffsetY;
+
+		/// <summary>5-point alignment vertical stretch multiplier for FairFace 224×224 crops.</summary>
+		public float FairFaceAlignmentVerticalStretch { get; set; } = FaceAligner.DefaultFairFaceVerticalStretch;
+
+		/// <summary>Canonical 5-point template used for FairFace 224×224 alignment.</summary>
+		public FairFaceAlignmentTemplate FairFaceAlignmentTemplate { get; set; } = FairFaceAlignmentTemplate.ArcFaceScaled;
+
+		/// <summary>Creates a <see cref="FacialAnalyzer"/> configured identically to the production playlist scanner (EVL-R6).</summary>
+		public static FacialAnalyzer CreateForPlaylistScan(
+			string? detectorPath,
+			string? recognitionPath,
+			string? genderAgePath,
+			string? ethnicityPath,
+			bool skipAttributesOnLowQualityFaces = true)
+		{
+			var analyzer = new FacialAnalyzer
+			{
+				SkipAttributesOnLowQualityFaces = skipAttributesOnLowQualityFaces,
+				EnableSmallFaceTiling = true,
+				ScanDetectionScoreThreshold = Constants.FaceScanMinDetectionScore,
+				ScanMinFaceSizePx = Constants.FaceScanMinFaceSizePx
+			};
+			analyzer.LoadDetector(detectorPath);
+			analyzer.LoadRecognitionModel(recognitionPath);
+			analyzer.LoadGenderAgeModel(genderAgePath);
+			analyzer.LoadEthnicityModel(ethnicityPath);
+			return analyzer;
+		}
+
+		/// <summary>Creates a <see cref="FacialAnalyzer"/> configured identically to the live playback overlay loop (EVL-R6).</summary>
+		public static FacialAnalyzer CreateForLiveAnalysis(
+			string? detectorPath,
+			string? genderAgePath,
+			string? ethnicityPath)
+		{
+			var analyzer = new FacialAnalyzer
+			{
+				SkipAttributesOnLowQualityFaces = true,
+				EnableSmallFaceTiling = false,
+				ScanDetectionScoreThreshold = Constants.FaceLiveMinDetectionScore
+			};
+			analyzer.LoadDetector(detectorPath);
+			analyzer.LoadGenderAgeModel(genderAgePath);
+			analyzer.LoadEthnicityModel(ethnicityPath);
+			return analyzer;
+		}
 
 		/// <summary>Minimum detection confidence for offline playlist face scanning.</summary>
 		public float ScanDetectionScoreThreshold { get; set; } = Constants.FaceScanMinDetectionScore;
@@ -897,7 +946,10 @@ namespace MediaPlayer.FaceAnalysis
 				snapshot,
 				box,
 				FairFaceAlignmentZoom,
-				FairFaceAlignmentOffsetY);
+				FairFaceAlignmentOffsetY,
+				FairFaceAlignmentOffsetX,
+				FairFaceAlignmentVerticalStretch,
+				FairFaceAlignmentTemplate);
 			return InferFairFaceSingle(aligned);
 		}
 
@@ -936,7 +988,10 @@ namespace MediaPlayer.FaceAnalysis
 						snapshot,
 						boxes[i],
 						FairFaceAlignmentZoom,
-						FairFaceAlignmentOffsetY));
+						FairFaceAlignmentOffsetY,
+						FairFaceAlignmentOffsetX,
+						FairFaceAlignmentVerticalStretch,
+						FairFaceAlignmentTemplate));
 				}
 
 				if (_fairFaceDynamicBatch)
