@@ -1,0 +1,1411 @@
+{
+  "SchemaVersion": "1.3.0",
+  "RunLabel": "v1.3.0",
+  "GitCommit": "8d1eeb3",
+  "TimestampUtc": "2026-12-07T20:04:59.3852168Z",
+  "OperatingSystem": "Microsoft Windows NT 10.0.19045.0",
+  "ModelVersions": {
+    "face_detection_yunet_2023mar.onnx": "8f2383e4dd3cfbb4",
+    "face_recognition_sface_2021dec.onnx": "0ba9fbfa01b5270c",
+    "genderage.onnx": "4fde69b1c810857b",
+    "fairface_ethnicity.onnx": "9c8c47d437cd3105"
+  },
+  "DatasetChecksums": {
+    "attributes_manifest.json": "49aff86b2f2d2ee62f866726e3de6bd8f40fd626a0917e5077f5b491f164dcda",
+    "detection/detection_manifest.json": "84f62a916feacc98bfe393a7d4af1da2e0d3d675fc755889fccbbc1d0a8c307c",
+    "grouping/grouping_manifest.json": "bfdb81005f56e149201032c775333d91641f4df3864b5c908cb9f742440beed6"
+  },
+  "Detection": {
+    "Dataset": "FairFace-1.25-MultiScale-Detection",
+    "TotalScenes": 70,
+    "NegativeScenes": 10,
+    "NegativeFalsePositives": 0,
+    "FalsePositivesPerFrame": 0.38571428571428573,
+    "Overall": {
+      "Bucket": "overall",
+      "GroundTruthCount": 150,
+      "PredictedCount": 158,
+      "TruePositives": 131,
+      "FalsePositives": 27,
+      "DuplicateDetections": 0,
+      "FalseNegatives": 19,
+      "Precision": 0.8291139240506329,
+      "Recall": 0.8733333333333333,
+      "F1": 0.8506493506493507,
+      "PrecisionCi": {
+        "Lower": 0.7627869028449865,
+        "Upper": 0.8798172899114733
+      },
+      "RecallCi": {
+        "Lower": 0.8106335124178631,
+        "Upper": 0.9173887051206396
+      },
+      "F1Ci": {
+        "Lower": 0.8053691275167785,
+        "Upper": 0.8976897689768978
+      }
+    },
+    "BySize": [
+      {
+        "Bucket": "tiny",
+        "GroundTruthCount": 45,
+        "PredictedCount": 40,
+        "TruePositives": 35,
+        "FalsePositives": 5,
+        "DuplicateDetections": 0,
+        "FalseNegatives": 10,
+        "Precision": 0.875,
+        "Recall": 0.7777777777777778,
+        "F1": 0.823529411764706,
+        "PrecisionCi": {
+          "Lower": 0.738878801611489,
+          "Upper": 0.945404997490546
+        },
+        "RecallCi": {
+          "Lower": 0.6373070782524372,
+          "Upper": 0.8745531446737361
+        }
+      },
+      {
+        "Bucket": "small",
+        "GroundTruthCount": 45,
+        "PredictedCount": 46,
+        "TruePositives": 44,
+        "FalsePositives": 2,
+        "DuplicateDetections": 0,
+        "FalseNegatives": 1,
+        "Precision": 0.9565217391304348,
+        "Recall": 0.9777777777777777,
+        "F1": 0.967032967032967,
+        "PrecisionCi": {
+          "Lower": 0.8546774097378094,
+          "Upper": 0.9879945544014435
+        },
+        "RecallCi": {
+          "Lower": 0.8843331823158513,
+          "Upper": 0.9960664011171667
+        }
+      },
+      {
+        "Bucket": "medium",
+        "GroundTruthCount": 30,
+        "PredictedCount": 33,
+        "TruePositives": 27,
+        "FalsePositives": 6,
+        "DuplicateDetections": 0,
+        "FalseNegatives": 3,
+        "Precision": 0.8181818181818182,
+        "Recall": 0.9,
+        "F1": 0.8571428571428572,
+        "PrecisionCi": {
+          "Lower": 0.6561176836533009,
+          "Upper": 0.9138923179105933
+        },
+        "RecallCi": {
+          "Lower": 0.7437891742081593,
+          "Upper": 0.9654001112526658
+        }
+      },
+      {
+        "Bucket": "large",
+        "GroundTruthCount": 30,
+        "PredictedCount": 39,
+        "TruePositives": 25,
+        "FalsePositives": 14,
+        "DuplicateDetections": 0,
+        "FalseNegatives": 5,
+        "Precision": 0.6410256410256411,
+        "Recall": 0.8333333333333334,
+        "F1": 0.7246376811594204,
+        "PrecisionCi": {
+          "Lower": 0.4841814855954854,
+          "Upper": 0.7725791454100714
+        },
+        "RecallCi": {
+          "Lower": 0.6643564949358397,
+          "Upper": 0.9266345762815146
+        }
+      }
+    ]
+  },
+  "AttributesFullFrame": {
+    "Dataset": "HuggingFaceM4/FairFace (config=1.25, full-frame detect\u002Balign\u002Bclassify)",
+    "Split": "validation[700..1399]",
+    "TotalImages": 700,
+    "FacesDetected": 699,
+    "DetectionRate": 0.9985714285714286,
+    "DetectionRateCi": {
+      "Lower": 0.9919528266998953,
+      "Upper": 0.9997477775377669
+    },
+    "Race": {
+      "Name": "race",
+      "TotalEvaluated": 699,
+      "QualityEligibleCount": 620,
+      "ConfidentCount": 506,
+      "UncertainCount": 193,
+      "Coverage": 0.7238912732474965,
+      "CoverageCi": {
+        "Lower": 0.6895930470281987,
+        "Upper": 0.7557420937376668
+      },
+      "OverallAccuracy": 0.5951359084406295,
+      "Top1Accuracy": 0.6595135908440629,
+      "Top1AccuracyCi": {
+        "Lower": 0.6235975949037249,
+        "Upper": 0.693685907942243
+      },
+      "QualityEligibleTop1Accuracy": 0.7435483870967742,
+      "QualityEligibleTop1AccuracyCi": {
+        "Lower": 0.707749488230372,
+        "Upper": 0.7763478665220659
+      },
+      "Top1MacroF1": 0.6974860473132188,
+      "Top1MacroF1Ci": {
+        "Lower": 0.6642253552437598,
+        "Upper": 0.7301499196260606
+      },
+      "SelectiveAccuracy": 0.8221343873517787,
+      "SelectiveAccuracyCi": {
+        "Lower": 0.7864254993836781,
+        "Upper": 0.852988958503025
+      },
+      "MacroF1": 0.6841803221182722,
+      "ExpectedCalibrationError": 0.03845718661623618,
+      "EceCi": {
+        "Lower": 0.02846481752011083,
+        "Upper": 0.07738472886623875
+      },
+      "PerGroupAccuracy": {
+        "Black": 0.9375,
+        "East Asian": 0.8333333333333334,
+        "Indian": 0.7833333333333333,
+        "Latino/Hispanic": 0.6896551724137931,
+        "Middle Eastern": 0.8275862068965517,
+        "Southeast Asian": 0.7704918032786885,
+        "White": 0.8461538461538461
+      },
+      "Top1PerGroupAccuracy": {
+        "Black": 0.8152173913043478,
+        "East Asian": 0.6813186813186813,
+        "Indian": 0.5666666666666667,
+        "Latino/Hispanic": 0.6116504854368932,
+        "Middle Eastern": 0.627906976744186,
+        "Southeast Asian": 0.625,
+        "White": 0.6751592356687898
+      },
+      "ConfusionMatrix": {
+        "White": {
+          "White": 99,
+          "Black": 0,
+          "Latino/Hispanic": 10,
+          "East Asian": 1,
+          "Southeast Asian": 0,
+          "Indian": 2,
+          "Middle Eastern": 5,
+          "uncertain": 40
+        },
+        "Black": {
+          "White": 1,
+          "Black": 75,
+          "Latino/Hispanic": 2,
+          "East Asian": 1,
+          "Southeast Asian": 1,
+          "Indian": 0,
+          "Middle Eastern": 0,
+          "uncertain": 12
+        },
+        "Latino/Hispanic": {
+          "White": 7,
+          "Black": 1,
+          "Latino/Hispanic": 40,
+          "East Asian": 0,
+          "Southeast Asian": 3,
+          "Indian": 3,
+          "Middle Eastern": 4,
+          "uncertain": 45
+        },
+        "East Asian": {
+          "White": 1,
+          "Black": 0,
+          "Latino/Hispanic": 0,
+          "East Asian": 60,
+          "Southeast Asian": 11,
+          "Indian": 0,
+          "Middle Eastern": 0,
+          "uncertain": 19
+        },
+        "Southeast Asian": {
+          "White": 2,
+          "Black": 2,
+          "Latino/Hispanic": 0,
+          "East Asian": 10,
+          "Southeast Asian": 47,
+          "Indian": 0,
+          "Middle Eastern": 0,
+          "uncertain": 19
+        },
+        "Indian": {
+          "White": 1,
+          "Black": 2,
+          "Latino/Hispanic": 6,
+          "East Asian": 1,
+          "Southeast Asian": 3,
+          "Indian": 47,
+          "Middle Eastern": 0,
+          "uncertain": 30
+        },
+        "Middle Eastern": {
+          "White": 5,
+          "Black": 0,
+          "Latino/Hispanic": 3,
+          "East Asian": 0,
+          "Southeast Asian": 0,
+          "Indian": 2,
+          "Middle Eastern": 48,
+          "uncertain": 28
+        }
+      }
+    },
+    "Gender": {
+      "Name": "gender",
+      "TotalEvaluated": 699,
+      "QualityEligibleCount": 620,
+      "ConfidentCount": 592,
+      "UncertainCount": 107,
+      "Coverage": 0.8469241773962805,
+      "CoverageCi": {
+        "Lower": 0.8183413776411583,
+        "Upper": 0.8717146711493999
+      },
+      "OverallAccuracy": 0.8154506437768241,
+      "Top1Accuracy": 0.8383404864091559,
+      "Top1AccuracyCi": {
+        "Lower": 0.8092121232290158,
+        "Upper": 0.8637703738388894
+      },
+      "QualityEligibleTop1Accuracy": 0.9451612903225807,
+      "QualityEligibleTop1AccuracyCi": {
+        "Lower": 0.9243458351885254,
+        "Upper": 0.9604943629020235
+      },
+      "Top1MacroF1": 0.8891231379511222,
+      "Top1MacroF1Ci": {
+        "Lower": 0.8664775609981088,
+        "Upper": 0.9099936004624183
+      },
+      "SelectiveAccuracy": 0.9628378378378378,
+      "SelectiveAccuracyCi": {
+        "Lower": 0.9443751997455212,
+        "Upper": 0.9753325377533375
+      },
+      "MacroF1": 0.8840697242214917,
+      "ExpectedCalibrationError": 0.01815930902957917,
+      "EceCi": {
+        "Lower": 0.00892510433350845,
+        "Upper": 0.0365816857545606
+      },
+      "PerGroupAccuracy": {
+        "Black": 0.9459459459459459,
+        "East Asian": 0.9615384615384616,
+        "Indian": 0.9594594594594594,
+        "Latino/Hispanic": 0.9893617021276596,
+        "Middle Eastern": 0.9866666666666667,
+        "Southeast Asian": 0.9230769230769231,
+        "White": 0.9621212121212122
+      },
+      "Top1PerGroupAccuracy": {
+        "Black": 0.8043478260869565,
+        "East Asian": 0.8241758241758241,
+        "Indian": 0.8,
+        "Latino/Hispanic": 0.912621359223301,
+        "Middle Eastern": 0.8837209302325582,
+        "Southeast Asian": 0.7875,
+        "White": 0.8407643312101911
+      },
+      "ConfusionMatrix": {
+        "Female": {
+          "Female": 268,
+          "Male": 10,
+          "uncertain": 39
+        },
+        "Male": {
+          "Female": 12,
+          "Male": 302,
+          "uncertain": 68
+        }
+      }
+    },
+    "Age": {
+      "Name": "age",
+      "TotalEvaluated": 699,
+      "QualityEligibleCount": 620,
+      "ConfidentCount": 566,
+      "UncertainCount": 133,
+      "Coverage": 0.8097281831187411,
+      "CoverageCi": {
+        "Lower": 0.7789674057424519,
+        "Upper": 0.8371032522499434
+      },
+      "OverallAccuracy": 0.49642346208869814,
+      "Top1Accuracy": 0.5278969957081545,
+      "Top1AccuracyCi": {
+        "Lower": 0.49083689745509246,
+        "Upper": 0.5646521456435297
+      },
+      "QualityEligibleTop1Accuracy": 0.5951612903225807,
+      "QualityEligibleTop1AccuracyCi": {
+        "Lower": 0.5560523573986792,
+        "Upper": 0.6330982646569093
+      },
+      "Top1MacroF1": 0.47992037014271083,
+      "Top1MacroF1Ci": {
+        "Lower": 0.4281438255253063,
+        "Upper": 0.5572018219458098
+      },
+      "SelectiveAccuracy": 0.6130742049469965,
+      "SelectiveAccuracyCi": {
+        "Lower": 0.5723155941855452,
+        "Upper": 0.6523082867530238
+      },
+      "MacroF1": 0.46775355635351296,
+      "ExpectedCalibrationError": 0.04251120840349504,
+      "EceCi": {
+        "Lower": 0.025325942760513677,
+        "Upper": 0.08638020340473422
+      },
+      "AdjacentBucketAccuracy": 0.9893992932862191,
+      "Top1AdjacentBucketAccuracy": 0.8669527896995708,
+      "QualityEligibleAdjacentBucketAccuracy": 0.9774193548387097,
+      "MidpointMaeYears": 4.745967741935484,
+      "MidpointMaeCi": {
+        "Lower": 4.40241935483871,
+        "Upper": 5.059677419354839
+      },
+      "PerGroupAccuracy": {
+        "0-2": 0.6666666666666666,
+        "10-19": 0.49056603773584906,
+        "20-29": 0.7373737373737373,
+        "3-9": 0.881578947368421,
+        "30-39": 0.42016806722689076,
+        "40-49": 0.4909090909090909,
+        "50-59": 0.42857142857142855,
+        "60-69": 0.5384615384615384,
+        "70\u002B": 0
+      },
+      "Top1PerGroupAccuracy": {
+        "0-2": 0.6,
+        "10-19": 0.4262295081967213,
+        "20-29": 0.6462882096069869,
+        "3-9": 0.7906976744186046,
+        "30-39": 0.37423312883435583,
+        "40-49": 0.4,
+        "50-59": 0.3898305084745763,
+        "60-69": 0.5,
+        "70\u002B": 0
+      },
+      "ConfusionMatrix": {
+        "0-2": {
+          "0-2": 6,
+          "3-9": 3,
+          "10-19": 0,
+          "20-29": 0,
+          "30-39": 0,
+          "40-49": 0,
+          "50-59": 0,
+          "60-69": 0,
+          "70\u002B": 0,
+          "uncertain": 1
+        },
+        "3-9": {
+          "0-2": 5,
+          "3-9": 67,
+          "10-19": 4,
+          "20-29": 0,
+          "30-39": 0,
+          "40-49": 0,
+          "50-59": 0,
+          "60-69": 0,
+          "70\u002B": 0,
+          "uncertain": 10
+        },
+        "10-19": {
+          "0-2": 0,
+          "3-9": 13,
+          "10-19": 26,
+          "20-29": 14,
+          "30-39": 0,
+          "40-49": 0,
+          "50-59": 0,
+          "60-69": 0,
+          "70\u002B": 0,
+          "uncertain": 8
+        },
+        "20-29": {
+          "0-2": 0,
+          "3-9": 0,
+          "10-19": 12,
+          "20-29": 146,
+          "30-39": 40,
+          "40-49": 0,
+          "50-59": 0,
+          "60-69": 0,
+          "70\u002B": 0,
+          "uncertain": 31
+        },
+        "30-39": {
+          "0-2": 0,
+          "3-9": 0,
+          "10-19": 1,
+          "20-29": 51,
+          "30-39": 50,
+          "40-49": 16,
+          "50-59": 1,
+          "60-69": 0,
+          "70\u002B": 0,
+          "uncertain": 44
+        },
+        "40-49": {
+          "0-2": 0,
+          "3-9": 0,
+          "10-19": 0,
+          "20-29": 2,
+          "30-39": 18,
+          "40-49": 27,
+          "50-59": 8,
+          "60-69": 0,
+          "70\u002B": 0,
+          "uncertain": 20
+        },
+        "50-59": {
+          "0-2": 0,
+          "3-9": 0,
+          "10-19": 0,
+          "20-29": 0,
+          "30-39": 1,
+          "40-49": 18,
+          "50-59": 18,
+          "60-69": 5,
+          "70\u002B": 0,
+          "uncertain": 17
+        },
+        "60-69": {
+          "0-2": 0,
+          "3-9": 0,
+          "10-19": 0,
+          "20-29": 0,
+          "30-39": 0,
+          "40-49": 1,
+          "50-59": 3,
+          "60-69": 7,
+          "70\u002B": 2,
+          "uncertain": 1
+        },
+        "70\u002B": {
+          "0-2": 0,
+          "3-9": 0,
+          "10-19": 0,
+          "20-29": 0,
+          "30-39": 0,
+          "40-49": 0,
+          "50-59": 0,
+          "60-69": 1,
+          "70\u002B": 0,
+          "uncertain": 1
+        }
+      }
+    }
+  },
+  "AttributesAlignedCrop": {
+    "Dataset": "HuggingFaceM4/FairFace (config=0.25, tight aligned crops)",
+    "Split": "validation[700..1049]",
+    "TotalImages": 350,
+    "FacesDetected": 350,
+    "DetectionRate": 1,
+    "DetectionRateCi": {
+      "Lower": 0.9891435592835921,
+      "Upper": 0.9999999999999999
+    },
+    "Race": {
+      "Name": "race",
+      "TotalEvaluated": 350,
+      "QualityEligibleCount": 328,
+      "ConfidentCount": 262,
+      "UncertainCount": 88,
+      "Coverage": 0.7485714285714286,
+      "CoverageCi": {
+        "Lower": 0.7005893038117845,
+        "Upper": 0.7911563513749156
+      },
+      "OverallAccuracy": 0.6114285714285714,
+      "Top1Accuracy": 0.6771428571428572,
+      "Top1AccuracyCi": {
+        "Lower": 0.6264638142999148,
+        "Upper": 0.7239756181319865
+      },
+      "QualityEligibleTop1Accuracy": 0.7225609756097561,
+      "QualityEligibleTop1AccuracyCi": {
+        "Lower": 0.6717427098495636,
+        "Upper": 0.768226426372469
+      },
+      "Top1MacroF1": 0.6962094663861169,
+      "Top1MacroF1Ci": {
+        "Lower": 0.6468304014058063,
+        "Upper": 0.7409937988933122
+      },
+      "SelectiveAccuracy": 0.816793893129771,
+      "SelectiveAccuracyCi": {
+        "Lower": 0.7654903109745298,
+        "Upper": 0.8589420132250015
+      },
+      "MacroF1": 0.6892940995676391,
+      "ExpectedCalibrationError": 0.033609446637877564,
+      "EceCi": {
+        "Lower": 0.03080815090457112,
+        "Upper": 0.0896932977910449
+      },
+      "PerGroupAccuracy": {
+        "Black": 0.975609756097561,
+        "East Asian": 0.896551724137931,
+        "Indian": 0.8214285714285714,
+        "Latino/Hispanic": 0.5714285714285714,
+        "Middle Eastern": 0.7575757575757576,
+        "Southeast Asian": 0.7666666666666667,
+        "White": 0.8636363636363636
+      },
+      "Top1PerGroupAccuracy": {
+        "Black": 0.8913043478260869,
+        "East Asian": 0.717948717948718,
+        "Indian": 0.5813953488372093,
+        "Latino/Hispanic": 0.5084745762711864,
+        "Middle Eastern": 0.6170212765957447,
+        "Southeast Asian": 0.6486486486486487,
+        "White": 0.759493670886076
+      },
+      "ConfusionMatrix": {
+        "White": {
+          "White": 57,
+          "Black": 0,
+          "Latino/Hispanic": 2,
+          "East Asian": 1,
+          "Southeast Asian": 0,
+          "Indian": 1,
+          "Middle Eastern": 5,
+          "uncertain": 13
+        },
+        "Black": {
+          "White": 0,
+          "Black": 40,
+          "Latino/Hispanic": 0,
+          "East Asian": 0,
+          "Southeast Asian": 0,
+          "Indian": 1,
+          "Middle Eastern": 0,
+          "uncertain": 5
+        },
+        "Latino/Hispanic": {
+          "White": 8,
+          "Black": 2,
+          "Latino/Hispanic": 20,
+          "East Asian": 0,
+          "Southeast Asian": 3,
+          "Indian": 0,
+          "Middle Eastern": 2,
+          "uncertain": 24
+        },
+        "East Asian": {
+          "White": 0,
+          "Black": 0,
+          "Latino/Hispanic": 0,
+          "East Asian": 26,
+          "Southeast Asian": 3,
+          "Indian": 0,
+          "Middle Eastern": 0,
+          "uncertain": 10
+        },
+        "Southeast Asian": {
+          "White": 1,
+          "Black": 0,
+          "Latino/Hispanic": 0,
+          "East Asian": 6,
+          "Southeast Asian": 23,
+          "Indian": 0,
+          "Middle Eastern": 0,
+          "uncertain": 7
+        },
+        "Indian": {
+          "White": 0,
+          "Black": 1,
+          "Latino/Hispanic": 1,
+          "East Asian": 1,
+          "Southeast Asian": 2,
+          "Indian": 23,
+          "Middle Eastern": 0,
+          "uncertain": 15
+        },
+        "Middle Eastern": {
+          "White": 7,
+          "Black": 0,
+          "Latino/Hispanic": 0,
+          "East Asian": 0,
+          "Southeast Asian": 0,
+          "Indian": 1,
+          "Middle Eastern": 25,
+          "uncertain": 14
+        }
+      }
+    },
+    "Gender": {
+      "Name": "gender",
+      "TotalEvaluated": 350,
+      "QualityEligibleCount": 328,
+      "ConfidentCount": 307,
+      "UncertainCount": 43,
+      "Coverage": 0.8771428571428571,
+      "CoverageCi": {
+        "Lower": 0.8386000630807968,
+        "Upper": 0.9074967930645412
+      },
+      "OverallAccuracy": 0.8342857142857143,
+      "Top1Accuracy": 0.88,
+      "Top1AccuracyCi": {
+        "Lower": 0.8417650310345098,
+        "Upper": 0.9099840740210202
+      },
+      "QualityEligibleTop1Accuracy": 0.9390243902439024,
+      "QualityEligibleTop1AccuracyCi": {
+        "Lower": 0.9076999522112923,
+        "Upper": 0.960184371295183
+      },
+      "Top1MacroF1": 0.908235170842029,
+      "Top1MacroF1Ci": {
+        "Lower": 0.8816221043051191,
+        "Upper": 0.9354745471744386
+      },
+      "SelectiveAccuracy": 0.9511400651465798,
+      "SelectiveAccuracyCi": {
+        "Lower": 0.9209597827910769,
+        "Upper": 0.9701697372250568
+      },
+      "MacroF1": 0.8880509468744763,
+      "ExpectedCalibrationError": 0.024201072570754316,
+      "EceCi": {
+        "Lower": 0.015032810954059036,
+        "Upper": 0.05047035998687519
+      },
+      "PerGroupAccuracy": {
+        "Black": 0.875,
+        "East Asian": 1,
+        "Indian": 0.9210526315789473,
+        "Latino/Hispanic": 0.9824561403508771,
+        "Middle Eastern": 0.9767441860465116,
+        "Southeast Asian": 0.9,
+        "White": 0.9714285714285714
+      },
+      "Top1PerGroupAccuracy": {
+        "Black": 0.8260869565217391,
+        "East Asian": 0.8717948717948718,
+        "Indian": 0.813953488372093,
+        "Latino/Hispanic": 0.9661016949152542,
+        "Middle Eastern": 0.9574468085106383,
+        "Southeast Asian": 0.7837837837837838,
+        "White": 0.8860759493670886
+      },
+      "ConfusionMatrix": {
+        "Female": {
+          "Female": 134,
+          "Male": 8,
+          "uncertain": 23
+        },
+        "Male": {
+          "Female": 7,
+          "Male": 158,
+          "uncertain": 20
+        }
+      }
+    },
+    "Age": {
+      "Name": "age",
+      "TotalEvaluated": 350,
+      "QualityEligibleCount": 328,
+      "ConfidentCount": 305,
+      "UncertainCount": 45,
+      "Coverage": 0.8714285714285714,
+      "CoverageCi": {
+        "Lower": 0.8322874243048269,
+        "Upper": 0.9025049340201273
+      },
+      "OverallAccuracy": 0.5171428571428571,
+      "Top1Accuracy": 0.5514285714285714,
+      "Top1AccuracyCi": {
+        "Lower": 0.49904642583020875,
+        "Upper": 0.6026940545532464
+      },
+      "QualityEligibleTop1Accuracy": 0.5884146341463414,
+      "QualityEligibleTop1AccuracyCi": {
+        "Lower": 0.534432640600697,
+        "Upper": 0.6403496189943569
+      },
+      "Top1MacroF1": 0.47388365462089715,
+      "Top1MacroF1Ci": {
+        "Lower": 0.412106212105527,
+        "Upper": 0.5893161145103482
+      },
+      "SelectiveAccuracy": 0.5934426229508196,
+      "SelectiveAccuracyCi": {
+        "Lower": 0.5374869492439073,
+        "Upper": 0.6470737642615058
+      },
+      "MacroF1": 0.4456232346166189,
+      "ExpectedCalibrationError": 0.07979953661561016,
+      "EceCi": {
+        "Lower": 0.051797256873148234,
+        "Upper": 0.13549189224112326
+      },
+      "AdjacentBucketAccuracy": 0.9868852459016394,
+      "Top1AdjacentBucketAccuracy": 0.9171428571428571,
+      "QualityEligibleAdjacentBucketAccuracy": 0.9786585365853658,
+      "MidpointMaeYears": 4.838414634146342,
+      "MidpointMaeCi": {
+        "Lower": 4.4176829268292686,
+        "Upper": 5.239329268292683
+      },
+      "PerGroupAccuracy": {
+        "0-2": 0.8,
+        "10-19": 0.3548387096774194,
+        "20-29": 0.7631578947368421,
+        "3-9": 0.9166666666666666,
+        "30-39": 0.3880597014925373,
+        "40-49": 0.4074074074074074,
+        "50-59": 0.42105263157894735,
+        "60-69": 0.2,
+        "70\u002B": 0
+      },
+      "Top1PerGroupAccuracy": {
+        "0-2": 0.8,
+        "10-19": 0.34285714285714286,
+        "20-29": 0.717741935483871,
+        "3-9": 0.868421052631579,
+        "30-39": 0.35135135135135137,
+        "40-49": 0.38461538461538464,
+        "50-59": 0.4482758620689655,
+        "60-69": 0.2,
+        "70\u002B": 0
+      },
+      "ConfusionMatrix": {
+        "0-2": {
+          "0-2": 4,
+          "3-9": 1,
+          "10-19": 0,
+          "20-29": 0,
+          "30-39": 0,
+          "40-49": 0,
+          "50-59": 0,
+          "60-69": 0,
+          "70\u002B": 0,
+          "uncertain": 0
+        },
+        "3-9": {
+          "0-2": 1,
+          "3-9": 33,
+          "10-19": 1,
+          "20-29": 1,
+          "30-39": 0,
+          "40-49": 0,
+          "50-59": 0,
+          "60-69": 0,
+          "70\u002B": 0,
+          "uncertain": 2
+        },
+        "10-19": {
+          "0-2": 0,
+          "3-9": 7,
+          "10-19": 11,
+          "20-29": 13,
+          "30-39": 0,
+          "40-49": 0,
+          "50-59": 0,
+          "60-69": 0,
+          "70\u002B": 0,
+          "uncertain": 4
+        },
+        "20-29": {
+          "0-2": 0,
+          "3-9": 0,
+          "10-19": 10,
+          "20-29": 87,
+          "30-39": 17,
+          "40-49": 0,
+          "50-59": 0,
+          "60-69": 0,
+          "70\u002B": 0,
+          "uncertain": 10
+        },
+        "30-39": {
+          "0-2": 0,
+          "3-9": 0,
+          "10-19": 0,
+          "20-29": 32,
+          "30-39": 26,
+          "40-49": 9,
+          "50-59": 0,
+          "60-69": 0,
+          "70\u002B": 0,
+          "uncertain": 7
+        },
+        "40-49": {
+          "0-2": 0,
+          "3-9": 0,
+          "10-19": 0,
+          "20-29": 2,
+          "30-39": 11,
+          "40-49": 11,
+          "50-59": 3,
+          "60-69": 0,
+          "70\u002B": 0,
+          "uncertain": 12
+        },
+        "50-59": {
+          "0-2": 0,
+          "3-9": 0,
+          "10-19": 0,
+          "20-29": 0,
+          "30-39": 1,
+          "40-49": 7,
+          "50-59": 8,
+          "60-69": 3,
+          "70\u002B": 0,
+          "uncertain": 10
+        },
+        "60-69": {
+          "0-2": 0,
+          "3-9": 0,
+          "10-19": 0,
+          "20-29": 0,
+          "30-39": 0,
+          "40-49": 0,
+          "50-59": 2,
+          "60-69": 1,
+          "70\u002B": 2,
+          "uncertain": 0
+        },
+        "70\u002B": {
+          "0-2": 0,
+          "3-9": 0,
+          "10-19": 0,
+          "20-29": 0,
+          "30-39": 0,
+          "40-49": 0,
+          "50-59": 0,
+          "60-69": 1,
+          "70\u002B": 0,
+          "uncertain": 0
+        }
+      }
+    }
+  },
+  "Grouping": {
+    "Dataset": "FairFace-1.25-MultiShot-Grouping",
+    "Clips": [
+      {
+        "ClipName": "two_person_dialogue",
+        "TrueSubjects": 2,
+        "PredictedSubjects": 2,
+        "MatchedObservations": 12,
+        "UnmatchedDetections": 1,
+        "PairwisePrecision": 1,
+        "PairwiseRecall": 1,
+        "PairwiseF1": 1,
+        "BCubedPrecision": 1,
+        "BCubedRecall": 1,
+        "BCubedF1": 1,
+        "OverSplitRate": 0,
+        "OverMergeRate": 0
+      },
+      {
+        "ClipName": "panel_four_people",
+        "TrueSubjects": 4,
+        "PredictedSubjects": 4,
+        "MatchedObservations": 22,
+        "UnmatchedDetections": 0,
+        "PairwisePrecision": 1,
+        "PairwiseRecall": 1,
+        "PairwiseF1": 1,
+        "BCubedPrecision": 1,
+        "BCubedRecall": 1,
+        "BCubedF1": 1,
+        "OverSplitRate": 0,
+        "OverMergeRate": 0
+      },
+      {
+        "ClipName": "single_subject_reappearance",
+        "TrueSubjects": 1,
+        "PredictedSubjects": 1,
+        "MatchedObservations": 6,
+        "UnmatchedDetections": 0,
+        "PairwisePrecision": 1,
+        "PairwiseRecall": 1,
+        "PairwiseF1": 1,
+        "BCubedPrecision": 1,
+        "BCubedRecall": 1,
+        "BCubedF1": 1,
+        "OverSplitRate": 0,
+        "OverMergeRate": 0
+      },
+      {
+        "ClipName": "challenging_five_subjects",
+        "TrueSubjects": 5,
+        "PredictedSubjects": 6,
+        "MatchedObservations": 20,
+        "UnmatchedDetections": 3,
+        "PairwisePrecision": 1,
+        "PairwiseRecall": 1,
+        "PairwiseF1": 1,
+        "BCubedPrecision": 1,
+        "BCubedRecall": 1,
+        "BCubedF1": 1,
+        "OverSplitRate": 0,
+        "OverMergeRate": 0
+      }
+    ],
+    "VideoEdgeCases": [
+      {
+        "Name": "rotated_90",
+        "ExpectedSubjects": 1,
+        "PredictedSubjects": 1,
+        "SampledFrames": 3,
+        "Passed": true
+      },
+      {
+        "Name": "anamorphic_sar",
+        "ExpectedSubjects": 1,
+        "PredictedSubjects": 1,
+        "SampledFrames": 3,
+        "Passed": true
+      },
+      {
+        "Name": "letterboxed",
+        "ExpectedSubjects": 1,
+        "PredictedSubjects": 1,
+        "SampledFrames": 3,
+        "Passed": true
+      },
+      {
+        "Name": "hdr10_pq",
+        "ExpectedSubjects": 1,
+        "PredictedSubjects": 1,
+        "SampledFrames": 3,
+        "Passed": true
+      },
+      {
+        "Name": "fullrange_yuv",
+        "ExpectedSubjects": 1,
+        "PredictedSubjects": 1,
+        "SampledFrames": 3,
+        "Passed": true
+      }
+    ],
+    "SubjectAttributes": {
+      "Dataset": "FairFace-1.25-MultiShot-Grouping (subject-level pooled)",
+      "Split": "grouping-clips",
+      "TotalImages": 12,
+      "FacesDetected": 12,
+      "DetectionRate": 1,
+      "Race": {
+        "Name": "race",
+        "TotalEvaluated": 12,
+        "QualityEligibleCount": 10,
+        "ConfidentCount": 10,
+        "UncertainCount": 2,
+        "Coverage": 0.8333333333333334,
+        "CoverageCi": {
+          "Lower": 0.5519691377470266,
+          "Upper": 0.9530348578161463
+        },
+        "OverallAccuracy": 0.75,
+        "Top1Accuracy": 0.75,
+        "Top1AccuracyCi": {
+          "Lower": 0.46769466506643426,
+          "Upper": 0.9110583316059453
+        },
+        "QualityEligibleTop1Accuracy": 0.9,
+        "QualityEligibleTop1AccuracyCi": {
+          "Lower": 0.5958499732047615,
+          "Upper": 0.9821237869049271
+        },
+        "Top1MacroF1": 0.8873015873015873,
+        "Top1MacroF1Ci": {
+          "Lower": 0.6428571428571429,
+          "Upper": 0.9848484848484849
+        },
+        "SelectiveAccuracy": 0.9,
+        "SelectiveAccuracyCi": {
+          "Lower": 0.5958499732047615,
+          "Upper": 0.9821237869049271
+        },
+        "MacroF1": 0.8873015873015873,
+        "ExpectedCalibrationError": 0.17323824221437628,
+        "EceCi": {
+          "Lower": 0.11833520640026442,
+          "Upper": 0.3279883075844158
+        },
+        "PerGroupAccuracy": {
+          "Black": 1,
+          "East Asian": 1,
+          "Indian": 0.75,
+          "Middle Eastern": 1,
+          "Southeast Asian": 1,
+          "White": 1
+        },
+        "Top1PerGroupAccuracy": {
+          "Black": 1,
+          "East Asian": 1,
+          "Indian": 0.75,
+          "Middle Eastern": 1,
+          "Southeast Asian": 0.6666666666666666,
+          "White": 0.5
+        },
+        "ConfusionMatrix": {
+          "White": {
+            "White": 1,
+            "Black": 0,
+            "Latino/Hispanic": 0,
+            "East Asian": 0,
+            "Southeast Asian": 0,
+            "Indian": 0,
+            "Middle Eastern": 0,
+            "uncertain": 1
+          },
+          "Black": {
+            "White": 0,
+            "Black": 1,
+            "Latino/Hispanic": 0,
+            "East Asian": 0,
+            "Southeast Asian": 0,
+            "Indian": 0,
+            "Middle Eastern": 0,
+            "uncertain": 0
+          },
+          "Latino/Hispanic": {
+            "White": 0,
+            "Black": 0,
+            "Latino/Hispanic": 0,
+            "East Asian": 0,
+            "Southeast Asian": 0,
+            "Indian": 0,
+            "Middle Eastern": 0,
+            "uncertain": 0
+          },
+          "East Asian": {
+            "White": 0,
+            "Black": 0,
+            "Latino/Hispanic": 0,
+            "East Asian": 1,
+            "Southeast Asian": 0,
+            "Indian": 0,
+            "Middle Eastern": 0,
+            "uncertain": 0
+          },
+          "Southeast Asian": {
+            "White": 0,
+            "Black": 0,
+            "Latino/Hispanic": 0,
+            "East Asian": 0,
+            "Southeast Asian": 2,
+            "Indian": 0,
+            "Middle Eastern": 0,
+            "uncertain": 1
+          },
+          "Indian": {
+            "White": 0,
+            "Black": 0,
+            "Latino/Hispanic": 1,
+            "East Asian": 0,
+            "Southeast Asian": 0,
+            "Indian": 3,
+            "Middle Eastern": 0,
+            "uncertain": 0
+          },
+          "Middle Eastern": {
+            "White": 0,
+            "Black": 0,
+            "Latino/Hispanic": 0,
+            "East Asian": 0,
+            "Southeast Asian": 0,
+            "Indian": 0,
+            "Middle Eastern": 1,
+            "uncertain": 0
+          }
+        }
+      },
+      "Gender": {
+        "Name": "gender",
+        "TotalEvaluated": 12,
+        "QualityEligibleCount": 10,
+        "ConfidentCount": 10,
+        "UncertainCount": 2,
+        "Coverage": 0.8333333333333334,
+        "CoverageCi": {
+          "Lower": 0.5519691377470266,
+          "Upper": 0.9530348578161463
+        },
+        "OverallAccuracy": 0.6666666666666666,
+        "Top1Accuracy": 0.6666666666666666,
+        "Top1AccuracyCi": {
+          "Lower": 0.39062208887279953,
+          "Upper": 0.8618799089087867
+        },
+        "QualityEligibleTop1Accuracy": 0.8,
+        "QualityEligibleTop1AccuracyCi": {
+          "Lower": 0.49016247153664183,
+          "Upper": 0.9433178485456247
+        },
+        "Top1MacroF1": 0.7272727272727272,
+        "Top1MacroF1Ci": {
+          "Lower": 0.4326923076923077,
+          "Upper": 0.9444444444444444
+        },
+        "SelectiveAccuracy": 0.8,
+        "SelectiveAccuracyCi": {
+          "Lower": 0.49016247153664183,
+          "Upper": 0.9433178485456247
+        },
+        "MacroF1": 0.7272727272727272,
+        "ExpectedCalibrationError": 0.18801900473507968,
+        "EceCi": {
+          "Lower": 0.049265671860088026,
+          "Upper": 0.3931225104765459
+        },
+        "PerGroupAccuracy": {
+          "Black": 0,
+          "East Asian": 1,
+          "Indian": 1,
+          "Middle Eastern": 1,
+          "Southeast Asian": 0.6666666666666666,
+          "White": 1
+        },
+        "Top1PerGroupAccuracy": {
+          "Black": 0,
+          "East Asian": 1,
+          "Indian": 0.75,
+          "Middle Eastern": 1,
+          "Southeast Asian": 0.6666666666666666,
+          "White": 0.5
+        },
+        "ConfusionMatrix": {
+          "Female": {
+            "Female": 4,
+            "Male": 1,
+            "uncertain": 1
+          },
+          "Male": {
+            "Female": 1,
+            "Male": 4,
+            "uncertain": 1
+          }
+        }
+      },
+      "Age": {
+        "Name": "age",
+        "TotalEvaluated": 12,
+        "QualityEligibleCount": 8,
+        "ConfidentCount": 8,
+        "UncertainCount": 4,
+        "Coverage": 0.6666666666666666,
+        "CoverageCi": {
+          "Lower": 0.39062208887279953,
+          "Upper": 0.8618799089087867
+        },
+        "OverallAccuracy": 0.4166666666666667,
+        "Top1Accuracy": 0.4166666666666667,
+        "Top1AccuracyCi": {
+          "Lower": 0.19326031365875665,
+          "Upper": 0.6804886874504503
+        },
+        "QualityEligibleTop1Accuracy": 0.625,
+        "QualityEligibleTop1AccuracyCi": {
+          "Lower": 0.30574239460262737,
+          "Upper": 0.8631557141764026
+        },
+        "Top1MacroF1": 0.36666666666666664,
+        "Top1MacroF1Ci": {
+          "Lower": 0.2,
+          "Upper": 0.625
+        },
+        "SelectiveAccuracy": 0.625,
+        "SelectiveAccuracyCi": {
+          "Lower": 0.30574239460262737,
+          "Upper": 0.8631557141764026
+        },
+        "MacroF1": 0.36666666666666664,
+        "ExpectedCalibrationError": 0.281750730492852,
+        "EceCi": {
+          "Lower": 0.10208381847901782,
+          "Upper": 0.503956052390012
+        },
+        "AdjacentBucketAccuracy": 1,
+        "Top1AdjacentBucketAccuracy": 0.6666666666666666,
+        "QualityEligibleAdjacentBucketAccuracy": 1,
+        "MidpointMaeYears": 4.2727272727272725,
+        "MidpointMaeCi": {
+          "Lower": 2.227272727272727,
+          "Upper": 6.590909090909091
+        },
+        "AgeIntervalCoverage": 1,
+        "PerGroupAccuracy": {
+          "20-29": 1,
+          "3-9": 1,
+          "30-39": 0.3333333333333333,
+          "40-49": 0,
+          "50-59": 0
+        },
+        "Top1PerGroupAccuracy": {
+          "20-29": 0.5,
+          "3-9": 1,
+          "30-39": 0.25,
+          "40-49": 0,
+          "50-59": 0
+        },
+        "ConfusionMatrix": {
+          "0-2": {
+            "0-2": 0,
+            "3-9": 0,
+            "10-19": 0,
+            "20-29": 0,
+            "30-39": 0,
+            "40-49": 0,
+            "50-59": 0,
+            "60-69": 0,
+            "70\u002B": 0,
+            "uncertain": 0
+          },
+          "3-9": {
+            "0-2": 0,
+            "3-9": 3,
+            "10-19": 0,
+            "20-29": 0,
+            "30-39": 0,
+            "40-49": 0,
+            "50-59": 0,
+            "60-69": 0,
+            "70\u002B": 0,
+            "uncertain": 0
+          },
+          "10-19": {
+            "0-2": 0,
+            "3-9": 0,
+            "10-19": 0,
+            "20-29": 0,
+            "30-39": 0,
+            "40-49": 0,
+            "50-59": 0,
+            "60-69": 0,
+            "70\u002B": 0,
+            "uncertain": 0
+          },
+          "20-29": {
+            "0-2": 0,
+            "3-9": 0,
+            "10-19": 0,
+            "20-29": 1,
+            "30-39": 0,
+            "40-49": 0,
+            "50-59": 0,
+            "60-69": 0,
+            "70\u002B": 0,
+            "uncertain": 1
+          },
+          "30-39": {
+            "0-2": 0,
+            "3-9": 0,
+            "10-19": 0,
+            "20-29": 1,
+            "30-39": 1,
+            "40-49": 1,
+            "50-59": 0,
+            "60-69": 0,
+            "70\u002B": 0,
+            "uncertain": 1
+          },
+          "40-49": {
+            "0-2": 0,
+            "3-9": 0,
+            "10-19": 0,
+            "20-29": 0,
+            "30-39": 1,
+            "40-49": 0,
+            "50-59": 0,
+            "60-69": 0,
+            "70\u002B": 0,
+            "uncertain": 1
+          },
+          "50-59": {
+            "0-2": 0,
+            "3-9": 0,
+            "10-19": 0,
+            "20-29": 0,
+            "30-39": 0,
+            "40-49": 0,
+            "50-59": 0,
+            "60-69": 0,
+            "70\u002B": 0,
+            "uncertain": 1
+          },
+          "60-69": {
+            "0-2": 0,
+            "3-9": 0,
+            "10-19": 0,
+            "20-29": 0,
+            "30-39": 0,
+            "40-49": 0,
+            "50-59": 0,
+            "60-69": 0,
+            "70\u002B": 0,
+            "uncertain": 0
+          },
+          "70\u002B": {
+            "0-2": 0,
+            "3-9": 0,
+            "10-19": 0,
+            "20-29": 0,
+            "30-39": 0,
+            "40-49": 0,
+            "50-59": 0,
+            "60-69": 0,
+            "70\u002B": 0,
+            "uncertain": 0
+          }
+        }
+      }
+    },
+    "MeanPairwisePrecision": 1,
+    "MeanPairwiseRecall": 1,
+    "MeanPairwiseF1": 1,
+    "MeanBCubedPrecision": 1,
+    "MeanBCubedRecall": 1,
+    "MeanBCubedF1": 1,
+    "MeanOverSplitRate": 0,
+    "MeanOverMergeRate": 0,
+    "TotalTrueSubjects": 12,
+    "TotalPredictedSubjects": 13,
+    "TotalUnmatchedDetections": 4,
+    "PredToTrueSubjectRatio": 1.0833333333333333,
+    "EdgeCasesPassed": 5
+  },
+  "Speed": {
+    "ExecutionProvider": "CPUExecutionProvider",
+    "HardwareDescription": "8-core X64 (Microsoft Windows 10.0.19045)",
+    "WarmRepetitions": 5,
+    "DecodeMsMedian": 106.73115,
+    "DecodeMsMin": 16.891,
+    "DecodeMsMax": 382.2306,
+    "DetectionFps": 1.0321627760096894,
+    "DetectionFpsMin": 0.7860862862098505,
+    "DetectionFpsMax": 1.378129856443481,
+    "EmbeddingFps": 0.8969330368159417,
+    "AttributeFps": 1.3184626778593704,
+    "EndToEndFrameFps": 0.34032536222660703,
+    "PeakWorkingSetMb": 508.59375,
+    "PeakManagedHeapMb": 6.503990173339844
+  }
+}
