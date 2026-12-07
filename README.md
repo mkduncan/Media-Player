@@ -5,23 +5,23 @@
 ![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6.svg)
 ![.NET 10](https://img.shields.io/badge/.NET-10-512BD4.svg)
 
-A keyboard-friendly Windows desktop video player and media library browser built with C#, WinForms, LibVLC, and .NET 10.
+A keyboard-friendly Windows 10/11 desktop video player and media library browser built with C#, WinForms, LibVLC, and .NET 10.
 
 ![Media Player in Dark theme playing a video alongside the playlist metadata columns](docs/images/main-window.png)
 
 ## Requirements
 
-- **OS:** Windows 10 or Windows 11 (x64)
+- **OS:** Windows 10 (1809 / build 17763+) or Windows 11 (x64)
 - **Runtime:** None required for release binaries (the self-contained build bundles .NET 10 and LibVLC). Building from source requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).
-- **Optional — FFmpeg on `PATH`:** Stream metadata (duration, resolution, codecs, frame rate, embedded tags), video thumbnails, and adaptive frame sampling for playlist face scans use `ffprobe` and `ffmpeg` on `PATH` (for example, `winget install Gyan.FFmpeg`). **If FFmpeg is not installed**, playback, playlist management, filename/extension filtering, themes, and keyboard controls continue to work normally while metadata columns and thumbnail previews remain empty; Media Player shows a single dismissible banner explaining how to install FFmpeg.
+- **Optional — FFmpeg on `PATH`:** Stream metadata (duration, resolution, codecs, frame rate, embedded tags), video thumbnails, and playlist face-scan frame extraction use `ffprobe.exe` and `ffmpeg.exe` resolved explicitly from absolute local directories on `PATH` once at startup (the current working directory, relative/UNC `PATH` segments, and `ffmpeg.config.json` are ignored). **If FFmpeg is not installed**, playback, playlist management, filename/extension filtering, themes, and keyboard controls continue to work normally while metadata columns and thumbnail previews remain empty; Media Player shows a single dismissible banner explaining how to install FFmpeg (for example, `winget install Gyan.FFmpeg`).
 
 ## Install
 
-1. Download `MediaPlayer-1.2.0-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/mkduncan/Media-Player/releases) (substitute the version number for newer releases).
+1. Download `MediaPlayer-1.3.0-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/mkduncan/Media-Player/releases) (or substitute the latest published release version).
 2. Verify the archive checksum in PowerShell:
 
    ```powershell
-   $actual = (Get-FileHash .\MediaPlayer-1.2.0-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+   $actual = (Get-FileHash .\MediaPlayer-1.3.0-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
    $expected = (Get-Content .\SHA256SUMS.txt).Split()[0]
    if ($actual -eq $expected) { "Checksum OK" } else { throw "Checksum mismatch: $actual != $expected" }
    ```
@@ -34,32 +34,64 @@ A keyboard-friendly Windows desktop video player and media library browser built
 
 ### Playback
 - Plays local video and animated-image files across 47 supported extensions (including MP4, MKV, AVI, MOV, WebM, TS, MPEG, WMV, FLV, GIF, and WebP) via LibVLC.
-- Play/pause, stop, next/previous, live seek scrubbing with time preview tooltips, and 5 s / 30 s keyboard jumps.
-- Variable playback speed (`0.25×` to `4×`), volume control with mute, peak or loudness audio normalization, and video rotation in 90° steps.
+- Play/pause, stop, next/previous, live seek scrubbing with time preview tooltips, keyboard/UIA-operable `Seek` slider exposing formatted `"mm:ss / mm:ss"` values, and 5 s / 30 s keyboard jumps.
+- Variable playback speed (`0.25×` to `4×`), volume control with mute, **Volume normalizer** (LibVLC dynamic `normvol`) or **ReplayGain** track-tag normalization, subtitle track selection (**Playback > Subtitles**), audio track selection (**Playback > Audio Track**), and video rotation in 90° steps.
 - Fit-to-window, stretch-to-fill, original-size, and borderless full-screen display modes.
 - Shuffle all, random, repeat one, and repeat all modes with right-click and keyboard (`Shift+F10` / `Apps`) mode pickers.
 - Automatic failure recovery: unplayable files are skipped after a brief status notice, and playback stops after consecutive failures rather than looping indefinitely.
 
 ### Playlist and Library
-- Add individual files (`Ctrl+O`), entire folders recursively (`Ctrl+Shift+O`), or drag and drop files, folders, and playlists onto the window.
-- Background folder scanning with live progress, cancellation (`Tools > Cancel Background Task`), and per-volume SQLite caching so rescans only probe new or changed files.
-- Open and save **M3U**, **M3U8**, **XSPF**, and **JSON** playlists with atomic writes and strict size/entry limits.
-- Metadata columns extracted via `ffprobe`: display name, duration, resolution, audio presence, video/audio codecs, **Face Subjects**, and optional extended columns (`View > Show All Metadata Columns`: container format, frame rate, bitrate, file size, unique subject counts, saved face-scan hashes, embedded tags such as `title`, `artist`, `album`, `genre`, `comment`, and custom tags).
-- Show, hide, drag-reorder, and multi-level sort columns (up to 3 sort keys). The visible order is always the play order.
-- Real-time filtering (`Ctrl+F`) by selected field or `tag:value` syntax — including compound queries and calibrated face-subject filters (for example `codec:h264`, `ext:mkv`, `res:1920`, `gender:female`, `age:25-40`, `race:southeast asian`, `uncertain`, `include:uncertain race:latino`, or `gender:female race:east asian age:25-40`).
-- **Details**, **Thumbnails**, and **Hidden** playlist views (`View > Playlist View`), with background thumbnail generation and an LRU-bounded 2 GB on-disk cache.
-- Built-in **Database Viewer** (`Tools > Database Viewer...`) with full metadata search (including indexed face-subject tags) and CSV export.
+- Add individual files (`Ctrl+O`), entire folders recursively (`Ctrl+Shift+O`), or drag and drop files, folders, and playlists onto the window. Additions made while a scan is already running are queued automatically and processed when the current scan finishes.
+- Background folder enumeration and `ffprobe` scanning with live progress, cancellation (`Tools > Cancel Background Task`), and per-volume SQLite caching so rescans only probe new or changed files.
+- Persistent playlist restoration from `playlist.db` at startup, kept in sync when removing entries (`Delete`) or clearing the playlist (**File > Clear Playlist...**).
+- Open and save **M3U**, **M3U8**, **XSPF**, and **JSON** playlists with local-only path validation (rejecting UNC, `file://host`, device, and extended paths), atomic writes, 16 MB / 100,000-entry limits with truncation reporting, and privacy-preserving JSON export (`face_*` metadata omitted unless opted in).
+- **19 default metadata columns** extracted via `ffprobe`: **Display Name**, **Duration**, **Resolution**, **Has Audio**, **Video Codec**, **Audio Codec**, **File Size**, **Title**, **Artist**, **Album**, **Genre**, **Comment**, **Frame Rate**, **Format**, **Filename**, **Extension**, **Directory**, **Face Subjects**, and **Probe Error** — plus **42 extended columns** via **View > Show All Metadata Columns** (adding exact millisecond duration, pixel dimensions, aspect ratio, pixel format, bitrates, audio channels/sample rate, file path, exact byte size, timestamps, file hash, thumbnail path, scan stats, unique subject count, face-scan hash, and full metadata).
+- Show, hide, drag-reorder, and multi-level sort columns (up to 3 sort keys) from either column headers or keyboard menus (**View > Sort By**, **View > Columns**). Display order and hidden columns are persisted; **column widths are not saved between sessions**. The visible (and filtered) playlist order is always the play order.
+- **Details**, **Thumbnails**, and **Hidden** playlist views (**View > Playlist View**), with visible-first background thumbnail generation, on-scroll reload of evicted rows, and an LRU-bounded 2 GB on-disk cache.
+- Built-in **Database Viewer** (**Tools > Database Viewer...**) with full metadata search (including indexed face-subject tags) and CSV export.
+
+### Filter Syntax (`Ctrl+F`)
+
+Press `Ctrl+F` to focus the filter input and choose a target column (or **All fields**) in the field dropdown.
+
+- **Clause separators:** Separate arbitrary AND-clauses with a semicolon (`;`), e.g. `codec:h264; res:1920; gender:female`. Alternatively, write two or more recognized space-separated `tag:value` clauses starting at the beginning of the query to preserve multi-word values inside each tag, e.g. `gender:female race:east asian age:25-40`.
+- **Matching & case rules:** Text fields use case-insensitive substring matching. Face-attribute filters match confident predictions by default, support numeric age ranges/comparators (`age:25-40`, `age:>=30`, `age:<18`), gender aliases (`f`/`female`/`woman`, `m`/`male`/`man`), and race/ethnicity aliases (`se asian` ↔ `southeast asian`, `latino`/`hispanic` ↔ `latino/hispanic`, `asian`). Query abstained attributes explicitly with `uncertain`, `age:uncertain`, `gender:uncertain`, or `race:uncertain`, or append `include:uncertain` to widen a query (standalone `include:uncertain` matches items with any uncertain attribute).
+- **Unknown tags:** A `foo:bar` token whose tag name is not recognized below is treated as a literal substring search in the currently selected filter field rather than failing.
+- **Recognized tags and aliases:**
+
+| Target Field | Tags / Aliases |
+| --- | --- |
+| Display Name | `name`, `display`, `displayname` |
+| Title | `title` |
+| Artist | `artist` |
+| Album | `album` |
+| Genre | `genre` |
+| Comment | `comment` |
+| Filename | `file`, `filename` |
+| Directory | `dir`, `directory`, `folder` |
+| File Path | `path` |
+| Extension | `ext`, `extension` |
+| Container Format | `format`, `container` |
+| Video Codec *(also checks Audio Codec)* | `codec`, `vcodec`, `video` |
+| Audio Codec *(also checks Video Codec)* | `acodec`, `audio` |
+| Resolution | `res`, `resolution` |
+| All Metadata (`key=value`) | `meta`, `metadata`, `tag`, `facehash`, `scanhash` |
+| Face Subjects *(also checks Race aliases)* | `subject`, `subjects`, `person`, `people`, `face`, `faces` |
+| Subject Age / Range | `age`, `ages` |
+| Subject Gender | `gender`, `genders`, `sex` |
+| Subject Race / Ethnicity | `race`, `races`, `ethnicity` |
+| Abstention Modifier | `include:uncertain` |
 
 ### Desktop Integration and Polish
-- Single instance per Windows user: opening files from Explorer or "Open with" forwards them to the running window over a current-user named pipe.
-- Five themes (**Dark**, **Light**, **Cyberpunk**, **Retro**, and **Frost**) checked against WCAG contrast targets, with matching Windows title bars, menus, scroll bars, headers, WCAG-visible flat input borders, and DPI-crisp procedural vector icons.
-- Persistent window geometry, splitter position, theme, volume, playback preferences, filter, column layout, and multi-column sort order.
-- Keyboard-accessible controls with accessible names (see [docs/accessibility.md](docs/accessibility.md)) and automatic recovery from corrupt SQLite cache or playlist databases.
-- Optional on-device face analysis (off by default): MIT-licensed OpenCV YuNet live face detection and tracking, plus automated playlist-wide unique-subject scanning with shot-aware tracklets, agglomerative clustering, persistent subject management (**Tools > Manage Face Subjects...**), calibrated age/gender/race estimation with honest `"uncertain"` abstention, and one-click **Tools > Clear Face Data...** (see [Face Analysis](#face-analysis) and [Privacy and Legal](#privacy-and-legal)).
+- Single instance per Windows user: opening files from Explorer or "Open with" forwards them to the running window over a current-user named pipe with bounded reads.
+- Five themes (**Dark**, **Light**, **Cyberpunk**, **Retro**, and **Frost**) verified against WCAG contrast targets on live controls, with matching Windows title bars, menus, scroll bars, headers, flat input borders, and DPI-crisp procedural vector icons.
+- Persistent window geometry, splitter position, theme, volume, playback preferences, filter, column order/visibility, multi-column sort order, and playlist entries.
+- Full keyboard navigation with accessible names, formatted seek announcements, and tab-order verification (see [docs/accessibility.md](docs/accessibility.md)), plus automatic quarantine and recovery for open-time and post-open corrupt SQLite databases with a status-bar notification.
+- Optional on-device face analysis (off by default, gated behind a first-use consent dialog): MIT-licensed OpenCV **YuNet** live face detection and Apache-2.0 OpenCV **SFace** playlist subject scanning, persistent subject management (**Tools > Manage Face Subjects...**), optional calibrated age/gender/race estimation with honest `"uncertain"` abstention, Windows DPAPI encryption of stored embeddings, and one-click **Tools > Clear Face Data...** (see [Face Analysis](#face-analysis) and [Privacy and Legal](#privacy-and-legal)).
 
 ## Screenshots
 
-### Playlist Face Subjects Column (Calibrated Age Ranges, Confidences & Grouping)
+### Playlist Face Subjects Column (Calibrated Age Ranges & Grouping)
 ![Playlist Face Subjects column displaying unique subjects, calibrated age ranges, and confidences across multi-shot clips](docs/images/face-subjects.png)
 
 ### Thumbnail View and Metadata Filtering (`codec:h264`)
@@ -73,7 +105,7 @@ A keyboard-friendly Windows desktop video player and media library browser built
 
 ## Keyboard Shortcuts
 
-Press **F1** inside the app to open the shortcut reference. The table below matches `Help > Keyboard Shortcuts` (`MainForm.KeyboardShortcuts`) one-to-one:
+Press **F1** inside the app to open the shortcut reference. The table below matches `Help > Keyboard Shortcuts...` (`MainForm.KeyboardShortcuts`) one-to-one:
 
 | Group | Keys | Action |
 |---|---|---|
@@ -97,7 +129,7 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Files | `Ctrl+S` | Save the playlist |
 | Help | `F1` | Keyboard shortcuts |
 
-Single-key shortcuts are automatically ignored while typing in the filter input, and `Space` activates the focused transport button normally when navigating by keyboard.
+Single-key shortcuts are ignored while typing in the filter input, arrow/typing keys are preserved when the filter-field `ComboBox` has focus, `Left`/`Right` navigate thumbnails rather than seeking when Thumbnails view has focus, and `Space` activates the focused transport button normally when navigating by keyboard.
 
 ## Build from Source
 
@@ -107,11 +139,11 @@ Requires Windows 10 or 11 (x64) and the [.NET 10 SDK](https://dotnet.microsoft.c
 # Build (warnings are errors)
 dotnet build MediaPlayer.sln
 
-# Run the full test suite (233 test methods / 312 test cases, 0 skipped)
+# Run the full test suite (288 test methods / 381 test cases, 0 skipped)
 dotnet test MediaPlayer.sln
 
-# Run unit/UI/database tests only when optional ONNX models are not cached locally
-dotnet test MediaPlayer.sln --filter "Category!=FaceModels"
+# Run unit/UI/database tests without cached ONNX models, 25k UI scale, or exe smoke launches
+dotnet test MediaPlayer.sln --filter "Category!=FaceModels&Category!=Scale&Category!=Smoke"
 
 # Run the application
 dotnet run --project src/MediaPlayer
@@ -120,7 +152,7 @@ dotnet run --project src/MediaPlayer
 dotnet publish src/MediaPlayer -c Release -p:PublishProfile=win-x64
 ```
 
-The build enforces warnings as errors, central package management with transitive pinning (`Directory.Packages.props`), code-style analyzers (`.editorconfig`), checked arithmetic (`CheckForOverflowUnderflow`), deterministic builds, single-file hazard analysis, and NuGet vulnerability auditing at all severities. See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines, [docs/architecture.md](docs/architecture.md) for a technical overview, [docs/accessibility.md](docs/accessibility.md) for accessibility checks, and [docs/manual-testing.md](docs/manual-testing.md) for recorded clean-profile verification on Windows.
+The build enforces warnings as errors, central package management with transitive pinning (`Directory.Packages.props`), code-style analyzers (`.editorconfig`), checked arithmetic (`CheckForOverflowUnderflow`), deterministic builds, single-file hazard analysis, and NuGet vulnerability auditing at all severities. See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines, [docs/architecture.md](docs/architecture.md) for a technical overview, [docs/accessibility.md](docs/accessibility.md) for accessibility checks, and [docs/manual-testing.md](docs/manual-testing.md) for manual verification records on Windows.
 
 ## Data Storage and Cache Management
 
@@ -128,67 +160,64 @@ All user data is stored per Windows user under `%LocalAppData%\MediaPlayer\` (wh
 
 | Path | Contents |
 |---|---|
-| `settings.json` | Window layout, theme, column order, sort stack, and playback preferences |
-| `playlist.db` | SQLite index of scanned playlist entries, indexed face-scan hashes/summaries, and `FaceSubjects` / `VideoFaceSubjects` tables storing subject names, merges, and representative embeddings |
-| `DiskCache\*_cache.db` | Per-volume media probe, directory scan, and face-scan metadata cache (SQLite) |
+| `settings.json` | Window layout, theme, column order/visibility, sort stack, consent flag, and playback preferences |
+| `playlist.db` | SQLite (`user_version = 3`) index of persistent playlist entries, indexed face-scan hashes/summaries, and `FaceSubjects` / `VideoFaceSubjects` tables storing DPAPI-encrypted embeddings, subject names, merges, and structured attribute columns |
+| `DiskCache\*_cache.db` | Per-volume media probe, directory scan, and face-scan metadata cache (SQLite; WAL locally, TRUNCATE on network paths) |
 | `thumbnails\` | Cached PNG thumbnails, LRU-capped at 2 GB |
-| `Models\` | Optional face-analysis ONNX models (`face_detection_yunet_2023mar.onnx`, and on demand `w600k_r50.onnx`, `genderage.onnx`, `det_10g.onnx`, `fairface_ethnicity.onnx`), downloaded only when enabled |
-| `FaceAnalysisSnapshots\` | Temporary frame snapshots and playlist scan frame batches; deleted immediately after analysis and swept on startup |
+| `Models\` | Optional face-analysis ONNX models (`face_detection_yunet_2023mar.onnx`, `face_recognition_sface_2021dec.onnx`, and on-demand `genderage.onnx`, `det_10g.onnx`, `w600k_r50.onnx`, `fairface_ethnicity.onnx`), downloaded only after explicit opt-in and consent |
+| `FaceAnalysisSnapshots\` | Temporary `scan_*` BMP batches extracted during offline playlist face scans (live analysis captures strictly in memory and writes zero files here); deleted after each video and swept unconditionally on startup |
 | `Logs\` | Rotating application logs (**Help > Open Log Folder**) |
 
-Use **Tools > Clean Cache...** to prune missing entries or delete scan caches and thumbnails (keeping settings and models). Use **Tools > Clear Face Data...** to permanently erase all stored face subjects, custom names, embeddings, `face_*` metadata tags, and temporary snapshots in one action without touching your video files or playlists. Corrupt SQLite database files are quarantined automatically (`.corrupt.<timestamp>`) and recreated. Deleting `%LocalAppData%\MediaPlayer\` resets the application completely.
+Use **Tools > Clean Cache...** to prune missing entries or delete scan caches and thumbnails (keeping settings and models). Use **Tools > Clear Face Data...** to permanently erase all stored face subjects, custom names, DPAPI-encrypted embeddings, `face_*` metadata tags across `playlist.db` and volume caches (`PRAGMA secure_delete = ON`, `VACUUM`, and `PRAGMA wal_checkpoint(TRUNCATE)`), quarantined `*.corrupt.*` database copies, and temporary snapshots in one action without touching your video files or playlists (note: previously exported JSON playlists or CSV files are not modified). Corrupt SQLite database files are quarantined automatically (`.corrupt.<timestamp>`) and recreated with a status notice. Deleting `%LocalAppData%\MediaPlayer\` resets the application completely.
 
 ## Face Analysis
 
-All face-analysis features are **off by default**, and no model files are downloaded unless you explicitly enable them in the **View** menu or run **Tools > Scan Playlist for Faces**. Every switch is independent:
+All face-analysis features are **off by default**, gated behind a first-use consent dialog, and run strictly on your local CPU (`CPUExecutionProvider`). No model files are downloaded unless you explicitly opt in and confirm consent. Every switch is independent:
 
-- **Live detection and tracking (`View > Enable Face Detection`):** Uses OpenCV Zoo's MIT-licensed **YuNet** detector (`face_detection_yunet_2023mar.onnx`, **~233 KB**, single-pass `9.87 FPS` on CPU; falls back automatically to cached SCRFD `det_10g.onnx` offline) with cross-frame tracking to draw tracked face bounding boxes (**View > Show Face Bounding Boxes**) and show a live tracked-face count (`1 face tracked`, `2 faces tracked`).
-- **Optional age and gender estimation (`View > Estimate Age and Gender`, off by default):** Combines calibrated FairFace age/gender heads with InsightFace `genderage.onnx` via a temperature-scaled log-linear gender ensemble (`0.72` FairFace + `0.28` `genderage.onnx`) and FairFace 9-bucket age estimation reported as weighted median + IQR range (with `genderage.onnx` fallback).
-- **Optional race/ethnicity classification (`View > Estimate Race / Ethnicity`, off by default):** Evaluates FairFace's 7-class race/ethnicity head (`White`, `Black`, `Latino/Hispanic`, `East Asian`, `Southeast Asian`, `Indian`, `Middle Eastern`) from 5-point similarity-aligned `224×224` face chips (`zoom = 1.15`). Race output is strictly gated on this toggle.
-- **Automated playlist-wide unique-subject scanning (`Tools > Scan Playlist for Faces` & `View > Auto-Scan Added Videos for Faces`):**
-  - Normalizes video geometry and color spaces during `ffmpeg` frame extraction (Display Matrix rotation, anamorphic SAR, cinema letterbox matte stripping, HDR10 PQ tone-mapping via `zscale + tonemap=hable`, and full-range YUV), selects key frames adaptively across scene cuts (`AdaptiveFrameSelector`), and detects small/distant faces with `2×2` overlapping YuNet tiling.
-  - Scores every face with `FaceQualityScorer` (confidence, Laplacian focus variance, face size, landmark pose, exposure, occlusion), builds shot-aware ByteTrack-style tracklets (`FaceTrackletBuilder`), extracts batched 512-d ArcFace embeddings (`w600k_r50.onnx`), and clusters tracklets across shots via average-linkage agglomerative clustering with same-frame cannot-link constraints.
-  - Aggregates subject attributes with quality-weighted mean log-probability pooling and **honest abstention**: predictions below calibrated posterior thresholds (`Race < 0.50`, `Gender < 0.70`, `Age < 0.45`) emit `"uncertain"` instead of guessing.
-  - **Subject Manager (`Tools > Manage Face Subjects...`):** Inspect, rename, and merge subjects stored in `playlist.db`. Subjects remain **scoped to one video by default** (`View > Link Face Subjects Across Videos` is off by default); custom names and merges survive re-scans.
-  - **Searchable metadata & filter syntax:** Writes `face_subjects_count`, `face_subjects_summary`, `face_ages`, `face_age_ranges`, `face_genders`, `face_races`, `face_uncertain`, `face_subject_1..N`, `face_scan_modules`, `face_label_set_version`, and `face_scan_hash` across `MediaCache`, `playlist.db`, and JSON playlists. Search queries match confident predictions by default (`subject:`, `age:25-40`, `age:>=30`, `gender:female`, `race:southeast asian`, or legacy aliases `SE Asian` / `Latino/Hispanic`); query abstained subjects explicitly with `uncertain`, `gender:uncertain`, `race:uncertain`, `age:uncertain`, or widen a query with `include:uncertain`.
-  - **Fast partial content hash (`face_scan_hash`):** Hashes file byte length plus the first, middle, and last 64 KB chunks (plus scanner version, enabled modules, and pinned model/label-set versions) so moving, renaming, or touching unchanged videos skips re-scanning immediately while content edits invalidate automatically.
+- **Live detection and tracking (`View > Enable Face Detection`):** Captures video frames strictly **in memory** via Win32 `PrintWindow` (writing **zero** temporary PNG files to disk) and runs OpenCV Zoo's MIT-licensed **YuNet** detector (`face_detection_yunet_2023mar.onnx`, ~233 KB; automatic offline fallback to cached `det_10g.onnx`) with EMA box smoothing, per-track quality gating and sliding-window attribute pooling, `"?"` labels for uncertain overlay estimates, and periodic throughput logging to `Logs\app.log`.
+- **Automated playlist-wide unique-subject scanning (`Tools > Scan Playlist for Faces`, `Tools > Rescan Playlist for Faces`, & `View > Auto-Scan Added Videos for Faces`):**
+  - Uses **MIT YuNet** + **Apache-2.0 OpenCV SFace** (`face_recognition_sface_2021dec.onnx`, ~37 MB, 128-d embeddings) by default — **no playlist scan requires a non-commercial research model** (and missing recognition models fail cleanly rather than falling back to a color histogram).
+  - Normalizes video geometry and color spaces during `ffmpeg` extraction (Display Matrix rotation, anamorphic SAR, cinema letterbox matte stripping, HDR10 PQ/HLG tone-mapping via `zscale + tonemap=hable`, and full-range YUV), scales frame budgets with duration, extracts short consecutive bursts across `>= 95%` of total duration (recorded in `face_scan_coverage`), thins uniformly across the full clip (`AdaptiveFrameSelector`), and falls back to uniform SDR decode on error or timeout.
+  - Scores every face on a fixed `112×112` aligned chip with 2×2 area averaging (`FaceQualityScorer`), builds adaptive-gap shot boundaries and two-stage within-shot tracklets (`FaceTrackletBuilder`), clusters quality-gated core tracklets with a weighted 10th-percentile anti-chaining guard and minimum subject evidence (`FaceSubjectClusterer`), and orders subjects by screen time descending then first appearance ascending.
+  - **Subject Manager (`Tools > Manage Face Subjects...`):** Inspect, rename, and merge subjects stored in `playlist.db`. Subjects remain **scoped to one video by default** (`View > Link Face Subjects Across Videos` is off by default); custom names and merges survive re-scans without ordinal key reuse or sample-count inflation.
+  - **Fast partial content hash (`face_scan_hash`):** Hashes file byte length plus the first, middle, and last 64 KB chunks (plus scanner version, enabled modules, and pinned detector/recognition/label-set versions) so moving, renaming, or touching unchanged videos skips re-scanning immediately while content edits invalidate automatically.
+- **Optional age and gender estimation (`View > Estimate Age and Gender`, off by default):** Combines calibrated FairFace age/gender heads with InsightFace `genderage.onnx` via a temperature-scaled log-linear gender ensemble and derives age ranges directly from the pooled 9-bucket CDF (central 80% interval, with confidence equal to the probability mass inside the range).
+- **Optional race/ethnicity classification (`View > Estimate Race / Ethnicity`, off by default):** Evaluates FairFace's 7-class race/ethnicity head (`White`, `Black`, `Latino/Hispanic`, `East Asian`, `Southeast Asian`, `Indian`, `Middle Eastern`) from 5-point similarity-aligned `224×224` face chips. Race output is strictly gated on this toggle. Subjects whose faces fail the quality gate emit `"uncertain"` instead of guessing.
 
-### Measured Accuracy & Performance (`tools/FaceEval`)
+### Evaluation & Benchmarks (`tools/FaceEval`)
 
-Evaluated on held-out **CC-BY-4.0** `HuggingFaceM4/FairFace` validation splits (`test_125`, `n = 700`, disjoint from the `calibration_125` tuning split), `70` multi-scale detection scenes (`150` faces + `10` negative scenes), and `4` multi-shot grouping clips on Windows 10 x64 (`CPUExecutionProvider`):
-
-| Benchmark | `v1.1.0` Baseline | `v1.2.0` Final | Notes |
-| --- | ---: | ---: | --- |
-| Detection F1 (`IoU >= 0.50`, 10 neg = 0 FP) | `80.0%` | **`85.1%`** | Small-face F1 `86.3% → 96.7%`; `2.87 FPS` tiled / `9.87 FPS` live |
-| Race Top-1 / Selective Accuracy (`test_125`) | `64.3%` / — | **`71.0%`** / **`80.7%`** | `76.5%` coverage; 10-bin ECE `0.357 → 0.031` |
-| Gender Top-1 / Selective Accuracy (`test_125`) | `84.6%` / — | **`94.8%`** / **`97.1%`** | `93.4%` coverage; ECE `0.154 → 0.010`; all 7 race groups `>= 91.2%` |
-| Age Exact / ±1 Bucket / MAE (`test_125`) | `32.0%` / `75.9%` / `9.81 yr` | **`59.7%`** / **`97.0%`** / **`4.74 yr`** | ECE `0.680 → 0.033`; shown as median + IQR range |
-| Subject Grouping (`Pred / True`, 4 clips) | `15 / 12` | **`13 / 12`** | `100.0%` Pairwise & BCubed F1; `5/5` geometry/HDR edge cases |
-| Peak Working Set RAM | `946.2 MB` | **`631.0 MB`** | `-315 MB (-33%)`; CPU-only (`CPUExecutionProvider`) |
-
-Full confusion matrices, gender-by-race parity tables, calibration methodology, and reproduction commands are published in [docs/face-analysis.md](docs/face-analysis.md) and [docs/decision-log.md](docs/decision-log.md).
+The `v1.3.0` benchmark harness (`tools/FaceEval`) uses a commit-pinned `HuggingFaceM4/FairFace` validation download (`54d573cdb8b5af490ba8da9da2799628f6e5c496`, CC-BY-4.0, SHA-256 verified), strictly disjoint calibration (`0..699`), test (`700..1399`), and `--fast` CI (`700..839`) splits, 95% Wilson and bootstrap confidence intervals, warm multi-repetition median/min/max timing (separating decode from inference), strict floor checking, and product-path `--grouping-real` scoring. Full methodology, retired v1.2.0 caveats, and committed `v1.3.0` evaluation results are tracked in [docs/face-analysis.md](docs/face-analysis.md) and [docs/decision-log.md](docs/decision-log.md).
 
 ### Model Downloads, Verification, and Third-Party Model Licenses
 
-- **Fail-closed SHA-256 verification:** Every downloaded or extracted model is verified against a hardcoded SHA-256 digest before moving atomically into `%LocalAppData%\MediaPlayer\Models\`. Unknown filenames and digest mismatches are rejected.
-- **OpenCV Zoo YuNet (`face_detection_yunet_2023mar.onnx`, ~233 KB):** **MIT License** (https://github.com/opencv/opencv_zoo). Downloaded when **Enable Face Detection** or **Scan Playlist for Faces** is used.
-- **InsightFace `buffalo_l` (`w600k_r50.onnx`, `genderage.onnx`, `det_10g.onnx` fallback, ~288 MB archive):** Distributed for **non-commercial research purposes only** (https://github.com/deepinsight/insightface). Downloaded only when **Scan Playlist for Faces** or **Estimate Age and Gender** is enabled.
-- **FairFace (`fairface_ethnicity.onnx`, ~81 MB / `85,160,429` bytes):** Neither upstream repository (https://github.com/joojs/fairface nor https://github.com/yakhyo/fairface-onnx) publishes a software or model license; under default copyright law no explicit license grant exists—evaluate legal suitability before commercial use or redistribution.
+- **Fail-closed SHA-256 verification:** Every downloaded or extracted model is verified against a hardcoded SHA-256 digest before atomic caching in `%LocalAppData%\MediaPlayer\Models\` and verified again inside every `FacialAnalyzer.Load*` and `FaceEval` load call. Unknown filenames and digest mismatches are rejected.
+- **OpenCV Zoo YuNet (`face_detection_yunet_2023mar.onnx`, ~233 KB):** **MIT License**, pinned to immutable commit `48b10fa505aeb51fbd127fc60a5c660040e823b7` (https://github.com/opencv/opencv_zoo). Downloaded when **Enable Face Detection** or **Scan Playlist for Faces** is used.
+- **OpenCV Zoo SFace (`face_recognition_sface_2021dec.onnx`, ~37 MB):** **Apache-2.0 License**, pinned to immutable commit `48b10fa505aeb51fbd127fc60a5c660040e823b7` (https://github.com/opencv/opencv_zoo). Default recognition model for **Scan Playlist for Faces**; no playlist scan requires a non-commercial model.
+- **InsightFace `buffalo_l` (`genderage.onnx`, fallback `det_10g.onnx`, optional `w600k_r50.onnx`, ~288 MB GitHub Release archive):** Distributed for **non-commercial research purposes only** (https://github.com/deepinsight/insightface). Downloaded **only** if **Estimate Age and Gender** is explicitly enabled. Download availability depends on upstream GitHub Release hosting; SHA-256 checks prevent silent substitution.
+- **FairFace (`fairface_ethnicity.onnx`, ~81 MB / `85,160,429` bytes, GitHub Release asset):** Neither upstream repository (https://github.com/joojs/fairface nor https://github.com/yakhyo/fairface-onnx) publishes a software or model license; under default copyright law no explicit license grant exists—evaluate legal suitability before commercial use or redistribution. Downloaded **only** if **Estimate Race / Ethnicity** or **Estimate Age and Gender** is explicitly enabled.
 
 ## Privacy and Legal
 
-- **Local-only processing:** All face detection, embedding extraction, clustering, and demographic estimation runs locally on your CPU via ONNX Runtime. Media Player never transmits video frames, face crops, embeddings, subject names, or metadata to any remote server. (Network traffic occurs only when you opt in to downloading a missing ONNX model from GitHub Releases.)
-- **Opt-in and scoped by default:** Every face-analysis toggle (`Enable Face Detection`, `Estimate Age and Gender`, `Estimate Race / Ethnicity`, `Auto-Scan Added Videos for Faces`, and `Link Face Subjects Across Videos`) defaults to **off**. Even when playlist scanning is run, subjects remain scoped to individual videos unless you explicitly opt in to cross-video linking.
-- **What is stored and how to delete it:** Scanned subject summaries, calibrated tags, custom names, merges, and 512-d representative embeddings are stored locally under `%LocalAppData%\MediaPlayer\` (`playlist.db` and `DiskCache\*_cache.db`); temporary frame batches under `FaceAnalysisSnapshots\` are deleted immediately after each video finishes. Use **Tools > Clear Face Data...** to permanently erase all stored face subjects, embeddings, links, metadata tags, and snapshots in one click (without affecting your video files or playlists).
+- **Local-only processing:** All face detection, embedding extraction, clustering, and demographic estimation runs locally on your CPU via ONNX Runtime. Media Player never transmits video frames, face crops, embeddings, subject names, or metadata to any remote server. (Network traffic occurs only after opt-in and consent when downloading a missing verified ONNX model.)
+- **Opt-in, first-use consent, and scoped by default:** Every face-analysis toggle (`Enable Face Detection`, `Estimate Age and Gender`, `Estimate Race / Ethnicity`, `Auto-Scan Added Videos for Faces`, and `Link Face Subjects Across Videos`) defaults to **off**, and a first-use consent dialog explains storage, erasure, model licences, and legal responsibilities before any download or scan starts. Even when playlist scanning is run, subjects remain scoped to individual videos unless you explicitly opt in to cross-video linking.
+- **Encrypted storage, zero-disk live analysis, and real erasure:** Stored face embeddings in `playlist.db` are encrypted at rest for your Windows user account via DPAPI (`DataProtectionScope.CurrentUser`); JSON playlist exports omit `face_*` tags unless explicitly opted in; live analysis captures frames strictly in memory without writing temporary PNG files to disk. Removing a video from the playlist removes its face rows, and **Tools > Clear Face Data...** permanently erases stored face data (`PRAGMA secure_delete = ON`, `VACUUM`, `PRAGMA wal_checkpoint(TRUNCATE)`, `*.corrupt.*` deletion, and snapshot cleanup) and surfaces any errors (note: previously exported JSON playlists or CSV files are not modified).
 - **Legal and regulatory compliance (user responsibility):** Automated biometric identifiers (face embeddings) and demographic inference (age, gender, race/ethnicity) are regulated or prohibited in certain jurisdictions and contexts—including **Article 5(1)(g) of the EU AI Act** (which restricts biometric categorization systems inferring sensitive traits such as race or ethnicity in covered use cases) and the **Illinois Biometric Information Privacy Act (BIPA)** (which governs collection, retention, written notice, and informed consent for faceprints/biometric identifiers). Media Player provides these optional capabilities strictly as local, opt-in desktop tools; **you are solely responsible** for determining whether enabling face recognition or demographic estimation is lawful in your jurisdiction and for obtaining any required notice or consent before scanning footage containing identifiable people.
+
+## Known Limits
+
+- **Local files only:** Media Player intentionally rejects network URLs, UNC paths (`\\server\share`), device paths (`\\.\`), and extended namespaces (`\\?\`) in playlists and path validation.
+- **Playback features not implemented:** No chapter navigation, no automatic playback-position resume across restarts, no graphic equalizer or audio effects beyond Volume normalizer / ReplayGain, and no video brightness/contrast/crop filters.
+- **CPU-only face analysis:** ONNX Runtime runs strictly on CPU (`CPUExecutionProvider`); DirectML GPU acceleration is not bundled.
+- **Cache tools & folder scanning:** **Tools > Clean Cache...** and **Cache Statistics** inspect fixed local drives only; recursive folder discovery stops at depth 20 and skips reparse points (symlinks/junctions) and protected Windows OS folders.
+- **UI & accessibility limits:** Column widths are not saved between sessions (order and visibility are); the five custom themes do not override into Windows High Contrast system colors; the UI is English-only (not localized). See [docs/accessibility.md](docs/accessibility.md#known-limits).
 
 ## Security
 
-See [SECURITY.md](SECURITY.md) for private vulnerability reporting ([GitHub Security Advisories](https://github.com/mkduncan/Media-Player/security/advisories/new)) and a summary of safeguards implemented for playlist parsing, path validation, `ffmpeg`/`ffprobe` invocation, fail-closed SHA-256 model downloads, pinned CI actions, and single-instance IPC.
+See [SECURITY.md](SECURITY.md) for private vulnerability reporting ([GitHub Security Advisories](https://github.com/mkduncan/Media-Player/security/advisories/new)) and a summary of safeguards implemented for playlist parsing, path validation, explicit `PATH` `ffmpeg`/`ffprobe` resolution, fail-closed SHA-256 model loading, DPAPI embedding encryption, CodeQL scanning, pinned CI actions, and single-instance IPC.
 
 ## Development Approach
 
-The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Every change is validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`), 233 xUnit test methods (312 test cases, 0 skipped), reproducible `FaceEval` accuracy floor checks, CI dependency vulnerability auditing, and clean-profile manual testing on Windows.
+The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Every change is validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`, `AnalysisLevel=latest`, `CheckForOverflowUnderflow`), 288 xUnit test methods (381 test cases, 0 skipped), `FaceEval` accuracy floor checks, NuGet vulnerability auditing, and clean-profile manual testing recorded in [docs/manual-testing.md](docs/manual-testing.md).
 
 ## License
 
@@ -197,4 +226,4 @@ This project is licensed under the [MIT License](LICENSE).
 Self-contained releases include [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) with full attribution and license texts for bundled dependencies, including:
 - **LibVLC** and **LibVLCSharp** — LGPL-2.1-or-later
 - **SQLitePCLRaw** — Apache-2.0 (bundling **SQLite**, Public Domain)
-- **.NET Runtime**, **ONNX Runtime**, **Microsoft.Data.Sqlite**, **FFMpegCore**, and **Newtonsoft.Json** — MIT
+- **.NET Runtime**, **ONNX Runtime**, **Microsoft.Data.Sqlite**, **System.Numerics.Tensors**, and **Newtonsoft.Json** — MIT

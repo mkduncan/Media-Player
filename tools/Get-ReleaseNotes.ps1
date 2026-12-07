@@ -94,9 +94,10 @@ if (`$actual -eq `$expected) { "Checksum OK" } else { throw "Checksum mismatch: 
 
 - **Media Player** is MIT licensed ([LICENSE](${tagBlobBase}LICENSE)).
 - Bundled **LibVLC** and **LibVLCSharp** are licensed under **LGPL-2.1-or-later** (see [THIRD-PARTY-NOTICES.txt](${tagBlobBase}THIRD-PARTY-NOTICES.txt)).
-- **Optional Face Analysis** (off by default, local CPU inference via ONNX Runtime, fail-closed SHA-256 verification) offers independent switches in the **View** menu plus **Tools > Scan Playlist for Faces**, **Tools > Manage Face Subjects...**, and **Tools > Clear Face Data...**:
-  - **Enable Face Detection** downloads OpenCV Zoo's **YuNet** detector (``face_detection_yunet_2023mar.onnx``, ~233 KB, **MIT License**).
-  - **Scan Playlist for Faces** (``w600k_r50.onnx``) and **Estimate Age and Gender** (``genderage.onnx``) download InsightFace's ``buffalo_l.zip`` (~288 MB, extracted once; also contains ``det_10g.onnx`` offline fallback). InsightFace distributes ``buffalo_l`` for **non-commercial research purposes only**.
+- **Optional Face Analysis** (off by default, first-use consent notice, local CPU inference via ONNX Runtime, fail-closed SHA-256 verification) offers independent switches in the **View** menu plus **Tools > Scan Playlist for Faces**, **Tools > Rescan Playlist for Faces**, **Tools > Manage Face Subjects...**, and **Tools > Clear Face Data...**:
+  - **Enable Face Detection** downloads OpenCV Zoo's **YuNet** detector (``face_detection_yunet_2023mar.onnx``, ~233 KB, **MIT License**, pinned to commit ``48b10fa505aeb51fbd127fc60a5c660040e823b7``).
+  - **Scan Playlist for Faces** downloads OpenCV Zoo's **SFace** recognition model (``face_recognition_sface_2021dec.onnx``, ~37 MB, **Apache-2.0 License**, pinned to commit ``48b10fa505aeb51fbd127fc60a5c660040e823b7``). Default detection and subject scanning require **no** research-only models.
+  - **Estimate Age and Gender** downloads InsightFace's ``buffalo_l.zip`` (~288 MB, ``genderage.onnx``; also contains ``det_10g.onnx`` and ``w600k_r50.onnx``). InsightFace distributes ``buffalo_l`` for **non-commercial research purposes only**.
   - **Estimate Race / Ethnicity** (and calibrated 9-bucket age / ensemble gender when enabled) downloads FairFace's ``fairface_ethnicity.onnx`` (85,160,429 bytes / ~81 MB). Neither upstream FairFace repository (``joojs/fairface``, ``yakhyo/fairface-onnx``) publishes a license; evaluate legal suitability before commercial use or redistribution.
 "@
 

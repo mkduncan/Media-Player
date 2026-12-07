@@ -88,35 +88,42 @@ Player release archives and are governed by their own license terms:
 - OpenCV Zoo YuNet Face Detection ONNX model (`face_detection_yunet_2023mar.onnx`, ~233 KB)
   Copyright (c) OpenCV Zoo / Shiqi Yu contributors
   License: MIT
-  Source:  https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
+  Source:  https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet
   Downloaded on demand only if the user explicitly enables Face Detection or
   runs a playlist face scan. Verified against a pinned SHA-256 digest before
-  caching locally.
+  caching locally and before every model load.
+
+- OpenCV Zoo SFace Face Recognition ONNX model (`face_recognition_sface_2021dec.onnx`, ~37 MB)
+  Copyright (c) OpenCV Zoo / Zhong Yaoyao contributors
+  License: Apache-2.0 (see Section 6 below)
+  Source:  https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface
+  Default identity-embedding model downloaded on demand when the user runs a
+  playlist face scan (so default playlist scans require no non-commercial
+  models). Verified against a pinned SHA-256 digest before caching and loading.
 
 - InsightFace `buffalo_l` ONNX models (`det_10g.onnx`, `w600k_r50.onnx`, `genderage.onnx`)
   Downloaded on demand as `buffalo_l.zip` (~288 MB) from InsightFace GitHub
-  Releases only if the user explicitly runs a playlist face scan or enables
-  Estimate Age and Gender (`det_10g.onnx` is retained as an offline fallback
-  detector; `genderage.onnx` and `w600k_r50.onnx` are only loaded into memory
-  when their corresponding feature is active). InsightFace distributes the
-  `buffalo_l` pretrained models for non-commercial research purposes only
-  (https://github.com/deepinsight/insightface).
+  Releases only if the user explicitly enables Estimate Age and Gender
+  (`det_10g.onnx` and `w600k_r50.onnx` are retained only as offline fallbacks
+  when cached; neither is required for default detection or playlist scans).
+  InsightFace distributes the `buffalo_l` pretrained models for non-commercial
+  research purposes only (https://github.com/deepinsight/insightface).
 
 - FairFace ONNX model (`fairface_ethnicity.onnx`, 85,160,429 bytes / ~81 MB)
   Downloaded on demand from https://github.com/yakhyo/fairface-onnx only if the
-  user explicitly enables Estimate Race / Ethnicity (or calibrated FairFace age
-  and ensemble gender estimation during playlist face scans). Neither upstream
-  FairFace repository (https://github.com/joojs/fairface nor
+  user explicitly enables Estimate Race / Ethnicity or Estimate Age and Gender.
+  Neither upstream FairFace repository (https://github.com/joojs/fairface nor
   https://github.com/yakhyo/fairface-onnx) publishes a software or model
   license; under default copyright law no explicit license grant exists, so
   users should evaluate legal suitability before commercial use or
   redistribution.
 
-- FairFace validation test images (source repository tests only; NOT bundled in releases)
-  Two unmodified validation portraits (`tests/MediaPlayer.Tests/TestData/`) from
-  HuggingFaceM4/FairFace (Karkkainen & Joo, IEEE/CVF WACV 2021), used under
-  CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) solely for automated
-  end-to-end tests.
+- FairFace validation evaluation dataset (NOT bundled in releases and NOT committed to Git)
+  Optional local benchmark runs (`tools/FaceEval/fetch_eval_data.py`) download
+  a commit-pinned validation split from HuggingFaceM4/FairFace (Karkkainen &
+  Joo, IEEE/CVF WACV 2021, CC BY 4.0: https://creativecommons.org/licenses/by/4.0/)
+  into git-ignored `artifacts/face-eval/datasets/`. No real-person photographs
+  are committed to the repository.
 
 ================================================================================
 4. MIT LICENSE TEXT

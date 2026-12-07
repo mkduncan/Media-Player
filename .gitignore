@@ -31,3 +31,7 @@ desktop.ini
 # Local archives
 *.7z
 *.zip
+
+# Python cache (tools/FaceEval)
+__pycache__/
+*.pyc
