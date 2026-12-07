@@ -76,7 +76,9 @@ namespace MediaPlayer.FaceAnalysis
 			merged.AddRange(baseDetections);
 
 			var tiles = ScfrdFaceDetector.ComputeOverlapTiles(contentRect, overlapFraction: 0.18f);
-			float maxTileFacePx = MathF.Max(140f, MathF.Min(contentRect.Width, contentRect.Height) * 0.28f);
+			// Small-face tiles only rescue faces too small for the full-frame pass (<=112 px);
+			// larger detections are already in full-frame YuNet's sweet spot and tiles only add bokeh/partial FPs.
+			float maxTileFacePx = Math.Clamp(MathF.Min(contentRect.Width, contentRect.Height) * 0.16f, 64f, 112f);
 
 			foreach (var tile in tiles)
 			{
