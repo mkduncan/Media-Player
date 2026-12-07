@@ -105,9 +105,12 @@ namespace MediaPlayer
 				if (line.StartsWith("#EXTINF:", StringComparison.OrdinalIgnoreCase))
 				{
 					var parts = line.Substring(8).Split(',', 2);
-					if (double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) && seconds > 0)
+					if (double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) && double.IsFinite(seconds) && seconds > 0)
 					{
-						pendingDurationMs = (long)Math.Min(seconds * 1000, long.MaxValue / 2);
+						var ms = seconds * 1000.0;
+						pendingDurationMs = ms >= VideoFileInfo.MaxSafeDurationMs
+							? VideoFileInfo.MaxSafeDurationMs
+							: (long)ms;
 					}
 					if (parts.Length > 1) pendingTitle = parts[1].Trim();
 					continue;
@@ -161,7 +164,7 @@ namespace MediaPlayer
 					Artist = track.Element(ns + "creator")?.Value ?? string.Empty,
 					Album = track.Element(ns + "album")?.Value ?? string.Empty,
 					Comment = track.Element(ns + "annotation")?.Value ?? string.Empty,
-					DurationMs = Math.Max(0, durationMs)
+					DurationMs = Math.Clamp(durationMs, 0, VideoFileInfo.MaxSafeDurationMs)
 				});
 				if (entries.Count >= MaxEntries) break;
 			}
@@ -188,7 +191,7 @@ namespace MediaPlayer
 					Album = entry.Album ?? string.Empty,
 					Genre = entry.Genre ?? string.Empty,
 					Comment = entry.Comment ?? string.Empty,
-					DurationMs = Math.Max(0, entry.DurationMs),
+					DurationMs = Math.Clamp(entry.DurationMs, 0, VideoFileInfo.MaxSafeDurationMs),
 					Metadata = entry.Metadata is { Count: > 0 } ? new Dictionary<string, string>(entry.Metadata) : null
 				});
 				if (entries.Count >= MaxEntries) break;
@@ -267,8 +270,9 @@ namespace MediaPlayer
 				Metadata = f.Metadata.Count > 0 ? new Dictionary<string, string>(f.Metadata) : null
 			}), Newtonsoft.Json.Formatting.Indented);
 
-		/// <summary>Resolves a playlist location (absolute path, relative path, or file:// URI) to an
-		/// absolute local path. Network streams and other URI schemes are rejected.</summary>
+		/// <summary>Resolves a playlist location (absolute local path, relative path, or hostless file:/// URI)
+		/// to an absolute local filesystem path. UNC paths, <c>file://host</c> URIs, device/extended paths
+		/// (<c>\\.\</c>, <c>\\?\</c>), and network stream schemes are rejected before any filesystem access.</summary>
 		/// <param name="uriEscaped">True for XSPF, whose relative locations are URI references
 		/// (<c>My%20Clip.mp4</c>); M3U and JSON paths are literal and may legitimately contain '%'.</param>
 		internal static bool TryResolveLocation(string location, string baseDir, out string path, bool uriEscaped = false)
@@ -276,20 +280,41 @@ namespace MediaPlayer
 			path = string.Empty;
 			location = location.Trim();
 			if (location.Length == 0) return false;
+			if (PathValidator.IsNonLocalOrDevicePrefix(location)) return false;
+
 			if (uriEscaped && !location.StartsWith("file:", StringComparison.OrdinalIgnoreCase) && location.Contains('%'))
 			{
-				location = Uri.UnescapeDataString(location);
+				try
+				{
+					location = Uri.UnescapeDataString(location).Trim();
+				}
+				catch (UriFormatException)
+				{
+					return false;
+				}
+				if (location.Length == 0 || PathValidator.IsNonLocalOrDevicePrefix(location)) return false;
 			}
 
-			if (Uri.TryCreate(location, UriKind.Absolute, out var uri) && !uri.IsFile && uri.Scheme.Length > 1)
+			if (Uri.TryCreate(location, UriKind.Absolute, out var uri) && uri.Scheme.Length > 1)
 			{
-				return false;
+				if (!uri.IsFile || uri.IsUnc || !string.IsNullOrEmpty(uri.Host))
+				{
+					return false;
+				}
+				return PathValidator.TryGetLocalFilePath(location, out path);
 			}
 
-			if (!PathValidator.TryGetFilePath(location, out var resolved)) return false;
 			// IsPathFullyQualified, not IsPathRooted: "\clip.mp4" and "C:clip.mp4" are relative to the playlist.
-			if (!Path.IsPathFullyQualified(location) && !location.StartsWith("file:", StringComparison.OrdinalIgnoreCase) && baseDir.Length > 0)
+			if (!Path.IsPathFullyQualified(location))
 			{
+				if (baseDir.Length == 0)
+				{
+					return PathValidator.TryGetLocalFilePath(location, out path);
+				}
+				if (!PathValidator.IsLocalAbsolutePath(baseDir))
+				{
+					return false;
+				}
 				string combined;
 				try
 				{
@@ -300,10 +325,11 @@ namespace MediaPlayer
 				{
 					return false;
 				}
-				if (!PathValidator.TryNormalizePath(combined, out resolved)) return false;
+				if (!PathValidator.TryGetLocalFilePath(combined, out path)) return false;
+				return true;
 			}
-			path = resolved;
-			return true;
+
+			return PathValidator.TryGetLocalFilePath(location, out path);
 		}
 
 		/// <summary>Decodes UTF-8 (with or without BOM) and UTF-16 with BOM; legacy .m3u files that are not

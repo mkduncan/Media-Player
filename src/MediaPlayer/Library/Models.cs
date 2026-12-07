@@ -82,12 +82,14 @@ namespace MediaPlayer
 		public string Resolution => Width > 0 && Height > 0 ? $"{Width}x{Height}" : string.Empty;
 		public bool HasVideo => Width > 0 && Height > 0;
 
+		public const long MaxSafeDurationMs = 864_000_000_000L; // 10,000 days, safely within TimeSpan.MaxValue
+
 		public static string FormatTime(long ms)
 		{
-			ms = Math.Max(0, ms);
+			ms = Math.Clamp(ms, 0, MaxSafeDurationMs);
 			var ts = TimeSpan.FromMilliseconds(ms);
 			return ts.TotalHours >= 1
-				? $"{(int)ts.TotalHours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}"
+				? $"{(long)ts.TotalHours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}"
 				: $"{ts.Minutes:D2}:{ts.Seconds:D2}";
 		}
 

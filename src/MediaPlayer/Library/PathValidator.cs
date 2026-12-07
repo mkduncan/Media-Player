@@ -28,6 +28,27 @@ namespace MediaPlayer
 			return AllowedExtensions.Contains(extension);
 		}
 
+		public static bool IsNonLocalOrDevicePrefix(string? path)
+		{
+			if (string.IsNullOrWhiteSpace(path)) return false;
+			var trimmed = path.TrimStart();
+			if (trimmed.Length < 2) return false;
+			char c0 = trimmed[0];
+			char c1 = trimmed[1];
+			return (c0 == '\\' || c0 == '/') && (c1 == '\\' || c1 == '/');
+		}
+
+		public static bool IsLocalAbsolutePath(string? path)
+		{
+			if (string.IsNullOrWhiteSpace(path)) return false;
+			var trimmed = path.Trim();
+			if (IsNonLocalOrDevicePrefix(trimmed)) return false;
+			return trimmed.Length >= 3
+				&& char.IsAsciiLetter(trimmed[0])
+				&& trimmed[1] == ':'
+				&& (trimmed[2] == '\\' || trimmed[2] == '/');
+		}
+
 		public static bool TryNormalizePath(string? path, out string normalized)
 		{
 			normalized = string.Empty;
@@ -47,10 +68,11 @@ namespace MediaPlayer
 		{
 			uri = null;
 			if (!TryNormalizePath(path, out var fullPath)) return false;
+			if (!IsLocalAbsolutePath(fullPath)) return false;
 			try
 			{
 				uri = new Uri(fullPath, UriKind.Absolute);
-				return uri.IsFile;
+				return uri.IsFile && !uri.IsUnc && string.IsNullOrEmpty(uri.Host);
 			}
 			catch
 			{
@@ -59,36 +81,47 @@ namespace MediaPlayer
 			}
 		}
 
-		public static bool TryGetFilePath(string input, out string path)
+		/// <summary>
+		/// Resolves a local drive-letter path or hostless <c>file:///</c> URI to a normalized local filesystem path.
+		/// Rejects UNC shares, <c>file://host</c> URIs, device namespaces (<c>\\.\</c>), extended-length
+		/// prefixes (<c>\\?\</c>), and all non-<c>file:</c> URI schemes before touching the filesystem.
+		/// </summary>
+		public static bool TryGetLocalFilePath(string input, out string path)
 		{
 			path = string.Empty;
 			if (string.IsNullOrWhiteSpace(input)) return false;
 			input = input.Trim();
-			if (Uri.TryCreate(input, UriKind.Absolute, out var uri) && uri.IsFile)
+			if (IsNonLocalOrDevicePrefix(input)) return false;
+
+			if (Uri.TryCreate(input, UriKind.Absolute, out var uri) && uri.Scheme.Length > 1)
 			{
+				if (!uri.IsFile || uri.IsUnc || !string.IsNullOrEmpty(uri.Host))
+				{
+					return false;
+				}
 				try
 				{
-					path = uri.LocalPath;
-					return TryNormalizePath(path, out path);
+					var local = uri.LocalPath;
+					if (IsNonLocalOrDevicePrefix(local)) return false;
+					if (!TryNormalizePath(local, out var normalizedUriPath)) return false;
+					if (!IsLocalAbsolutePath(normalizedUriPath)) return false;
+					path = normalizedUriPath;
+					return true;
 				}
 				catch
 				{
 					return false;
 				}
 			}
-			return TryNormalizePath(input, out path);
+
+			if (!TryNormalizePath(input, out var normalized)) return false;
+			if (!IsLocalAbsolutePath(normalized)) return false;
+			path = normalized;
+			return true;
 		}
 
-		public static bool IsValidMediaPath(string? path, IReadOnlyCollection<string>? allowedDirectories)
-		{
-			if (string.IsNullOrWhiteSpace(path)) return false;
-			if (!TryNormalizePath(path, out var normalized)) return false;
-			if (!File.Exists(normalized)) return false;
-			var extension = Path.GetExtension(normalized);
-			if (!IsVideoFile(extension)) return false;
-			if (allowedDirectories == null || allowedDirectories.Count == 0) return true;
-			return allowedDirectories.Any(dir => TryNormalizePath(dir, out var root) && IsSameOrUnder(normalized, root));
-		}
+		public static bool TryGetFilePath(string input, out string path) =>
+			TryGetLocalFilePath(input, out path);
 
 		/// <summary>True when <paramref name="path"/> equals <paramref name="root"/> or lies inside it.
 		/// Unlike a raw prefix test, <c>C:\Media</c> does not contain <c>C:\MediaBackup</c>.</summary>

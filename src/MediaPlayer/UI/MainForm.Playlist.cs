@@ -394,7 +394,7 @@ namespace MediaPlayer
 			return new DirectoryScanCollection(results, unreadableDirectories, rootUnreadable);
 		}
 
-		private static List<VideoFileInfo> NormalizeEntries(IEnumerable<PlaylistEntry> entries, out int skipped)
+		internal static List<VideoFileInfo> NormalizeEntries(IEnumerable<PlaylistEntry> entries, out int skipped)
 		{
 			skipped = 0;
 			var results = new List<VideoFileInfo>();
@@ -403,17 +403,18 @@ namespace MediaPlayer
 			{
 				try
 				{
-					if (!PathValidator.TryNormalizePath(entry.FilePath, out var fullPath))
+					if (!PathValidator.TryGetLocalFilePath(entry.FilePath, out var fullPath))
+					{
+						skipped++;
+						continue;
+					}
+					// Check extension allowlist BEFORE touching the filesystem so non-media paths are never probed.
+					if (!PathValidator.IsVideoFile(Path.GetExtension(fullPath)))
 					{
 						skipped++;
 						continue;
 					}
 					if (!File.Exists(fullPath))
-					{
-						skipped++;
-						continue;
-					}
-					if (!PathValidator.IsVideoFile(Path.GetExtension(fullPath)))
 					{
 						skipped++;
 						continue;
@@ -443,7 +444,7 @@ namespace MediaPlayer
 				LastModified = info.Exists ? info.LastWriteTimeUtc : DateTime.MinValue,
 				LastAccessed = info.Exists ? info.LastAccessTimeUtc : DateTime.MinValue,
 				CreationDate = info.Exists ? info.CreationTimeUtc : DateTime.MinValue,
-				DurationMs = entry.DurationMs > 0 ? entry.DurationMs : 0,
+				DurationMs = Math.Clamp(entry.DurationMs, 0, VideoFileInfo.MaxSafeDurationMs),
 				Title = entry.Title ?? string.Empty,
 				Artist = entry.Artist ?? string.Empty,
 				Album = entry.Album ?? string.Empty,

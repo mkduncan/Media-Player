@@ -159,6 +159,57 @@ namespace MediaPlayer.Tests
 		}
 
 		[Theory]
+		[InlineData(@"\\server\share\a.mp4")]
+		[InlineData("//server/share/a.mp4")]
+		[InlineData("file://server/share/a.mp4")]
+		[InlineData("file://localhost/C:/v/a.mp4")]
+		[InlineData(@"\\?\UNC\server\share\a.mp4")]
+		[InlineData(@"\\?\C:\v\a.mp4")]
+		[InlineData(@"\\.\pipe\x.mp4")]
+		[InlineData(@"\\.\PhysicalDrive0")]
+		public void Parse_RejectsUncDeviceExtendedAndRemoteFileUriPathsInAllFormats(string hostileLocation)
+		{
+			var m3u = "#EXTM3U\r\n" + hostileLocation + "\r\n";
+			Assert.Empty(PlaylistFiles.ParseM3u(m3u, @"C:\Lists"));
+
+			var escapedXml = System.Security.SecurityElement.Escape(hostileLocation);
+			var xspf = $"<playlist version=\"1\" xmlns=\"http://xspf.org/ns/0/\"><trackList><track><location>{escapedXml}</location></track></trackList></playlist>";
+			Assert.Empty(PlaylistFiles.ParseXspf(Encoding.UTF8.GetBytes(xspf), @"C:\Lists"));
+
+			var json = Newtonsoft.Json.JsonConvert.SerializeObject(new[] { new { FilePath = hostileLocation } });
+			Assert.Empty(PlaylistFiles.ParseJson(json, @"C:\Lists"));
+		}
+
+		[Fact]
+		public void Parse_RejectsRelativeLocationWhenBaseDirIsUnc()
+		{
+			Assert.Empty(PlaylistFiles.ParseM3u("clip.mp4\r\n", @"\\server\share\lists"));
+		}
+
+		[Fact]
+		public void NormalizeEntries_RejectsNonLocalPathsAndClampsExtremeDuration()
+		{
+			var clip = Path.Combine(_dir, "valid.mp4");
+			File.WriteAllBytes(clip, new byte[8]);
+
+			var entries = new[]
+			{
+				new PlaylistEntry { FilePath = @"\\server\share\evil.mp4", DurationMs = 1000 },
+				new PlaylistEntry { FilePath = @"\\.\pipe\evil.mp4", DurationMs = 1000 },
+				new PlaylistEntry { FilePath = Path.Combine(_dir, "notvideo.txt"), DurationMs = 1000 },
+				new PlaylistEntry { FilePath = clip, DurationMs = long.MaxValue }
+			};
+
+			var normalized = MainForm.NormalizeEntries(entries, out var skipped);
+
+			Assert.Equal(3, skipped);
+			var valid = Assert.Single(normalized);
+			Assert.Equal(clip, valid.FilePath);
+			Assert.Equal(VideoFileInfo.MaxSafeDurationMs, valid.DurationMs);
+			Assert.False(string.IsNullOrEmpty(valid.DurationFormatted));
+		}
+
+		[Theory]
 		[InlineData("list.m3u8")]
 		[InlineData("list.m3u")]
 		[InlineData("list.xspf")]
