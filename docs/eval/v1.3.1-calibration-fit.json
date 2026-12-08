@@ -1,0 +1,201 @@
+{
+  "provenance": {
+    "GitCommitFull": "dd9d0b46e0d6254ef23a9ab4a65541b8b41dc381",
+    "GitCommitShort": "dd9d0b4",
+    "IsDirtyTree": false,
+    "TimestampUtc": "2026-12-08T05:56:16.3987868Z",
+    "CommandLine": "--fit-calibration --out artifacts\\face-eval\\step5-cal-arcface",
+    "CpuModel": "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz",
+    "LogicalProcessors": 8,
+    "OperatingSystem": "Microsoft Windows 10.0.19045",
+    "OnnxRuntimeVersion": "1.32.0.0",
+    "SqliteVersion": "11.0.0.0",
+    "DatasetRevision": "54d573cdb8b5af490ba8da9da2799628f6e5c496",
+    "SourceChecksumManifestSha256": "55cbd3122bf3bd4201491f6014c2088e3105f5810aacf4a9ab862d54ee152adc",
+    "ModelVersions": {
+      "face_detection_yunet_2023mar.onnx": "8f2383e4dd3cfbb4",
+      "face_recognition_sface_2021dec.onnx": "0ba9fbfa01b5270c",
+      "genderage.onnx": "4fde69b1c810857b",
+      "fairface_ethnicity.onnx": "9c8c47d437cd3105"
+    },
+    "Configuration": {
+      "Mode": "scan",
+      "DetectorModel": "face_detection_yunet_2023mar.onnx",
+      "RecognitionModel": "face_recognition_sface_2021dec.onnx",
+      "FairFaceTemplate": "ArcFaceScaled",
+      "FairFaceZoom": 1.15,
+      "FairFaceOffsetX": 0,
+      "FairFaceOffsetY": 0,
+      "FairFaceVerticalStretch": 1,
+      "SkipAttributesOnLowQualityFaces": true,
+      "EnableSmallFaceTiling": true,
+      "DetectionScoreThreshold": 0.65,
+      "MinFaceSizePx": 18,
+      "MaxAttrSamples": 0,
+      "SpeedReps": 5,
+      "QualityMinOverall": 0.42,
+      "QualityMinSharpness": 0.2,
+      "QualityMinLighting": 0.35,
+      "QualityMinPose": 0.2,
+      "QualityMinOcclusion": 0.4,
+      "QualityMinSize": 0.2
+    }
+  },
+  "calibration_samples": 685,
+  "race_temperature": 1.26,
+  "fairface_gender_temperature": 1.16,
+  "genderage_gender_temperature": 2.46,
+  "fairface_age_temperature": 1.04,
+  "best_gender_fairface_weight": 0.74,
+  "best_gender_ensemble_temperature": 0.78,
+  "best_age_fairface_weight": 1,
+  "best_age_gaussian_sigma": 6,
+  "abstention_curves": {
+    "race": [
+      {
+        "threshold": 0.4,
+        "coverage": 0.9357664233576642,
+        "kept": 641,
+        "total": 685,
+        "selective_accuracy": 0.7613104524180967
+      },
+      {
+        "threshold": 0.45,
+        "coverage": 0.8846715328467153,
+        "kept": 606,
+        "total": 685,
+        "selective_accuracy": 0.7772277227722773
+      },
+      {
+        "threshold": 0.5,
+        "coverage": 0.7985401459854015,
+        "kept": 547,
+        "total": 685,
+        "selective_accuracy": 0.8025594149908593
+      },
+      {
+        "threshold": 0.55,
+        "coverage": 0.7386861313868613,
+        "kept": 506,
+        "total": 685,
+        "selective_accuracy": 0.8221343873517787
+      },
+      {
+        "threshold": 0.6,
+        "coverage": 0.6759124087591241,
+        "kept": 463,
+        "total": 685,
+        "selective_accuracy": 0.8401727861771058
+      },
+      {
+        "threshold": 0.65,
+        "coverage": 0.6058394160583942,
+        "kept": 415,
+        "total": 685,
+        "selective_accuracy": 0.8626506024096385
+      },
+      {
+        "threshold": 0.7,
+        "coverage": 0.5372262773722628,
+        "kept": 368,
+        "total": 685,
+        "selective_accuracy": 0.8831521739130435
+      }
+    ],
+    "gender_ensemble": [
+      {
+        "threshold": 0.6,
+        "coverage": 0.9503649635036496,
+        "kept": 651,
+        "total": 685,
+        "selective_accuracy": 0.9554531490015361
+      },
+      {
+        "threshold": 0.65,
+        "coverage": 0.92992700729927,
+        "kept": 637,
+        "total": 685,
+        "selective_accuracy": 0.9623233908948194
+      },
+      {
+        "threshold": 0.7,
+        "coverage": 0.9240875912408759,
+        "kept": 633,
+        "total": 685,
+        "selective_accuracy": 0.9652448657187994
+      },
+      {
+        "threshold": 0.75,
+        "coverage": 0.8992700729927007,
+        "kept": 616,
+        "total": 685,
+        "selective_accuracy": 0.9707792207792207
+      },
+      {
+        "threshold": 0.8,
+        "coverage": 0.8656934306569343,
+        "kept": 593,
+        "total": 685,
+        "selective_accuracy": 0.9763912310286678
+      },
+      {
+        "threshold": 0.85,
+        "coverage": 0.8321167883211679,
+        "kept": 570,
+        "total": 685,
+        "selective_accuracy": 0.9824561403508771
+      },
+      {
+        "threshold": 0.9,
+        "coverage": 0.7868613138686131,
+        "kept": 539,
+        "total": 685,
+        "selective_accuracy": 0.9888682745825603
+      }
+    ],
+    "age_ensemble": [
+      {
+        "threshold": 0.3,
+        "coverage": 0.9912408759124087,
+        "kept": 679,
+        "total": 685,
+        "selective_accuracy": 0.614138438880707
+      },
+      {
+        "threshold": 0.35,
+        "coverage": 0.9824817518248176,
+        "kept": 673,
+        "total": 685,
+        "selective_accuracy": 0.6166419019316494
+      },
+      {
+        "threshold": 0.4,
+        "coverage": 0.9562043795620438,
+        "kept": 655,
+        "total": 685,
+        "selective_accuracy": 0.6259541984732825
+      },
+      {
+        "threshold": 0.45,
+        "coverage": 0.9007299270072993,
+        "kept": 617,
+        "total": 685,
+        "selective_accuracy": 0.6418152350081038
+      },
+      {
+        "threshold": 0.5,
+        "coverage": 0.7795620437956204,
+        "kept": 534,
+        "total": 685,
+        "selective_accuracy": 0.6591760299625468
+      },
+      {
+        "threshold": 0.55,
+        "coverage": 0.635036496350365,
+        "kept": 435,
+        "total": 685,
+        "selective_accuracy": 0.7057471264367816
+      }
+    ]
+  }
+}

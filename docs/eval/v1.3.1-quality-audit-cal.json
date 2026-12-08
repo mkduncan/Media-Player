@@ -1,0 +1,219 @@
+{
+  "provenance": {
+    "GitCommitFull": "78f83106869c0eb364fbfa2c888a31d9d4874fe0",
+    "GitCommitShort": "78f8310",
+    "IsDirtyTree": false,
+    "TimestampUtc": "2026-12-08T04:22:15.2211193Z",
+    "CommandLine": "--quality-audit --out artifacts\\face-eval\\step5-78f8310",
+    "CpuModel": "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz",
+    "LogicalProcessors": 8,
+    "OperatingSystem": "Microsoft Windows 10.0.19045",
+    "OnnxRuntimeVersion": "1.32.0.0",
+    "SqliteVersion": "11.0.0.0",
+    "DatasetRevision": "54d573cdb8b5af490ba8da9da2799628f6e5c496",
+    "SourceChecksumManifestSha256": "55cbd3122bf3bd4201491f6014c2088e3105f5810aacf4a9ab862d54ee152adc",
+    "ModelVersions": {
+      "face_detection_yunet_2023mar.onnx": "8f2383e4dd3cfbb4",
+      "face_recognition_sface_2021dec.onnx": "0ba9fbfa01b5270c",
+      "genderage.onnx": "4fde69b1c810857b",
+      "fairface_ethnicity.onnx": "9c8c47d437cd3105"
+    },
+    "Configuration": {
+      "Mode": "scan",
+      "DetectorModel": "face_detection_yunet_2023mar.onnx",
+      "RecognitionModel": "face_recognition_sface_2021dec.onnx",
+      "FairFaceTemplate": "FairFaceFitted025",
+      "FairFaceZoom": 1,
+      "FairFaceOffsetX": 0,
+      "FairFaceOffsetY": 0,
+      "FairFaceVerticalStretch": 1,
+      "SkipAttributesOnLowQualityFaces": true,
+      "EnableSmallFaceTiling": true,
+      "DetectionScoreThreshold": 0.65,
+      "MinFaceSizePx": 18,
+      "MaxAttrSamples": 0,
+      "SpeedReps": 5,
+      "QualityMinOverall": 0.42,
+      "QualityMinSharpness": 0.2,
+      "QualityMinLighting": 0.35,
+      "QualityMinPose": 0.2,
+      "QualityMinOcclusion": 0.4,
+      "QualityMinSize": 0.2
+    }
+  },
+  "detected": 699,
+  "all": {
+    "group": "all_detected",
+    "count": 699,
+    "gender_acc": 0.9470672389127325,
+    "race_acc": 0.7296137339055794,
+    "age_acc": 0.6251788268955651,
+    "age_adj_acc": 0.9713876967095851
+  },
+  "currently_accepted": {
+    "group": "currently_accepted",
+    "count": 616,
+    "gender_acc": 0.9512987012987013,
+    "race_acc": 0.7467532467532467,
+    "age_acc": 0.625,
+    "age_adj_acc": 0.9772727272727273
+  },
+  "currently_rejected": {
+    "group": "currently_rejected",
+    "count": 83,
+    "gender_acc": 0.9156626506024096,
+    "race_acc": 0.6024096385542169,
+    "age_acc": 0.6265060240963856,
+    "age_adj_acc": 0.927710843373494
+  },
+  "fail_overall": {
+    "group": "fail_overall",
+    "count": 2,
+    "gender_acc": 0.5,
+    "race_acc": 1,
+    "age_acc": 1,
+    "age_adj_acc": 1
+  },
+  "fail_sharpness": {
+    "group": "fail_sharpness",
+    "count": 2,
+    "gender_acc": 0.5,
+    "race_acc": 1,
+    "age_acc": 1,
+    "age_adj_acc": 1
+  },
+  "fail_size": {
+    "group": "fail_size",
+    "count": 0,
+    "gender_acc": 0,
+    "race_acc": 0,
+    "age_acc": 0,
+    "age_adj_acc": 0
+  },
+  "fail_pose": {
+    "group": "fail_pose",
+    "count": 77,
+    "gender_acc": 0.9090909090909091,
+    "race_acc": 0.6103896103896104,
+    "age_acc": 0.6103896103896104,
+    "age_adj_acc": 0.922077922077922
+  },
+  "fail_lighting": {
+    "group": "fail_lighting",
+    "count": 3,
+    "gender_acc": 1,
+    "race_acc": 0.3333333333333333,
+    "age_acc": 1,
+    "age_adj_acc": 1
+  },
+  "fail_occlusion": {
+    "group": "fail_occlusion",
+    "count": 3,
+    "gender_acc": 1,
+    "race_acc": 0.3333333333333333,
+    "age_acc": 0.6666666666666666,
+    "age_adj_acc": 1
+  },
+  "sharpness_buckets": [
+    {
+      "group": "sharp\u003C0.05",
+      "count": 0,
+      "gender_acc": 0,
+      "race_acc": 0,
+      "age_acc": 0,
+      "age_adj_acc": 0
+    },
+    {
+      "group": "sharp[0.05,0.10)",
+      "count": 0,
+      "gender_acc": 0,
+      "race_acc": 0,
+      "age_acc": 0,
+      "age_adj_acc": 0
+    },
+    {
+      "group": "sharp[0.10,0.20)",
+      "count": 2,
+      "gender_acc": 0.5,
+      "race_acc": 1,
+      "age_acc": 1,
+      "age_adj_acc": 1
+    },
+    {
+      "group": "sharp\u003E=0.20",
+      "count": 697,
+      "gender_acc": 0.9483500717360115,
+      "race_acc": 0.7288378766140603,
+      "age_acc": 0.624103299856528,
+      "age_adj_acc": 0.9713055954088953
+    }
+  ],
+  "lighting_buckets": [
+    {
+      "group": "light\u003C0.15",
+      "count": 0,
+      "gender_acc": 0,
+      "race_acc": 0,
+      "age_acc": 0,
+      "age_adj_acc": 0
+    },
+    {
+      "group": "light[0.15,0.25)",
+      "count": 3,
+      "gender_acc": 1,
+      "race_acc": 0.3333333333333333,
+      "age_acc": 1,
+      "age_adj_acc": 1
+    },
+    {
+      "group": "light[0.25,0.35)",
+      "count": 0,
+      "gender_acc": 0,
+      "race_acc": 0,
+      "age_acc": 0,
+      "age_adj_acc": 0
+    },
+    {
+      "group": "light\u003E=0.35",
+      "count": 696,
+      "gender_acc": 0.9468390804597702,
+      "race_acc": 0.7313218390804598,
+      "age_acc": 0.6235632183908046,
+      "age_adj_acc": 0.9712643678160919
+    }
+  ],
+  "overall_buckets": [
+    {
+      "group": "overall\u003C0.20",
+      "count": 0,
+      "gender_acc": 0,
+      "race_acc": 0,
+      "age_acc": 0,
+      "age_adj_acc": 0
+    },
+    {
+      "group": "overall[0.20,0.30)",
+      "count": 1,
+      "gender_acc": 0,
+      "race_acc": 1,
+      "age_acc": 1,
+      "age_adj_acc": 1
+    },
+    {
+      "group": "overall[0.30,0.42)",
+      "count": 1,
+      "gender_acc": 1,
+      "race_acc": 1,
+      "age_acc": 1,
+      "age_adj_acc": 1
+    },
+    {
+      "group": "overall\u003E=0.42",
+      "count": 697,
+      "gender_acc": 0.9483500717360115,
+      "race_acc": 0.7288378766140603,
+      "age_acc": 0.624103299856528,
+      "age_adj_acc": 0.9713055954088953
+    }
+  ]
+}

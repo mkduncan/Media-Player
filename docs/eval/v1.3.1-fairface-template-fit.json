@@ -1,0 +1,79 @@
+{
+  "provenance": {
+    "GitCommitFull": "d128b247419559695a9e21beecb7f8054ae771f4",
+    "GitCommitShort": "d128b24",
+    "IsDirtyTree": false,
+    "TimestampUtc": "2026-12-08T05:32:03.5433096Z",
+    "CommandLine": "--fit-fairface-template --out artifacts\\face-eval\\step5-d128b24",
+    "CpuModel": "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz",
+    "LogicalProcessors": 8,
+    "OperatingSystem": "Microsoft Windows 10.0.19045",
+    "OnnxRuntimeVersion": "1.32.0.0",
+    "SqliteVersion": "11.0.0.0",
+    "DatasetRevision": "54d573cdb8b5af490ba8da9da2799628f6e5c496",
+    "SourceChecksumManifestSha256": "55cbd3122bf3bd4201491f6014c2088e3105f5810aacf4a9ab862d54ee152adc",
+    "ModelVersions": {
+      "face_detection_yunet_2023mar.onnx": "8f2383e4dd3cfbb4",
+      "face_recognition_sface_2021dec.onnx": "0ba9fbfa01b5270c",
+      "genderage.onnx": "4fde69b1c810857b",
+      "fairface_ethnicity.onnx": "9c8c47d437cd3105"
+    },
+    "Configuration": {
+      "Mode": "scan",
+      "DetectorModel": "face_detection_yunet_2023mar.onnx",
+      "RecognitionModel": "face_recognition_sface_2021dec.onnx",
+      "FairFaceTemplate": "FairFaceFitted025",
+      "FairFaceZoom": 1,
+      "FairFaceOffsetX": 0,
+      "FairFaceOffsetY": 0,
+      "FairFaceVerticalStretch": 1,
+      "SkipAttributesOnLowQualityFaces": true,
+      "EnableSmallFaceTiling": true,
+      "DetectionScoreThreshold": 0.65,
+      "MinFaceSizePx": 18,
+      "MaxAttrSamples": 0,
+      "SpeedReps": 5,
+      "QualityMinOverall": 0.42,
+      "QualityMinSharpness": 0.2,
+      "QualityMinLighting": 0.35,
+      "QualityMinPose": 0.2,
+      "QualityMinOcclusion": 0.4,
+      "QualityMinSize": 0.2
+    }
+  },
+  "dataset": "HuggingFaceM4/FairFace",
+  "split": "calibration_025[0..349]",
+  "samples": 348,
+  "landmarks": [
+    {
+      "landmark": 0,
+      "x": 70.30885314941406,
+      "y": 68.64839935302734,
+      "count": 348
+    },
+    {
+      "landmark": 1,
+      "x": 151.17083740234375,
+      "y": 67.08907699584961,
+      "count": 348
+    },
+    {
+      "landmark": 2,
+      "x": 110.93476104736328,
+      "y": 115.0314712524414,
+      "count": 348
+    },
+    {
+      "landmark": 3,
+      "x": 78.52405166625977,
+      "y": 150.94147491455078,
+      "count": 348
+    },
+    {
+      "landmark": 4,
+      "x": 146.10910034179688,
+      "y": 149.41216278076172,
+      "count": 348
+    }
+  ]
+}
