@@ -40,10 +40,13 @@ namespace MediaPlayer.FaceAnalysis
 
 		/// <summary>
 		/// Default 5-point landmark template, zoom, and offsets for FairFace 224×224 alignment.
-		/// Uses the empirically fitted FairFace <c>padding=0.25</c> template (<c>zoom=1.00</c>).
+		/// Retained at <see cref="FairFaceAlignmentTemplate.ArcFaceScaled"/> (<c>zoom=1.15</c>) after a
+		/// clean-tree held-out head-to-head on pinned FairFace <c>test_125</c> (<c>n=699</c>) showed all
+		/// differences vs <see cref="FairFaceAlignmentTemplate.FairFaceFitted025"/> (<c>zoom=1.00</c>)
+		/// inside overlapping 95% confidence intervals (ADR-002).
 		/// </summary>
-		public const FairFaceAlignmentTemplate DefaultFairFaceTemplate = FairFaceAlignmentTemplate.FairFaceFitted025;
-		public const float DefaultFairFaceZoom = 1.00f;
+		public const FairFaceAlignmentTemplate DefaultFairFaceTemplate = FairFaceAlignmentTemplate.ArcFaceScaled;
+		public const float DefaultFairFaceZoom = 1.15f;
 		public const float DefaultFairFaceOffsetX = 0.0f;
 		public const float DefaultFairFaceOffsetY = 0.0f;
 		public const float DefaultFairFaceVerticalStretch = 1.0f;
