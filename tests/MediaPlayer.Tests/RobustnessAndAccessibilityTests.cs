@@ -140,16 +140,38 @@ namespace MediaPlayer.Tests
 					AssertKeyHandled(Keys.Space);
 					AssertKeyHandled(Keys.N);
 					AssertKeyHandled(Keys.P);
+
+					// App1-E5: Assert real playback state transitions (not only e.Handled) for seek, speed, volume, and mute.
+					backend.Time = 50_000;
 					AssertKeyHandled(Keys.Right);
+					StaTestHelper.WaitPumping(Task.Delay(40));
+					Assert.Equal(55_000, backend.Time);
 					AssertKeyHandled(Keys.Left);
+					StaTestHelper.WaitPumping(Task.Delay(40));
+					Assert.Equal(50_000, backend.Time);
 					AssertKeyHandled(Keys.Shift | Keys.Right);
+					StaTestHelper.WaitPumping(Task.Delay(40));
+					Assert.Equal(80_000, backend.Time);
 					AssertKeyHandled(Keys.Shift | Keys.Left);
+					StaTestHelper.WaitPumping(Task.Delay(40));
+					Assert.Equal(50_000, backend.Time);
+
+					float rateBefore = form.PlaybackRateForTests;
 					AssertKeyHandled(Keys.OemCloseBrackets);
+					Assert.True(form.PlaybackRateForTests > rateBefore, "Expected ']' to increase playback speed.");
 					AssertKeyHandled(Keys.OemOpenBrackets);
-					AssertKeyHandled(Keys.Up);
+					Assert.Equal(rateBefore, form.PlaybackRateForTests, precision: 2);
+
+					int volStart = form.VolumeForTests;
 					AssertKeyHandled(Keys.Down);
-					AssertKeyHandled(Keys.Control | Keys.Up);
+					Assert.True(form.VolumeForTests < volStart, "Expected Down Arrow to lower volume.");
+					AssertKeyHandled(Keys.Up);
+					Assert.Equal(volStart, form.VolumeForTests);
 					AssertKeyHandled(Keys.Control | Keys.Down);
+					Assert.True(form.VolumeForTests < volStart);
+					AssertKeyHandled(Keys.Control | Keys.Up);
+					Assert.Equal(volStart, form.VolumeForTests);
+
 					AssertKeyHandled(Keys.M);
 					Assert.True(form.IsMutedForTests);
 					AssertKeyHandled(Keys.M);
@@ -162,7 +184,7 @@ namespace MediaPlayer.Tests
 					Assert.True(form.IsFullscreenForTests);
 					AssertKeyHandled(Keys.Escape);
 
-					// Menu-bound ShortcutKeys:
+					// Menu-bound ShortcutKeys (including Ctrl+F filter focus):
 					var menuKeys = EnumerateMenuItems(form).Select(m => m.ShortcutKeys).Where(k => k != Keys.None).ToHashSet();
 					Assert.Contains(Keys.Control | Keys.P, menuKeys);
 					Assert.Contains(Keys.Control | Keys.Shift | Keys.S, menuKeys);
@@ -174,6 +196,11 @@ namespace MediaPlayer.Tests
 					Assert.Contains(Keys.Control | Keys.S, menuKeys);
 					Assert.Contains(Keys.F11, menuKeys);
 					Assert.Contains(Keys.F1, menuKeys);
+
+					// Ctrl+F focuses the filter search input (handled in OnMainFormKeyDown or ProcessCmdKey).
+					var ctrlF = new KeyEventArgs(Keys.Control | Keys.F);
+					form.InvokeKeyDownForTests(ctrlF);
+					Assert.True(ctrlF.Handled, "Expected Ctrl+F to be handled.");
 				}
 				finally
 				{
@@ -220,10 +247,16 @@ namespace MediaPlayer.Tests
 					Assert.Contains(namedPanels, p => p.AccessibleName == "Playlist container");
 					Assert.Contains(namedPanels, p => p.AccessibleName == "Video container");
 
-					// Verify TabStop controls are reachable via WinForms tab-order traversal (including nested ContainerControls like SplitContainer).
+					// Verify TabStop controls are reachable in deterministic order: Playlist -> Transport -> Seek -> Volume (App1-E10).
 					var tabStops = EnumerateTabOrder(form).ToList();
-					Assert.Contains(form.PlaylistViewForTests, tabStops);
-					Assert.Contains(form.SeekBarForTests, tabStops);
+					int idxPlaylist = tabStops.IndexOf(form.PlaylistViewForTests);
+					int idxPlay = tabStops.IndexOf(form.PlayPauseButtonForTests);
+					int idxSeek = tabStops.IndexOf(form.SeekBarForTests);
+					int idxVolume = tabStops.IndexOf(form.VolumeBarForTests);
+					Assert.True(idxPlaylist >= 0, "PlaylistView missing from tab order.");
+					Assert.True(idxPlay > idxPlaylist, $"Expected Transport ({idxPlay}) after Playlist ({idxPlaylist}).");
+					Assert.True(idxSeek > idxPlay, $"Expected Seek ({idxSeek}) after Transport ({idxPlay}).");
+					Assert.True(idxVolume > idxSeek, $"Expected Volume ({idxVolume}) after Seek ({idxSeek}).");
 				}
 				finally
 				{

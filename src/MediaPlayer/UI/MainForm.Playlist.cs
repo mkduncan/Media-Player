@@ -374,6 +374,7 @@ namespace MediaPlayer
 			}
 
 			SetStatus("Scanning directory...");
+			// D-18: Queue folder scans (cancelSameKindQueued: false) so adding a second folder never cancels an in-flight scan.
 			_backgroundWork.Enqueue(BackgroundWorkKind.MediaScan, async (progress, ct) =>
 			{
 				progress.Report(new BackgroundWorkProgress(0, 1, "Scanning folder (0 files found)..."));
@@ -406,11 +407,10 @@ namespace MediaPlayer
 				{
 					_pendingPlaylistAdds.Enqueue((scan.Files.Select(f => new PlaylistEntry { FilePath = f }).ToList(), Replace: false));
 				}
-			});
+			}, cancelSameKindQueued: false);
 		}
 
-		private Task<DirectoryScanCollection> GetVideoFilesRecursiveAsync(string rootDirectory, CancellationToken cancellationToken) =>
-			Task.Run(() => CollectVideoFilesRecursiveAsync(rootDirectory, cancellationToken), cancellationToken);
+		internal Task ScanDirectoryForTestsAsync(string directory) => ScanDirectoryAsync(directory);
 
 		internal static async Task<DirectoryScanCollection> CollectVideoFilesRecursiveAsync(
 			string rootDirectory,

@@ -231,7 +231,9 @@ namespace MediaPlayer
 			await InitializeDatabaseAsync();
 			await Task.Run(() => CleanUpFaceAnalysisArtifacts(AppPaths.FaceSnapshotsDirectory)).ConfigureAwait(true);
 			await RestoreSavedPlaylistAsync();
-			SetStatus("Ready");
+			// D-17: Surface any open-time quarantine notice AFTER "Ready" so startup does not overwrite it.
+			var startupQuarantineNotice = _playlistDatabase?.StartupQuarantineNotice;
+			SetStatus(string.IsNullOrWhiteSpace(startupQuarantineNotice) ? "Ready" : startupQuarantineNotice);
 			IsReady = true;
 			Logger.Log(Logger.Level.Info, "MainForm ready");
 			OpenPendingExternalPaths();
@@ -687,6 +689,8 @@ namespace MediaPlayer
 		internal ToolStripStatusLabel StatusLabelForTests => _statusLabel;
 		internal StatusStrip StatusStripForTests => _statusStrip;
 		internal PlaylistListView PlaylistViewForTests => _playlistView;
+		internal Control PlayPauseButtonForTests => _playPauseButton;
+		internal TrackBar VolumeBarForTests => _volumeBar;
 		internal bool IsFullscreenForTests => _isFullscreen;
 		internal bool IsMutedForTests => _isMuted;
 		internal int VolumeForTests => _volumeBar.Value;
@@ -924,6 +928,16 @@ namespace MediaPlayer
 			{
 				_playbackBackend.Volume = _volumeBar.Value;
 			}
+
+			_prevButton.TabIndex = 0;
+			_playPauseButton.TabIndex = 1;
+			_stopButton.TabIndex = 2;
+			_nextButton.TabIndex = 3;
+			_seekBar.TabIndex = 4;
+			_volumeBar.TabIndex = 5;
+			_muteButton.TabIndex = 6;
+			_shuffleButton.TabIndex = 7;
+			_loopButton.TabIndex = 8;
 
 			layout.Controls.Add(_prevButton, 0, 0);
 			layout.Controls.Add(_playPauseButton, 1, 0);

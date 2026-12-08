@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -13,6 +14,7 @@ namespace MediaPlayer
 	{
 		private readonly string _cacheDirectory;
 		private readonly SemaphoreSlim _semaphore;
+		private readonly ConcurrentDictionary<string, SemaphoreSlim> _pathLocks = new(StringComparer.OrdinalIgnoreCase);
 		private readonly Func<IEnumerable<string>, CancellationToken, Task> _runFfmpegAsync;
 		private readonly long _maxDiskBytes;
 		private bool _disposed;
@@ -80,6 +82,7 @@ namespace MediaPlayer
 				foreach (var file in new DirectoryInfo(_cacheDirectory).EnumerateFiles("*.png"))
 				{
 					cancellationToken.ThrowIfCancellationRequested();
+					if (file.Name.EndsWith(".partial.png", StringComparison.OrdinalIgnoreCase)) continue;
 					count++;
 					total += file.Length;
 				}
@@ -126,16 +129,24 @@ namespace MediaPlayer
 
 		private async Task GenerateAndCacheThumbnailAsync(string filePath, long durationMs, string outputPath, CancellationToken cancellationToken)
 		{
+			// D-6b: Deduplicate concurrent scroll-time + background coordinator requests for the same
+			// thumbnail path and use a unique per-attempt temp filename so concurrent callers never collide.
+			var pathLock = _pathLocks.GetOrAdd(outputPath, _ => new SemaphoreSlim(1, 1));
+			bool pathAcquired = false;
 			bool acquired = false;
 			try
 			{
 				if (!File.Exists(filePath)) return;
+				await pathLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+				pathAcquired = true;
+				if (File.Exists(outputPath)) return;
+
 				await _semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
 				acquired = true;
 				if (File.Exists(outputPath)) return;
 
-				// Write to a temporary file so a killed ffmpeg never leaves a truncated PNG that looks cached.
-				var tempPath = outputPath + ".partial.png";
+				// Write to a unique temporary file so a killed ffmpeg or concurrent caller never leaves a truncated PNG or races on rename.
+				var tempPath = $"{outputPath}.{Guid.NewGuid():N}.partial.png";
 				var seekSeconds = durationMs is > 0 and < 1500 ? "0" : "1";
 				var args = new[]
 				{
@@ -158,7 +169,7 @@ namespace MediaPlayer
 				}
 				finally
 				{
-					if (File.Exists(tempPath)) File.Delete(tempPath);
+					try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch (IOException) { }
 				}
 			}
 			catch (OperationCanceledException)
@@ -180,6 +191,7 @@ namespace MediaPlayer
 			finally
 			{
 				if (acquired) _semaphore.Release();
+				if (pathAcquired) pathLock.Release();
 			}
 		}
 
@@ -193,6 +205,7 @@ namespace MediaPlayer
 			if (!Directory.Exists(_cacheDirectory)) return;
 			long maxBytes = _maxDiskBytes;
 			var files = Directory.EnumerateFiles(_cacheDirectory, "*.png")
+				.Where(p => !p.EndsWith(".partial.png", StringComparison.OrdinalIgnoreCase))
 				.Select(path =>
 				{
 					try

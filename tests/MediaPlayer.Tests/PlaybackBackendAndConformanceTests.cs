@@ -619,5 +619,153 @@ namespace MediaPlayer.Tests
 				try { Directory.Delete(tempDir, recursive: true); } catch { }
 			}
 		}
+
+		[Fact]
+		public async Task ThumbnailCache_ConcurrentRequestsForSamePath_DeduplicateAndAvoidPartialFileCollision()
+		{
+			// D-6b: 16 concurrent callers requesting the exact same video thumbnail must not race on a shared .partial.png.
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_thumb_d6b_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				var videoPath = Path.Combine(tempDir, "sample.mp4");
+				File.WriteAllBytes(videoPath, new byte[256]);
+				var info = new VideoFileInfo
+				{
+					FilePath = videoPath,
+					Filename = "sample.mp4",
+					DurationMs = 10_000,
+					LastModified = File.GetLastWriteTimeUtc(videoPath)
+				};
+
+				int ffmpegCalls = 0;
+				using var cache = new ThumbnailCache(Path.Combine(tempDir, "thumbs"), async (args, ct) =>
+				{
+					System.Threading.Interlocked.Increment(ref ffmpegCalls);
+					var outPath = args.Last();
+					await Task.Delay(60, ct);
+					File.WriteAllBytes(outPath, new byte[] { 0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4 });
+				});
+
+				var tasks = Enumerable.Range(0, 16)
+					.Select(_ => cache.GetThumbnailPathAsync(info, CancellationToken.None))
+					.ToArray();
+				var paths = await Task.WhenAll(tasks);
+
+				Assert.Equal(1, ffmpegCalls);
+				Assert.All(paths, p => Assert.False(string.IsNullOrWhiteSpace(p)));
+				Assert.Single(paths.Distinct(StringComparer.OrdinalIgnoreCase));
+				Assert.Empty(Directory.GetFiles(cache.CacheDirectory, "*.partial.png"));
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void PlaylistDatabase_OpenTimeCorruption_ExposesStartupQuarantineNotice()
+		{
+			// D-17: When playlist.db is corrupt at open time (before callers can subscribe to DatabaseQuarantined),
+			// StartupQuarantineNotice must preserve the message so MainForm displays it after "Ready".
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_quar_d17_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				var dbPath = Path.Combine(tempDir, "playlist.db");
+				File.WriteAllText(dbPath, "corrupt header bytes!");
+				using var db = new PlaylistDatabase(dbPath);
+				Assert.False(string.IsNullOrWhiteSpace(db.StartupQuarantineNotice));
+				Assert.Contains("corrupted", db.StartupQuarantineNotice, StringComparison.OrdinalIgnoreCase);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void ScanDirectoryAndAddPaths_QueueBehindActiveMediaScanWithoutCancellingFirst()
+		{
+			// D-18 & App1-A5: Adding a folder (via ScanDirectoryAsync or drag-drop AddPathsAsync) while a MediaScan
+			// is active must queue through BackgroundWorkCoordinator rather than cancelling the running scan.
+			StaTestHelper.Run(() =>
+			{
+				var tempDir = Path.Combine(Path.GetTempPath(), $"mp_scan_d18_{Guid.NewGuid():N}");
+				var folderA = Path.Combine(tempDir, "FolderA");
+				Directory.CreateDirectory(folderA);
+				File.WriteAllBytes(Path.Combine(folderA, "clip.mp4"), new byte[128]);
+				try
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm { SkipFileExistenceCheckForTests = true };
+					form.InitializeForTestsWithBackend(backend);
+
+					var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+					var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+					bool firstWasCancelled = false;
+
+					form.BackgroundWorkForTests.Enqueue(BackgroundWorkKind.MediaScan, async (_, ct) =>
+					{
+						firstStarted.TrySetResult();
+						try
+						{
+							await releaseFirst.Task.WaitAsync(ct);
+						}
+						catch (OperationCanceledException)
+						{
+							firstWasCancelled = true;
+							throw;
+						}
+					}, cancelSameKindQueued: false);
+
+					StaTestHelper.WaitPumping(firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+
+					// Trigger drag-drop / Explorer folder addition while first MediaScan is running.
+					StaTestHelper.WaitPumping(form.AddPathsAsync(new[] { folderA }));
+					StaTestHelper.WaitPumping(Task.Delay(60));
+					Assert.False(firstWasCancelled, "D-18 regression: folder add cancelled an in-flight MediaScan!");
+
+					releaseFirst.TrySetResult();
+					StaTestHelper.WaitPumping(form.BackgroundWorkForTests.WaitForKindIdleAsync(BackgroundWorkKind.MediaScan, TimeSpan.FromSeconds(5)));
+					Assert.False(firstWasCancelled);
+				}
+				finally
+				{
+					try { Directory.Delete(tempDir, recursive: true); } catch { }
+				}
+			});
+		}
+
+		[Fact]
+		public void SeekBar_KeyboardScrollEvent_SeeksPlaybackBackendAndUpdatesAccessibleDescription()
+		{
+			// App1-A2: Keyboard navigation (PageUp/PageDown/Home/End) raises Scroll without dragging;
+			// verify SeekBar_Scroll seeks the backend and updates AccessibleDescription with formatted time.
+			StaTestHelper.Run(() =>
+			{
+				var tempDir = Path.Combine(Path.GetTempPath(), $"mp_scroll_a2_{Guid.NewGuid():N}");
+				Directory.CreateDirectory(tempDir);
+				try
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					using var backend = new FakePlaybackBackend { Length = 120_000, HasMedia = true, IsPlaying = true };
+					using var form = new MainForm { SkipFileExistenceCheckForTests = true };
+					form.InitializeForTestsWithBackend(backend);
+
+					form.SeekBarForTests.Value = Constants.SeekBarMaxValue / 2;
+					form.InvokeSeekBarScrollForTests();
+					StaTestHelper.WaitPumping(Task.Delay(60));
+
+					Assert.InRange(backend.Position, 0.49f, 0.51f);
+					Assert.Contains("01:00", form.SeekBarForTests.AccessibleDescription ?? string.Empty, StringComparison.Ordinal);
+				}
+				finally
+				{
+					try { Directory.Delete(tempDir, recursive: true); } catch { }
+				}
+			});
+		}
 	}
 }

@@ -24,30 +24,30 @@ namespace MediaPlayer
 			await AddPathsAsync(items);
 		}
 
-		/// <summary>Adds dropped or forwarded paths: folders are scanned recursively, playlist files are
-		/// expanded, and media files are added directly.</summary>
-		private async Task AddPathsAsync(IReadOnlyList<string> items)
+		/// <summary>Adds dropped or forwarded paths: folders are scanned recursively through
+		/// <see cref="BackgroundWorkCoordinator"/>, playlist files are expanded (reporting <see cref="PlaylistFiles.MaxEntries"/>
+		/// truncation), and media files are added directly.</summary>
+		internal async Task AddPathsAsync(IReadOnlyList<string> items)
 		{
 			try
 			{
 				var entries = new List<PlaylistEntry>();
-				var unreadableRoots = 0;
-				var unreadableSubdirs = 0;
+				var folderPaths = new List<string>();
 				var missingPaths = 0;
+				var truncatedPlaylists = 0;
 				foreach (var item in items)
 				{
 					if (Directory.Exists(item))
 					{
-						_lastScannedDirectory = item;
-						RequestSaveUserSettings();
-						var scan = await GetVideoFilesRecursiveAsync(item, _formCts.Token);
-						if (scan.RootUnreadable) unreadableRoots++;
-						unreadableSubdirs += scan.UnreadableDirectories;
-						entries.AddRange(scan.Files.Select(f => new PlaylistEntry { FilePath = f }));
+						// App1-A5 / D-18: Route drag-drop and Explorer folder walks through ScanDirectoryAsync
+						// so enumeration runs through BackgroundWorkCoordinator, is cancellable, and queues behind active scans.
+						folderPaths.Add(item);
 					}
 					else if (File.Exists(item) && PlaylistFiles.IsSupportedExtension(item))
 					{
-						entries.AddRange(await Task.Run(() => PlaylistFiles.Load(item)));
+						var loaded = await Task.Run(() => PlaylistFiles.LoadWithReport(item));
+						if (loaded.Truncated) truncatedPlaylists++;
+						entries.AddRange(loaded.Entries);
 					}
 					else if (File.Exists(item))
 					{
@@ -58,19 +58,22 @@ namespace MediaPlayer
 						missingPaths++;
 					}
 				}
+
 				if (entries.Count > 0)
 				{
 					await ProcessPlaylistEntriesAsync(entries, replace: false);
+					if (truncatedPlaylists > 0)
+					{
+						SetStatus($"Loaded playlist (stopped at {PlaylistFiles.MaxEntries:N0}-entry limit)");
+					}
 				}
-				else if (unreadableRoots > 0)
+
+				foreach (var dir in folderPaths)
 				{
-					SetStatus("Folder cannot be read (access denied)");
+					await ScanDirectoryAsync(dir);
 				}
-				else if (unreadableSubdirs > 0)
-				{
-					SetStatus($"No readable media files found ({unreadableSubdirs} unreadable subfolder{(unreadableSubdirs == 1 ? string.Empty : "s")} skipped)");
-				}
-				else if (missingPaths > 0)
+
+				if (entries.Count == 0 && folderPaths.Count == 0 && missingPaths > 0)
 				{
 					SetStatus("Folder or file not found");
 				}

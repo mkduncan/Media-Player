@@ -413,6 +413,50 @@ namespace MediaPlayer.Tests
 			Assert.Equal(original, File.ReadAllText(path));
 			Assert.False(File.Exists(path + ".tmp"));
 		}
+
+		[Fact]
+		public void Save_JsonExceeding16Mb_ThrowsInsteadOfSilentlyDroppingMetadata()
+		{
+			// D-19: Export with rich metadata exceeding 16 MB must throw InvalidDataException rather than silently discarding metadata.
+			var path = Path.Combine(_dir, "huge_meta.json");
+			var bigValue = new string('M', 40_000);
+			var files = Enumerable.Range(0, 450)
+				.Select(i => new VideoFileInfo
+				{
+					FilePath = $@"C:\v\clip_{i:D4}.mp4",
+					Filename = $"clip_{i:D4}.mp4",
+					Metadata = new Dictionary<string, string> { ["notes"] = bigValue }
+				})
+				.ToList();
+
+			Assert.Throws<InvalidDataException>(() => PlaylistFiles.Save(path, files));
+			Assert.False(File.Exists(path));
+			Assert.False(File.Exists(path + ".tmp"));
+		}
+
+		[Fact]
+		public void Save_WhenDestinationMoveFails_PreservesExistingContentAndDeletesTempFile()
+		{
+			// App1-E7: Real atomic-save failure test — hold an exclusive lock on the destination file so
+			// writing the .tmp sibling succeeds but File.Move throws IOException; original content must survive and .tmp be removed.
+			var path = Path.Combine(_dir, "locked.m3u8");
+			const string original = "#EXTM3U\r\nC:\\v\\original.mp4\r\n";
+			File.WriteAllText(path, original);
+
+			var replacement = new List<VideoFileInfo>
+			{
+				new() { FilePath = @"C:\v\new.mp4", Filename = "new.mp4" }
+			};
+
+			using (var lockStream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+			{
+				var ex = Assert.ThrowsAny<Exception>(() => PlaylistFiles.Save(path, replacement));
+				Assert.True(ex is IOException or UnauthorizedAccessException, $"Unexpected exception type: {ex.GetType().Name}");
+			}
+
+			Assert.Equal(original, File.ReadAllText(path));
+			Assert.False(File.Exists(path + ".tmp"));
+		}
 	}
 
 	public sealed class PathValidatorTests

@@ -63,6 +63,7 @@ namespace MediaPlayer
 		internal Task TriggerEncounteredErrorForTestsAsync() => MediaPlayer_EncounteredErrorAsync();
 		internal bool ApplySeekFromTrackBarForTests(bool force) => ApplySeekFromTrackBar(force);
 		internal void SetSeekBarDraggingForTests(bool dragging) => _isSeekBarDragging = dragging;
+		internal void InvokeSeekBarScrollForTests() => SeekBar_Scroll(_seekBar, EventArgs.Empty);
 		internal void InvokeKeyDownForTests(KeyEventArgs e) => OnMainFormKeyDown(this, e);
 		internal Task SeekRelativeForTestsAsync(int seconds) => SeekRelativeCoreAsync(seconds);
 
@@ -767,6 +768,10 @@ namespace MediaPlayer
 			if (_isUpdatingSeekBarFromTimer) return;
 			var percent = _seekBar.Value / (float)Constants.SeekBarMaxValue;
 			_lastSeekBarValue = _seekBar.Value;
+			var length = GetPlaybackLengthMs();
+			var previewTime = length > 0 ? (long)(length * percent) : 0;
+			SetElapsedTimeLabel(previewTime);
+			UpdateSeekBarAccessibleValue(previewTime, length);
 			_ = SeekToPercentAsync(percent);
 		}
 

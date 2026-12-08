@@ -23,6 +23,9 @@ namespace MediaPlayer
 		/// <summary>Raised whenever a corrupt playlist database is quarantined and recreated.</summary>
 		public event Action<string>? DatabaseQuarantined;
 
+		/// <summary>Non-null if this database was corrupt on startup and had to be quarantined before callers could subscribe (D-17).</summary>
+		public string? StartupQuarantineNotice { get; private set; }
+
 		public PlaylistDatabase(string dbPath)
 		{
 			_dbPath = dbPath;
@@ -42,7 +45,9 @@ namespace MediaPlayer
 				CloseConnection();
 				QuarantineCorruptDatabaseFiles(_dbPath);
 				OpenAndInitializeSchema();
-				DatabaseQuarantined?.Invoke($"Playlist database was corrupted and recreated ({Path.GetFileName(_dbPath)})");
+				var notice = $"Playlist database was corrupted and recreated ({Path.GetFileName(_dbPath)})";
+				StartupQuarantineNotice = notice;
+				DatabaseQuarantined?.Invoke(notice);
 			}
 		}
 
@@ -579,6 +584,11 @@ namespace MediaPlayer
 				txn.Commit();
 				return mediaDeleted > 0 || vfsDeleted > 0;
 			}
+			catch (SqliteException ex) when (IsCorruptionError(ex))
+			{
+				RecoverFromPostOpenCorruption(ex);
+				return false;
+			}
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Warning, $"DeleteFile failed: {ex.Message}");
@@ -610,6 +620,11 @@ namespace MediaPlayer
 				}
 				txn.Commit();
 				return deleted;
+			}
+			catch (SqliteException ex) when (IsCorruptionError(ex))
+			{
+				RecoverFromPostOpenCorruption(ex);
+				return 0;
 			}
 			catch (Exception ex)
 			{

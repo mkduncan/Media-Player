@@ -95,11 +95,12 @@ namespace MediaPlayer
 					case ".json":
 						var json = BuildJson(files, includeFaceMetadata, indented: files.Count <= 2_000);
 						File.WriteAllText(tempPath, json, new UTF8Encoding(false));
-						if (new FileInfo(tempPath).Length > MaxFileBytes)
+						if (new FileInfo(tempPath).Length > MaxFileBytes && files.Count <= 2_000)
 						{
-							// Compact JSON without per-entry metadata dictionary if full export exceeds 16 MB.
-							var compactNoMeta = BuildJson(files, includeFaceMetadata: false, indented: false, includeMetadata: false);
-							File.WriteAllText(tempPath, compactNoMeta, new UTF8Encoding(false));
+							// D-19: Retry compact JSON (no indentation) without silently dropping metadata;
+							// if still above 16 MB, the MaxFileBytes check below throws InvalidDataException.
+							var compactJson = BuildJson(files, includeFaceMetadata, indented: false, includeMetadata: true);
+							File.WriteAllText(tempPath, compactJson, new UTF8Encoding(false));
 						}
 						break;
 					default:

@@ -37,6 +37,8 @@ namespace MediaPlayer
 		public static event Action<string>? AnyDatabaseQuarantined;
 		/// <summary>Raised when this volume cache database is quarantined and recreated.</summary>
 		public event Action<string>? DatabaseQuarantined;
+		/// <summary>Non-null when this cache database was quarantined during initial open (D-17).</summary>
+		public string? StartupQuarantineNotice { get; private set; }
 
 		private static readonly ConcurrentDictionary<string, Lazy<PersistentDiskDatabase>> DiskDatabases =
 			new(StringComparer.OrdinalIgnoreCase);
@@ -479,6 +481,7 @@ namespace MediaPlayer
 				QuarantineCorruptFiles(_dbPath);
 				OpenAndInitializeDatabase(isNetwork);
 				var notice = $"Disk cache database was corrupted and recreated ({Path.GetFileName(_dbPath)})";
+				StartupQuarantineNotice = notice;
 				DatabaseQuarantined?.Invoke(notice);
 				AnyDatabaseQuarantined?.Invoke(notice);
 			}
