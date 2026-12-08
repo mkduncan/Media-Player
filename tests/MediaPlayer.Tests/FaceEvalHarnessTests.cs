@@ -211,8 +211,11 @@ namespace MediaPlayer.Tests
 			var scriptPath = Path.Combine(repoRoot, "tools", "FaceEval", "fetch_eval_data.py");
 			Assert.True(File.Exists(scriptPath), $"Missing {scriptPath}");
 
-			// 1. Verify --fast split planning is strictly disjoint from calibration [0..699] and overlap raises ValueError.
-			var pyCheck = "import sys; sys.path.insert(0, r'" + Path.GetDirectoryName(scriptPath)!.Replace("\\", "\\\\") + "'); " +
+			// 1. Verify --fast split planning is strictly disjoint from calibration [0..699], overlap raises ValueError,
+			//    and importing fetch_eval_data requires only Python stdlib (no numpy/requests/PIL, D-6).
+			var pyCheck = "import sys; " +
+				"sys.modules['numpy'] = None; sys.modules['requests'] = None; sys.modules['PIL'] = None; " +
+				"sys.path.insert(0, r'" + Path.GetDirectoryName(scriptPath)!.Replace("\\", "\\\\") + "'); " +
 				"import fetch_eval_data as m; " +
 				"r = m.plan_split_ranges(700, 700, 120, fast=True); " +
 				"assert r['cal'] == (0, 140) and r['test'][0] >= 700 and r['pool'][0] >= 1400, r; " +

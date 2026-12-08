@@ -27,10 +27,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-import numpy as np
-import requests
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
-
 HF_DATASET = "HuggingFaceM4/FairFace"
 # Pinned immutable HuggingFace dataset repository commit SHA (EVL-R11).
 HF_REVISION = "54d573cdb8b5af490ba8da9da2799628f6e5c496"
@@ -135,6 +131,7 @@ def verify_checksum_manifest(dataset_root: Path, manifest_path: Path) -> tuple[b
 
 
 def fetch_hf_rows(config: str, start: int, count: int) -> list[dict]:
+    import requests
     rows: list[dict] = []
     session = requests.Session()
     offset = start
@@ -193,6 +190,7 @@ def download_split(
     img_dir: Path,
     workers: int = 12,
 ) -> list[dict]:
+    import requests
     img_dir.mkdir(parents=True, exist_ok=True)
     session = requests.Session()
     adapter = requests.adapters.HTTPAdapter(pool_connections=workers, pool_maxsize=workers)
@@ -222,6 +220,8 @@ def download_split(
 
 
 def make_textured_background(w: int, h: int, rng: random.Random) -> Image.Image:
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFilter
     # Smooth gradient + subtle textured rectangles (realistic non-face background)
     c1 = np.array([rng.randint(25, 110), rng.randint(25, 110), rng.randint(25, 110)], dtype=np.float32)
     c2 = np.array([rng.randint(110, 210), rng.randint(110, 210), rng.randint(110, 210)], dtype=np.float32)
@@ -249,6 +249,7 @@ def paste_feathered_portrait(
     tile_size: int,
     rel_box: tuple[float, float, float, float] | None = None,
 ) -> tuple[float, float, float, float]:
+    from PIL import Image, ImageDraw, ImageFilter
     resized = portrait.resize((tile_size, tile_size), Image.Resampling.BICUBIC)
     # Soft vignette mask so portrait edges blend smoothly without artificial sharp square borders
     mask = Image.new("L", (tile_size, tile_size), 0)
@@ -279,6 +280,7 @@ def build_detection_benchmark(
     derived from CC-BY-4.0 FairFace 1.25 portraits, covering Tiny (<32px), Small (32-64px),
     Medium (64-128px), and Large (>=128px) faces at 1280x720.
     """
+    from PIL import Image
     out_dir.mkdir(parents=True, exist_ok=True)
     rng = random.Random(seed)
     scenes = []
@@ -425,6 +427,7 @@ def render_mp4_from_frames(frame_paths: list[Path], out_mp4: Path, fps: int = 2,
 
 
 def augment_portrait(portrait: Image.Image, rng: random.Random, low_quality: bool = False) -> Image.Image:
+    from PIL import Image, ImageEnhance, ImageFilter
     img = portrait.copy()
     angle = rng.uniform(-10.0, 10.0) if not low_quality else rng.uniform(-22.0, 22.0)
     img = img.rotate(angle, resample=Image.Resampling.BICUBIC, fillcolor=(40, 40, 40))
@@ -447,6 +450,7 @@ def build_grouping_benchmark(
     Creates 4 multi-shot MP4 grouping benchmark clips + 5 video edge-case clips (rotation metadata,
     anamorphic SAR, letterboxed, 10-bit HDR PQ, limited/full-range YUV) derived from CC-BY-4.0 FairFace 1.25 portraits.
     """
+    from PIL import Image
     out_dir.mkdir(parents=True, exist_ok=True)
     rng = random.Random(seed)
     clips_meta = []

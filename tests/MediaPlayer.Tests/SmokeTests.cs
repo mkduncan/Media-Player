@@ -228,14 +228,40 @@ namespace MediaPlayer.Tests
 		}
 
 		// Allows CI to point the smoke test at the published single-file executable via MEDIAPLAYER_SMOKE_EXE_PATH.
-		private static string ResolveBuiltExecutablePath()
+		internal static string ResolveBuiltExecutablePath(string? overridePath = null)
 		{
-			var overridePath = Environment.GetEnvironmentVariable("MEDIAPLAYER_SMOKE_EXE_PATH");
-			if (!string.IsNullOrWhiteSpace(overridePath))
+			var raw = overridePath ?? Environment.GetEnvironmentVariable("MEDIAPLAYER_SMOKE_EXE_PATH");
+			if (!string.IsNullOrWhiteSpace(raw))
 			{
-				return Path.GetFullPath(overridePath.Trim());
+				var trimmed = raw.Trim();
+				if (Path.IsPathRooted(trimmed))
+				{
+					return Path.GetFullPath(trimmed);
+				}
+
+				var fromCwd = Path.GetFullPath(trimmed);
+				if (File.Exists(fromCwd))
+				{
+					return fromCwd;
+				}
+
+				var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+				var fromRepoRoot = Path.GetFullPath(Path.Combine(repoRoot, trimmed));
+				return File.Exists(fromRepoRoot) ? fromRepoRoot : fromCwd;
 			}
 			return Path.Combine(AppContext.BaseDirectory, "MediaPlayer.exe");
+		}
+
+		[Fact]
+		public void ResolveBuiltExecutablePath_ResolvesAbsoluteAndRepoRelativeOverrides()
+		{
+			var repoRelative = Path.Combine("src", "MediaPlayer", "MediaPlayer.csproj");
+			var resolvedRelative = ResolveBuiltExecutablePath(repoRelative);
+			Assert.True(Path.IsPathRooted(resolvedRelative));
+			Assert.True(File.Exists(resolvedRelative), $"Expected repo-relative path to resolve: {resolvedRelative}");
+
+			var resolvedAbsolute = ResolveBuiltExecutablePath(resolvedRelative);
+			Assert.Equal(resolvedRelative, resolvedAbsolute, StringComparer.OrdinalIgnoreCase);
 		}
 
 		private const uint WmClose = 0x0010;

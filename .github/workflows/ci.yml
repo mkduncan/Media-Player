@@ -167,10 +167,9 @@ jobs:
 
       - name: Smoke-test published single-file executable
         shell: pwsh
-        env:
-          MEDIAPLAYER_SMOKE_EXE_PATH: artifacts/publish/win-x64/MediaPlayer.exe
         run: |
           $ErrorActionPreference = 'Stop'
+          $env:MEDIAPLAYER_SMOKE_EXE_PATH = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
           dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release `
             --filter "FullyQualifiedName~BuiltExecutable_StartsReachesReadyAndShutsDownCleanly"
 
