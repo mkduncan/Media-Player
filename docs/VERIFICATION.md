@@ -77,3 +77,17 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
   - Command: `dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --nologo --collect:"XPlat Code Coverage" --logger "trx;LogFileName=step2-4fdf499.trx" --results-directory artifacts/verification-logs/cov-4fdf499 --filter "FullyQualifiedName~ResolveBuiltExecutablePath|FullyQualifiedName~FetchEvalDataScript_EnforcesDisjointFastSplit"`
   - Outcome: **PASS** — `total=2, executed=2, passed=2, failed=0, skipped=0` (`13 s` test / `91.7 s` wall with first Coverlet instrumentation)
   - Coverage output verified: `coverage.cobertura.xml` (`3,630,384` bytes), log: `artifacts/verification-logs/step2-4fdf499-test.log`.
+
+### Run 3 — Step 3 Privacy & Data-Loss Fixes on `ecd8736` (D-1..D-4, D-7..D-10, D-20, Legacy Plaintext, Rule 7 `v1.2.0` Schema)
+
+- **Date:** 2026-12-07 (`23:06–23:14` local / `2026-12-08 04:06–04:14 UTC`)
+- **Commit:** `ecd8736` (clean working tree)
+- **Rule 17 Revert / Failing-First Proofs (all 9 guarding tests failed with domain assertion failures when fixes were absent/reverted):**
+  - `D1`, `D4_Rule7`, `D10`, `D20`, `LegacyPlaintextEmbeddings`: failed on unfixed `4fdf499` before fixes (`artifacts/verification-logs/step3-failing-first.trx` — `D1`: `Assert.Single() Failure: The collection was empty`; `D4_Rule7`: `Assert.True() Failure`; `D10`: `Expected: "Dr. Maya Lin", Actual: null`; `D20`: `Expected: 4, Actual: 3`; `LegacyPlaintext`: `"Legacy plaintext FaceSubjects.EmbeddingBlob must be re-encrypted with DPAPI on open."`).
+  - `D7`, `D8`, `D9`: failed in detached scratch worktree with each fix reverted (`artifacts/verification-logs/step3-rule17-revert-4.trx` — `D7`: `"Restored FaceAnalysisEnabled must stay suppressed when FaceAnalysisConsentAccepted is false."`; `D8`: `"ClearAllFaceDataCoreAsync must cancel an in-flight FaceScan job before erasing (D-8)."`; `D9`: `"Assert.Throws() Failure: No exception was thrown, Expected: typeof(System.IO.IOException)"`).
+  - `D2_D3`: failed in detached scratch worktree with `MainForm.Playlist.cs` reverted to `4fdf499` (`artifacts/verification-logs/step3-rule17-revert-d2d3.trx` — `Assert.Single() Failure: The collection was empty`).
+- **Release build:** `dotnet build MediaPlayer.sln -c Release -m:4 --no-restore` -> **PASS** (`0 warnings`, `0 errors`).
+- **Clean-tree verification (`PrivacyAndDataLossTests` + 6 regression test classes including SQLite code-11 recovery):**
+  - Command: `dotnet test MediaPlayer.sln -c Release --no-build --nologo --filter "FullyQualifiedName~PrivacyAndDataLossTests|FullyQualifiedName~FaceSubjectTrackingAndRegistryTests|FullyQualifiedName~MigrationAndFolderEdgeCaseTests|FullyQualifiedName~UserSettingsTests|FullyQualifiedName~FaceQualityAndSamplingTests|FullyQualifiedName~UiConformanceTests|FullyQualifiedName~PlaybackBackendAndConformanceTests" --logger "trx;LogFileName=step3-ecd8736.trx" --results-directory artifacts/verification-logs -- xunit.maxParallelThreads=2`
+  - Outcome: **PASS** — `total=64, executed=64, passed=64, failed=0, skipped=0` (duration `27 s`)
+  - Log & TRX: `artifacts/verification-logs/step3-ecd8736-test.log`, `artifacts/verification-logs/step3-ecd8736.trx`.
