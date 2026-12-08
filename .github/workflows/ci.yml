@@ -128,13 +128,13 @@ jobs:
           }
           ffmpeg -version | Select-Object -First 1
           python -m pip install --quiet requests==2.32.3 pillow==11.1.0 numpy==2.2.3 pyarrow==20.0.0
-          python tools/FaceEval/fetch_eval_data.py --fast
+          python tools/FaceEval/fetch_eval_data.py
 
       - name: Run FaceEval accuracy floor check
         run: >
           dotnet run --project tools/FaceEval/FaceEval.csproj -c Release --
           --label ci-floor
-          --max-attr 120
+          --speed-reps 1
           --floor-check tools/FaceEval/accuracy-floor.json
 
       - name: Upload FaceEval report

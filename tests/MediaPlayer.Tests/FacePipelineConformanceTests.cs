@@ -430,12 +430,90 @@ namespace MediaPlayer.Tests
 					var snapDir = AppPaths.FaceSnapshotsDirectory;
 					Assert.True(!Directory.Exists(snapDir) || !Directory.EnumerateFileSystemEntries(snapDir).Any(),
 						"Live face analysis must never write temporary snapshot files to FaceAnalysisSnapshots.");
+
+					// D-16: Verify box smoothing actually damps sudden detection jitter between frames.
+					detector.NextBox = new FaceBox(100, 40, 60, 70, 0.92f); // +20 px jump in X
+					form.ProcessOneFaceAnalysisFrameAsync(CancellationToken.None).GetAwaiter().GetResult();
+					Assert.Single(form.LastLiveOverlayItemsForTests);
+					float smoothedX = form.LastLiveOverlayItemsForTests[0].NormalizedBox.X * 320f;
+					Assert.True(smoothedX > 80.5f && smoothedX < 99.5f,
+						$"Expected smoothed X strictly between 80 and 100 (damping +20px jump), got {smoothedX:F2}.");
+
+					// D-16: Verify 5 consecutive black frames (hardware D3D surface) raise an explicit user-facing notice.
+					backend.CaptureFrameOverride = () =>
+					{
+						var black = new Bitmap(320, 180, PixelFormat.Format32bppArgb);
+						using var g = Graphics.FromImage(black);
+						g.Clear(Color.Black);
+						return black;
+					};
+					for (int i = 0; i < MainForm.ConsecutiveBlackFramesWarnThreshold; i++)
+					{
+						form.ProcessOneFaceAnalysisFrameAsync(CancellationToken.None).GetAwaiter().GetResult();
+					}
+					Assert.Contains("hardware video surface", form.FaceAnalysisSummaryTextForTests, StringComparison.OrdinalIgnoreCase);
 				}
 				finally
 				{
 					try { Directory.Delete(tempDir, recursive: true); } catch { }
 				}
 			});
+		}
+
+		// ----------------------------------------------------------------
+		// D-11: Long-video streaming scan keeps peak live Bitmaps <= 3 across 30 min / 3 h clips
+		// ----------------------------------------------------------------
+
+		[Theory]
+		[InlineData(1_800_000L)]    // 30 min
+		[InlineData(10_800_000L)]   // 3 hours
+		public async Task PlaylistFaceScanner_LongVideoStreaming_BoundsPeakLiveBitmapsAndSpans95Percent(long durationMs)
+		{
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_stream_d11_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				var fakeVideo = Path.Combine(tempDir, "long_clip.mp4");
+				File.WriteAllBytes(fakeVideo, new byte[1024]);
+
+				int liveBitmaps = 0;
+				int peakLiveBitmaps = 0;
+				int totalStreamed = 0;
+
+				var streamingExtractor = new FakeStreamingFrameExtractor(
+					durationMs,
+					onAllocate: () =>
+					{
+						int cur = Interlocked.Increment(ref liveBitmaps);
+						int prev;
+						while (cur > (prev = Volatile.Read(ref peakLiveBitmaps)))
+						{
+							Interlocked.CompareExchange(ref peakLiveBitmaps, cur, prev);
+						}
+						Interlocked.Increment(ref totalStreamed);
+					},
+					onDispose: () => Interlocked.Decrement(ref liveBitmaps));
+
+				var detector = new StubFaceDetector(new FaceBox(40, 20, 48, 56, 0.92f));
+				using var analyzer = new FacialAnalyzer(detector);
+				var scanner = new PlaylistFaceScanner(streamingExtractor, analyzer, new NoOpFaceMetadataStore());
+
+				var diag = await scanner.ScanSingleVideoCoreAsync(
+					fakeVideo,
+					effectiveDurationMs: durationMs,
+					new FaceScanOptions(EstimateAgeGender: false, EstimateRace: false, MaxFramesPerVideo: 24));
+
+				Assert.True(totalStreamed >= 150, $"Expected duration-scaled streaming budget (>=150 frames), got {totalStreamed}.");
+				Assert.True(peakLiveBitmaps <= 1, $"D-11 violation: expected <= 1 live Bitmap during streaming scan, peaked at {peakLiveBitmaps}.");
+				Assert.Equal(0, liveBitmaps);
+				Assert.True(diag.SampledTimestampsMs.Count == totalStreamed);
+				double spanFraction = diag.SampledTimestampsMs[^1] / (double)durationMs;
+				Assert.True(spanFraction >= 0.95, $"Expected >=95% span on {durationMs}ms clip, got {spanFraction:P1}.");
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
 		}
 
 		// ----------------------------------------------------------------
@@ -521,6 +599,21 @@ namespace MediaPlayer.Tests
 				Assert.False(analyzer.HasRecognitionModel);
 				Assert.False(analyzer.HasGenderAgeModel);
 				Assert.False(analyzer.HasEthnicityModel);
+
+				// App2-B17: Public detector constructors must also fail closed BEFORE creating an ONNX session.
+				Assert.Throws<InvalidDataException>(() => new YuNetFaceDetector(tamperedYuNet));
+				Assert.Throws<InvalidDataException>(() => new ScfrdFaceDetector(Path.Combine(tempDir, FaceOnnxModelManager.BuffaloDetFileName)));
+
+				// App2-B17: VerifyModelFileStrict must reject an in-place same-length/same-mtime byte flip.
+				var tamperedScfrd = Path.Combine(tempDir, FaceOnnxModelManager.BuffaloDetFileName);
+				File.WriteAllBytes(tamperedScfrd, fakeBytes);
+				var originalWrite = File.GetLastWriteTimeUtc(tamperedScfrd);
+				var flipped = (byte[])fakeBytes.Clone();
+				flipped[128] ^= 0xFF;
+				File.WriteAllBytes(tamperedScfrd, flipped);
+				File.SetLastWriteTimeUtc(tamperedScfrd, originalWrite);
+				Assert.False(FaceOnnxModelManager.VerifyModelFileStrict(tamperedScfrd, FaceOnnxModelManager.BuffaloDetFileName));
+				Assert.Throws<InvalidDataException>(() => new ScfrdFaceDetector(tamperedScfrd));
 			}
 			finally
 			{
@@ -615,8 +708,8 @@ namespace MediaPlayer.Tests
 
 		private sealed class StubFaceDetector : IFaceDetector
 		{
-			private readonly FaceBox _box;
-			public StubFaceDetector(FaceBox box) => _box = box;
+			public FaceBox NextBox { get; set; }
+			public StubFaceDetector(FaceBox box) => NextBox = box;
 
 			public string ModelName => "stub_detector.onnx";
 			public int InputSize => 640;
@@ -629,10 +722,64 @@ namespace MediaPlayer.Tests
 			{
 				LastSmallFaceTiling = enableSmallFaceTiling;
 				LastScoreThresholdOverride = scoreThresholdOverride;
-				return new[] { _box };
+				return new[] { NextBox };
 			}
 
 			public void Dispose() { }
+		}
+
+		private sealed class FakeStreamingFrameExtractor : IVideoFrameExtractor
+		{
+			private readonly long _durationMs;
+			private readonly Action _onAllocate;
+			private readonly Action _onDispose;
+
+			public FakeStreamingFrameExtractor(long durationMs, Action onAllocate, Action onDispose)
+			{
+				_durationMs = durationMs;
+				_onAllocate = onAllocate;
+				_onDispose = onDispose;
+			}
+
+			public Task<IReadOnlyList<SampledVideoFrame>> ExtractFramesAsync(string videoPath, long durationMs, int maxFrames, CancellationToken cancellationToken) =>
+				throw new InvalidOperationException("ScanSingleVideoCoreAsync must use ExtractFramesStreamingAsync (D-11).");
+
+			public async Task ExtractFramesStreamingAsync(
+				string videoPath,
+				long durationMs,
+				int maxFrames,
+				Func<SampledVideoFrame, int, Task> onFrameAsync,
+				CancellationToken cancellationToken)
+			{
+				int budget = FfmpegProcessRunner.ComputeTargetFrameBudget(_durationMs, maxFrames);
+				var anchors = FfmpegProcessRunner.ComputeBurstAnchorTimestampsMs(_durationMs, budget, burstLength: 3, burstStepMs: 350);
+				int estimatedTotal = anchors.Count * 3;
+				int idx = 0;
+				foreach (var anchor in anchors)
+				{
+					for (int b = 0; b < 3; b++)
+					{
+						cancellationToken.ThrowIfCancellationRequested();
+						_onAllocate();
+						try
+						{
+							using var bmp = new Bitmap(160, 90, PixelFormat.Format32bppArgb);
+							using var frame = new SampledVideoFrame(idx++, Math.Min(_durationMs, anchor + b * 350L), bmp);
+							await onFrameAsync(frame, estimatedTotal).ConfigureAwait(false);
+						}
+						finally
+						{
+							_onDispose();
+						}
+					}
+				}
+			}
+		}
+
+		private sealed class NoOpFaceMetadataStore : IFaceMetadataStore
+		{
+			public Task<VideoFileInfo?> GetCachedFileAsync(string filePath) => Task.FromResult<VideoFileInfo?>(null);
+			public Task SaveFileAsync(VideoFileInfo file) => Task.CompletedTask;
 		}
 	}
 }

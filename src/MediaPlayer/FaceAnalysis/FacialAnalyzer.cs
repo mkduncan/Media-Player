@@ -1267,7 +1267,7 @@ namespace MediaPlayer.FaceAnalysis
 			new() { Faces = [], SummaryLine = BuildSummaryLine(Array.Empty<TrackedFace>(), includeAgeGender, includeRace) };
 
 		private static bool IsUsable(string? path) =>
-			!string.IsNullOrWhiteSpace(path) && FaceOnnxModelManager.IsVerifiedModel(path);
+			!string.IsNullOrWhiteSpace(path) && FaceOnnxModelManager.VerifyModelFileStrict(path);
 
 		public void Dispose()
 		{

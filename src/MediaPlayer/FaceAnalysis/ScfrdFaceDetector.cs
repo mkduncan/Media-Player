@@ -46,6 +46,12 @@ namespace MediaPlayer.FaceAnalysis
 				throw new ArgumentOutOfRangeException(nameof(inputSize), "SCRFD input size must be a positive multiple of 32.");
 			}
 
+			if (!FaceOnnxModelManager.VerifyModelFileStrict(modelPath, FaceOnnxModelManager.BuffaloDetFileName))
+			{
+				throw new System.IO.InvalidDataException(
+					$"Refusing to load unverified or modified SCRFD ONNX model '{System.IO.Path.GetFileName(modelPath)}'.");
+			}
+
 			using var so = FacialAnalyzer.CreateOptimizedSessionOptions();
 			_session = new InferenceSession(modelPath, so);
 			_inputName = _session.InputMetadata.Keys.First();

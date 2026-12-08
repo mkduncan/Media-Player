@@ -26,9 +26,20 @@ namespace MediaPlayer
 		private CancellationTokenSource? _faceModelSetupCts;
 		private int _liveAnalysisWindowFrames;
 		private long _liveAnalysisWindowStartTicks;
+		private int _consecutiveBlackLiveFrames;
+		private bool _blackLiveCaptureWarned;
+
+		internal const int ConsecutiveBlackFramesWarnThreshold = 5;
 
 		/// <summary>Most recently logged live analysis throughput (analyses/sec).</summary>
 		internal double LastLoggedLiveAnalysesPerSecond { get; private set; }
+
+		/// <summary>Current text of the live face-analysis summary label for unit tests.</summary>
+		internal string FaceAnalysisSummaryTextForTests => _faceAnalysisSummaryLabel?.Text ?? string.Empty;
+
+		/// <summary>Current tracked face overlay items for unit tests.</summary>
+		internal IReadOnlyList<FaceOverlayItem> LastLiveOverlayItemsForTests => _lastLiveOverlayItems;
+		private FaceOverlayItem[] _lastLiveOverlayItems = Array.Empty<FaceOverlayItem>();
 
 		/// <summary>Test seam wiring a deterministic analyzer for live in-memory loop verification.</summary>
 		internal void AttachLiveFaceAnalyzerForTests(FacialAnalyzer analyzer, bool enableFaceAnalysis = true)
@@ -992,13 +1003,13 @@ namespace MediaPlayer
 			if (!detectorReady)
 			{
 				_facialAnalyzer?.Dispose();
-				_facialAnalyzer = new FacialAnalyzer
-				{
-					SkipAttributesOnLowQualityFaces = true,
-					EnableSmallFaceTiling = false,
-					ScanDetectionScoreThreshold = Constants.FaceLiveMinDetectionScore
-				};
-				_facialAnalyzer.LoadDetector(detectorPath);
+				var initialGaPath = needAgeGender
+					? FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloGenderAgeFileName)
+					: null;
+				var initialFfPath = needFairFace && !raceDownloadFailed
+					? FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.FairFaceEthnicityFileName)
+					: null;
+				_facialAnalyzer = FacialAnalyzer.CreateForLiveAnalysis(detectorPath, initialGaPath, initialFfPath);
 			}
 
 			bool ageGenderFailed = false;
@@ -1070,6 +1081,8 @@ namespace MediaPlayer
 			}
 
 			StopFaceAnalysisWorker();
+			_consecutiveBlackLiveFrames = 0;
+			_blackLiveCaptureWarned = false;
 			_faceAnalysisCts = new CancellationTokenSource();
 			var ct = _faceAnalysisCts.Token;
 			_faceAnalysisWorker = Task.Run(() => FaceAnalysisLoopAsync(ct), ct);
@@ -1216,9 +1229,52 @@ namespace MediaPlayer
 			if (!backend.IsPlaying || !backend.HasMedia) return;
 			backend.TryGetVideoSize(out nativeWidth, out nativeHeight);
 
-			using var bmp = await Task.Run(backend.CaptureFrameInMemory, ct).ConfigureAwait(false);
+			// D-16: Marshal PrintWindow capture safely onto the UI thread when a window handle exists
+			// instead of invoking WM_PRINT from a worker thread.
+			Bitmap? captured = null;
+			if (IsHandleCreated && InvokeRequired)
+			{
+				await UiHelpers.RunOnUiThreadAsync(this, () => captured = backend.CaptureFrameInMemory(), "CaptureFrameInMemory").ConfigureAwait(false);
+			}
+			else
+			{
+				captured = backend.CaptureFrameInMemory();
+			}
+
+			using var bmp = captured;
 			if (bmp == null) return;
 			ct.ThrowIfCancellationRequested();
+
+			// D-16: Detect repeated black frames returned when LibVLC renders via a hardware D3D surface
+			// that PrintWindow cannot read back, and warn clearly instead of silently reporting "No faces detected".
+			if (IsBlackFrame(bmp))
+			{
+				_consecutiveBlackLiveFrames++;
+				if (_consecutiveBlackLiveFrames >= ConsecutiveBlackFramesWarnThreshold)
+				{
+					if (!_blackLiveCaptureWarned)
+					{
+						_blackLiveCaptureWarned = true;
+						Logger.Log(
+							Logger.Level.Warning,
+							$"Live face analysis captured {_consecutiveBlackLiveFrames} consecutive black frames via PrintWindow " +
+							"(hardware-accelerated video surface cannot be read back); use Tools > Scan Playlist for Faces.");
+					}
+
+					const string blankNotice = "Live capture blank (hardware video surface) — use Tools > Scan Playlist for Faces";
+					UiHelpers.SafeInvoke(this, () =>
+					{
+						if (ct.IsCancellationRequested || !_faceAnalysisEnabled) return;
+						_faceAnalysisSummaryLabel.Text = blankNotice;
+					}, "FaceAnalysisBlankWarning");
+					return;
+				}
+			}
+			else
+			{
+				_consecutiveBlackLiveFrames = 0;
+				_blackLiveCaptureWarned = false;
+			}
 
 			_faceTrackAssigner ??= new FaceTrackAssigner(Constants.FaceTrackMatchIoU, Constants.FaceTrackMaxMissedFrames);
 
@@ -1269,6 +1325,7 @@ namespace MediaPlayer
 				? new SizeF(nativeWidth, nativeWidth * (bmp.Height / (float)bmp.Width))
 				: new SizeF(bmp.Width, bmp.Height);
 			var overlayHash = ComputeFaceOverlayHash(items);
+			_lastLiveOverlayItems = items;
 			var summary = result.SummaryLine;
 
 			UiHelpers.SafeInvoke(this, () =>
@@ -1288,6 +1345,30 @@ namespace MediaPlayer
 					_faceOverlayForm.Invalidate();
 				}
 			}, "FaceAnalysisUi");
+		}
+
+		/// <summary>
+		/// Returns true when an 8×8 interior pixel sample of <paramref name="bitmap"/> is uniformly near-black
+		/// (max RGB channel &lt;= 8), indicating a hardware-accelerated video surface that <c>PrintWindow</c> could not read back.
+		/// </summary>
+		internal static bool IsBlackFrame(Bitmap bitmap)
+		{
+			if (bitmap == null || bitmap.Width < 8 || bitmap.Height < 8) return true;
+			const int grid = 8;
+			for (int gy = 1; gy <= grid; gy++)
+			{
+				int y = (bitmap.Height * gy) / (grid + 1);
+				for (int gx = 1; gx <= grid; gx++)
+				{
+					int x = (bitmap.Width * gx) / (grid + 1);
+					var px = bitmap.GetPixel(x, y);
+					if (px.R > 8 || px.G > 8 || px.B > 8)
+					{
+						return false;
+					}
+				}
+			}
+			return true;
 		}
 
 		private void RecordLiveAnalysisThroughputSample()

@@ -132,10 +132,25 @@ namespace MediaPlayer.FaceAnalysis
 			!string.IsNullOrWhiteSpace(path) && IsVerifiedModel(path, Path.GetFileName(path));
 
 		/// <summary>
+		/// Strictly re-hashes <paramref name="path"/> from disk (bypassing the in-memory metadata cache)
+		/// and verifies its SHA-256 digest against the pinned value for <paramref name="modelFileName"/>.
+		/// Used before every ONNX session creation and detector constructor (App2-B17).
+		/// </summary>
+		public static bool VerifyModelFileStrict(string? path, string? modelFileName = null)
+		{
+			if (string.IsNullOrWhiteSpace(path)) return false;
+			var resolvedName = string.IsNullOrWhiteSpace(modelFileName) ? Path.GetFileName(path) : modelFileName;
+			return IsVerifiedModelCore(path, resolvedName, bypassCache: true);
+		}
+
+		/// <summary>
 		/// True when <paramref name="path"/> holds the pinned model <paramref name="modelFileName"/>.
 		/// Fails closed: unknown model names without a pinned SHA-256 digest are always rejected.
 		/// </summary>
-		public static bool IsVerifiedModel(string path, string modelFileName)
+		public static bool IsVerifiedModel(string path, string modelFileName) =>
+			IsVerifiedModelCore(path, modelFileName, bypassCache: false);
+
+		private static bool IsVerifiedModelCore(string path, string modelFileName, bool bypassCache)
 		{
 			if (!IsValidOnnxFile(path)) return false;
 			if (string.IsNullOrWhiteSpace(modelFileName) ||
@@ -148,12 +163,13 @@ namespace MediaPlayer.FaceAnalysis
 			{
 				var info = new FileInfo(path);
 				var stamp = (info.Length, info.LastWriteTimeUtc);
-				if (VerifiedFiles.TryGetValue(path, out var known) && known == stamp) return true;
+				if (!bypassCache && VerifiedFiles.TryGetValue(path, out var known) && known == stamp) return true;
 
 				using var stream = File.OpenRead(path);
 				var actual = Convert.ToHexStringLower(SHA256.HashData(stream));
 				if (!string.Equals(actual, expected, StringComparison.Ordinal))
 				{
+					VerifiedFiles.TryRemove(path, out _);
 					Logger.Log(Logger.Level.Warning, $"Model {modelFileName} failed SHA-256 verification (got {actual}).");
 					return false;
 				}

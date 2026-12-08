@@ -494,5 +494,80 @@ namespace MediaPlayer.Tests
 			Assert.DoesNotContain("-noautorotate", args);
 			Assert.DoesNotContain("-q:v", args);
 		}
+
+		[Fact]
+		public void NonSolidSpatiallyVaryingPattern_MatchesReferenceChannelAndRowMajorLayoutAcrossAllPreprocessors()
+		{
+			// App2-E6: Build an asymmetric 4-quadrant spatially varying pattern so channel swaps (RGB vs BGR),
+			// axis transpositions (HWC/CHW or x/y flips), and normalization formulas are all pinned simultaneously.
+			// Top-Left (x<half, y<half):     RGB = (220,  40,  10)
+			// Top-Right (x>=half, y<half):   RGB = ( 30, 210,  60)
+			// Bottom-Left (x<half, y>=half): RGB = ( 20,  50, 230)
+			// Bottom-Right (x>=half,y>=half):RGB = (180, 160, 140)
+			static Bitmap MakeQuadrantBitmap(int size)
+			{
+				var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+				int half = size / 2;
+				using var g = Graphics.FromImage(bmp);
+				using var tl = new SolidBrush(Color.FromArgb(255, 220, 40, 10));
+				using var tr = new SolidBrush(Color.FromArgb(255, 30, 210, 60));
+				using var bl = new SolidBrush(Color.FromArgb(255, 20, 50, 230));
+				using var br = new SolidBrush(Color.FromArgb(255, 180, 160, 140));
+				g.FillRectangle(tl, 0, 0, half, half);
+				g.FillRectangle(tr, half, 0, size - half, half);
+				g.FillRectangle(bl, 0, half, half, size - half);
+				g.FillRectangle(br, half, half, size - half, size - half);
+				return bmp;
+			}
+
+			// 1. YuNet (640x640, BGR [0, 255] raw float32) — inspect interior of all 4 quadrants.
+			using (var img640 = MakeQuadrantBitmap(640))
+			{
+				var yunet = FacePreprocessor.BuildYuNetTensorForRegion(img640, new Rectangle(0, 0, 640, 640), 640, out _);
+				// Top-Left (y=160, x=160): B=10, G=40, R=220
+				Assert.Equal(10f, yunet[0, 0, 160, 160], precision: 2);
+				Assert.Equal(40f, yunet[0, 1, 160, 160], precision: 2);
+				Assert.Equal(220f, yunet[0, 2, 160, 160], precision: 2);
+				// Top-Right (y=160, x=480): B=60, G=210, R=30
+				Assert.Equal(60f, yunet[0, 0, 160, 480], precision: 2);
+				Assert.Equal(210f, yunet[0, 1, 160, 480], precision: 2);
+				Assert.Equal(30f, yunet[0, 2, 160, 480], precision: 2);
+				// Bottom-Left (y=480, x=160): B=230, G=50, R=20
+				Assert.Equal(230f, yunet[0, 0, 480, 160], precision: 2);
+				Assert.Equal(50f, yunet[0, 1, 480, 160], precision: 2);
+				Assert.Equal(20f, yunet[0, 2, 480, 160], precision: 2);
+
+				// 2. SCRFD (640x640, RGB (px - 127.5) / 128.0)
+				var scfrd = FacePreprocessor.BuildScfrdTensor(img640, 640, out _, stripLetterbox: false);
+				Assert.Equal((220f - 127.5f) / 128f, scfrd[0, 0, 160, 160], precision: 4); // TL R
+				Assert.Equal((210f - 127.5f) / 128f, scfrd[0, 1, 160, 480], precision: 4); // TR G
+				Assert.Equal((230f - 127.5f) / 128f, scfrd[0, 2, 480, 160], precision: 4); // BL B
+			}
+
+			// 3. ArcFace (112x112, RGB (px - 127.5) / 127.5) & SFace (112x112, BGR [0, 255])
+			using (var img112 = MakeQuadrantBitmap(112))
+			{
+				var arc = FacePreprocessor.BuildArcFaceBatchTensor(new[] { img112 });
+				Assert.Equal((220f - 127.5f) / 127.5f, arc[0, 0, 28, 28], precision: 4); // TL R
+				Assert.Equal((210f - 127.5f) / 127.5f, arc[0, 1, 28, 84], precision: 4); // TR G
+				Assert.Equal((230f - 127.5f) / 127.5f, arc[0, 2, 84, 28], precision: 4); // BL B
+
+				// SFace (112x112, RGB [0, 255] matching OpenCV FaceRecognizerSF swapRB=true)
+				var sface = FacePreprocessor.BuildSFaceBatchTensor(new[] { img112 });
+				Assert.Equal(220f, sface[0, 0, 28, 28], precision: 2); // TL R
+				Assert.Equal(10f, sface[0, 2, 28, 28], precision: 2);  // TL B
+				Assert.Equal(230f, sface[0, 2, 84, 28], precision: 2); // BL B
+			}
+
+			// 4. FairFace (224x224, RGB ImageNet normalization)
+			using (var img224 = MakeQuadrantBitmap(224))
+			{
+				var ff = FacePreprocessor.BuildFairFaceBatchTensor(new[] { img224 });
+				Assert.Equal(((220f / 255f) - 0.485f) / 0.229f, ff[0, 0, 56, 56], precision: 4);   // TL R
+				Assert.Equal(((210f / 255f) - 0.456f) / 0.224f, ff[0, 1, 56, 168], precision: 4);  // TR G
+				Assert.Equal(((230f / 255f) - 0.406f) / 0.225f, ff[0, 2, 168, 56], precision: 4);  // BL B
+				Assert.Equal(((180f / 255f) - 0.485f) / 0.229f, ff[0, 0, 168, 168], precision: 4); // BR R
+			}
+		}
 	}
 }

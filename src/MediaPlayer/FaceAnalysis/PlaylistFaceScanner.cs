@@ -34,6 +34,35 @@ namespace MediaPlayer.FaceAnalysis
 			long durationMs,
 			int maxFrames,
 			CancellationToken cancellationToken);
+
+		/// <summary>
+		/// Streams decoded frames one at a time to <paramref name="onFrameAsync"/> and disposes each frame
+		/// immediately after the callback completes so long-video scans stay within bounded bitmap memory (D-11).
+		/// </summary>
+		async Task ExtractFramesStreamingAsync(
+			string videoPath,
+			long durationMs,
+			int maxFrames,
+			Func<SampledVideoFrame, int, Task> onFrameAsync,
+			CancellationToken cancellationToken)
+		{
+			var frames = await ExtractFramesAsync(videoPath, durationMs, maxFrames, cancellationToken).ConfigureAwait(false);
+			try
+			{
+				for (int i = 0; i < frames.Count; i++)
+				{
+					cancellationToken.ThrowIfCancellationRequested();
+					await onFrameAsync(frames[i], frames.Count).ConfigureAwait(false);
+				}
+			}
+			finally
+			{
+				foreach (var frame in frames)
+				{
+					frame.Dispose();
+				}
+			}
+		}
 	}
 
 	/// <summary>Reads and persists cached <see cref="VideoFileInfo"/> records carrying face-scan metadata.</summary>
@@ -106,6 +135,84 @@ namespace MediaPlayer.FaceAnalysis
 		/// <summary>Raised at most once per extractor instance when <c>ffmpeg</c> cannot be started.</summary>
 		public event Action? FfmpegMissing;
 
+		public async Task ExtractFramesStreamingAsync(
+			string videoPath,
+			long durationMs,
+			int maxFrames,
+			Func<SampledVideoFrame, int, Task> onFrameAsync,
+			CancellationToken cancellationToken)
+		{
+			ArgumentNullException.ThrowIfNull(onFrameAsync);
+			var fullVideoPath = Path.GetFullPath(videoPath);
+			var rootDir = AppPaths.FaceSnapshotsDirectory;
+			Directory.CreateDirectory(rootDir);
+			var workDir = Path.Combine(rootDir, $"scan_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(workDir);
+
+			try
+			{
+				MediaProbeResult? probe = null;
+				try
+				{
+					probe = await _analyseMedia(fullVideoPath, cancellationToken).ConfigureAwait(false);
+				}
+				catch (OperationCanceledException)
+				{
+					throw;
+				}
+				catch (Exception ex)
+				{
+					Logger.Log(Logger.Level.Debug, $"Face scan ffprobe metadata lookup skipped for {Path.GetFileName(fullVideoPath)}: {ex.Message}");
+				}
+
+				long effectiveDurationMs = durationMs > 0 ? durationMs : (probe?.DurationMs ?? 0);
+				int effectiveMaxFrames = FfmpegProcessRunner.ComputeTargetFrameBudget(effectiveDurationMs, maxFrames);
+
+				// D-11: Stream seek bursts one burst at a time (<= 3 temp BMPs on disk, <= 1 decoded Bitmap in RAM)
+				// so 30 min / 3 h (300-frame) scans never materialize hundreds of 1280px bitmaps simultaneously.
+				if (effectiveDurationMs >= SeekBurstDurationThresholdMs)
+				{
+					int streamed = await TryStreamSeekBurstsAsync(
+						fullVideoPath,
+						effectiveDurationMs,
+						effectiveMaxFrames,
+						workDir,
+						probe,
+						onFrameAsync,
+						cancellationToken).ConfigureAwait(false);
+					if (streamed > 0)
+					{
+						return;
+					}
+				}
+
+				// Short clips (< 30s) or unknown duration fall back to adaptive scene-change extraction.
+				var fallbackFrames = await ExtractAdaptiveFallbackAsync(
+					fullVideoPath,
+					effectiveDurationMs,
+					effectiveMaxFrames,
+					workDir,
+					probe,
+					cancellationToken).ConfigureAwait(false);
+				try
+				{
+					for (int i = 0; i < fallbackFrames.Count; i++)
+					{
+						cancellationToken.ThrowIfCancellationRequested();
+						await onFrameAsync(fallbackFrames[i], fallbackFrames.Count).ConfigureAwait(false);
+					}
+				}
+				finally
+				{
+					foreach (var frame in fallbackFrames) frame.Dispose();
+				}
+			}
+			finally
+			{
+				TryDeleteDirectory(workDir);
+			}
+		}
+
 		public async Task<IReadOnlyList<SampledVideoFrame>> ExtractFramesAsync(
 			string videoPath,
 			long durationMs,
@@ -117,8 +224,6 @@ namespace MediaPlayer.FaceAnalysis
 			Directory.CreateDirectory(rootDir);
 			var workDir = Path.Combine(rootDir, $"scan_{Guid.NewGuid():N}");
 			Directory.CreateDirectory(workDir);
-			const string outputPatternRelative = "frame_%04d.bmp";
-			const string metadataFileName = "pts.txt";
 
 			try
 			{
@@ -156,90 +261,205 @@ namespace MediaPlayer.FaceAnalysis
 					}
 				}
 
-				int candidateBudget = Math.Clamp(effectiveMaxFrames * 2, effectiveMaxFrames, 360);
-
-				// Pass 1: adaptive scene-change + sparse static sampling (falls back to uniform SDR on error or timeout).
-				await ExtractWithFallbackAsync(
+				return await ExtractAdaptiveFallbackAsync(
 					fullVideoPath,
 					effectiveDurationMs,
-					candidateBudget,
 					effectiveMaxFrames,
 					workDir,
-					outputPatternRelative,
-					metadataFileName,
 					probe,
 					cancellationToken).ConfigureAwait(false);
-
-				var files = Directory.EnumerateFiles(workDir, "frame_*.bmp")
-					.OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
-					.ToList();
-
-				var ptsFile = Path.Combine(workDir, metadataFileName);
-				IReadOnlyList<long> parsedPts = File.Exists(ptsFile)
-					? FfmpegProcessRunner.ParseMetadataPtsTimesMs(await File.ReadAllTextAsync(ptsFile, cancellationToken).ConfigureAwait(false))
-					: Array.Empty<long>();
-
-				var loadedBitmaps = new List<(Bitmap Bitmap, long TimestampMs)>(files.Count);
-				try
-				{
-					for (int i = 0; i < files.Count; i++)
-					{
-						cancellationToken.ThrowIfCancellationRequested();
-						var bmp = LoadBitmapIntoMemory(files[i]);
-						if (bmp == null) continue;
-						long tsMs = i < parsedPts.Count
-							? parsedPts[i]
-							: (effectiveDurationMs > 0 && files.Count > 1
-								? (long)Math.Round(i * (effectiveDurationMs / (double)(files.Count - 1)))
-								: 0);
-						loadedBitmaps.Add((bmp, tsMs));
-					}
-
-					// Pass 2: adaptive motion/scene-change thinning when candidate frames exceed effectiveMaxFrames.
-					IReadOnlyList<int> keepIndices;
-					if (loadedBitmaps.Count > effectiveMaxFrames)
-					{
-						var sigs = new List<FrameVisualSignature>(loadedBitmaps.Count);
-						var timestamps = new List<long>(loadedBitmaps.Count);
-						foreach (var item in loadedBitmaps)
-						{
-							sigs.Add(FrameVisualSignature.Compute(item.Bitmap));
-							timestamps.Add(item.TimestampMs);
-						}
-						keepIndices = AdaptiveFrameSelector.SelectIndices(sigs, timestamps, effectiveMaxFrames);
-					}
-					else
-					{
-						keepIndices = Enumerable.Range(0, loadedBitmaps.Count).ToArray();
-					}
-
-					var keptSet = new HashSet<int>(keepIndices);
-					var frames = new List<SampledVideoFrame>(keepIndices.Count);
-					int outIdx = 0;
-					for (int i = 0; i < loadedBitmaps.Count; i++)
-					{
-						if (keptSet.Contains(i))
-						{
-							frames.Add(new SampledVideoFrame(outIdx++, loadedBitmaps[i].TimestampMs, loadedBitmaps[i].Bitmap));
-						}
-						else
-						{
-							loadedBitmaps[i].Bitmap.Dispose();
-						}
-					}
-
-					return frames;
-				}
-				catch
-				{
-					foreach (var item in loadedBitmaps) item.Bitmap.Dispose();
-					throw;
-				}
 			}
 			finally
 			{
 				TryDeleteDirectory(workDir);
 			}
+		}
+
+		private async Task<IReadOnlyList<SampledVideoFrame>> ExtractAdaptiveFallbackAsync(
+			string fullVideoPath,
+			long effectiveDurationMs,
+			int effectiveMaxFrames,
+			string workDir,
+			MediaProbeResult? probe,
+			CancellationToken cancellationToken)
+		{
+			const string outputPatternRelative = "frame_%04d.bmp";
+			const string metadataFileName = "pts.txt";
+			int candidateBudget = Math.Clamp(effectiveMaxFrames * 2, effectiveMaxFrames, 360);
+
+			// Pass 1: adaptive scene-change + sparse static sampling (falls back to uniform SDR on error or timeout).
+			await ExtractWithFallbackAsync(
+				fullVideoPath,
+				effectiveDurationMs,
+				candidateBudget,
+				effectiveMaxFrames,
+				workDir,
+				outputPatternRelative,
+				metadataFileName,
+				probe,
+				cancellationToken).ConfigureAwait(false);
+
+			var files = Directory.EnumerateFiles(workDir, "frame_*.bmp")
+				.OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+				.ToList();
+
+			var ptsFile = Path.Combine(workDir, metadataFileName);
+			IReadOnlyList<long> parsedPts = File.Exists(ptsFile)
+				? FfmpegProcessRunner.ParseMetadataPtsTimesMs(await File.ReadAllTextAsync(ptsFile, cancellationToken).ConfigureAwait(false))
+				: Array.Empty<long>();
+
+			var loadedBitmaps = new List<(Bitmap Bitmap, long TimestampMs)>(files.Count);
+			try
+			{
+				for (int i = 0; i < files.Count; i++)
+				{
+					cancellationToken.ThrowIfCancellationRequested();
+					var bmp = LoadBitmapIntoMemory(files[i]);
+					if (bmp == null) continue;
+					long tsMs = i < parsedPts.Count
+						? parsedPts[i]
+						: (effectiveDurationMs > 0 && files.Count > 1
+							? (long)Math.Round(i * (effectiveDurationMs / (double)(files.Count - 1)))
+							: 0);
+					loadedBitmaps.Add((bmp, tsMs));
+				}
+
+				// Pass 2: adaptive motion/scene-change thinning when candidate frames exceed effectiveMaxFrames.
+				IReadOnlyList<int> keepIndices;
+				if (loadedBitmaps.Count > effectiveMaxFrames)
+				{
+					var sigs = new List<FrameVisualSignature>(loadedBitmaps.Count);
+					var timestamps = new List<long>(loadedBitmaps.Count);
+					foreach (var item in loadedBitmaps)
+					{
+						sigs.Add(FrameVisualSignature.Compute(item.Bitmap));
+						timestamps.Add(item.TimestampMs);
+					}
+					keepIndices = AdaptiveFrameSelector.SelectIndices(sigs, timestamps, effectiveMaxFrames);
+				}
+				else
+				{
+					keepIndices = Enumerable.Range(0, loadedBitmaps.Count).ToArray();
+				}
+
+				var keptSet = new HashSet<int>(keepIndices);
+				var frames = new List<SampledVideoFrame>(keepIndices.Count);
+				int outIdx = 0;
+				for (int i = 0; i < loadedBitmaps.Count; i++)
+				{
+					if (keptSet.Contains(i))
+					{
+						frames.Add(new SampledVideoFrame(outIdx++, loadedBitmaps[i].TimestampMs, loadedBitmaps[i].Bitmap));
+					}
+					else
+					{
+						loadedBitmaps[i].Bitmap.Dispose();
+					}
+				}
+
+				return frames;
+			}
+			catch
+			{
+				foreach (var item in loadedBitmaps) item.Bitmap.Dispose();
+				throw;
+			}
+		}
+
+		private async Task<int> TryStreamSeekBurstsAsync(
+			string videoPath,
+			long effectiveDurationMs,
+			int effectiveMaxFrames,
+			string workDir,
+			MediaProbeResult? probe,
+			Func<SampledVideoFrame, int, Task> onFrameAsync,
+			CancellationToken cancellationToken)
+		{
+			var plan = FfmpegProcessRunner.BuildSeekBurstPlanArguments(
+				videoPath,
+				effectiveDurationMs,
+				effectiveMaxFrames,
+				Constants.FaceAnalysisMaxDetectWidth,
+				workDir,
+				DefaultBurstLength,
+				DefaultBurstStepMs,
+				probe);
+
+			var perBurstTimeout = TimeSpan.FromSeconds(Math.Clamp(Constants.FaceScanFfmpegTimeoutSeconds / 2, 15, 45));
+			int estimatedTotal = Math.Max(1, plan.Count * DefaultBurstLength);
+			int outIdx = 0;
+
+			for (int i = 0; i < plan.Count; i++)
+			{
+				cancellationToken.ThrowIfCancellationRequested();
+				var (anchorMs, args) = plan[i];
+				try
+				{
+					await _runFfmpeg(args, perBurstTimeout, workDir, cancellationToken).ConfigureAwait(false);
+				}
+				catch (Exception ex) when (ex is Win32Exception or FileNotFoundException)
+				{
+					if (Interlocked.Exchange(ref _ffmpegMissingNotified, 1) == 0)
+					{
+						FfmpegMissing?.Invoke();
+					}
+					throw;
+				}
+				catch (Exception ex) when (ex is InvalidOperationException or TimeoutException)
+				{
+					Logger.Log(Logger.Level.Debug, $"Seek-burst extraction at {anchorMs}ms failed ({ex.Message}); trying SDR fallback.");
+					var sdrArgs = FfmpegProcessRunner.BuildSeekBurstArguments(
+						videoPath,
+						anchorMs,
+						DefaultBurstLength,
+						DefaultBurstStepMs / 1000.0,
+						Constants.FaceAnalysisMaxDetectWidth,
+						Path.Combine(workDir, $"burst_{i:D4}_%02d.bmp"),
+						probe,
+						disableHdrToneMap: true,
+						metadataFileName: $"burst_{i:D4}_pts.txt");
+					try
+					{
+						await _runFfmpeg(sdrArgs, perBurstTimeout, workDir, cancellationToken).ConfigureAwait(false);
+					}
+					catch (Exception sdrEx) when (sdrEx is InvalidOperationException or TimeoutException)
+					{
+						Logger.Log(Logger.Level.Debug, $"Seek-burst SDR fallback at {anchorMs}ms skipped: {sdrEx.Message}");
+						continue;
+					}
+				}
+
+				var burstPtsPath = Path.Combine(workDir, $"burst_{i:D4}_pts.txt");
+				IReadOnlyList<long> burstPts = File.Exists(burstPtsPath)
+					? FfmpegProcessRunner.ParseMetadataPtsTimesMs(await File.ReadAllTextAsync(burstPtsPath, cancellationToken).ConfigureAwait(false))
+					: Array.Empty<long>();
+				TryDeleteFile(burstPtsPath);
+
+				var burstFiles = Directory.EnumerateFiles(workDir, $"burst_{i:D4}_*.bmp")
+					.OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+					.ToList();
+				for (int b = 0; b < burstFiles.Count; b++)
+				{
+					cancellationToken.ThrowIfCancellationRequested();
+					var bmp = LoadBitmapIntoMemory(burstFiles[b]);
+					TryDeleteFile(burstFiles[b]);
+					if (bmp == null) continue;
+
+					long tsMs = b < burstPts.Count
+						? Math.Clamp(burstPts[b], 0, effectiveDurationMs)
+						: Math.Min(effectiveDurationMs, anchorMs + (b * DefaultBurstStepMs));
+					using var frame = new SampledVideoFrame(outIdx++, tsMs, bmp);
+					await onFrameAsync(frame, Math.Max(outIdx, estimatedTotal)).ConfigureAwait(false);
+				}
+			}
+
+			return outIdx;
+		}
+
+		private static void TryDeleteFile(string path)
+		{
+			try { if (File.Exists(path)) File.Delete(path); }
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
 		}
 
 		private async Task<IReadOnlyList<SampledVideoFrame>> TryExtractSeekBurstsAsync(
@@ -630,8 +850,9 @@ namespace MediaPlayer.FaceAnalysis
 		}
 
 		/// <summary>
-		/// Executes the full single-video face scan pipeline (frame extraction, shot-boundary detection,
-		/// per-frame analysis, clustering with assignments, optional subject registry resolution, and coverage summary).
+		/// Executes the full single-video face scan pipeline (streaming frame extraction with immediate bitmap
+		/// disposal for bounded memory, shot-boundary detection over compact visual signatures, per-frame
+		/// analysis, clustering with assignments, optional subject registry resolution, and coverage summary).
 		/// Used identically by both <see cref="ScanPlaylistAsync"/> and <c>FaceEval</c>.
 		/// </summary>
 		public async Task<SingleVideoFaceScanDiagnostics> ScanSingleVideoCoreAsync(
@@ -647,29 +868,23 @@ namespace MediaPlayer.FaceAnalysis
 				throw new InvalidOperationException("Face detector model is not loaded. Enable face detection or verify cached ONNX models before scanning.");
 			}
 
-			var frames = await _frameExtractor.ExtractFramesAsync(
+			var signatures = new List<FrameVisualSignature>();
+			var timestamps = new List<long>();
+			var rawObservations = new List<(int FrameSeqIndex, FaceObservation Observation)>();
+			int processedFrames = 0;
+
+			await _frameExtractor.ExtractFramesStreamingAsync(
 				videoPath,
 				effectiveDurationMs,
 				options.MaxFramesPerVideo,
-				cancellationToken).ConfigureAwait(false);
-
-			try
-			{
-				var signatures = new List<FrameVisualSignature>(frames.Count);
-				var timestamps = new List<long>(frames.Count);
-				foreach (var frame in frames)
+				(frame, estimatedTotal) =>
 				{
+					cancellationToken.ThrowIfCancellationRequested();
+					int seqIdx = processedFrames++;
+					onFrameProgress?.Invoke(processedFrames, Math.Max(processedFrames, estimatedTotal));
+
 					signatures.Add(FrameVisualSignature.Compute(frame.Bitmap));
 					timestamps.Add(frame.TimestampMs);
-				}
-				var shotIds = ShotBoundaryDetector.DetectShots(signatures, timestamps);
-
-				var observations = new List<FaceObservation>();
-				for (int fi = 0; fi < frames.Count; fi++)
-				{
-					var frame = frames[fi];
-					cancellationToken.ThrowIfCancellationRequested();
-					onFrameProgress?.Invoke(fi + 1, frames.Count);
 
 					var detected = _analyzer.AnalyzeFrameForScan(
 						frame.Bitmap,
@@ -678,76 +893,83 @@ namespace MediaPlayer.FaceAnalysis
 						extractEmbedding: true,
 						estimateAgeGender: options.EstimateAgeGender,
 						estimateRace: options.EstimateRace);
-					int shotId = fi < shotIds.Length ? shotIds[fi] : 0;
 					foreach (var obs in detected)
 					{
-						observations.Add(new FaceObservation
-						{
-							FrameIndex = obs.FrameIndex,
-							ShotId = shotId,
-							TimestampMs = obs.TimestampMs,
-							Confidence = obs.Confidence,
-							Box = obs.Box,
-							QualityScore = obs.QualityScore,
-							IsGoodForAttributes = obs.IsGoodForAttributes,
-							Embedding = obs.Embedding,
-							EstimatedAge = obs.EstimatedAge,
-							AgeBucket = obs.AgeBucket,
-							AgeConfidence = obs.AgeConfidence,
-							Gender = obs.Gender,
-							GenderConfidence = obs.GenderConfidence,
-							Race = obs.Race,
-							RaceConfidence = obs.RaceConfidence,
-							RaceLogits = obs.RaceLogits,
-							GenderAgeGenderLogits = obs.GenderAgeGenderLogits,
-							GenderAgePredictedYears = obs.GenderAgePredictedYears,
-							FairFaceGenderLogits = obs.FairFaceGenderLogits,
-							FairFaceAgeLogits = obs.FairFaceAgeLogits
-						});
+						rawObservations.Add((seqIdx, obs));
 					}
-				}
 
-				var (subjects, subjectIds) = FaceSubjectClusterer.ClusterWithAssignments(
-					observations,
-					includeAgeGender: options.EstimateAgeGender,
-					includeRace: options.EstimateRace);
-				if (_subjectRegistryDb != null)
-				{
-					subjects = await _subjectRegistryDb.ResolveAndSaveVideoSubjectsAsync(
-						videoPath,
-						subjects,
-						options.LinkAcrossVideos).ConfigureAwait(false);
-				}
+					return Task.CompletedTask;
+				},
+				cancellationToken).ConfigureAwait(false);
 
-				string? coverageSummary = FormatCoverageSummary(frames, effectiveDurationMs);
-				var scanResult = new VideoFaceScanResult
-				{
-					SampledFrameCount = frames.Count,
-					TotalDetections = observations.Count,
-					CoverageSummary = coverageSummary,
-					Subjects = subjects
-				};
-
-				return new SingleVideoFaceScanDiagnostics(scanResult, observations, subjectIds, timestamps);
-			}
-			finally
+			var shotIds = ShotBoundaryDetector.DetectShots(signatures, timestamps);
+			var observations = new List<FaceObservation>(rawObservations.Count);
+			foreach (var (seqIdx, obs) in rawObservations)
 			{
-				foreach (var frame in frames)
+				int shotId = seqIdx < shotIds.Length ? shotIds[seqIdx] : 0;
+				observations.Add(new FaceObservation
 				{
-					frame.Dispose();
-				}
+					FrameIndex = obs.FrameIndex,
+					ShotId = shotId,
+					TimestampMs = obs.TimestampMs,
+					Confidence = obs.Confidence,
+					Box = obs.Box,
+					QualityScore = obs.QualityScore,
+					IsGoodForAttributes = obs.IsGoodForAttributes,
+					Embedding = obs.Embedding,
+					EstimatedAge = obs.EstimatedAge,
+					AgeBucket = obs.AgeBucket,
+					AgeConfidence = obs.AgeConfidence,
+					Gender = obs.Gender,
+					GenderConfidence = obs.GenderConfidence,
+					Race = obs.Race,
+					RaceConfidence = obs.RaceConfidence,
+					RaceLogits = obs.RaceLogits,
+					GenderAgeGenderLogits = obs.GenderAgeGenderLogits,
+					GenderAgePredictedYears = obs.GenderAgePredictedYears,
+					FairFaceGenderLogits = obs.FairFaceGenderLogits,
+					FairFaceAgeLogits = obs.FairFaceAgeLogits
+				});
 			}
+
+			var (subjects, subjectIds) = FaceSubjectClusterer.ClusterWithAssignments(
+				observations,
+				includeAgeGender: options.EstimateAgeGender,
+				includeRace: options.EstimateRace);
+			if (_subjectRegistryDb != null)
+			{
+				subjects = await _subjectRegistryDb.ResolveAndSaveVideoSubjectsAsync(
+					videoPath,
+					subjects,
+					options.LinkAcrossVideos).ConfigureAwait(false);
+			}
+
+			string? coverageSummary = FormatCoverageSummary(timestamps, effectiveDurationMs);
+			var scanResult = new VideoFaceScanResult
+			{
+				SampledFrameCount = processedFrames,
+				TotalDetections = observations.Count,
+				CoverageSummary = coverageSummary,
+				Subjects = subjects
+			};
+
+			return new SingleVideoFaceScanDiagnostics(scanResult, observations, subjectIds, timestamps);
 		}
 
-		internal static string? FormatCoverageSummary(IReadOnlyList<SampledVideoFrame> frames, long durationMs)
+		internal static string? FormatCoverageSummary(IReadOnlyList<SampledVideoFrame> frames, long durationMs) =>
+			frames == null || frames.Count == 0
+				? null
+				: FormatCoverageSummary(frames.Select(f => f.TimestampMs).ToList(), durationMs);
+
+		internal static string? FormatCoverageSummary(IReadOnlyList<long> timestamps, long durationMs)
 		{
-			if (frames == null || frames.Count == 0)
+			if (timestamps == null || timestamps.Count == 0)
 			{
 				return null;
 			}
 
-			long minTs = frames.Min(f => f.TimestampMs);
-			long maxTs = frames.Max(f => f.TimestampMs);
+			long minTs = timestamps.Min();
+			long maxTs = timestamps.Max();
 			if (durationMs > 0)
 			{
 				int pct = Math.Clamp((int)Math.Round((Math.Max(0, maxTs) / (double)durationMs) * 100.0), 0, 100);
