@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-08
+
+### Added
+- **Weak-coverage test hardening (`tests/MediaPlayer.Tests/WeakCoverageHardeningTests.cs`)**: added targeted behavioral tests across previously low-coverage modules (`PlaybackNavigation`, `MainForm.PlaylistColumns`, `MainForm.MediaOptions` rotation and active-media reload, `MainForm.FaceAnalysis` consent switches, `MainForm.Misc` `AddPathsAsync`, `FaceOverlayForm`, `VideoFaceLayoutMapper`, `FaceOnnxModelManager`, `TrackedFace`, `PlaylistColumns` extended specs and tag aliases, and `PersistentDiskDatabase` table queries, stats, and RFC-4180 CSV export), expanding the xUnit suite to **330 distinct test methods / 427 test cases (`0` skipped)** and lifting GitHub Actions Cobertura coverage from `64.44%` line / `50.00%` branch to `66.6%` line / `53.3%` branch.
+- **Automated release-run provenance link (`tools/Get-ReleaseNotes.ps1`, `.github/workflows/release.yml`)**: added an optional `-CiRunUrl` parameter so tagged GitHub Actions releases embed the exact workflow run URL that built, tested, audited, floor-gated, and SLSA-attested the release archive.
+
+### Changed
+- **CI-verified, SLSA-attested release pipeline & live NuGet audit**: re-enabled GitHub Actions on standard `windows-latest` runners, ran the live-network NuGet vulnerability audit and CodeQL static analysis against `v1.3.1` (`8aaf19d`) and `v1.3.2` (`0` known vulnerable packages, `0` open CodeQL alerts), and re-verified all `21/21` restored `FaceEval` accuracy floors on independent GitHub-hosted runners (`AMD EPYC 9V45`, 4 logical vCPUs, Windows `10.0.26100`).
+- **Workflow concurrency and artifact retention hardening**: updated `.github/workflows/ci.yml` and `.github/workflows/codeql.yml` so concurrency groups cancel superseded branch runs while never cancelling `refs/heads/main`, and shortened `MediaPlayer-win-x64` CI artifact retention from `30` to `7` days.
+
 ## [1.3.1] - 2026-12-07
 
 > **Build & Verification Note:** Built and tested locally without GitHub Actions CI on an Honor MagicBook laptop (`11th Gen Intel(R) Core(TM) i5-1135G7`, 4 physical cores / 8 logical threads, Windows 10 Pro `10.0.19045`, `.NET 10.0.404`, `ONNX Runtime 1.32.0`, `Microsoft.Data.Sqlite 11.0.0`); GitHub Actions remains disabled (`actions/permissions.enabled == false`), so this release does not carry CI/SLSA attestations. Every clean-tree build, full xUnit + coverage run, `FaceEval` floor run, and published-executable verification is recorded in [docs/VERIFICATION.md](docs/VERIFICATION.md).
@@ -120,7 +130,8 @@ Initial public release of Media Player.
 - **Desktop integration, theming, and accessibility**: single-instance per-user named pipe forwarding, `MEDIAPLAYER_DATA_DIR` storage override, five WCAG-checked themes (Dark, Light, Cyberpunk, Retro, Frost) with matching Windows title bars, menus, scroll bars, headers, and DPI-aware vector icons, full session persistence, keyboard context menus (`Shift+F10` / `Apps`), and accessible control names.
 - **Help, security, and release automation**: keyboard shortcuts dialog (`F1`) with all 19 shortcuts, Open Log Folder, About dialog with version and license notices, `SECURITY.md`, bundled `LICENSE` and `THIRD-PARTY-NOTICES.txt` (including full LGPL-2.1 and Apache-2.0 texts), self-contained single-file `win-x64` publish profile, CI vulnerability gate, and automated tagged GitHub releases with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.3.2...HEAD
+[1.3.2]: https://github.com/mkduncan/Media-Player/compare/v1.3.1...v1.3.2
 [1.3.1]: https://github.com/mkduncan/Media-Player/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/mkduncan/Media-Player/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/mkduncan/Media-Player/compare/v1.1.0...v1.2.0

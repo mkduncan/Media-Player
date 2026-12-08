@@ -141,5 +141,6 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = '${{ github.ref_name }}'.TrimStart('v')
-          pwsh tools/Get-ReleaseNotes.ps1 -Version $version -OutFile release-notes.md
+          $ciRunUrl = "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          pwsh tools/Get-ReleaseNotes.ps1 -Version $version -CiRunUrl $ciRunUrl -OutFile release-notes.md
           gh release create '${{ github.ref_name }}' "MediaPlayer-$version-win-x64.zip" 'SHA256SUMS.txt' --title "Media Player $version" --notes-file release-notes.md

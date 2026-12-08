@@ -70,6 +70,67 @@ namespace MediaPlayer.Tests
 				Assert.Contains("$expected = (Get-Content .\\SHA256SUMS.txt).Split()[0]", notes);
 				Assert.Contains("Checksum OK", notes);
 				Assert.Contains("face_detection_yunet_2023mar.onnx", notes);
+				Assert.DoesNotContain("### Build and Verification", notes);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void GetReleaseNotesScript_WithCiRunUrl_IncludesBuildAndVerificationLink()
+		{
+			var repoRoot = FindRepoRoot();
+			var scriptPath = Path.Combine(repoRoot, "tools", "Get-ReleaseNotes.ps1");
+			var tempDir = Path.Combine(Path.GetTempPath(), $"ReleaseNotesCiTest_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				var sampleChangelog = Path.Combine(tempDir, "CHANGELOG.md");
+				var outFile = Path.Combine(tempDir, "notes.md");
+				const string runUrl = "https://github.com/mkduncan/Media-Player/actions/runs/99999999999";
+
+				File.WriteAllText(sampleChangelog, @"# Changelog
+
+## [1.3.2] - 2026-12-08
+
+### Added
+- Verified CI build.
+");
+
+				var psi = new ProcessStartInfo
+				{
+					FileName = "powershell",
+					UseShellExecute = false,
+					RedirectStandardOutput = true,
+					RedirectStandardError = true,
+					CreateNoWindow = true
+				};
+				psi.ArgumentList.Add("-NoProfile");
+				psi.ArgumentList.Add("-ExecutionPolicy");
+				psi.ArgumentList.Add("Bypass");
+				psi.ArgumentList.Add("-File");
+				psi.ArgumentList.Add(scriptPath);
+				psi.ArgumentList.Add("-Version");
+				psi.ArgumentList.Add("1.3.2");
+				psi.ArgumentList.Add("-ChangelogPath");
+				psi.ArgumentList.Add(sampleChangelog);
+				psi.ArgumentList.Add("-CiRunUrl");
+				psi.ArgumentList.Add(runUrl);
+				psi.ArgumentList.Add("-OutFile");
+				psi.ArgumentList.Add(outFile);
+
+				using var proc = Process.Start(psi)!;
+				var stdout = proc.StandardOutput.ReadToEnd();
+				var stderr = proc.StandardError.ReadToEnd();
+				Assert.True(proc.WaitForExit(30_000), "Get-ReleaseNotes.ps1 timed out.");
+				Assert.True(proc.ExitCode == 0, $"Get-ReleaseNotes.ps1 failed ({proc.ExitCode}): {stderr} {stdout}");
+
+				var notes = File.ReadAllText(outFile);
+				Assert.Contains("### Build and Verification", notes);
+				Assert.Contains(runUrl, notes);
+				Assert.Contains("SLSA build-provenance attested", notes);
 			}
 			finally
 			{
