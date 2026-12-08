@@ -82,7 +82,6 @@ namespace MediaPlayer
 				foreach (var file in new DirectoryInfo(_cacheDirectory).EnumerateFiles("*.png"))
 				{
 					cancellationToken.ThrowIfCancellationRequested();
-					if (file.Name.EndsWith(".partial.png", StringComparison.OrdinalIgnoreCase)) continue;
 					count++;
 					total += file.Length;
 				}
