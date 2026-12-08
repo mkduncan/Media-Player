@@ -242,12 +242,112 @@ namespace MediaPlayer.Tests
 			using var smallCanvas = RenderScaledFace(master, faceSize: 60, out var smallBox);
 			using var largeCanvas = RenderScaledFace(master, faceSize: 400, out var largeBox);
 
+			// Apply a genuine multi-pass box blur (Gaussian approximation) to the master template before scaling
+			// so both 60px and 400px carry identical relative blur (App2-B8).
+			using var blurredMaster = ApplyBoxBlur(master, radius: 5, passes: 3);
+			using var blurredSmallCanvas = RenderScaledFace(blurredMaster, faceSize: 60, out var blurredSmallBox);
+			using var blurredLargeCanvas = RenderScaledFace(blurredMaster, faceSize: 400, out var blurredLargeBox);
+
 			var qSmall = FaceQualityScorer.Assess(smallCanvas, smallBox);
 			var qLarge = FaceQualityScorer.Assess(largeCanvas, largeBox);
+			var qBlurredSmall = FaceQualityScorer.Assess(blurredSmallCanvas, blurredSmallBox);
+			var qBlurredLarge = FaceQualityScorer.Assess(blurredLargeCanvas, blurredLargeBox);
 
-			float diff = MathF.Abs(qSmall.SharpnessScore - qLarge.SharpnessScore);
-			Assert.True(diff <= 0.10f,
-				$"Expected 60px ({qSmall.SharpnessScore:F3}) and 400px ({qLarge.SharpnessScore:F3}) sharpness within 0.10, got diff={diff:F3}.");
+			float diffSharp = MathF.Abs(qSmall.SharpnessScore - qLarge.SharpnessScore);
+			float diffBlurred = MathF.Abs(qBlurredSmall.SharpnessScore - qBlurredLarge.SharpnessScore);
+			Assert.True(diffSharp <= 0.10f,
+				$"Expected sharp 60px ({qSmall.SharpnessScore:F3}) and 400px ({qLarge.SharpnessScore:F3}) sharpness within 0.10, got diff={diffSharp:F3}.");
+			Assert.True(diffBlurred <= 0.10f,
+				$"Expected blurred 60px ({qBlurredSmall.SharpnessScore:F3}) and 400px ({qBlurredLarge.SharpnessScore:F3}) sharpness within 0.10, got diff={diffBlurred:F3}.");
+			Assert.True(qBlurredSmall.SharpnessScore < qSmall.SharpnessScore - 0.15f,
+				$"Expected real blur to lower 60px sharpness by >0.15 (sharp={qSmall.SharpnessScore:F3}, blurred={qBlurredSmall.SharpnessScore:F3}).");
+			Assert.True(qBlurredLarge.SharpnessScore < qLarge.SharpnessScore - 0.15f,
+				$"Expected real blur to lower 400px sharpness by >0.15 (sharp={qLarge.SharpnessScore:F3}, blurred={qBlurredLarge.SharpnessScore:F3}).");
+		}
+
+		[Fact]
+		public void QualityScorer_ReadableThreeQuarterYaw_RemainsAttributeEligible_WhileExtremeDistortedPoseFails()
+		{
+			// Readable 3/4 yaw (yawRatio ~ 1.55, level eyes, normal pitch) should be down-weighted vs frontal
+			// without hitting a discontinuous cliff below MinPoseForAttributes (0.20).
+			var threeQuarter = new FaceBox(100, 100, 120, 140, 0.90f, new[]
+			{
+				new PointF(140, 155),
+				new PointF(180, 155),
+				new PointF(191, 180), // noseRelX = 31 -> yawRatio = 31 / 20 = 1.55
+				new PointF(145, 210),
+				new PointF(185, 210)
+			});
+			var (poseThreeQuarter, yawThreeQuarter, _) = FaceQualityScorer.ScorePose(threeQuarter);
+			Assert.True(yawThreeQuarter > 1.45f, $"Expected yawRatio > 1.45, got {yawThreeQuarter:F2}");
+			Assert.True(poseThreeQuarter < 0.50f, $"Expected 3/4 pose down-weighted < 0.50, got {poseThreeQuarter:F3}");
+			Assert.True(poseThreeQuarter >= FaceQualityScorer.MinPoseForAttributes,
+				$"Expected readable 3/4 pose >= MinPoseForAttributes ({FaceQualityScorer.MinPoseForAttributes}), got {poseThreeQuarter:F3}");
+
+			// Extreme combined yaw (nose pushed along rotated eye axis) + steep roll (~75 deg) + collapsed pitch
+			// should fail MinPoseForAttributes.
+			var distorted = new FaceBox(100, 100, 120, 140, 0.90f, new[]
+			{
+				new PointF(140, 140),
+				new PointF(155, 195), // ~75 deg roll
+				new PointF(165, 225), // extreme yaw along eye axis
+				new PointF(138, 173), // collapsed pitch (mouthRelY < 0.35 * eyeDist)
+				new PointF(142, 177)
+			});
+			var (poseDistorted, _, _) = FaceQualityScorer.ScorePose(distorted);
+			Assert.True(poseDistorted < FaceQualityScorer.MinPoseForAttributes,
+				$"Expected extreme multi-axis distortion < MinPoseForAttributes ({FaceQualityScorer.MinPoseForAttributes}), got {poseDistorted:F3}");
+		}
+
+		private static Bitmap ApplyBoxBlur(Bitmap source, int radius, int passes)
+		{
+			int w = source.Width;
+			int h = source.Height;
+			var cur = new Color[w * h];
+			for (int y = 0; y < h; y++)
+				for (int x = 0; x < w; x++)
+					cur[y * w + x] = source.GetPixel(x, y);
+
+			var tmp = new Color[w * h];
+			for (int p = 0; p < passes; p++)
+			{
+				// Horizontal pass
+				for (int y = 0; y < h; y++)
+				{
+					for (int x = 0; x < w; x++)
+					{
+						int r = 0, g = 0, b = 0, n = 0;
+						for (int dx = -radius; dx <= radius; dx++)
+						{
+							int sx = Math.Clamp(x + dx, 0, w - 1);
+							var c = cur[y * w + sx];
+							r += c.R; g += c.G; b += c.B; n++;
+						}
+						tmp[y * w + x] = Color.FromArgb(255, r / n, g / n, b / n);
+					}
+				}
+				// Vertical pass
+				for (int y = 0; y < h; y++)
+				{
+					for (int x = 0; x < w; x++)
+					{
+						int r = 0, g = 0, b = 0, n = 0;
+						for (int dy = -radius; dy <= radius; dy++)
+						{
+							int sy = Math.Clamp(y + dy, 0, h - 1);
+							var c = tmp[sy * w + x];
+							r += c.R; g += c.G; b += c.B; n++;
+						}
+						cur[y * w + x] = Color.FromArgb(255, r / n, g / n, b / n);
+					}
+				}
+			}
+
+			var result = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+			for (int y = 0; y < h; y++)
+				for (int x = 0; x < w; x++)
+					result.SetPixel(x, y, cur[y * w + x]);
+			return result;
 		}
 
 		[Fact]

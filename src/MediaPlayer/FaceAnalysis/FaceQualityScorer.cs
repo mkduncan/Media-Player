@@ -166,12 +166,14 @@ namespace MediaPlayer.FaceAnalysis
 			float noseRelY = (-(nose.X - eyeMidX) * sin) + ((nose.Y - eyeMidY) * cos);
 			float mouthRelY = (-(mouthMidX - eyeMidX) * sin) + ((mouthMidY - eyeMidY) * cos);
 
-			// Yaw ratio: 0 = nose centered between eyes, >= 1.0 = nose reaches an eye, > 1.45 = extreme profile.
-			// Allow readable 3/4 views (handled by calibrated confidence abstention) while gating extreme side profiles.
+			// Yaw ratio: 0 = nose centered between eyes, >= 1.0 = nose reaches an eye.
+			// Use a smooth continuous decay (no discontinuous cliff at 1.45) calibrated on FairFace calibration_125
+			// so readable 3/4 views remain eligible for calibrated confidence abstention while being down-weighted
+			// in multi-frame temporal pooling and severe multi-axis distortion still fails MinPoseForAttributes.
 			float yawRatio = MathF.Abs(noseRelX) / (eyeDist * 0.5f);
 			float yawScore = yawRatio <= 0.35f
 				? 1.0f
-				: Math.Clamp(1.0f - (yawRatio - 0.35f) / 1.15f, 0.10f, 1.0f);
+				: Math.Clamp(1.0f - (yawRatio - 0.35f) / 1.15f, 0.05f, 1.0f);
 
 			// Pitch ratio: midpoint (0.53) between canonical ArcFace (0.494) and YuNet empirical frontal ratio (0.573).
 			float pitchScore = 0.25f;
@@ -184,12 +186,7 @@ namespace MediaPlayer.FaceAnalysis
 					: Math.Clamp(1.0f - (pitchDev - 0.18f) / 0.42f, 0.15f, 1.0f);
 			}
 
-			float combined = Math.Clamp(yawScore * 0.55f + pitchScore * 0.25f + rollScore * 0.20f, 0f, 1f);
-			if (yawRatio > 1.45f)
-			{
-				combined *= 0.35f;
-			}
-
+			float combined = Math.Clamp(yawScore * 0.60f + pitchScore * 0.22f + rollScore * 0.18f, 0f, 1f);
 			return (combined, yawRatio, rollDeg);
 		}
 
