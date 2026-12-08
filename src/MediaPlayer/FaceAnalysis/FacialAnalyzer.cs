@@ -265,13 +265,22 @@ namespace MediaPlayer.FaceAnalysis
 
 		internal static SessionOptions CreateOptimizedSessionOptions()
 		{
+			// Cap to physical-core count (ProcessorCount / 2, max 4) and disable spin-waiting so
+			// CPU inference does not thrash SMT siblings or starve LibVLC playback / desktop apps.
+			int threads = Math.Clamp(Math.Max(1, Environment.ProcessorCount / 2), 1, 4);
+			if (int.TryParse(Environment.GetEnvironmentVariable("MEDIAPLAYER_ONNX_THREADS"), out var envThreads) && envThreads > 0)
+			{
+				threads = Math.Clamp(envThreads, 1, 8);
+			}
+
 			var so = new SessionOptions
 			{
 				GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
 				LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR,
 				InterOpNumThreads = 1,
-				IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount, 1, 8)
+				IntraOpNumThreads = threads
 			};
+			so.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
 			return so;
 		}
 
