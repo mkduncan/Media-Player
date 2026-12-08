@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   DOTNET_NOLOGO: true
@@ -177,4 +177,4 @@ jobs:
         with:
           name: MediaPlayer-win-x64
           path: artifacts/publish/win-x64
-          retention-days: 30
+          retention-days: 7
