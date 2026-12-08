@@ -181,3 +181,23 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
      - Independent runner metrics (`ci-floor.json`, 1 rep): Detection `85.7%` F1 (`83.5%` P, `88.0%` R, `0` dup, `0` neg FP); Full-Frame `1.25`: Race `69.7%` E2E / `80.6%` sel @ `75%` cov (ECE `0.036`), Gender `92.1%` E2E / `97.0%` sel @ `91%` cov (ECE `0.012`), Age `59.2%` E2E (±1 `94.8%`, MAE `4.74 yr`); Grouping (`PlaylistFaceScanner` `32 s+`): `100.0% / 100.0%` (`12/12`, `0` unmatched, `5/5` edge cases); Speed (1 rep, `AMD EPYC 9V45` 4 vCPU): `7.57 FPS` tiled det, `7.53 ms` decode, `522.5 MB` PeakWS.
   3. **`Publish and smoke-test win-x64`** (Job `147866227362`, `2 m 29 s`): **PASS** — published `MediaPlayer.exe` and passed `BuiltExecutable_StartsReachesReadyAndShutsDownCleanly` (`1/1`, `0` skipped, `8 s`).
 - **CodeQL Run (`workflow_dispatch` on `main`):** https://github.com/mkduncan/Media-Player/actions/runs/48174565509 (`Analyze (C#)`, Job `147861041197`, `4 m 17 s`) — **SUCCESS** (`0` open code-scanning alerts).
+
+### Run 9 — `fix/1.3.2` Weak-Coverage Hardening Tests, Workflow Concurrency/Retention Hardening, Full CI & CodeQL (`6886f13`)
+
+- **Date:** 2026-12-08 (`22:46–22:56 UTC`)
+- **Commit:** `6886f1393bb469c684c31489c6a8f0fec17f7ae1` (`fix/1.3.2`, clean tree)
+- **Changes verified:**
+  - `a99218f`: Preserved `main` runs in `.github/workflows/ci.yml` (`cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}`), added matching concurrency group to `.github/workflows/codeql.yml`, and reduced `MediaPlayer-win-x64` artifact retention from `30` to `7` days.
+  - `6886f13`: Added `tests/MediaPlayer.Tests/WeakCoverageHardeningTests.cs` (`+14` distinct test methods / `+17` test cases targeting low-coverage areas from Run 8's Cobertura report: `PlaybackNavigation`, `MainForm.PlaylistColumns`, `MainForm.MediaOptions` rotation/reload, `MainForm.FaceAnalysis` consent switches, `MainForm.Misc` `AddPathsAsync`, `FaceOverlayForm`, `VideoFaceLayoutMapper`, `FaceOnnxModelManager`, `TrackedFace`, `PlaylistColumns` extended specs & tag aliases, and `PersistentDiskDatabase` query/stats/CSV export) and updated exact counts in `README.md` and `AGENTS.md`.
+- **Runner:** Standard GitHub-hosted `windows-latest` (`AMD EPYC 9V45 96-Core Processor`, 4 logical vCPUs, Microsoft Windows `10.0.26100`), `.NET 10`, `ONNX Runtime 1.32.0.0`, `Microsoft.Data.Sqlite 11.0.0.0`
+- **CI Run (`workflow_dispatch` on `fix/1.3.2`):** https://github.com/mkduncan/Media-Player/actions/runs/48180006315 — **SUCCESS** (`9 m 32 s` total; archived logs & artifacts under `artifacts/verification-logs/ci-48180006315/`)
+  1. **`Build and test`** (Job `147880116498`, `2 m 42 s`): **PASS**
+     - **Live-network NuGet vulnerability audit (`Restore` + `Vulnerable package gate`):** **`No known vulnerable packages.` (`0` advisories, `0` `NU190*` warnings)**.
+     - **Release build:** `0` warnings, `0` errors.
+     - **Full unfiltered xUnit suite (`results.trx`):** **`329` distinct test methods / `426` test cases: `total=426, passed=426, failed=0, skipped=0`** (`21 s`).
+     - **Coverage (`coverage.cobertura.xml`):** **Line rate = `66.64%`** (`11,297 / 16,951`, `+2.20` pp vs Run 8's `64.44%`), **Branch rate = `53.38%`** (`4,634 / 8,680`, `+3.38` pp vs Run 8's `50.00%`). No artificial coverage floor was added.
+  2. **`Face accuracy floor check`** (Job `147881776348`, `4 m 19 s`): **PASS (`21/21` restored thresholds)**
+     - `IsDirtyTree: false`; pinned FairFace Parquets (`54d573cd...`) verified against `tools/FaceEval/fairface-source-checksums.json`.
+     - Independent runner metrics (`ci-floor.json`, 1 rep): Detection `85.7%` F1 (`83.5%` P, `88.0%` R, `0` dup, `0` neg FP); Full-Frame `1.25`: Race `69.7%` E2E / `80.6%` sel @ `75%` cov (ECE `0.036`), Gender `92.1%` E2E / `97.0%` sel @ `91%` cov (ECE `0.012`), Age `59.2%` E2E (`±1` `94.8%` E2E / `98.1%` sel, MAE `4.74 yr`); Grouping (`PlaylistFaceScanner` `32 s+`): `100.0% / 100.0%` (`12/12`, `0` unmatched, `5/5` edge cases); Speed (1 rep, `AMD EPYC 9V45` 4 vCPU): `7.80 FPS` tiled det, `7.24 ms` decode, `522.4 MB` PeakWS.
+  3. **`Publish and smoke-test win-x64`** (Job `147884404094`, `2 m 20 s`): **PASS** — `BuiltExecutable_StartsReachesReadyAndShutsDownCleanly` (`total=1, passed=1, failed=0, skipped=0`, `7 s`); `MediaPlayer-win-x64` artifact (`204,433,386` bytes) verified with 7-day expiry (`2026-12-15T22:56:10Z`).
+- **CodeQL Run (`workflow_dispatch` on `fix/1.3.2`):** https://github.com/mkduncan/Media-Player/actions/runs/48180010090 (`Analyze (C#)`, Job `147880129035`, `3 m 43 s`) — **SUCCESS** (`0` open code-scanning alerts).
