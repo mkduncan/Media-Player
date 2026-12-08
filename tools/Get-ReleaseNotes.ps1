@@ -13,6 +13,8 @@ param(
 
     [string]$RepositoryUrl = 'https://github.com/mkduncan/Media-Player',
 
+    [string]$CiRunUrl = '',
+
     [string]$OutFile
 )
 
@@ -74,8 +76,19 @@ $sectionBody = $linkRegex.Replace($sectionBody, {
 })
 
 $zipName = "MediaPlayer-$Version-win-x64.zip"
+$buildProvenanceSection = ''
+if (-not [string]::IsNullOrWhiteSpace($CiRunUrl)) {
+    $buildProvenanceSection = @"
+
+
+### Build and Verification
+
+- Built, tested (``0`` skipped), NuGet-audited, accuracy-floor-gated (``21/21``), smoke-tested, and SLSA build-provenance attested on standard GitHub-hosted ``windows-latest`` runners in GitHub Actions release workflow run: $CiRunUrl
+"@
+}
+
 $notes = @"
-$sectionBody
+$sectionBody$buildProvenanceSection
 
 ### Install and Checksum Verification
 

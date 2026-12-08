@@ -209,53 +209,24 @@ Tracks every defect (`D-1..D-21`, `D-6b`, legacy plaintext, `N-1..N-13`) and eve
 
 | ID | Section | Area | Status | Commit | Notes |
 | --- | --- | --- | --- | --- | --- |
-| PartA-1 | A.1 | CI workflow hardening, Dependabot dependency verification (`N-5`), and honest `v1.2.0`/`v1.3.0` release-note corrections | `owner-decision` | `4fdf499`, `b430fc5`, `fix/1.3.1` | Local workflows fixed (`D-5`, full `n = 700` pinned floor check); `SQLitePCLRaw 3.0.5` / `OnnxRuntime 1.32.0` / `xunit.runner 4.0.2` verified locally (Runs 1–7); GitHub Actions CI remains disabled until owner authorizes re-enabling |
+| PartA-1 | A.1 | CI workflow hardening, Dependabot dependency verification (`N-5`), live NuGet audit, and honest `v1.2.0`/`v1.3.0` release-note corrections | `verified` | `4fdf499`, `b430fc5`, `8aaf19d` | Re-enabled Actions on standard free runners; baseline CI Run `48174560745` (`8aaf19d`) PASSED live-network `Restore` + `Vulnerable package gate` (`0` advisories), `409/409` (`0` skipped), `21/21` floors, published smoke (`1/1`), and CodeQL `48174565509` (`0` alerts) — Run 8 |
 | PartA-2 | A.2 | Credible evaluation pipeline, pinned Parquets, source manifest, clean-tree JSON records, anchored doc-vs-JSON checks | `verified` | `78f8310`, `32a137e`, `f90da4c` | Verified on `7affb4d` (`v1.3.1.json`, `RC=0` on all 21 restored floors) and in full TRX `409/409` (Run 5 & Run 7) |
 | PartA-3 | A.3 | One-change-at-a-time accuracy remediation (`ablation-1`..`ablation-4`) & non-solid-color golden preprocessing tests | `verified` | `7b65c88..b430fc5` | Recovered `N-3` regression, kept `ArcFaceScaled(1.15)` per Rule 12, refitted calibration, reverted scoring-set tile cap, added 4-quadrant golden tests (Run 5, Run 6, Run 7) |
 | PartA-4 | A.4 | Model & dataset licensing, synthetic screenshot provenance, owner choice **5C(i)** on `genderage.onnx` & FairFace | `verified` | `5ab87e7`, `78f8310` | MIT YuNet + Apache-2.0 SFace default; pinned FairFace Parquet + source manifest; `docs/images/PROVENANCE.md` committed |
 | PartA-5 | A.5 | Honest UIA-scripted & smoke verification on the **exact** published `v1.3.1` zip + honest Narrator/Win11 limits | `verified` | `f90da4c` | Published `MediaPlayer-1.3.1-win-x64.zip` (`SHA-256 = 971ccac1...`, `204,222,568` bytes); passed smoke (`smoke-v131-f90da4c.trx`) and 2-session clean-profile UIA checks (`uia-v131-f90da4c.log`, Run 7 & `docs/manual-testing.md`) |
 | PartA-6 | A.6 | DirectML decision (CPU-only documented cleanly) | `closed-doc` | `5bd8141`, `c42eb55` | Documented across `README.md`, `docs/face-analysis.md`, `docs/decision-log.md` |
-| PartA-7 | A.7 | Corrected `gh api` drafts for branch protection (real job names), Dependabot alerts, and disabling Wiki/Projects | `owner-decision` | `c42eb55` | Exact commands drafted below (owner choice **6** — no remote settings changed while CI is disabled) |
+| PartA-7 | A.7 | Branch protection (real job names), Dependabot alerts & security updates, and disabling Wiki/Projects | `verified` | `c42eb55`, `fix/1.3.2` | Applied & verified via GitHub API on `2026-12-08` under owner approval (`docs/VERIFICATION.md`): `main` protected (`strict: true`, `contexts: ["Build and test", "Face accuracy floor check", "Analyze (C#)"]`), Dependabot alerts + security updates enabled, Wiki & Projects disabled |
 | PartA-8 | A.8 | README accuracy summary, Privacy & Legal (EU AI Act Art. 5(1)(g), BIPA), exact TRX test counts | `verified` | `c42eb55`, `f90da4c` | Stamped exact recorded TRX counts (`315` methods / `409` cases, `0` skipped, Run 7) in `README.md`, `AGENTS.md`, and `docs/VERIFICATION.md` |
 | PartA-9 | A.9 | `v1.3.1` version bump, changelog, clean-tree publish, merge to `main`, `v1.3.1` tag & release under recorded owner chat permission | `verified` | `7affb4d`, `f90da4c` | Clean-tree `v1.3.1` build, `409/409` TRX + coverage, `21/21` restored accuracy floors, zip `971ccac1...` smoke + UIA verified (Run 7); merge/push/tag/release executed under recorded owner permission after verifying `actions/permissions.enabled == false` |
 | PartA-10 | A.10 | Track selection, `SeekTrackBar`, `playlist.db` `user_version = 4`, structured subjects, `coverlet.collector`, CodeQL, pinned CI actions | `verified` | `4fdf499`, `ecd8736`, `6194d5c` | Real `coverage.cobertura.xml` verified (Run 2 & final TRX run); remote CI workflows remain disabled until owner authorizes |
 
 ---
 
-## Owner Reference: Free & Post-CI Repository Settings Commands (`PartA-7`, Choice 6)
+## Applied Repository Settings (`PartA-7`, Verified `2026-12-08`)
 
-> **Do not run branch protection requiring status checks while GitHub Actions is disabled.** The branch-protection command below uses the exact job names defined in `.github/workflows/ci.yml` and `.github/workflows/codeql.yml` (`Build and test`, `Face accuracy floor check`, `Publish and smoke-test win-x64`, `Analyze (C#)`).
+Applied on `2026-12-08` after baseline CI (`48174560745`) and CodeQL (`48174565509`) passed green on `main` (`8aaf19d`), using standard free GitHub-hosted runners and free repository security features:
 
-### 1. Free Security & Hygiene Settings (Safe Anytime — Zero Actions Minutes)
-```powershell
-# Enable free Dependabot vulnerability alerts (read/write repo admin token required)
-gh api -X PUT repos/mkduncan/Media-Player/vulnerability-alerts
-
-# Disable unused GitHub Wiki and Projects tabs
-gh api -X PATCH repos/mkduncan/Media-Player `
-  -f has_wiki=false `
-  -f has_projects=false
-```
-
-### 2. Branch Protection (Run Only After Re-Enabling GitHub Actions CI)
-```powershell
-gh api -X PUT repos/mkduncan/Media-Player/branches/main/protection `
-  --input - << 'EOF'
-{
-  "required_status_checks": {
-    "strict": true,
-    "contexts": [
-      "Build and test",
-      "Face accuracy floor check",
-      "Publish and smoke-test win-x64",
-      "Analyze (C#)"
-    ]
-  },
-  "enforce_admins": false,
-  "required_pull_request_reviews": {
-    "required_approving_review_count": 0
-  },
-  "restrictions": null
-}
-EOF
-```
+- **GitHub Actions:** Re-enabled (`enabled: true`); all workflows use standard `windows-latest` runners only.
+- **Dependabot vulnerability alerts & automated security updates:** Enabled (`PUT /repos/mkduncan/Media-Player/vulnerability-alerts` → `204`, `PUT /repos/mkduncan/Media-Player/automated-security-fixes` → `204`).
+- **Wiki and Projects tabs:** Disabled (`PATCH /repos/mkduncan/Media-Player` with `has_wiki=false`, `has_projects=false` → `200`).
+- **Branch protection on `main`:** Enabled (`PUT /repos/mkduncan/Media-Player/branches/main/protection` → `200`) with `strict: true`, `enforce_admins: false`, `required_approving_review_count: 0`, and required PR check contexts `["Build and test", "Face accuracy floor check", "Analyze (C#)"]` (matching the 3 jobs that execute on `pull_request` events; `Publish and smoke-test win-x64` runs on `push` to `main` and `workflow_dispatch`).

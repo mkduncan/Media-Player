@@ -1,6 +1,6 @@
 # Verification Log & Owner Decisions
 
-This document is the authoritative local verification log for **Media Player** while GitHub Actions CI is disabled (`actions/permissions.enabled == false`). Every test run, smoke test, accuracy floor check, benchmark, and guarding-test proof cited in `README.md`, `docs/face-analysis.md`, `CHANGELOG.md`, and `docs/CONFORMANCE.md` is recorded here on a **clean, committed tree**.
+This document is the authoritative verification log for **Media Player** covering both local runs (from when GitHub Actions CI was paused during `v1.3.1`) and GitHub Actions CI runs (after Actions was re-enabled on `2026-12-08` on standard free GitHub-hosted runners). Every test run, smoke test, NuGet audit, accuracy floor check, benchmark, and guarding-test proof cited in `README.md`, `docs/face-analysis.md`, `CHANGELOG.md`, and `docs/CONFORMANCE.md` is recorded here on a **clean, committed tree**.
 
 ## Machine & Toolchain Caveat
 
@@ -35,7 +35,19 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
   3. **Tag & Release (`v1.3.1`):** Create new tag `v1.3.1` and GitHub Release ONLY if full suite passed and is recorded on the exact tagged commit, release artefacts are built from a clean tree with SHA-256 recorded, and release notes contain only verified facts and state the release was built and tested locally without CI. Never move/delete/recreate existing tags or delete/replace existing release assets.
   4. **Edit existing release notes (`v1.2.0`, `v1.3.0`):** Allowed solely to remove or correct false/unsupported claims identified in the review, listing every edit in the final report.
   - **Still forbidden:** Running or re-enabling GitHub Actions or any billed GitHub service; branch protection requiring status checks; force-pushing or rewriting history; changing repository visibility.
-- *(Exact executed commit hashes and `actions/permissions.enabled == false` checks will be logged below when executed.)*
+- **2026-12-08 (chat session `b4bd643e-59c5-48b5-a301-092bc1dd5064` — "CI is back"):**
+  - Owner lifted the no-Actions rule for `mkduncan/Media-Player` on **standard free GitHub-hosted runners only** (never larger/self-hosted runners, Codespaces, Git LFS, or paid Packages storage), authorized re-enabling Actions on this repository (`PUT /repos/mkduncan/Media-Player/actions/permissions -F enabled=true`), authorized pushing branch `fix/1.3.2` and running/re-running workflows on it without asking, and confirmed *"Follow your own best recommendations for all decisions during this session"* for the presented ledger `owner-decision` rows (`PartA-7`: **1a-A** branch protection on `main` requiring `Build and test`, `Face accuracy floor check`, `Analyze (C#)` after green baseline CI; **1b-A** enable Dependabot vulnerability alerts & automated security updates; **1c-A** disable unused Wiki & Projects; `PartA-1`: close to `verified` after green baseline CI + live NuGet audit; `N-13`: keep resolved as `owner-decision` with no history rewrite).
+  - **Executed & verified (`2026-12-08`):**
+    - `PUT /repos/mkduncan/Media-Player/actions/permissions` (`enabled: true`) -> confirmed via `GET`: `{"enabled": true, "allowed_actions": "all", "sha_pinning_required": false}`.
+    - `PUT /repos/mkduncan/Media-Player/vulnerability-alerts` -> `204` (`GET` returns `204`, enabled).
+    - `PUT /repos/mkduncan/Media-Player/automated-security-fixes` -> `204` (`dependabot_security_updates.status == "enabled"`).
+    - `PATCH /repos/mkduncan/Media-Player` (`has_wiki: false, has_projects: false`) -> `200` (confirmed `has_wiki: false, has_projects: false`).
+    - `PUT /repos/mkduncan/Media-Player/branches/main/protection` -> `200` (confirmed `strict: true`, `contexts: ["Build and test", "Face accuracy floor check", "Analyze (C#)"]`, `enforce_admins: false`, `required_approving_review_count: 0`).
+  - **Still requires separate explicit yes each time:** pushing to `main`, merging to `main`, creating a tag, publishing a release, editing release notes, or any further repository settings change.
+- **2026-12-08 (`18:47` local / `23:47 UTC`, chat session `b4bd643e-59c5-48b5-a301-092bc1dd5064` — explicit approval for PR merge & `v1.3.2` CI release):**
+  - After reviewing green CI runs `48180006315` / `48182312407` and CodeQL runs `48180010090` / `48182316804` on `fix/1.3.2`, the owner explicitly replied *"You have my explicit approval for both 1. and 2."*, authorizing:
+    1. Opening a PR from `fix/1.3.2` -> `main`, merging to `main` once all required protected status checks (`Build and test`, `Face accuracy floor check`, `Analyze (C#)`) are green on the exact commit, verifying `main` CI, and deleting `fix/1.3.2`.
+    2. Bumping `<Version>` to `1.3.2` in `Directory.Build.props`, adding the `1.3.2` section to `CHANGELOG.md`, embedding the release workflow CI run URL in `tools/Get-ReleaseNotes.ps1` / `.github/workflows/release.yml`, verifying green CI on that exact commit, merging to `main`, and pushing tag `v1.3.2` so GitHub Actions `release.yml` builds, tests, floor-gates, smoke-tests, SLSA-attests, and publishes `MediaPlayer-1.3.2-win-x64.zip`.
 
 ---
 
@@ -156,3 +168,41 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
   5. **Clean-profile Windows UI Automation verification on exact extracted release zip `971ccac1...`:**
      - Log: `artifacts/verification-logs/uia-v131-f90da4c.log`
      - Outcome: **PASS (`ALL_UIA_CHECKS_PASSED=True`)** — Session 1: `exit=0`, `user_version=4`, `SettingsVersion=4`, `FaceAnalysisConsentAccepted=False`, `FaceAnalysisEnabled=False`, `0` model downloads, `30` UIA interactive controls checked with `0` unnamed, `Seek` native `Slider` + `ValuePattern`; Session 2: `MediaFiles=1`, consent decline blocked scan (`FaceSubjects=0`), consent accept ran MIT YuNet + Apache-2.0 SFace only (`0` `buffalo_l`, `FaceSubjects=1`, DPAPI `MPDP` prefix `4D5044500100000001000000D08C9DDF`), `File > Clear Playlist...` cleared `MediaFiles=0` while preserving `FaceSubjects=1` (`D-1`), `Tools > Clear Face Data...` cleared `FaceSubjects=0` & `VideoFaceSubjects=0`, `exit=0`.
+
+### Run 8 — Baseline GitHub Actions CI, Live NuGet Vulnerability Audit, Independent `FaceEval` Floor & CodeQL on `main` (`8aaf19d`, `v1.3.1` Tag Commit)
+
+- **Date:** 2026-12-08 (`22:16–22:27 UTC`)
+- **Commit:** `8aaf19ddaf5f08c158a4092206cf27606724b80a` (`main` / `v1.3.1`, clean tree)
+- **Runner:** Standard GitHub-hosted `windows-latest` (`AMD EPYC 9V45 96-Core Processor`, 4 logical vCPUs, Microsoft Windows `10.0.26100`), `.NET 10`, `ONNX Runtime 1.32.0.0`, `Microsoft.Data.Sqlite 11.0.0.0`
+- **CI Run (`workflow_dispatch` on `main`):** https://github.com/mkduncan/Media-Player/actions/runs/48174560745 — **SUCCESS** (`10 m 44 s` total; local archived logs & artifacts under `artifacts/verification-logs/ci-48174560745/`)
+  1. **`Build and test`** (Job `147861032618`, `2 m 48 s`): **PASS**
+     - **Live-network NuGet vulnerability audit (`Restore` + `Vulnerable package gate`):** `dotnet restore MediaPlayer.sln` (`NuGetAudit` enabled) + `dotnet list MediaPlayer.sln package --vulnerable --include-transitive --format json` -> **`No known vulnerable packages.` (`0` advisories, `0` `NU190*` warnings)**.
+     - **Release build:** `0` warnings, `0` errors.
+     - **Full unfiltered xUnit suite (`results.trx`):** **`total=409, passed=409, failed=0, skipped=0`** (`21 s`).
+     - **Coverage (`coverage.cobertura.xml`, `3,871,911` bytes):** **Line rate = `64.44%`**, **Branch rate = `50.00%`**.
+  2. **`Face accuracy floor check`** (Job `147862854850`, `4 m 39 s`): **PASS (`21/21` restored thresholds)**
+     - Pinned FairFace Parquets (`54d573cd...`) verified against committed `tools/FaceEval/fairface-source-checksums.json`; `IsDirtyTree: false`.
+     - Independent runner metrics (`ci-floor.json`, 1 rep): Detection `85.7%` F1 (`83.5%` P, `88.0%` R, `0` dup, `0` neg FP); Full-Frame `1.25`: Race `69.7%` E2E / `80.6%` sel @ `75%` cov (ECE `0.036`), Gender `92.1%` E2E / `97.0%` sel @ `91%` cov (ECE `0.012`), Age `59.2%` E2E (±1 `94.8%`, MAE `4.74 yr`); Grouping (`PlaylistFaceScanner` `32 s+`): `100.0% / 100.0%` (`12/12`, `0` unmatched, `5/5` edge cases); Speed (1 rep, `AMD EPYC 9V45` 4 vCPU): `7.57 FPS` tiled det, `7.53 ms` decode, `522.5 MB` PeakWS.
+  3. **`Publish and smoke-test win-x64`** (Job `147866227362`, `2 m 29 s`): **PASS** — published `MediaPlayer.exe` and passed `BuiltExecutable_StartsReachesReadyAndShutsDownCleanly` (`1/1`, `0` skipped, `8 s`).
+- **CodeQL Run (`workflow_dispatch` on `main`):** https://github.com/mkduncan/Media-Player/actions/runs/48174565509 (`Analyze (C#)`, Job `147861041197`, `4 m 17 s`) — **SUCCESS** (`0` open code-scanning alerts).
+
+### Run 9 — `fix/1.3.2` Weak-Coverage Hardening Tests, Workflow Concurrency/Retention Hardening, Full CI & CodeQL (`6886f13`)
+
+- **Date:** 2026-12-08 (`22:46–22:56 UTC`)
+- **Commit:** `6886f1393bb469c684c31489c6a8f0fec17f7ae1` (`fix/1.3.2`, clean tree)
+- **Changes verified:**
+  - `a99218f`: Preserved `main` runs in `.github/workflows/ci.yml` (`cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}`), added matching concurrency group to `.github/workflows/codeql.yml`, and reduced `MediaPlayer-win-x64` artifact retention from `30` to `7` days.
+  - `6886f13`: Added `tests/MediaPlayer.Tests/WeakCoverageHardeningTests.cs` (`+14` distinct test methods / `+17` test cases targeting low-coverage areas from Run 8's Cobertura report: `PlaybackNavigation`, `MainForm.PlaylistColumns`, `MainForm.MediaOptions` rotation/reload, `MainForm.FaceAnalysis` consent switches, `MainForm.Misc` `AddPathsAsync`, `FaceOverlayForm`, `VideoFaceLayoutMapper`, `FaceOnnxModelManager`, `TrackedFace`, `PlaylistColumns` extended specs & tag aliases, and `PersistentDiskDatabase` query/stats/CSV export) and updated exact counts in `README.md` and `AGENTS.md`.
+- **Runner:** Standard GitHub-hosted `windows-latest` (`AMD EPYC 9V45 96-Core Processor`, 4 logical vCPUs, Microsoft Windows `10.0.26100`), `.NET 10`, `ONNX Runtime 1.32.0.0`, `Microsoft.Data.Sqlite 11.0.0.0`
+- **CI Run (`workflow_dispatch` on `fix/1.3.2`):** https://github.com/mkduncan/Media-Player/actions/runs/48180006315 — **SUCCESS** (`9 m 32 s` total; archived logs & artifacts under `artifacts/verification-logs/ci-48180006315/`)
+  1. **`Build and test`** (Job `147880116498`, `2 m 42 s`): **PASS**
+     - **Live-network NuGet vulnerability audit (`Restore` + `Vulnerable package gate`):** **`No known vulnerable packages.` (`0` advisories, `0` `NU190*` warnings)**.
+     - **Release build:** `0` warnings, `0` errors.
+     - **Full unfiltered xUnit suite (`results.trx`):** **`329` distinct test methods / `426` test cases: `total=426, passed=426, failed=0, skipped=0`** (`21 s`).
+     - **Coverage (`coverage.cobertura.xml`):** **Line rate = `66.64%`** (`11,297 / 16,951`, `+2.20` pp vs Run 8's `64.44%`), **Branch rate = `53.38%`** (`4,634 / 8,680`, `+3.38` pp vs Run 8's `50.00%`). No artificial coverage floor was added.
+  2. **`Face accuracy floor check`** (Job `147881776348`, `4 m 19 s`): **PASS (`21/21` restored thresholds)**
+     - `IsDirtyTree: false`; pinned FairFace Parquets (`54d573cd...`) verified against `tools/FaceEval/fairface-source-checksums.json`.
+     - Independent runner metrics (`ci-floor.json`, 1 rep): Detection `85.7%` F1 (`83.5%` P, `88.0%` R, `0` dup, `0` neg FP); Full-Frame `1.25`: Race `69.7%` E2E / `80.6%` sel @ `75%` cov (ECE `0.036`), Gender `92.1%` E2E / `97.0%` sel @ `91%` cov (ECE `0.012`), Age `59.2%` E2E (`±1` `94.8%` E2E / `98.1%` sel, MAE `4.74 yr`); Grouping (`PlaylistFaceScanner` `32 s+`): `100.0% / 100.0%` (`12/12`, `0` unmatched, `5/5` edge cases); Speed (1 rep, `AMD EPYC 9V45` 4 vCPU): `7.80 FPS` tiled det, `7.24 ms` decode, `522.4 MB` PeakWS.
+  3. **`Publish and smoke-test win-x64`** (Job `147884404094`, `2 m 20 s`): **PASS** — `BuiltExecutable_StartsReachesReadyAndShutsDownCleanly` (`total=1, passed=1, failed=0, skipped=0`, `7 s`); `MediaPlayer-win-x64` artifact (`204,433,386` bytes) verified with 7-day expiry (`2026-12-15T22:56:10Z`).
+- **CodeQL Run (`workflow_dispatch` on `fix/1.3.2`):** https://github.com/mkduncan/Media-Player/actions/runs/48180010090 (`Analyze (C#)`, Job `147880129035`, `3 m 43 s`) — **SUCCESS** (`0` open code-scanning alerts).
+- **Post-docs verification on `fix/1.3.2` (`4a07268`):** CI https://github.com/mkduncan/Media-Player/actions/runs/48182312407 (**SUCCESS**, `Build and test` `426/426`, `0` skipped, `66.60%` line / `53.35%` branch; `Face accuracy floor check` `21/21`; `Publish and smoke-test win-x64` `1/1`) and CodeQL https://github.com/mkduncan/Media-Player/actions/runs/48182316804 (**SUCCESS**, `0` open alerts).
