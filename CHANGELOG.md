@@ -6,7 +6,47 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-07
+
+> **Build & Verification Note:** Built and tested locally without GitHub Actions CI on an Honor MagicBook laptop (`11th Gen Intel(R) Core(TM) i5-1135G7`, 4 physical cores / 8 logical threads, Windows 10 Pro `10.0.19045`, `.NET 10.0.404`, `ONNX Runtime 1.32.0`, `Microsoft.Data.Sqlite 11.0.0`); GitHub Actions remains disabled (`actions/permissions.enabled == false`), so this release does not carry CI/SLSA attestations. Every clean-tree build, full xUnit + coverage run, `FaceEval` floor run, and published-executable verification is recorded in [docs/VERIFICATION.md](docs/VERIFICATION.md).
+
+### Added
+- **Committed clean-tree evaluation provenance & source-manifest pinning (`tools/FaceEval`)**: `fetch_eval_data.py` downloads commit-pinned `HuggingFaceM4/FairFace` Parquet validation files (`54d573cdb8b5af490ba8da9da2799628f6e5c496`) and verifies them by default against committed [tools/FaceEval/fairface-source-checksums.json](tools/FaceEval/fairface-source-checksums.json) (`2,342` source files, excluding locally rendered MP4s/collages). Every `FaceEval` JSON record embeds full `Provenance` (`GitCommitFull`, `IsDirtyTree`, `CommandLine`, `CpuModel`, `OnnxRuntimeVersion`, `SqliteVersion`, `DatasetRevision`, `SourceChecksumManifestSha256`, `Configuration`) and refuses `--write-json` on a dirty working tree. Added disjoint `pairs_cal` (`80` identities / `49,928` impostor pairs, `0.0020%` FMR resolution) and `grouping_cal` calibration splits, committed all clean-tree `docs/eval/v1.3.1*.json`, baseline, and ablation records, and hardened `FaceEvalHarnessTests` with anchored table-row Regex doc checks and non-circular floor assertions.
+- **Verification log & synthetic screenshot provenance**: added [docs/VERIFICATION.md](docs/VERIFICATION.md) recording every clean-tree build, TRX test run, `FaceEval` run, Rule 17 revert proof, and delegated owner decision, plus [docs/images/PROVENANCE.md](docs/images/PROVENANCE.md) documenting the exact generator, model (`gemini-3.1-flash-image`), date (`2026-12-07`), prompts, and licence notes for `docs/images/face-subjects.png`.
+- **Code coverage collector**: added MIT-licensed `coverlet.collector` (`10.1.1`) in `Directory.Packages.props` and `tests/MediaPlayer.Tests` so `--collect:"XPlat Code Coverage"` produces real `coverage.cobertura.xml` reports.
+
+### Changed
+- **Recovered `v1.3.0` quality-gate coverage regression & restored `>= v1.2.0` accuracy floors**: restored `tools/FaceEval/accuracy-floor.json` to at or above `v1.2.0` (`ead1457`) on all 11 original keys plus `0.08`/`0.06` ECE ceilings and `0.85` gender coverage, then evaluated four clean-tree one-change-at-a-time ablations on pinned `test_125` (`n = 699`):
+  1. Removed the discontinuous `yawRatio > 1.45` cliff in `FaceQualityScorer.ScorePose` (`+8.9 pts` gender top-1 `83.8% → 92.7%`, `+8.9 pts` gender coverage `84.7% → 93.6%`, `+9.1 pts` age ±1 `86.8% → 95.9%`).
+  2. Ran a clean held-out head-to-head of `ArcFaceScaled (zoom = 1.15)` vs `FairFaceFitted025 (zoom = 1.00)` (renamed from `DlibPadding025`) and kept `ArcFaceScaled (1.15)` as the default since differences sat within overlapping 95% CIs.
+  3. Refitted `FaceAttributeAggregator` temperatures and gender ensemble weight on disjoint `calibration_125` (`n = 685`: `1.26, 1.16, 2.46, 0.74, 0.78, 1.04`).
+  4. Reverted the scoring-set-tuned `<= 112 px` tile box cap and center-in-box rule (`OverlapsBaseDetection` now uses `IoMin >= 0.45`).
+  - **Official clean-tree `v1.3.1` metrics** (`7affb4d`, provisional single-machine local run on Honor MagicBook i5-1135G7 4 cores / 8 threads, Windows 10 Pro `10.0.19045`, passing all 21 restored floors): Detection `85.7%` F1 (`3.22 FPS` tiled scan, `12.16 FPS` live single-pass); Gender `97.0%` selective @ `91.1%` cov (`92.4%` E2E, ECE `0.006`); Race `81.1%` selective @ `74.8%` cov (`69.5%` E2E, ECE `0.033`); Age `62.8%` selective @ `85.0%` cov (`58.9%` E2E, `94.8%` ±1, MAE `4.72 yr`, ECE `0.028`); Grouping through `PlaylistFaceScanner` on `32 s+` synthetic clips: `100.0%` Pairwise/BCubed F1, `12/12` Pred/True, `0` unmatched/dropped/spurious, `5/5` edge cases.
+- **Physical-core ONNX thread tuning & streaming whole-video extraction**: capped ONNX Runtime `IntraOpNumThreads` to `clamp(ProcessorCount / 2, 1, 4)` with `session.intra_op.allow_spinning = "0"`, and switched seek-burst frame extraction to `IVideoFrameExtractor.ExtractFramesStreamingAsync` (`FfmpegVideoFrameExtractor.TryStreamSeekBurstsAsync`), disposing and deleting each BMP immediately to cap live decoded `Bitmap` memory at `<= 1` frame (~3.7 MB) on multi-hour clips while preserving exact PTS via `-copyts` + `metadata=mode=print`.
+- **Workflow alignment**: updated `.github/workflows/ci.yml` and `.github/workflows/release.yml` to resolve absolute `MEDIAPLAYER_SMOKE_EXE_PATH` and run full pinned `n = 700` `test_125` floor checks when CI is re-enabled.
+
+### Fixed
+- **Privacy, upgrade consent & data-loss defects (`D-1..D-4`, `D-7..D-10`, `D-20`)**:
+  - Enforced first-use consent across upgrades (`SettingsVersion = 4`), blocking restored face flags and live-loop model downloads until consent is accepted (`D-7`, `D-20`).
+  - Preserved stored and user-renamed `FaceSubjects` on **File > Clear Playlist...** and **Open Playlist** (`D-1`); only **Tools > Clear Face Data...** removes face data.
+  - Cancelled any in-flight `FaceScan` job and stopped the live loop before **Tools > Clear Face Data...** runs (`D-8`), and verified `PRAGMA wal_checkpoint(TRUNCATE)` returns `busy == 0` (`D-9`).
+  - Added `playlist.db` `user_version = 4` migration that re-encrypts any legacy `v1.0–v1.2` plaintext embedding blobs via Win32 `CryptProtectData` P/Invoke and runs `VACUUM` once, plus deterministic per-video relinking of `v1.2` user-edited subjects across ArcFace (512-d) → SFace (128-d) rescans (`D-10`, `N-10`).
+  - Persisted added playlist files immediately, stopped in-flight scans from resurrecting removed/cleared entries, and stopped first-launch upgrades from restoring historical removed rows (`D-2`, `D-3`, `D-4`).
+- **Live capture, strict model verification & benchmark scoring (`D-13`, `D-16`, `App2-B17`)**:
+  - Ran `PrintWindow` live frame capture on the UI thread with `MainForm.IsBlackFrame` detection that logs and surfaces a hardware-decode warning after 5 consecutive black frames, and switched live analysis to `FacialAnalyzer.CreateForLiveAnalysis`.
+  - Enforced uncached `FaceOnnxModelManager.VerifyModelFileStrict` inside every `FacialAnalyzer.Load*` and inside `YuNetFaceDetector` / `ScfrdFaceDetector` constructors.
+  - Penalized dropped ground-truth observations and spurious false-positive clusters in `EvalMetricsCalculator.ComputeClusteringMetrics` (`D-13`).
+- **Player, IPC, thumbnail, playlist & test defects (`D-5`, `D-6`, `D-6b`, `D-17..D-19`, `App1-A5`, `App1-B12`, `App1-E10`)**:
+  - Deduplicated concurrent `ThumbnailCache` generations per path with unique `*.<guid>.partial.png` temp files (`D-6b`).
+  - Preserved startup SQLite quarantine notices after `"Ready"` and added post-open corruption recovery to `DeleteFileAsync` / `ClearAllMediaFilesAsync` (`D-17`).
+  - Routed drag-and-drop and Explorer folder additions through `BackgroundWorkCoordinator` without cancelling active `MediaScan` jobs (`D-18`, `App1-A5`).
+  - Removed silent metadata stripping on JSON exports over 16 MB (throwing `InvalidDataException` instead) and reported `MaxEntries` truncation on drag-drop/Explorer imports (`D-19`, `App1-B8`).
+  - Armed `SingleInstanceChannel` synchronously in the constructor, added a 4 MB total payload cap and 10 s read timeout, and fixed 0-byte argument-less wake delivery (`App1-B12`).
+  - Made `fetch_eval_data.py` stdlib-importable for unit tests (`D-6`), resolved absolute smoke exe paths (`D-5`), added deterministic `TabIndex` ordering across `MainForm` (`App1-E10`), and added keyboard `Scroll` seeking tests for `SeekTrackBar` (`App1-A2`).
+
 ## [1.3.0] - 2026-12-07
+
+> **Post-release correction (2026-12-07 — superseded by `v1.3.1`):** `v1.3.0` (`665a4da`) was built and uploaded locally without GitHub Actions CI, SLSA provenance attestations, release floor gating, or a recorded test run on `665a4da`. Post-release review identified open privacy/data-loss defects (`D-1..D-11`, `D-16`, `D-20`), an unreported pose-cliff regression (`N-3`) that failed `v1.2.0` accuracy floors, unpinned FairFace rows-API downloads, and a scoring-set-tuned `<= 112 px` tile cap (`N-6`, `N-7`). All of these are resolved and verified in **`v1.3.1`** above.
 
 ### Added
 - **Permissive default face recognition (Apache-2.0 OpenCV SFace)**: added `face_recognition_sface_2021dec.onnx` (~37 MB, 128-d embeddings, pinned to immutable commit `48b10fa505aeb51fbd127fc60a5c660040e823b7` and SHA-256) as the default playlist-scan recognition model alongside commit-pinned MIT YuNet so default live detection and playlist face scans never require non-commercial InsightFace `buffalo_l` models.
@@ -28,6 +68,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Playback, playlist, thumbnails, DB recovery & keyboard bugs**: made Next/Previous follow the active filtered view; queued playlist additions arriving during an active scan; moved recursive folder enumeration into `BackgroundWorkCoordinator` and fixed an atomic queue-drain race in `Cancel(kind)`; ensured LibVLC callbacks never call `IsPlaying` on native threads; serialized drag seeks through `_playbackSemaphore`; reloaded evicted visible thumbnails from disk on scroll; recovered from post-open SQLite code-11/26 corruption with a status notice; preserved arrow/typing keys inside focused `ComboBox`es and keyboard `WM_CONTEXTMENU` (`lParam == -1`); added ellipses to dialog menu items; reported `MaxEntries` truncation on playlist import and bounded export.
 
 ## [1.2.0] - 2026-12-06
+
+> **Historical evaluation note (2026-12-07):** The `v1.2.0` detection and attribute percentages below came from an exploratory single-run evaluation without a committed JSON run record, and no committed record backs the `9.87 FPS` figure. See `docs/eval/baseline-ead1457.json` and `v1.3.1` (`docs/eval/v1.3.1.json`, [docs/face-analysis.md](docs/face-analysis.md)) for commit-pinned, clean-tree evaluations with 95% confidence intervals and warm-median timing.
 
 ### Added
 - **MIT-licensed OpenCV YuNet face detector (`face_detection_yunet_2023mar.onnx`, ~233 KB)**: adopted YuNet as the primary detector with `2×2` overlapping small-face tiling for offline playlist scanning (`85.1%` F1, `87.3%` recall, `96.7%` small-face F1, `0` negative FPs) and single-pass `640×640` live playback detection (`9.87 FPS`), keeping `det_10g.onnx` as an automatic offline fallback ([docs/decision-log.md](docs/decision-log.md)).
@@ -78,7 +120,8 @@ Initial public release of Media Player.
 - **Desktop integration, theming, and accessibility**: single-instance per-user named pipe forwarding, `MEDIAPLAYER_DATA_DIR` storage override, five WCAG-checked themes (Dark, Light, Cyberpunk, Retro, Frost) with matching Windows title bars, menus, scroll bars, headers, and DPI-aware vector icons, full session persistence, keyboard context menus (`Shift+F10` / `Apps`), and accessible control names.
 - **Help, security, and release automation**: keyboard shortcuts dialog (`F1`) with all 19 shortcuts, Open Log Folder, About dialog with version and license notices, `SECURITY.md`, bundled `LICENSE` and `THIRD-PARTY-NOTICES.txt` (including full LGPL-2.1 and Apache-2.0 texts), self-contained single-file `win-x64` publish profile, CI vulnerability gate, and automated tagged GitHub releases with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/mkduncan/Media-Player/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/mkduncan/Media-Player/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/mkduncan/Media-Player/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/mkduncan/Media-Player/compare/v1.0.0...v1.1.0

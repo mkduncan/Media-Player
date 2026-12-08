@@ -1,18 +1,20 @@
-# Manual Testing Record
+# Clean-Profile & UI-Automation Verification Record
 
-This document records clean-profile manual and live-application verification runs for Media Player releases. Automated unit, database, UI-control, and smoke tests run via `dotnet test MediaPlayer.sln`; the manual runs below cover live LibVLC rendering, Windows UI Automation, and user-facing release checks that unit tests cannot cover directly.
+This document records clean-profile UI-Automation-scripted and live-application verification runs for Media Player releases. Automated unit, database, UI-control, and smoke tests run via `dotnet test MediaPlayer.sln`; the clean-profile runs below cover live LibVLC rendering, Windows UI Automation (`System.Windows.Automation`), and user-facing release checks against the published single-file executable.
 
 ---
 
-## Release `v1.3.0` (Pre-Tag Local Verification, Commit `0482cd0`) — 2026-12-07
+## Historical Record: Release `v1.3.0` (UI-Automation-Scripted Pre-Tag Run on `0482cd0`, NOT the Released `665a4da` Archive) — 2026-12-07
 
-### Environment & Published Binary
+> **Post-release accuracy note (2026-12-07):** This walkthrough was UI-Automation-scripted against an earlier archive built at commit `0482cd0` (`SHA-256 = 60a9b213...`, pre-upgrade `ONNX Runtime 1.31.1` / `Microsoft.Data.Sqlite 10`). The archive later uploaded to GitHub Releases for `v1.3.0` (`SHA-256 = a142c84e...`, commit `665a4da`, `ONNX Runtime 1.32.0` / `Microsoft.Data.Sqlite 11.0.0`) was subsequently smoke-tested in [docs/VERIFICATION.md](VERIFICATION.md) Run 1 (`PASS`) and superseded by **`v1.3.1`** below.
+
+### Environment & Binary Tested (`0482cd0`)
 
 - **OS:** Microsoft Windows 10 Pro x64 (`Microsoft Windows NT 10.0.19045.0`)
-- **Binary tested:** Published self-contained single-file `win-x64` release archive `artifacts/publish/MediaPlayer-1.3.0-win-x64.zip` (`188.8 MB`, `SHA-256 = 60a9b213c4c8fe0645541bced6c45c61baabd08f86afbf229789f8d51b7b2c8d`), verified against `SHA256SUMS.txt` and extracted to a fresh directory (`MediaPlayer.exe`, `204.2 MB`, `LICENSE`, `THIRD-PARTY-NOTICES.txt`).
-- **Automated smoke check against published binary:** `SmokeTests.BuiltExecutable_StartsReachesReadyAndShutsDownCleanly` (`MEDIAPLAYER_SMOKE_EXE_PATH=artifacts/publish/win-x64/MediaPlayer.exe`) **PASSED**.
+- **Binary tested:** Pre-tag archive `MediaPlayer-1.3.0-win-x64.zip` (`188.8 MB`, `SHA-256 = 60a9b213c4c8fe0645541bced6c45c61baabd08f86afbf229789f8d51b7b2c8d`, commit `0482cd0`), extracted to a fresh directory (`MediaPlayer.exe`, `204.2 MB`, `LICENSE`, `THIRD-PARTY-NOTICES.txt`).
+- **Automated smoke check:** `SmokeTests.BuiltExecutable_StartsReachesReadyAndShutsDownCleanly` (`PASS` on `0482cd0` locally; later also verified on the actual released `a142c84e...` archive with an absolute `MEDIAPLAYER_SMOKE_EXE_PATH` in `docs/VERIFICATION.md` Run 1).
 - **Profile isolation:** Fresh empty `MEDIAPLAYER_DATA_DIR` per session (zero pre-existing `settings.json`, `playlist.db`, `DiskCache`, or `Models`).
-- **Sample media:** Four procedural H.264 abstract clips (`Mandelbrot Deep Zoom.mp4`, `Aurora Radial Pulse.mp4`, `Horizon Gradient Study.mp4`, `SMPTE HD Reference.mp4`) plus three studio multi-shot MP4 clips synthesized from AI-generated synthetic studio portraits (zero real-person photographs; `Single Subject Interview.mp4`, `Two-Person Dialogue.mp4` with dual English/Spanish audio tracks and `.srt` sidecar, and `Three-Person Studio Panel.mp4`).
+- **Sample media:** Four procedural H.264 abstract clips (`Mandelbrot Deep Zoom.mp4`, `Aurora Radial Pulse.mp4`, `Horizon Gradient Study.mp4`, `SMPTE HD Reference.mp4`) plus three studio multi-shot MP4 clips synthesized from synthetic AI-generated studio portraits (see [docs/images/PROVENANCE.md](images/PROVENANCE.md); `Single Subject Interview.mp4`, `Two-Person Dialogue.mp4` with dual English/Spanish audio tracks and `.srt` sidecar, and `Three-Person Studio Panel.mp4`).
 
 ### Executed Walkthrough Checks (`v1.3.0`)
 
@@ -26,7 +28,7 @@ This document records clean-profile manual and live-application verification run
 | 6 | **Full-attribute rescan & compound metadata filter** | Enabled **View > Estimate Age and Gender** and **View > Estimate Race / Ethnicity**, invoked **Tools > Rescan Playlist for Faces**, and verified exact `1 / 2 / 3` subject counts with pooled-CDF age intervals and calibrated confidences. Exercised `Playlist metadata filter`: `gender:female` -> `3`, `gender:male` -> `2`, `race:east` -> `1`, **Clear playlist filter** -> `3`. | **PASS** |
 | 7 | **Subject Manager rename & DPAPI embedding encryption** | Opened **Tools > Manage Face Subjects...**, renamed the first subject to `Elena Vance`, closed the dialog, and inspected `playlist.db`. Confirmed `FaceSubjects` persisted `DisplayName = 'Elena Vance'` (`IsUserEdited = 1`) and verified stored `EmbeddingBlob` headers begin with `4D5044500100000001000000D08C9DDF` (`"MPDP"` v1 envelope + Windows DPAPI `CRYPTPROTECT_BLOB`). | **PASS** |
 | 8 | **One-click `Clear Face Data` byte-level erasure & clean exit** | Invoked **Tools > Clear Face Data...** and confirmed `Yes`, then closed via `WM_CLOSE`. Confirmed exit code `0`, `FaceSubjects = 0`, `VideoFaceSubjects = 0`, `RemainingHashes = 0`, all `3` `MediaFiles` rows intact, and a raw binary scan of `playlist.db` confirmed `'Elena Vance'` was absent (`RawDbContainsDeletedName = False`). | **PASS** |
-| 9 | **Recaptured `1360×760` screenshots** | Captured and visually inspected refreshed `docs/images/main-window.png` (`Mandelbrot Deep Zoom.mp4`) and `docs/images/face-subjects.png` (100% synthetic AI studio portrait with accurate `1 / 2 / 3` subject counts and wide `SeekTrackBar`). | **PASS** |
+| 9 | **Recaptured `1360×760` screenshots** | Captured and visually inspected refreshed `docs/images/main-window.png` (`Mandelbrot Deep Zoom.mp4`) and `docs/images/face-subjects.png` (synthetic AI studio portrait documented in [docs/images/PROVENANCE.md](images/PROVENANCE.md) with accurate `1 / 2 / 3` subject counts and wide `SeekTrackBar`). | **PASS** |
 
 ### Not Covered in the Local `v1.3.0` Win10 Run
 
