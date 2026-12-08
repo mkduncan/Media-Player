@@ -411,6 +411,7 @@ namespace MediaPlayer
 		}
 
 		internal Task ScanDirectoryForTestsAsync(string directory) => ScanDirectoryAsync(directory);
+		internal void SetScannerForTests(MediaScanner scanner) => _scanner = scanner;
 
 		internal static async Task<DirectoryScanCollection> CollectVideoFilesRecursiveAsync(
 			string rootDirectory,

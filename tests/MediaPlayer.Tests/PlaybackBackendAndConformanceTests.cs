@@ -701,6 +701,10 @@ namespace MediaPlayer.Tests
 					using var backend = new FakePlaybackBackend();
 					using var form = new MainForm { SkipFileExistenceCheckForTests = true };
 					form.InitializeForTestsWithBackend(backend);
+					form.SetScannerForTests(new MediaScanner());
+
+					int jobsStarted = 0;
+					form.BackgroundWorkForTests.WorkStarted += _ => System.Threading.Interlocked.Increment(ref jobsStarted);
 
 					var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 					var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -730,6 +734,8 @@ namespace MediaPlayer.Tests
 					releaseFirst.TrySetResult();
 					StaTestHelper.WaitPumping(form.BackgroundWorkForTests.WaitForKindIdleAsync(BackgroundWorkKind.MediaScan, TimeSpan.FromSeconds(5)));
 					Assert.False(firstWasCancelled);
+					Assert.True(System.Threading.Volatile.Read(ref jobsStarted) >= 2,
+						$"App1-A5 regression: expected AddPathsAsync folder walk to run through BackgroundWorkCoordinator (jobsStarted={jobsStarted}).");
 				}
 				finally
 				{
