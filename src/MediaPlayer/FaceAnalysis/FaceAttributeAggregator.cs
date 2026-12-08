@@ -32,13 +32,14 @@ namespace MediaPlayer.FaceAnalysis
 	/// </summary>
 	public static class FaceAttributeAggregator
 	{
-		// Temperature-scaling constants fitted by NLL minimization on calibration_125 (FairFaceFitted025):
-		public const float RaceTemperature = 1.20f;
-		public const float FairFaceGenderTemperature = 1.10f;
+		// Temperature-scaling constants fitted by NLL minimization on calibration_125 (n=685, ArcFaceScaled zoom=1.15,
+		// recorded in docs/eval/v1.3.1-calibration-fit.json):
+		public const float RaceTemperature = 1.26f;
+		public const float FairFaceGenderTemperature = 1.16f;
 		public const float GenderAgeGenderTemperature = 2.46f;
-		public const float GenderEnsembleFairFaceWeight = 0.78f;
-		public const float GenderEnsembleTemperature = 0.80f;
-		public const float FairFaceAgeTemperature = 1.06f;
+		public const float GenderEnsembleFairFaceWeight = 0.74f;
+		public const float GenderEnsembleTemperature = 0.78f;
+		public const float FairFaceAgeTemperature = 1.04f;
 		public const float GenderAgeGaussianSigmaYears = 11.0f;
 		public const float GenderAgeGaussianTemperature = 1.62f;
 
@@ -59,7 +60,7 @@ namespace MediaPlayer.FaceAnalysis
 		/// <summary>
 		/// Returns calibrated 2-class canonical <c>[Female, Male]</c> gender probabilities for a single observation.
 		/// When both FairFace and <c>genderage.onnx</c> logits are available, computes the calibrated
-		/// log-linear ensemble (<c>0.78 * logP_FairFace + 0.22 * logP_GenderAge</c>, <c>T=0.80</c>).
+		/// log-linear ensemble (<c>0.74 * logP_FairFace + 0.26 * logP_GenderAge</c>, <c>T=0.78</c>).
 		/// </summary>
 		public static float[]? ComputeObservationGenderProbabilities(FaceObservation obs)
 		{
@@ -229,9 +230,10 @@ namespace MediaPlayer.FaceAnalysis
 
 		/// <summary>
 		/// Aggregates age across a subject's good-quality faces: computes quality-weighted mean log-probabilities
-		/// over the 9 age buckets for calibrated confidence and abstention, and always derives the age range
-		/// from the pooled bucket CDF (central 80% interval, 10th..90th percentile) with confidence equal to
-		/// the probability mass inside the reported range (never from quantiles of per-frame point means).
+		/// over the 9 age buckets for calibrated confidence and abstention, and derives the age range from
+		/// the pooled bucket CDF (central 80% interval, 10th..90th percentile) with confidence equal to the
+		/// probability mass inside the reported range for all ONNX-analyzed observations (falling back to
+		/// weighted quantiles only for legacy/synthetic observations that carry an integer age without logits).
 		/// </summary>
 		public static CalibratedAgeResult AggregateAge(IReadOnlyList<FaceObservation> subjectObservations)
 		{
