@@ -544,6 +544,15 @@ namespace MediaPlayer.Tests
 			// Distinct small face standing beside the large close-up face must be kept.
 			var adjacentSmallFace = new FaceBox(220f, 210f, 48f, 56f, 0.82f);
 			Assert.False(ScfrdFaceDetector.OverlapsBaseDetection(adjacentSmallFace, baseFaces));
+
+			// Tile box whose center falls barely inside the corner of a base box with low IoMin (< 0.45)
+			// must NOT be blindly dropped by a center-in-box rule (N-6).
+			var cornerSmallFace = new FaceBox(455f, 70f, 80f, 80f, 0.80f); // center (495,110) inside base, overlap 45x50 = 2250 / 6400 = 0.35 < 0.45
+			Assert.False(ScfrdFaceDetector.OverlapsBaseDetection(cornerSmallFace, baseFaces));
+
+			// ComputeMaxTileFacePx scales proportionally with content height (>= 140 px on 720p, not capped at 112 px).
+			Assert.True(ScfrdFaceDetector.ComputeMaxTileFacePx(new Rectangle(0, 0, 1280, 720)) >= 200f);
+			Assert.Equal(140f, ScfrdFaceDetector.ComputeMaxTileFacePx(new Rectangle(0, 0, 640, 480)), precision: 2);
 		}
 
 		// ----------------------------------------------------------------

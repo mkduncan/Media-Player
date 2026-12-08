@@ -89,8 +89,8 @@ namespace MediaPlayer.FaceAnalysis
 			merged.AddRange(baseDetections);
 
 			var tiles = ComputeOverlapTiles(contentRect, overlapFraction: 0.18f);
-			// Small-face tiles only rescue faces too small for the full-frame pass (<=112 px).
-			float maxTileFacePx = Math.Clamp(MathF.Min(contentRect.Width, contentRect.Height) * 0.16f, 64f, 112f);
+			// Tiled passes rescue small/medium faces missed after full-frame downscaling without over-capping partial large faces.
+			float maxTileFacePx = ComputeMaxTileFacePx(contentRect);
 
 			foreach (var tile in tiles)
 			{
@@ -160,9 +160,17 @@ namespace MediaPlayer.FaceAnalysis
 		}
 
 		/// <summary>
+		/// Maximum face side length (pixels) eligible to be added from the 2×2 tiled pass, keeping tiled
+		/// passes focused on small-to-medium faces missed after full-frame downscaling while allowing
+		/// recovery of faces larger than 112 px on high-resolution frames.
+		/// </summary>
+		internal static float ComputeMaxTileFacePx(Rectangle contentRect) =>
+			MathF.Max(140f, MathF.Min(contentRect.Width, contentRect.Height) * 0.28f);
+
+		/// <summary>
 		/// Returns true when a small-face tile detection is already covered by a full-frame base detection
-		/// (nested sub-face or shifted partial crop with IoMin >= 0.45 or center inside a base face box),
-		/// preventing tiled passes from emitting duplicate phantom faces on large close-ups.
+		/// (nested sub-face or shifted partial crop with IoMin >= 0.45), preventing tiled passes from emitting
+		/// duplicate faces on close-ups without suppressing distinct smaller faces near a base box corner.
 		/// </summary>
 		internal static bool OverlapsBaseDetection(FaceBox tileFace, IReadOnlyList<FaceBox> baseDetections)
 		{
@@ -177,9 +185,6 @@ namespace MediaPlayer.FaceAnalysis
 			{
 				return true;
 			}
-
-			float tileCx = tileRect.X + tileRect.Width * 0.5f;
-			float tileCy = tileRect.Y + tileRect.Height * 0.5f;
 
 			foreach (var baseFace in baseDetections)
 			{
@@ -198,7 +203,7 @@ namespace MediaPlayer.FaceAnalysis
 
 				float interArea = inter.Width * inter.Height;
 				float minArea = MathF.Min(tileArea, baseArea);
-				if ((interArea / minArea) >= 0.45f || baseRect.Contains(tileCx, tileCy))
+				if ((interArea / minArea) >= 0.45f)
 				{
 					return true;
 				}
