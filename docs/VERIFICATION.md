@@ -66,3 +66,14 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
      - Command: `dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --nologo --filter "FullyQualifiedName~Migration|FullyQualifiedName~Corruption|FullyQualifiedName~ClearAllFaceData" --logger "trx;LogFileName=sqlite305-665a4da.trx" --results-directory artifacts/verification-logs`
      - Outcome: **PASS** — `total=10, executed=10, passed=10, failed=0, skipped=0` (duration `14 s` test / `19.8 s` wall)
      - Log & TRX: `artifacts/verification-logs/sqlite305-665a4da.log`, `artifacts/verification-logs/sqlite305-665a4da.trx`
+
+### Run 2 — Step 2 Verification on `4fdf499` (D-5 Smoke Path, D-6 Stdlib Python Harness, Real `coverlet.collector` Coverage)
+
+- **Date:** 2026-12-07 (`22:38–22:44` local / `2026-12-08 03:38–03:44 UTC`)
+- **Commit:** `4fdf499` (clean working tree)
+- **D-6 Revert Proof (Rule 17):** Importing `665a4da:tools/FaceEval/fetch_eval_data.py` with `numpy`, `requests`, and `PIL` blocked in `sys.modules` exited `1` (`ModuleNotFoundError: import of numpy halted; None in sys.modules`).
+- **Release build:** `dotnet build MediaPlayer.sln -c Release -m:4 ...` -> **PASS** (`0 warnings`, `0 errors`, `208.4 s`, log: `artifacts/verification-logs/step2-4fdf499-build.log`).
+- **Targeted tests + `XPlat Code Coverage`:**
+  - Command: `dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --nologo --collect:"XPlat Code Coverage" --logger "trx;LogFileName=step2-4fdf499.trx" --results-directory artifacts/verification-logs/cov-4fdf499 --filter "FullyQualifiedName~ResolveBuiltExecutablePath|FullyQualifiedName~FetchEvalDataScript_EnforcesDisjointFastSplit"`
+  - Outcome: **PASS** — `total=2, executed=2, passed=2, failed=0, skipped=0` (`13 s` test / `91.7 s` wall with first Coverlet instrumentation)
+  - Coverage output verified: `coverage.cobertura.xml` (`3,630,384` bytes), log: `artifacts/verification-logs/step2-4fdf499-test.log`.
