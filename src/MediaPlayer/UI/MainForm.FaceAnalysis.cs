@@ -42,8 +42,12 @@ namespace MediaPlayer
 		[System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
 		internal Func<string, bool>? FaceConsentPromptOverride { get; set; }
 
-		/// <summary>Optional test seam observing whether a model preparation or face scan was initiated.</summary>
+		/// <summary>Optional test seam observing whether consent has been accepted.</summary>
 		internal bool FaceConsentAccepted => _faceAnalysisConsentAccepted;
+		internal bool FaceAnalysisEnabledForTests => _faceAnalysisEnabled;
+		internal bool FaceModelSetupStartedForTests => _faceModelSetupTask != null;
+		internal bool FaceLiveWorkerRunningForTests => _faceAnalysisWorker is { IsCompleted: false };
+		internal BackgroundWorkCoordinator BackgroundWorkForTests => _backgroundWork;
 
 		internal static string BuildFaceConsentNoticeText() =>
 			"Optional on-device face analysis can detect faces, compute numeric face identity embeddings, " +
@@ -52,8 +56,8 @@ namespace MediaPlayer
 			"• All inference runs locally on this device; no frames or embeddings are uploaded.\n" +
 			"• Embeddings are encrypted at rest for your Windows user account (DPAPI) in playlist.db; " +
 			"subject names and attribute tags are stored locally under %LocalAppData%\\MediaPlayer\\.\n" +
-			"• You can permanently erase all stored face data at any time via Tools > Clear Face Data... " +
-			"(note: manually exported JSON playlists and CSV files are not modified).\n\n" +
+			"• You can erase stored face data at any time via Tools > Clear Face Data... " +
+			"(overwriting freed database pages and truncating the WAL; manually exported JSON playlists and CSV files are not modified).\n\n" +
 			"Model Downloads & Licences:\n" +
 			"• Models are downloaded on demand and verified by SHA-256.\n" +
 			"• OpenCV YuNet (MIT) and OpenCV SFace (Apache-2.0) are permissively licensed.\n" +
@@ -366,6 +370,28 @@ namespace MediaPlayer
 			int playlistDbCleared = 0;
 			int cacheDbCleared = 0;
 
+			// D-8: Stop live face analysis and cancel/drain any active or queued FaceScan job BEFORE erasing databases,
+			// so an in-flight scan cannot re-write subjects or tags after Clear Face Data completes.
+			CancelFaceModelSetup();
+			StopFaceAnalysisWorker(waitForDrain: true);
+			_faceTrackAssigner?.Reset();
+			UiHelpers.SafeInvoke(this, () =>
+			{
+				if (_faceOverlayForm != null && !_faceOverlayForm.IsDisposed)
+				{
+					_faceOverlayForm.Items = Array.Empty<FaceOverlayItem>();
+					_faceOverlayForm.Invalidate();
+				}
+			}, "ClearFaceDataStopOverlay");
+
+			_backgroundWork.Cancel(BackgroundWorkKind.FaceScan);
+			bool scanDrained = await _backgroundWork.WaitForKindIdleAsync(BackgroundWorkKind.FaceScan, TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+			if (!scanDrained)
+			{
+				errors.Add("Active face scan did not stop within the cancellation timeout.");
+				return (0, errors);
+			}
+
 			if (_playlistDatabase != null)
 			{
 				try
@@ -443,6 +469,11 @@ namespace MediaPlayer
 		internal void StartPlaylistFaceScan(bool forceRescan = false, bool triggeredAutomatically = false)
 		{
 			if (_isClosing) return;
+
+			if (triggeredAutomatically && !_faceAnalysisConsentAccepted)
+			{
+				return;
+			}
 
 			if (!EnsureFaceAnalysisConsent("Scan Playlist for Faces"))
 			{
@@ -825,7 +856,7 @@ namespace MediaPlayer
 		/// <summary>Starts model preparation unless it is already running; at most one setup runs at a time.</summary>
 		private void EnsureFaceModelsAndStartLoop()
 		{
-			if (_isClosing || _faceModelSetupTask is { IsCompleted: false }) return;
+			if (_isClosing || !_faceAnalysisConsentAccepted || _faceModelSetupTask is { IsCompleted: false }) return;
 			_faceModelSetupCts?.Dispose();
 			_faceModelSetupCts = CancellationTokenSource.CreateLinkedTokenSource(_formCts.Token);
 			_faceModelSetupCts.CancelAfter(TimeSpan.FromMinutes(45));
@@ -1030,7 +1061,7 @@ namespace MediaPlayer
 
 		private void StartFaceAnalysisWorker()
 		{
-			if (!_faceAnalysisEnabled || _isClosing)
+			if (!_faceAnalysisEnabled || !_faceAnalysisConsentAccepted || _isClosing)
 			{
 				return;
 			}
@@ -1323,6 +1354,12 @@ namespace MediaPlayer
 			_faceOverlayClearedWhileIdle = false;
 			_lastFaceOverlayHash = string.Empty;
 			_faceTrackAssigner?.Reset();
+
+			if (!_faceAnalysisConsentAccepted)
+			{
+				SyncFaceOverlayLayout();
+				return;
+			}
 
 			if (_faceAnalysisEnabled && _facialAnalyzer != null && _facialAnalyzer.HasWorkingDetector)
 			{

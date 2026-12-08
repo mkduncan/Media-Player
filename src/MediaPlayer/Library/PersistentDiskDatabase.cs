@@ -182,8 +182,11 @@ namespace MediaPlayer
 					using (var directories = new SqliteCommand("DELETE FROM DirectoryCache", _connection, txn)) directories.ExecuteNonQuery();
 					txn.Commit();
 				}
-				using var compact = new SqliteCommand("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);", _connection);
-				await compact.ExecuteNonQueryAsync().ConfigureAwait(false);
+				using (var vacuum = new SqliteCommand("VACUUM;", _connection))
+				{
+					await vacuum.ExecuteNonQueryAsync().ConfigureAwait(false);
+				}
+				PlaylistDatabase.CheckpointWalTruncateOrThrow(_connection);
 				return true;
 			}).ConfigureAwait(false);
 		}
@@ -255,10 +258,11 @@ namespace MediaPlayer
 					txn.Commit();
 				}
 
-				using (var compact = new SqliteCommand("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);", _connection))
+				using (var vacuum = new SqliteCommand("VACUUM;", _connection))
 				{
-					compact.ExecuteNonQuery();
+					vacuum.ExecuteNonQuery();
 				}
+				PlaylistDatabase.CheckpointWalTruncateOrThrow(_connection);
 
 				return Task.FromResult(count);
 			}).ConfigureAwait(false);

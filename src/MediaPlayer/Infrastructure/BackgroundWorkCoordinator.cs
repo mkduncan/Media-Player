@@ -200,6 +200,41 @@ namespace MediaPlayer
 			}
 		}
 
+		/// <summary>Asynchronously waits until no active or queued jobs of <paramref name="kind"/> remain.</summary>
+		public async Task<bool> WaitForKindIdleAsync(BackgroundWorkKind kind, TimeSpan timeout)
+		{
+			if (!IsBusy(kind)) return true;
+
+			var deadline = Environment.TickCount64 + (long)Math.Max(1, timeout.TotalMilliseconds);
+			while (IsBusy(kind))
+			{
+				long remainingMs = deadline - Environment.TickCount64;
+				if (remainingMs <= 0) return !IsBusy(kind);
+
+				var stepCompleted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+				void Handler(BackgroundWorkHandle handle, Exception? _)
+				{
+					if (handle.Kind == kind)
+					{
+						stepCompleted.TrySetResult(true);
+					}
+				}
+
+				WorkCompleted += Handler;
+				try
+				{
+					if (!IsBusy(kind)) return true;
+					await Task.WhenAny(stepCompleted.Task, Task.Delay((int)Math.Min(remainingMs, 100))).ConfigureAwait(false);
+				}
+				finally
+				{
+					WorkCompleted -= Handler;
+				}
+			}
+
+			return true;
+		}
+
 		public void Dispose()
 		{
 			if (_disposed) return;

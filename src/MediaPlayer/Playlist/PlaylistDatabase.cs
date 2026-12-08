@@ -12,7 +12,7 @@ namespace MediaPlayer
 {
 	public sealed class PlaylistDatabase : IDisposable
 	{
-		public const int CurrentSchemaVersion = 3;
+		public const int CurrentSchemaVersion = 4;
 
 		private readonly string _dbPath;
 		private SqliteConnection? _connection;
@@ -84,6 +84,17 @@ namespace MediaPlayer
 			{
 				initCmd.ExecuteNonQuery();
 			}
+
+			int priorSchemaVersion = 0;
+			using (var verQuery = new SqliteCommand("PRAGMA user_version;", _connection))
+			{
+				var rawVer = verQuery.ExecuteScalar();
+				if (rawVer != null && rawVer != DBNull.Value)
+				{
+					priorSchemaVersion = Convert.ToInt32(rawVer);
+				}
+			}
+
 			using var txn = _connection.BeginTransaction();
 			try
 			{
@@ -96,7 +107,8 @@ namespace MediaPlayer
 						LastPlayed TEXT,
 						FaceScanHash TEXT,
 						FaceSubjectsSummary TEXT,
-						Metadata TEXT
+						Metadata TEXT,
+						InPlaylist INTEGER NOT NULL DEFAULT 1
 					);";
 				using var cmd = new SqliteCommand(createTable, _connection, txn);
 				cmd.ExecuteNonQuery();
@@ -104,6 +116,14 @@ namespace MediaPlayer
 				EnsureColumnExists("MediaFiles", "FaceScanHash", "TEXT", txn);
 				EnsureColumnExists("MediaFiles", "FaceSubjectsSummary", "TEXT", txn);
 				EnsureColumnExists("MediaFiles", "Metadata", "TEXT", txn);
+				bool addedInPlaylist = EnsureColumnExists("MediaFiles", "InPlaylist", "INTEGER NOT NULL DEFAULT 1", txn);
+				if (addedInPlaylist && priorSchemaVersion < 3)
+				{
+					// D-4: Legacy v1.0-v1.2 databases never pruned MediaFiles on Remove/Clear, so mark accumulated
+					// pre-v1.3 history rows as inactive (InPlaylist = 0) instead of restoring stale history on upgrade.
+					using var markLegacy = new SqliteCommand("UPDATE MediaFiles SET InPlaylist = 0;", _connection, txn);
+					markLegacy.ExecuteNonQuery();
+				}
 				using (var idx = new SqliteCommand("CREATE INDEX IF NOT EXISTS idx_media_filename ON MediaFiles(Filename)", _connection, txn)) idx.ExecuteNonQuery();
 				using (var idxHash = new SqliteCommand("CREATE INDEX IF NOT EXISTS idx_media_facescanhash ON MediaFiles(FaceScanHash)", _connection, txn)) idxHash.ExecuteNonQuery();
 				using (var idxSubj = new SqliteCommand("CREATE INDEX IF NOT EXISTS idx_media_facesubjects ON MediaFiles(FaceSubjectsSummary)", _connection, txn)) idxSubj.ExecuteNonQuery();
@@ -160,7 +180,6 @@ namespace MediaPlayer
 				EnsureColumnExists("VideoFaceSubjects", "Race", "TEXT NOT NULL DEFAULT ''", txn);
 				EnsureColumnExists("VideoFaceSubjects", "RaceConfidence", "REAL NOT NULL DEFAULT 0", txn);
 				EnsureColumnExists("VideoFaceSubjects", "RaceUncertain", "INTEGER NOT NULL DEFAULT 0", txn);
-				using (var verCmd = new SqliteCommand($"PRAGMA user_version = {CurrentSchemaVersion};", _connection, txn)) verCmd.ExecuteNonQuery();
 				txn.Commit();
 			}
 			catch (Exception ex)
@@ -174,9 +193,109 @@ namespace MediaPlayer
 
 				throw;
 			}
+
+			if (priorSchemaVersion < CurrentSchemaVersion)
+			{
+				// Re-encrypt any legacy v1.0-v1.3.0 plaintext embeddings at rest with Windows DPAPI and VACUUM once before advancing user_version.
+				ReencryptLegacyPlaintextEmbeddingsCore();
+				using var verCmd = new SqliteCommand($"PRAGMA user_version = {CurrentSchemaVersion};", _connection);
+				verCmd.ExecuteNonQuery();
+			}
 		}
 
-		private void EnsureColumnExists(string tableName, string columnName, string columnType, SqliteTransaction txn)
+		private void ReencryptLegacyPlaintextEmbeddingsCore()
+		{
+			if (!OperatingSystem.IsWindows() || _connection == null) return;
+
+			var legacySubjects = new List<(string Key, byte[] ProtectedBlob)>();
+			using (var selFs = new SqliteCommand("SELECT SubjectKey, EmbeddingBlob FROM FaceSubjects WHERE EmbeddingBlob IS NOT NULL AND length(EmbeddingBlob) > 0;", _connection))
+			using (var reader = selFs.ExecuteReader())
+			{
+				while (reader.Read())
+				{
+					var key = reader.GetString(0);
+					var blob = (byte[])reader.GetValue(1);
+					if (!FaceSubjectRegistry.IsProtectedEmbeddingBlob(blob))
+					{
+						var floats = FaceSubjectRegistry.DeserializeEmbedding(blob);
+						if (floats.Length > 0)
+						{
+							legacySubjects.Add((key, FaceSubjectRegistry.SerializeEmbedding(floats)));
+						}
+					}
+				}
+			}
+
+			var legacyVideoSubjects = new List<(string FilePath, int LocalId, byte[] ProtectedBlob)>();
+			using (var selVfs = new SqliteCommand("SELECT FilePath, LocalSubjectId, EmbeddingBlob FROM VideoFaceSubjects WHERE EmbeddingBlob IS NOT NULL AND length(EmbeddingBlob) > 0;", _connection))
+			using (var reader = selVfs.ExecuteReader())
+			{
+				while (reader.Read())
+				{
+					var path = reader.GetString(0);
+					var localId = reader.GetInt32(1);
+					var blob = (byte[])reader.GetValue(2);
+					if (!FaceSubjectRegistry.IsProtectedEmbeddingBlob(blob))
+					{
+						var floats = FaceSubjectRegistry.DeserializeEmbedding(blob);
+						if (floats.Length > 0)
+						{
+							legacyVideoSubjects.Add((path, localId, FaceSubjectRegistry.SerializeEmbedding(floats)));
+						}
+					}
+				}
+			}
+
+			if (legacySubjects.Count == 0 && legacyVideoSubjects.Count == 0) return;
+
+			using (var secCmd = new SqliteCommand("PRAGMA secure_delete = ON;", _connection))
+			{
+				secCmd.ExecuteNonQuery();
+			}
+
+			using (var migTxn = _connection.BeginTransaction())
+			{
+				if (legacySubjects.Count > 0)
+				{
+					using var updFs = new SqliteCommand("UPDATE FaceSubjects SET EmbeddingBlob = @Blob WHERE SubjectKey = @Key;", _connection, migTxn);
+					var pBlob = updFs.Parameters.Add("@Blob", SqliteType.Blob);
+					var pKey = updFs.Parameters.Add("@Key", SqliteType.Text);
+					foreach (var (key, prot) in legacySubjects)
+					{
+						pBlob.Value = prot;
+						pKey.Value = key;
+						updFs.ExecuteNonQuery();
+					}
+				}
+
+				if (legacyVideoSubjects.Count > 0)
+				{
+					using var updVfs = new SqliteCommand("UPDATE VideoFaceSubjects SET EmbeddingBlob = @Blob WHERE FilePath = @FilePath AND LocalSubjectId = @LocalId;", _connection, migTxn);
+					var pBlob = updVfs.Parameters.Add("@Blob", SqliteType.Blob);
+					var pPath = updVfs.Parameters.Add("@FilePath", SqliteType.Text);
+					var pId = updVfs.Parameters.Add("@LocalId", SqliteType.Integer);
+					foreach (var (path, localId, prot) in legacyVideoSubjects)
+					{
+						pBlob.Value = prot;
+						pPath.Value = path;
+						pId.Value = localId;
+						updVfs.ExecuteNonQuery();
+					}
+				}
+
+				migTxn.Commit();
+			}
+
+			using (var vac = new SqliteCommand("VACUUM;", _connection))
+			{
+				vac.ExecuteNonQuery();
+			}
+			CheckpointWalTruncateOrThrow(_connection);
+			Logger.Log(Logger.Level.Info,
+				$"Migrated {legacySubjects.Count} FaceSubjects and {legacyVideoSubjects.Count} VideoFaceSubjects legacy plaintext embeddings to Windows DPAPI.");
+		}
+
+		private bool EnsureColumnExists(string tableName, string columnName, string columnType, SqliteTransaction txn)
 		{
 			using var cmd = new SqliteCommand($"PRAGMA table_info({tableName});", _connection, txn);
 			using var reader = cmd.ExecuteReader();
@@ -186,9 +305,10 @@ namespace MediaPlayer
 				var name = reader["name"]?.ToString();
 				if (!string.IsNullOrWhiteSpace(name)) columns.Add(name);
 			}
-			if (columns.Contains(columnName)) return;
+			if (columns.Contains(columnName)) return false;
 			using var alter = new SqliteCommand($"ALTER TABLE {tableName} ADD COLUMN {columnName} {columnType};", _connection, txn);
 			alter.ExecuteNonQuery();
+			return true;
 		}
 
 		private static bool IsCorruptionError(SqliteException ex) =>
@@ -242,8 +362,8 @@ namespace MediaPlayer
 					{
 						using var txn = _connection!.BeginTransaction();
 						const string sql = @"
-							INSERT OR REPLACE INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata)
-							VALUES (@FilePath, @Filename, @Directory, @DurationMs, @LastPlayed, @FaceScanHash, @FaceSubjectsSummary, @Metadata);";
+							INSERT OR REPLACE INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata, InPlaylist)
+							VALUES (@FilePath, @Filename, @Directory, @DurationMs, @LastPlayed, @FaceScanHash, @FaceSubjectsSummary, @Metadata, 1);";
 						using var cmd = new SqliteCommand(sql, _connection, txn);
 						var filePathParam = cmd.Parameters.Add("@FilePath", SqliteType.Text);
 						var filenameParam = cmd.Parameters.Add("@Filename", SqliteType.Text);
@@ -323,7 +443,7 @@ namespace MediaPlayer
 					results.Clear();
 					try
 					{
-						const string sql = "SELECT FilePath, Filename, Directory, DurationMs, Metadata FROM MediaFiles ORDER BY rowid ASC;";
+						const string sql = "SELECT FilePath, Filename, Directory, DurationMs, Metadata FROM MediaFiles WHERE InPlaylist = 1 ORDER BY rowid ASC;";
 						using var cmd = new SqliteCommand(sql, _connection);
 						using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
 						while (await reader.ReadAsync().ConfigureAwait(false))
@@ -470,7 +590,10 @@ namespace MediaPlayer
 			}
 		}
 
-		/// <summary>Removes all saved playlist rows (and their per-video face links and orphaned face subjects).</summary>
+		/// <summary>
+		/// Removes all active playlist entries from <c>MediaFiles</c> without deleting stored face subjects
+		/// or user-renamed subject records (face data erasure is handled exclusively by <see cref="ClearAllFaceDataAsync"/>).
+		/// </summary>
 		public async Task<int> ClearAllMediaFilesAsync()
 		{
 			if (_disposed) return 0;
@@ -479,21 +602,12 @@ namespace MediaPlayer
 			{
 				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
 				acquired = true;
-				using (var sec = new SqliteCommand("PRAGMA secure_delete = ON;", _connection))
-				{
-					sec.ExecuteNonQuery();
-				}
 				using var txn = _connection!.BeginTransaction();
 				int deleted;
 				using (var delMedia = new SqliteCommand("DELETE FROM MediaFiles;", _connection, txn))
 				{
 					deleted = delMedia.ExecuteNonQuery();
 				}
-				using (var delVfs = new SqliteCommand("DELETE FROM VideoFaceSubjects;", _connection, txn))
-				{
-					delVfs.ExecuteNonQuery();
-				}
-				PruneOrphanedFaceSubjectsCore(txn, includeUserEdited: true);
 				txn.Commit();
 				return deleted;
 			}
@@ -609,6 +723,43 @@ namespace MediaPlayer
 						if (sameVideoMatches.ContainsKey(cand.SubjIdx)) continue;
 						if (!usedCanonicalKeys.Add(cand.CanonicalKey)) continue;
 						sameVideoMatches[cand.SubjIdx] = cand.CanonicalKey;
+					}
+
+					// 1b. D-10 cross-model upgrade migration (e.g. 512-d ArcFace -> 128-d SFace):
+					// When a video's prior user-edited subjects have a different embedding dimension than the new
+					// recognizer, preserve user-assigned names by deterministic 1-to-1 rank match (LocalSubjectId asc)
+					// and migrate their stored embedding to the new model's dimension.
+					var unmatchedLegacyUserEdited = priorVideoRows
+						.OrderBy(r => r.LocalSubjectId)
+						.Select(r => (Prior: r, Canonical: FaceSubjectRegistry.ResolveCanonicalKey(r.SubjectKey, allSubjects)))
+						.Where(x =>
+							!usedCanonicalKeys.Contains(x.Canonical) &&
+							allSubjects.TryGetValue(x.Canonical, out var rec) &&
+							(rec.IsUserEdited || !string.IsNullOrWhiteSpace(rec.DisplayName)))
+						.ToList();
+
+					if (unmatchedLegacyUserEdited.Count > 0)
+					{
+						var unmatchedNewIndices = Enumerable.Range(0, subjects.Count)
+							.Where(idx => !sameVideoMatches.ContainsKey(idx) && subjects[idx].CentroidEmbedding.Length > 0)
+							.OrderBy(idx => subjects[idx].SubjectId)
+							.ToList();
+
+						int newCursor = 0;
+						foreach (var legacy in unmatchedLegacyUserEdited)
+						{
+							while (newCursor < unmatchedNewIndices.Count)
+							{
+								int idx = unmatchedNewIndices[newCursor++];
+								if (legacy.Prior.Embedding.Length > 0 &&
+									legacy.Prior.Embedding.Length != subjects[idx].CentroidEmbedding.Length &&
+									usedCanonicalKeys.Add(legacy.Canonical))
+								{
+									sameVideoMatches[idx] = legacy.Canonical;
+									break;
+								}
+							}
+						}
 					}
 				}
 
@@ -1136,10 +1287,12 @@ namespace MediaPlayer
 				}
 
 				// Compact and truncate WAL so deleted embeddings and names do not remain in free pages or -wal files.
-				using (var compact = new SqliteCommand("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);", _connection))
+				// D-9: Verify the wal_checkpoint(TRUNCATE) result row (busy == 0) instead of ignoring silent busy failures.
+				using (var vacuum = new SqliteCommand("VACUUM;", _connection))
 				{
-					compact.ExecuteNonQuery();
+					vacuum.ExecuteNonQuery();
 				}
+				CheckpointWalTruncateOrThrow(_connection);
 
 				DeleteCorruptDatabaseCopies(_dbPath);
 				return cleanedCount;
@@ -1152,6 +1305,80 @@ namespace MediaPlayer
 			finally
 			{
 				if (acquired) _semaphore.Release();
+			}
+		}
+
+		/// <summary>
+		/// Executes <c>PRAGMA wal_checkpoint(TRUNCATE)</c>, inspects the returned <c>(busy, log, checkpointed)</c>
+		/// row, retries briefly if busy, and throws <see cref="IOException"/> if the WAL could not be truncated (D-9).
+		/// </summary>
+		internal static void CheckpointWalTruncateOrThrow(SqliteConnection connection, int maxAttempts = 4)
+		{
+			int originalBusyTimeoutMs = Constants.DatabaseCommandTimeoutSeconds * 1000;
+			try
+			{
+				using var readBusy = new SqliteCommand("PRAGMA busy_timeout;", connection);
+				var raw = readBusy.ExecuteScalar();
+				if (raw != null && raw != DBNull.Value)
+				{
+					originalBusyTimeoutMs = Convert.ToInt32(raw);
+				}
+			}
+			catch
+			{
+				// Fall back to default timeout on restore.
+			}
+
+			try
+			{
+				using (var setShort = new SqliteCommand("PRAGMA busy_timeout = 150;", connection))
+				{
+					setShort.ExecuteNonQuery();
+				}
+
+				int lastBusy = 0;
+				int lastLog = 0;
+				int lastCheckpointed = 0;
+				for (int attempt = 0; attempt < Math.Max(1, maxAttempts); attempt++)
+				{
+					using var cmd = new SqliteCommand("PRAGMA wal_checkpoint(TRUNCATE);", connection)
+					{
+						CommandTimeout = 2
+					};
+					using var reader = cmd.ExecuteReader();
+					if (!reader.Read())
+					{
+						return;
+					}
+
+					lastBusy = reader.IsDBNull(0) ? 0 : reader.GetInt32(0);
+					lastLog = reader.FieldCount > 1 && !reader.IsDBNull(1) ? reader.GetInt32(1) : 0;
+					lastCheckpointed = reader.FieldCount > 2 && !reader.IsDBNull(2) ? reader.GetInt32(2) : 0;
+					if (lastBusy == 0 && (lastLog <= 0 || lastCheckpointed >= lastLog))
+					{
+						return;
+					}
+
+					if (attempt + 1 < maxAttempts)
+					{
+						Thread.Sleep(40);
+					}
+				}
+
+				throw new IOException(
+					$"WAL checkpoint could not truncate the write-ahead log (busy={lastBusy}, log={lastLog}, checkpointed={lastCheckpointed}).");
+			}
+			finally
+			{
+				try
+				{
+					using var restoreBusy = new SqliteCommand($"PRAGMA busy_timeout = {originalBusyTimeoutMs};", connection);
+					restoreBusy.ExecuteNonQuery();
+				}
+				catch
+				{
+					// Best-effort restore.
+				}
 			}
 		}
 

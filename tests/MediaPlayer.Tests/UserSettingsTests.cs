@@ -128,7 +128,7 @@ namespace MediaPlayer.Tests
 		public void FaceAnalysisSwitches_DefaultToFalse()
 		{
 			var defaults = new UserSettings();
-			Assert.Equal("3", defaults.SettingsVersion);
+			Assert.Equal(UserSettings.CurrentSettingsVersion.ToString(System.Globalization.CultureInfo.InvariantCulture), defaults.SettingsVersion);
 			Assert.False(defaults.FaceAnalysisEnabled);
 			Assert.False(defaults.FaceAnalysisEstimateAgeGender);
 			Assert.False(defaults.FaceAnalysisEstimateRace);
@@ -194,7 +194,7 @@ namespace MediaPlayer.Tests
 				File.WriteAllText(path, legacyJson);
 
 				var loaded = UserSettings.LoadFromPath(path);
-				Assert.Equal("3", loaded.SettingsVersion);
+				Assert.Equal(UserSettings.CurrentSettingsVersion.ToString(System.Globalization.CultureInfo.InvariantCulture), loaded.SettingsVersion);
 				Assert.True(loaded.FaceAnalysisEnabled);
 				Assert.Equal(expectedAgeGender, loaded.FaceAnalysisEstimateAgeGender);
 				Assert.Equal(expectedRace, loaded.FaceAnalysisEstimateRace);

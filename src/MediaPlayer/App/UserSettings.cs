@@ -18,8 +18,8 @@ namespace MediaPlayer
 
 	public sealed class UserSettings
 	{
-		public const int CurrentSettingsVersion = 3;
-		public string SettingsVersion { get; set; } = "3";
+		public const int CurrentSettingsVersion = 4;
+		public string SettingsVersion { get; set; } = "4";
 		public UITheme Theme { get; set; } = UITheme.ModernDark;
 		public int VolumePercent { get; set; } = Constants.DefaultVolumePercent;
 		public bool IsMuted { get; set; }
@@ -92,10 +92,11 @@ namespace MediaPlayer
 
 		internal void MigrateLegacySettings()
 		{
-			if (int.TryParse(SettingsVersion, out var parsedVersion) && parsedVersion > CurrentSettingsVersion)
+			bool hasNewerVersion = int.TryParse(SettingsVersion, out var parsedVersion) && parsedVersion > CurrentSettingsVersion;
+			if (hasNewerVersion)
 			{
 				Logger.Log(Logger.Level.Warning,
-					$"Settings file declares version '{SettingsVersion}', newer than supported version {CurrentSettingsVersion}; unknown fields were ignored.");
+					$"Settings file declares version '{SettingsVersion}', newer than supported version {CurrentSettingsVersion}; unknown fields were ignored and version tag preserved.");
 			}
 
 			if (FaceAnalysisEstimateAttributes.HasValue)
@@ -113,7 +114,10 @@ namespace MediaPlayer
 				: 1.0f;
 			VolumePercent = Math.Clamp(VolumePercent, 0, 100);
 
-			SettingsVersion = CurrentSettingsVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);
+			if (!hasNewerVersion)
+			{
+				SettingsVersion = CurrentSettingsVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);
+			}
 		}
 
 		public void Save()

@@ -1048,7 +1048,12 @@ namespace MediaPlayer
 
 	private async Task ConfirmAndClearPlaylistAsync()
 	{
-		if (MessageBox.Show(this, "Clear the entire playlist?", "Clear Playlist", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+		if (MessageBox.Show(
+			this,
+			"Remove all items from the current playlist?\n\nYour media files on disk and any saved face subjects (managed under Tools > Clear Face Data...) will not be deleted.",
+			"Clear Playlist",
+			MessageBoxButtons.YesNo,
+			MessageBoxIcon.Question) == DialogResult.Yes)
 		{
 			await ClearPlaylistAsync();
 		}

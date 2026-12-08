@@ -10,9 +10,14 @@ namespace MediaPlayer
 	public sealed partial class MainForm
 	{
 		private System.Windows.Forms.Timer? _settingsSaveDebounceTimer;
+		private string? _preservedHigherSettingsVersion;
 
 		private void ApplyUserSettings(UserSettings settings)
 		{
+			_preservedHigherSettingsVersion =
+				int.TryParse(settings.SettingsVersion, out var loadedVersion) && loadedVersion > UserSettings.CurrentSettingsVersion
+					? settings.SettingsVersion
+					: null;
 			lock (_stateLock)
 			{
 				_shuffleMode = settings.ShuffleMode;
@@ -26,18 +31,27 @@ namespace MediaPlayer
 			_lastScannedDirectory = settings.LastScannedDirectory;
 			_faceAnalysisShowBoxes = settings.FaceAnalysisShowBoxes;
 			_faceAnalysisShowBoxesMenuItem.Checked = settings.FaceAnalysisShowBoxes;
-			_faceAnalysisEstimateAgeGender = settings.FaceAnalysisEstimateAgeGender;
-			_faceAnalysisAgeGenderMenuItem.Checked = settings.FaceAnalysisEstimateAgeGender;
-			_faceAnalysisEstimateRace = settings.FaceAnalysisEstimateRace;
-			_faceAnalysisRaceMenuItem.Checked = settings.FaceAnalysisEstimateRace;
-			_faceAnalysisAutoScanPlaylist = settings.FaceAnalysisAutoScanPlaylist;
-			_faceAnalysisAutoScanMenuItem.Checked = settings.FaceAnalysisAutoScanPlaylist;
-			_faceAnalysisLinkAcrossVideos = settings.FaceAnalysisLinkAcrossVideos;
-			_faceAnalysisLinkAcrossVideosMenuItem.Checked = settings.FaceAnalysisLinkAcrossVideos;
 			_faceAnalysisConsentAccepted = settings.FaceAnalysisConsentAccepted;
-			_faceAnalysisEnabled = settings.FaceAnalysisEnabled;
-			_faceAnalysisEnableMenuItem.Checked = settings.FaceAnalysisEnabled;
-			_faceAnalysisSummaryBar.Visible = settings.FaceAnalysisEnabled;
+
+			// D-7: Never activate restored opt-in face toggles on upgrade before explicit first-use consent is recorded.
+			bool hasConsent = _faceAnalysisConsentAccepted;
+			if (!hasConsent && (settings.FaceAnalysisEnabled || settings.FaceAnalysisEstimateAgeGender || settings.FaceAnalysisEstimateRace || settings.FaceAnalysisAutoScanPlaylist || settings.FaceAnalysisLinkAcrossVideos))
+			{
+				Logger.Log(Logger.Level.Warning,
+					"Restored face-analysis switches were suspended because FaceAnalysisConsentAccepted is false; re-enable in View menu to review consent.");
+			}
+
+			_faceAnalysisEstimateAgeGender = hasConsent && settings.FaceAnalysisEstimateAgeGender;
+			_faceAnalysisAgeGenderMenuItem.Checked = _faceAnalysisEstimateAgeGender;
+			_faceAnalysisEstimateRace = hasConsent && settings.FaceAnalysisEstimateRace;
+			_faceAnalysisRaceMenuItem.Checked = _faceAnalysisEstimateRace;
+			_faceAnalysisAutoScanPlaylist = hasConsent && settings.FaceAnalysisAutoScanPlaylist;
+			_faceAnalysisAutoScanMenuItem.Checked = _faceAnalysisAutoScanPlaylist;
+			_faceAnalysisLinkAcrossVideos = hasConsent && settings.FaceAnalysisLinkAcrossVideos;
+			_faceAnalysisLinkAcrossVideosMenuItem.Checked = _faceAnalysisLinkAcrossVideos;
+			_faceAnalysisEnabled = hasConsent && settings.FaceAnalysisEnabled;
+			_faceAnalysisEnableMenuItem.Checked = _faceAnalysisEnabled;
+			_faceAnalysisSummaryBar.Visible = _faceAnalysisEnabled;
 			_audioNormalization = settings.AudioNormalization;
 			_videoRotation = settings.VideoRotation;
 			_showExtendedPlaylistColumns = settings.ShowExtendedPlaylistColumns;
@@ -152,6 +166,7 @@ namespace MediaPlayer
 
 			return new UserSettings
 			{
+				SettingsVersion = _preservedHigherSettingsVersion ?? UserSettings.CurrentSettingsVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
 				Theme = _currentTheme,
 				VolumePercent = _isMuted ? _volumeBeforeMute : _volumeBar.Value,
 				IsMuted = _isMuted,

@@ -167,7 +167,7 @@ namespace MediaPlayer.Tests
   ""FaceAnalysisEstimateAttributes"": true
 }");
 				var loadedV10 = UserSettings.LoadFromPath(v10SettingsPath);
-				Assert.Equal("3", loadedV10.SettingsVersion);
+				Assert.Equal(UserSettings.CurrentSettingsVersion.ToString(System.Globalization.CultureInfo.InvariantCulture), loadedV10.SettingsVersion);
 				Assert.Equal(72, loadedV10.VolumePercent);
 				Assert.True(loadedV10.FaceAnalysisEstimateAgeGender);
 				Assert.True(loadedV10.FaceAnalysisEstimateRace);
@@ -197,7 +197,7 @@ namespace MediaPlayer.Tests
 				Assert.False(loadedV11.FaceAnalysisEstimateRace);
 				Assert.Equal(100, loadedV11.VolumePercent);
 				Assert.Equal(4.0f, loadedV11.PlaybackRate, precision: 4);
-				Assert.Equal("3", loadedV11.SettingsVersion);
+				Assert.Equal(UserSettings.CurrentSettingsVersion.ToString(System.Globalization.CultureInfo.InvariantCulture), loadedV11.SettingsVersion);
 			}
 			finally
 			{

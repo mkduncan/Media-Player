@@ -115,8 +115,12 @@ namespace MediaPlayer
 
 		private readonly object _pendingPlaylistAddsLock = new();
 		private readonly Queue<(List<PlaylistEntry> Entries, bool Replace)> _pendingPlaylistAdds = new();
+		private long _playlistGeneration;
 
 		internal void AttachScannerForTests(MediaScanner scanner) => _scanner = scanner;
+		internal void AttachPlaylistDatabaseForTests(PlaylistDatabase db) => _playlistDatabase = db;
+		internal PlaylistDatabase? PlaylistDatabaseForTests => _playlistDatabase;
+		internal Task ClearPlaylistForTestsAsync() => ClearPlaylistAsync();
 		internal List<VideoFileInfo> GetPlaylistSnapshotForTests() => GetPlaylistSnapshot();
 		internal Task ProcessPlaylistEntriesForTestsAsync(IEnumerable<PlaylistEntry> entries, bool replace) =>
 			ProcessPlaylistEntriesAsync(entries, replace);
@@ -197,6 +201,12 @@ namespace MediaPlayer
 
 				AddOrUpdatePlaylistEntries(normalized, replace, refreshView: false);
 
+				// D-3: Persist newly added playlist entries immediately so closing or cancelling mid-scan does not lose them.
+				if (_playlistDatabase != null)
+				{
+					await _playlistDatabase.UpsertFilesAsync(normalized).ConfigureAwait(true);
+				}
+
 				var filtered = FilterForActiveSearch(normalized);
 				if (replace)
 				{
@@ -213,6 +223,7 @@ namespace MediaPlayer
 				}
 
 				var replaceLocal = replace;
+				var scanGeneration = Interlocked.Read(ref _playlistGeneration);
 				_backgroundWork.Enqueue(BackgroundWorkKind.MediaScan, async (progress, ct) =>
 				{
 					try
@@ -229,6 +240,7 @@ namespace MediaPlayer
 
 						void OnFileScanned(VideoFileInfo info)
 						{
+							if (ct.IsCancellationRequested || Interlocked.Read(ref _playlistGeneration) != scanGeneration) return;
 							MergeSingleScanResult(info);
 							lock (_scanPendingRowLock)
 							{
@@ -243,12 +255,26 @@ namespace MediaPlayer
 							ct,
 							OnFileScanned).ConfigureAwait(false);
 
+						// D-2: Never re-upsert probed entries into playlist.db if Clear/Remove occurred during the scan.
+						if (ct.IsCancellationRequested || Interlocked.Read(ref _playlistGeneration) != scanGeneration)
+						{
+							return;
+						}
+
 						Logger.Log(Logger.Level.Debug, $"Scan completed: {results.Count} files with metadata");
 						MergeScanResults(results);
 						if (_playlistDatabase != null)
 						{
-							var (ok, fail) = await _playlistDatabase.UpsertFilesAsync(results).ConfigureAwait(false);
-							upsertFailures = fail;
+							List<VideoFileInfo> activeResults;
+							lock (_stateLock)
+							{
+								activeResults = results.Where(r => _playlistPathIndex.ContainsKey(r.FilePath)).ToList();
+							}
+							if (activeResults.Count > 0 && !ct.IsCancellationRequested && Interlocked.Read(ref _playlistGeneration) == scanGeneration)
+							{
+								var (ok, fail) = await _playlistDatabase.UpsertFilesAsync(activeResults).ConfigureAwait(false);
+								upsertFailures = fail;
+							}
 						}
 
 						addedCount = results.Count > 0 ? results.Count : normalized.Count;
@@ -564,8 +590,17 @@ namespace MediaPlayer
 
 		private async Task ClearPlaylistAsync()
 		{
+			// D-2: Bump generation, clear pending adds, and cancel+drain MediaScan before wiping playlist.db
+			// so an in-flight probe scan cannot resurrect cleared files.
+			Interlocked.Increment(ref _playlistGeneration);
+			lock (_pendingPlaylistAddsLock)
+			{
+				_pendingPlaylistAdds.Clear();
+			}
+			_backgroundWork.Cancel(BackgroundWorkKind.MediaScan);
 			_backgroundWork.Cancel(BackgroundWorkKind.ThumbnailGeneration);
 			_backgroundWork.Cancel(BackgroundWorkKind.FaceScan);
+			await _backgroundWork.WaitForKindIdleAsync(BackgroundWorkKind.MediaScan, TimeSpan.FromSeconds(10)).ConfigureAwait(true);
 			await RunPlaybackActionAsync(async () => await StopAndDisposeCurrentMediaAsync());
 			if (_playlistDatabase != null)
 			{
@@ -1198,6 +1233,7 @@ namespace MediaPlayer
 			var item = _playlistView.SelectedItems[0];
 			if (item.Tag is not VideoFileInfo file) return;
 
+			Interlocked.Increment(ref _playlistGeneration);
 			int removedIndex;
 			lock (_stateLock)
 			{

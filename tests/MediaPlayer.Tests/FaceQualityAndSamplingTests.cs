@@ -246,7 +246,7 @@ namespace MediaPlayer.Tests
 
 			Assert.Equal(4.0f, settings.PlaybackRate, precision: 4);
 			Assert.Equal(100, settings.VolumePercent);
-			Assert.Equal("3", settings.SettingsVersion);
+			Assert.Equal("99", settings.SettingsVersion);
 
 			var nanSettings = new UserSettings { PlaybackRate = float.NaN, VolumePercent = -10 };
 			nanSettings.MigrateLegacySettings();
