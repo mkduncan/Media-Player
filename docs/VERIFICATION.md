@@ -91,3 +91,68 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
   - Command: `dotnet test MediaPlayer.sln -c Release --no-build --nologo --filter "FullyQualifiedName~PrivacyAndDataLossTests|FullyQualifiedName~FaceSubjectTrackingAndRegistryTests|FullyQualifiedName~MigrationAndFolderEdgeCaseTests|FullyQualifiedName~UserSettingsTests|FullyQualifiedName~FaceQualityAndSamplingTests|FullyQualifiedName~UiConformanceTests|FullyQualifiedName~PlaybackBackendAndConformanceTests" --logger "trx;LogFileName=step3-ecd8736.trx" --results-directory artifacts/verification-logs -- xunit.maxParallelThreads=2`
   - Outcome: **PASS** — `total=64, executed=64, passed=64, failed=0, skipped=0` (duration `27 s`)
   - Log & TRX: `artifacts/verification-logs/step3-ecd8736-test.log`, `artifacts/verification-logs/step3-ecd8736.trx`.
+
+### Run 4 — Step 4 Credible Benchmark, Source Manifest & Restored Floors (`78f8310`, `dfe6158`, `d128b24`)
+
+- **Date:** 2026-12-07 (`23:18–23:45` local / `2026-12-08 04:18–04:45 UTC`)
+- **Commits:** `78f8310`, `dfe6158`, `d128b24` (clean working trees)
+- **Results:**
+  1. **Pinned Parquet verification:** `fetch_eval_data.py` downloaded `1.25` & `0.25` Parquets at revision `54d573cdb8b5af490ba8da9da2799628f6e5c496` (`0` label/path mismatches across all `10,954` rows) and enforced committed `tools/FaceEval/fairface-source-checksums.json` (`2,342` source files, `sha256 = 55cbd3122bf3bd4201491f6014c2088e3105f5810aacf4a9ab862d54ee152adc`).
+  2. **Harness & floor tests (`78f8310`):** `FaceEvalHarnessTests` (`D-13`, `N-8`, `D-15`, source manifest, stdlib Python) — **PASS**.
+  3. **50k-impostor-pair FMR fits (`D-12`):**
+     - SFace (`dfe6158`, `docs/eval/v1.3.1-grouping-fit-sface.json`, `IsDirtyTree: false`): `475` genuine / `49,928` impostor pairs (`0.0020%` FMR res), `BestF1 = 99.6%@0.48`, `FMR@1% = 0.301`, `FMR@0.5% = 0.330`, `FMR@0.1% = 0.391`.
+     - ArcFace (`d128b24`, `docs/eval/v1.3.1-grouping-fit-arcface.json`, `IsDirtyTree: false`): `475` genuine / `49,928` impostor pairs (`0.0020%` FMR res), `BestF1 = 100.0%@0.32`, `FMR@1% = 0.152`, `FMR@0.5% = 0.171`, `FMR@0.1% = 0.208`.
+  4. **Clean-tree baselines & real floor failure proof:**
+     - `v1.3.0` config on pinned `test_125` (`dfe6158`, `docs/eval/baseline-v130-on-pinned.json`, `IsDirtyTree: false`): **FAIL (`RC = 1`)** against restored `tools/FaceEval/accuracy-floor.json` (`gender_accuracy = 83.83% < 90%`, `gender_coverage = 84.69% < 85%`, `age_adjacent_accuracy = 86.84% < 91%`).
+     - `v1.2.0` (`ead1457`) config on pinned `test_125` (`d128b24`, `docs/eval/baseline-ead1457.json`, `IsDirtyTree: false`): Race `70.8%` / `80.9%` sel, Gender `94.6%` / `96.9%` sel, Age `59.8%` (±1 `97.0%`, MAE `4.74 yr`), Grouping (`32 s+` `PlaylistFaceScanner` after `-copyts` PTS fix) `100.0% / 100.0%` (`12/12`, `0` unmatched).
+
+### Run 5 — Step 5 One-Change-at-a-Time Ablations & Official Clean-Tree `v1.3.1` FaceEval (`7b65c88`, `dd9d0b4`, `d15a9a1`, `9564509`, `7affb4d`)
+
+- **Date:** 2026-12-08 (`00:40–02:05` local / `05:40–07:05 UTC`)
+- **All records have `IsDirtyTree: false`, `OnnxRuntimeVersion: 1.32.0.0`, `SqliteVersion: 11.0.0.0`, and are committed under `docs/eval/`:**
+  1. **Change 1 (`7b65c88`, `docs/eval/ablation-1-quality-gate.json`):** Removed discontinuous `yawRatio > 1.45` cliff in `FaceQualityScorer.ScorePose` (+ 24/24 unit tests with real multi-pass blur) -> **PASS (`RC = 0`, all 21 restored floors)**: Race `71.2%`, Gender `92.7%` (`93.6%` cov, `96.5%` sel), Age `58.4%` (±1 `95.9%`).
+  2. **Change 2 (`7b65c88` → `dd9d0b4`, `docs/eval/ablation-2-arcface-template.json` + `v1.3.1-align-sweep.json`):** Held-out head-to-head of `ArcFaceScaled(1.15)` vs `FairFaceFitted025(1.00)` -> all differences inside overlapping 95% CIs (`ArcFaceScaled(1.15)` Gender ECE `0.005` vs `0.017`) -> reverted default to `ArcFaceScaled(1.15)` per Rule 12 (`31/31` unit tests pass).
+  3. **Change 3 (`d15a9a1`, `docs/eval/ablation-3-calibration.json` + `v1.3.1-calibration-fit.json`):** Refitted `FaceAttributeAggregator` constants on `calibration_125` (`n = 685`: `1.26, 1.16, 2.46, 0.74, 0.78, 1.04`) -> **PASS (`RC = 0`)**: Race sel `81.1%` (+1.2), Gender sel `97.0%` (ECE `0.006`), Age ECE `0.028`.
+  4. **Change 4 (`9564509`, `docs/eval/ablation-4-tile-revert.json`):** Reverted scoring-set-tuned `<= 112 px` tile cap & center-in-box rule (`15/15` unit tests pass) -> Det F1 `85.7%` (`132 TP / 26 FP / 18 FN`, `-0.3 pts` inside ±4.5 pt CI).
+  5. **Official Clean-Tree `v1.3.1` Suite (`7affb4d`, total wall `687.6 s`, logs `artifacts/verification-logs/v131-official-{scan,live,arcface}.log`):**
+     - **Scan mode (`docs/eval/v1.3.1.json`, 5 warm reps, `--floor-check tools/FaceEval/accuracy-floor.json`):** **PASS (`RC = 0`, all 21 restored floors)** — Det `85.7%` F1 (`83.5%` P, `88.0%` R, `0` dup, `0` neg FP, `3.22 FPS [2.57–3.48]`, decode `20.52 ms`, PeakWS `509.5 MB`); Full-Frame `test_125` (`699/700`, `684` eligible): Race `69.5%` E2E / `81.1%` sel @ `74.8%` cov (ECE `0.033`), Gender `92.4%` E2E / `97.0%` sel @ `91.1%` cov (ECE `0.006`), Age `58.9%` E2E / `62.8%` sel @ `85.0%` cov (±1 `94.8%` E2E / `96.9%` elig, MAE `4.72 yr`, ECE `0.028`); Grouping (`PlaylistFaceScanner` `32 s+` clips): `100.0% / 100.0%` (`12/12`, `150` obs, `0` dropped/spurious/unmatched, `5/5` edge cases, `1.28 FPS`).
+     - **Live mode (`docs/eval/v1.3.1-live-config.json`, 3 warm reps):** **PASS (`RC = 0`)** — Det `77.2%` F1 (`86.1%` P, `70.0%` R, `0` neg FP, `12.16 FPS [10.87–12.32]`, decode `18.47 ms`, PeakWS `469.4 MB`).
+     - **ArcFace grouping (`docs/eval/v1.3.1-arcface-grouping.json`):** **PASS (`RC = 0`)** — `100.0% / 100.0%` (`12/12`, `0` dropped/spurious/unmatched, `5/5` edge cases, `1.11 FPS`).
+  6. **Deliberately raised floor failure proof (`7affb4d`, `artifacts/verification-logs/floor-fail-proof-7affb4d.log`):** Set `gender_accuracy = 0.99` in temporary floor JSON -> **FAILED AS EXPECTED (`RC = 1`, `97.3 s`)** reporting `gender_accuracy: actual 0.8500 < floor 0.9900`.
+
+### Run 6 — Step 6 Streaming, Live Capture, Strict Models & Player Hardening (`b430fc5`, `6194d5c`, `742d4d1`)
+
+- **Date:** 2026-12-08 (`01:10–01:48` local / `06:10–06:48 UTC`)
+- **Commits:** `b430fc5` (Step 6A: `D-11`, `D-16`, `App2-B17`, `App2-E6`, CI full `n = 700` floor check), `6194d5c` & `742d4d1` (Step 6B: `D-6b`, `D-17`, `D-18`, `D-19`, `App1-A2`, `App1-A5`, `App1-B12`, `App1-E5`, `App1-E7`, `App1-E10`)
+- **Rule 17 Revert Proofs (9/9 genuine domain failures when each fix was reverted in scratch worktree):**
+  - `artifacts/verification-logs/step6-rule17-revert.trx` (7/7 failed on revert): `D-11` (30 min & 3 h streaming live-bitmap bound), `App2-B17` (strict uncached detector verification), `D-19` (16 MB JSON throw), `D-16` (5-frame black-surface warning), `D-6b` (thumbnail concurrency dedup), `D-17` (startup quarantine notice preservation).
+  - `artifacts/verification-logs/step6-rule17-d18-b12.trx` (2/2 failed on revert): `D-18`/`App1-A5` (folder scan queueing behind active `MediaScan` with real `MediaScanner` attached), `App1-B12` (4 MB total IPC payload cap & 10 s timeout).
+- **Clean-tree verification:**
+  - Step 6A (`b430fc5`): Release build `0 warnings`, targeted suite **50/50 passed, 0 skipped**.
+  - Step 6B (`6194d5c` / `742d4d1`): Release build `0 warnings`, targeted suite **69/69 passed, 0 skipped**.
+
+### Run 7 — Full Clean-Tree Release Test Suite, Code Coverage, `v1.3.1` Publish, Smoke & UIA Verification (`f90da4c`)
+
+- **Date:** 2026-12-08 (`02:21–02:42` local / `07:21–07:42 UTC`)
+- **Commit:** `f90da4ccd77281f6f15213bfc9432f2c822039e3` (clean working tree; zero `src/` / `Directory.Build.props` / `Directory.Packages.props` changes in subsequent docs commit)
+- **Results:**
+  1. **Release build:**
+     - Command: `dotnet build MediaPlayer.sln -c Release -m:4 --no-restore -p:NuGetAudit=false --nologo` *(offline NuGet cache; TLS date prevents live `api.nuget.org` audit on this host)*
+     - Outcome: **PASS** (`rc = 0`, `0 warnings`, `0 errors`, duration `47.9 s`, log: `artifacts/verification-logs/v131-f90da4c-build.log`)
+  2. **Full unfiltered xUnit test suite + `XPlat Code Coverage`:**
+     - Command: `dotnet test MediaPlayer.sln -c Release --no-build --nologo --collect:"XPlat Code Coverage" --logger "trx;LogFileName=v131-f90da4c.trx" --results-directory artifacts/verification-logs/v131-f90da4c -- xunit.maxParallelThreads=2`
+     - Outcome: **PASS** — **`315` distinct test methods / `409` test cases: `passed=409, failed=0, skipped=0`** (duration `55 s` test / `70.3 s` wall)
+     - Coverage: `coverage.cobertura.xml` (`3,872,017` bytes, **Line rate = `64.46%`**, **Branch rate = `50.05%`**)
+     - Logs & TRX: `artifacts/verification-logs/v131-f90da4c-test.log`, `artifacts/verification-logs/v131-f90da4c/v131-f90da4c.trx`
+  3. **Self-contained single-file `win-x64` release archive publish:**
+     - Command: `dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64 -p:Version=1.3.1 -p:PublishDir="artifacts/publish/v1.3.1/win-x64/" --configfile <offline-nuget.config> -p:NuGetAudit=false -m:4 --nologo`
+     - Outcome: **PASS** (`rc = 0`, `70.5 s`, log: `artifacts/verification-logs/v131-f90da4c-publish.log`)
+     - Artefacts (`artifacts/publish/v1.3.1/`):
+       - **`MediaPlayer-1.3.1-win-x64.zip`:** **`204,222,568` bytes**, **`SHA-256 = 971ccac1b6320058d8af17125a6e3ebe1b05dee9bf7ee831823ed2d8568d9f0a`** (containing `MediaPlayer.exe` `210,534,220` B, `LICENSE` `1,065` B, `THIRD-PARTY-NOTICES.txt` `44,745` B)
+       - **`SHA256SUMS.txt`:** `971ccac1b6320058d8af17125a6e3ebe1b05dee9bf7ee831823ed2d8568d9f0a  MediaPlayer-1.3.1-win-x64.zip`
+  4. **Published-executable smoke test on exact extracted release zip `971ccac1...`:**
+     - Command: Extracted `MediaPlayer-1.3.1-win-x64.zip` to `%TEMP%\mp_smoke_v131_f90da4c`, set absolute `MEDIAPLAYER_SMOKE_EXE_PATH`, ran `SmokeTests.BuiltExecutable_StartsReachesReadyAndShutsDownCleanly`
+     - Outcome: **PASS** — `total=1, passed=1, failed=0, skipped=0` (`26 s` test / `34.1 s` wall, `artifacts/verification-logs/smoke-v131-f90da4c.trx`)
+  5. **Clean-profile Windows UI Automation verification on exact extracted release zip `971ccac1...`:**
+     - Log: `artifacts/verification-logs/uia-v131-f90da4c.log`
+     - Outcome: **PASS (`ALL_UIA_CHECKS_PASSED=True`)** — Session 1: `exit=0`, `user_version=4`, `SettingsVersion=4`, `FaceAnalysisConsentAccepted=False`, `FaceAnalysisEnabled=False`, `0` model downloads, `30` UIA interactive controls checked with `0` unnamed, `Seek` native `Slider` + `ValuePattern`; Session 2: `MediaFiles=1`, consent decline blocked scan (`FaceSubjects=0`), consent accept ran MIT YuNet + Apache-2.0 SFace only (`0` `buffalo_l`, `FaceSubjects=1`, DPAPI `MPDP` prefix `4D5044500100000001000000D08C9DDF`), `File > Clear Playlist...` cleared `MediaFiles=0` while preserving `FaceSubjects=1` (`D-1`), `Tools > Clear Face Data...` cleared `FaceSubjects=0` & `VideoFaceSubjects=0`, `exit=0`.

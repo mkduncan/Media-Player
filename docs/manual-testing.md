@@ -4,6 +4,33 @@ This document records clean-profile UI-Automation-scripted and live-application 
 
 ---
 
+## Release `v1.3.1` (UI-Automation-Scripted Clean-Profile Verification on Exact Published Zip, Commit `f90da4c`) — 2026-12-07
+
+### Environment & Published Binary
+
+- **OS / Machine:** Microsoft Windows 10 Pro x64 (`10.0.19045.0`), Honor MagicBook laptop (`Intel Core i5-1135G7`, 4 physical cores / 8 logical threads).
+- **Exact release archive verified:** `artifacts/publish/v1.3.1/MediaPlayer-1.3.1-win-x64.zip` (**`204,222,568` bytes**, **`SHA-256 = 971ccac1b6320058d8af17125a6e3ebe1b05dee9bf7ee831823ed2d8568d9f0a`**), built from clean commit `f90da4c` (application sources unchanged through the tagged release commit; zero diff under `src/`, `Directory.Build.props`, `Directory.Packages.props`, `LICENSE`, `THIRD-PARTY-NOTICES.txt`) and verified against `SHA256SUMS.txt`. Extracted contents: `MediaPlayer.exe` (`210,534,220` bytes), `LICENSE` (`1,065` bytes), `THIRD-PARTY-NOTICES.txt` (`44,745` bytes).
+- **Automated published-exe smoke test:** `SmokeTests.BuiltExecutable_StartsReachesReadyAndShutsDownCleanly` with absolute `MEDIAPLAYER_SMOKE_EXE_PATH` pointing to the extracted `MediaPlayer.exe` — **PASS** (`1/1 passed, 0 skipped`, `26 s`, `artifacts/verification-logs/smoke-v131-f90da4c.trx`).
+- **Verification method:** Automated clean-profile **Windows UI Automation (`System.Windows.Automation`) + Win32 modal dialog script** (not a manual sighted/narrator walkthrough; see `artifacts/verification-logs/uia-v131-f90da4c.log`).
+- **Profile isolation & sample media:** Fresh empty `MEDIAPLAYER_DATA_DIR` per session; Session 2 used a locally rendered 4-second H.264 clip synthesized from the synthetic AI studio portrait documented in [docs/images/PROVENANCE.md](images/PROVENANCE.md).
+
+### Executed UI-Automation-Scripted Checks (`v1.3.1`, Exact Archive `971ccac1...`)
+
+| # | Scenario | Action & Verification | Result |
+| --- | --- | --- | :---: |
+| 1 | **Clean-profile cold start, schema v4, settings v4 & UIA tree audit** | Launched extracted `MediaPlayer.exe` with an empty `MEDIAPLAYER_DATA_DIR`. Confirmed `MainForm ready` in `Logs\app.log`, inspected `30` UIA interactive controls (`Button`, `Edit`, `ComboBox`, `Slider`, `List`, `MenuBar`, `MenuItem`) with **`0` unnamed controls**, verified `Seek` exposes native `ControlType.Slider` and `ValuePatternIdentifiers.Pattern`, closed cleanly (`exit code 0`), verified `playlist.db` `PRAGMA user_version = 4`, `Models\` absent (`0` automatic downloads), and `settings.json` saved with `SettingsVersion = "4"`, `FaceAnalysisConsentAccepted = false`, and `FaceAnalysisEnabled = false`. | **PASS** |
+| 2 | **Clip probe, live LibVLC playback & consent decline block** | Launched extracted `MediaPlayer.exe` with the synthetic studio clip (`MediaFiles = 1`, `ffprobe` metadata populated, LibVLC played to `EndReached`). Invoked `Tools > Scan Playlist for Faces` via UIA and clicked `No` on the first-use consent dialog; confirmed scanning was blocked (`FaceSubjects = 0`). | **PASS** |
+| 3 | **Consent acceptance, SFace-only scan & DPAPI `MPDP` encryption** | Re-invoked `Tools > Scan Playlist for Faces` and clicked `Yes`. Confirmed only MIT YuNet (`face_detection_yunet_2023mar.onnx`) and Apache-2.0 SFace (`face_recognition_sface_2021dec.onnx`) loaded (`0` `buffalo_l` models), `FaceSubjects = 1`, and stored `EmbeddingBlob` began with `4D5044500100000001000000D08C9DDF` (`"MPDP"` v1 + Win32 `CryptProtectData` blob). | **PASS** |
+| 4 | **`Clear Playlist` preserves face subjects (`D-1`)** | Invoked `File > Clear Playlist...` and clicked `Yes`. Confirmed `MediaFiles = 0` while stored `FaceSubjects = 1` remained intact. | **PASS** |
+| 5 | **`Clear Face Data` clears face rows & clean exit** | Invoked `Tools > Clear Face Data...` and clicked `Yes`. Confirmed `FaceSubjects = 0` and `VideoFaceSubjects = 0`, then closed cleanly (`exit code 0`). | **PASS** |
+
+### Not Covered in the Local `v1.3.1` Win10 Run
+
+- **Windows 11 x64 (`DWMWA_CAPTION_COLOR`):** All local checks ran on Windows 10 Pro `10.0.19045`.
+- **Live spoken Narrator / NVDA audio pass:** Automated UI Automation tree verification confirms names, roles, and patterns, but live spoken announcement cadence with Narrator/NVDA audio enabled has not yet been audited by ear (see [docs/accessibility.md](accessibility.md#manual-screen-reader-walkthrough-narrator--nvda)).
+
+---
+
 ## Historical Record: Release `v1.3.0` (UI-Automation-Scripted Pre-Tag Run on `0482cd0`, NOT the Released `665a4da` Archive) — 2026-12-07
 
 > **Post-release accuracy note (2026-12-07):** This walkthrough was UI-Automation-scripted against an earlier archive built at commit `0482cd0` (`SHA-256 = 60a9b213...`, pre-upgrade `ONNX Runtime 1.31.1` / `Microsoft.Data.Sqlite 10`). The archive later uploaded to GitHub Releases for `v1.3.0` (`SHA-256 = a142c84e...`, commit `665a4da`, `ONNX Runtime 1.32.0` / `Microsoft.Data.Sqlite 11.0.0`) was subsequently smoke-tested in [docs/VERIFICATION.md](VERIFICATION.md) Run 1 (`PASS`) and superseded by **`v1.3.1`** below.
