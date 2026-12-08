@@ -43,12 +43,17 @@ namespace MediaPlayer.Tests
 			double coverage = lastRequestedMs / (double)durationMs;
 			Assert.True(coverage >= 0.95, $"Last requested timestamp {lastRequestedMs}ms covered only {coverage:P1} of {durationMs}ms.");
 
-			// Verify -ss argument on the final command matches >=95% of duration.
+			// Verify -ss argument on the final command matches >=95% of duration and preserves exact PTS.
 			var lastArgs = plan[^1].Arguments;
 			int ssIdx = lastArgs.ToList().IndexOf("-ss");
 			Assert.True(ssIdx >= 0 && ssIdx + 1 < lastArgs.Count);
 			double ssSeconds = double.Parse(lastArgs[ssIdx + 1], System.Globalization.CultureInfo.InvariantCulture);
 			Assert.True(ssSeconds >= (durationMs / 1000.0) * 0.95);
+			Assert.Contains("-copyts", lastArgs);
+			Assert.Contains("-fps_mode", lastArgs);
+			int vfIdx = lastArgs.ToList().IndexOf("-vf");
+			Assert.True(vfIdx >= 0 && vfIdx + 1 < lastArgs.Count);
+			Assert.Contains("metadata=mode=print:file=burst_", lastArgs[vfIdx + 1], StringComparison.Ordinal);
 		}
 
 		[Fact]

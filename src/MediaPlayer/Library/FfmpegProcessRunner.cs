@@ -390,7 +390,10 @@ namespace MediaPlayer
 
 		/// <summary>
 		/// Builds fast input-seeking FFmpeg arguments to extract a short consecutive burst of
-		/// <paramref name="burstFrames"/> frames starting at <paramref name="seekTimestampMs"/>.
+		/// <paramref name="burstFrames"/> distinct frames starting at <paramref name="seekTimestampMs"/>.
+		/// Uses <c>-copyts</c> with <c>select='eq(n,0)+gte(t-prev_selected_t,...)'</c> and <c>-fps_mode vfr</c>
+		/// so low-FPS videos are never frame-duplicated and exact source <c>pts_time</c> values can be logged
+		/// when <paramref name="metadataFileName"/> is supplied.
 		/// </summary>
 		internal static IReadOnlyList<string> BuildSeekBurstArguments(
 			string videoPath,
@@ -400,13 +403,38 @@ namespace MediaPlayer
 			int maxWidth,
 			string outputPattern,
 			MediaProbeResult? probe = null,
-			bool disableHdrToneMap = false)
+			bool disableHdrToneMap = false,
+			string? metadataFileName = null)
 		{
 			int clampedBurst = Math.Clamp(burstFrames, 1, 5);
 			double clampedStep = Math.Clamp(burstStepSeconds, 0.15, 1.0);
-			double fps = 1.0 / clampedStep;
 			double seekSec = Math.Max(0.0, seekTimestampMs / 1000.0);
-			var filter = BuildSampleFramesFilter(fps, maxWidth, probe, disableHdrToneMap);
+			int clampedWidth = Math.Clamp(maxWidth, 64, 1920);
+			string stepText = clampedStep.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+
+			string selectAndMeta = string.IsNullOrWhiteSpace(metadataFileName)
+				? $"select='eq(n,0)+gte(t-prev_selected_t,{stepText})'"
+				: $"select='eq(n,0)+gte(t-prev_selected_t,{stepText})',metadata=mode=add:key=mp_burst:value=1,metadata=mode=print:file={metadataFileName}";
+
+			string geometryPrefix = $"{selectAndMeta},scale=trunc(iw*sar/2)*2:ih,setsar=1,scale='min({clampedWidth},iw)':-2";
+			string filter;
+			if (!disableHdrToneMap && probe is { IsHdr: true })
+			{
+				var transferIn = string.Equals(probe.ColorTransfer, "arib-std-b67", StringComparison.OrdinalIgnoreCase)
+					? "arib-std-b67"
+					: "smpte2084";
+				var rangeIn = string.Equals(probe.ColorRange, "pc", StringComparison.OrdinalIgnoreCase)
+					? "pc"
+					: "tv";
+				filter = $"{geometryPrefix}," +
+					$"zscale=tin={transferIn}:pin=bt2020:min=bt2020nc:rin={rangeIn}:t=linear:npl=100," +
+					"format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0," +
+					"zscale=t=bt709:m=bt709:r=pc,format=rgb24";
+			}
+			else
+			{
+				filter = $"{geometryPrefix},scale=in_range=auto:out_range=full,format=rgb24";
+			}
 
 			return new[]
 			{
@@ -415,8 +443,10 @@ namespace MediaPlayer
 				"-nostdin",
 				"-ss", seekSec.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
 				"-i", videoPath,
+				"-copyts",
 				"-an", "-sn", "-dn",
 				"-vf", filter,
+				"-fps_mode", "vfr",
 				"-frames:v", clampedBurst.ToString(System.Globalization.CultureInfo.InvariantCulture),
 				outputPattern
 			};
@@ -445,6 +475,7 @@ namespace MediaPlayer
 			for (int i = 0; i < anchors.Count; i++)
 			{
 				var pattern = Path.Combine(outputDirectory, $"burst_{i:D4}_%02d.bmp");
+				var metaFile = $"burst_{i:D4}_pts.txt";
 				var args = BuildSeekBurstArguments(
 					videoPath,
 					anchors[i],
@@ -453,7 +484,8 @@ namespace MediaPlayer
 					maxWidth,
 					pattern,
 					probe,
-					disableHdrToneMap);
+					disableHdrToneMap,
+					metadataFileName: metaFile);
 				plan.Add((anchors[i], args));
 			}
 

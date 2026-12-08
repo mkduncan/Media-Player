@@ -293,7 +293,8 @@ namespace MediaPlayer.FaceAnalysis
 							Constants.FaceAnalysisMaxDetectWidth,
 							Path.Combine(workDir, $"burst_{i:D4}_%02d.bmp"),
 							probe,
-							disableHdrToneMap: true);
+							disableHdrToneMap: true,
+							metadataFileName: $"burst_{i:D4}_pts.txt");
 						try
 						{
 							await _runFfmpeg(sdrArgs, perBurstTimeout, workDir, cancellationToken).ConfigureAwait(false);
@@ -305,6 +306,11 @@ namespace MediaPlayer.FaceAnalysis
 						}
 					}
 
+					var burstPtsPath = Path.Combine(workDir, $"burst_{i:D4}_pts.txt");
+					IReadOnlyList<long> burstPts = File.Exists(burstPtsPath)
+						? FfmpegProcessRunner.ParseMetadataPtsTimesMs(await File.ReadAllTextAsync(burstPtsPath, cancellationToken).ConfigureAwait(false))
+						: Array.Empty<long>();
+
 					var burstFiles = Directory.EnumerateFiles(workDir, $"burst_{i:D4}_*.bmp")
 						.OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
 						.ToList();
@@ -313,7 +319,9 @@ namespace MediaPlayer.FaceAnalysis
 						var bmp = LoadBitmapIntoMemory(burstFiles[b]);
 						if (bmp != null)
 						{
-							long tsMs = Math.Min(effectiveDurationMs, anchorMs + (b * DefaultBurstStepMs));
+							long tsMs = b < burstPts.Count
+								? Math.Clamp(burstPts[b], 0, effectiveDurationMs)
+								: Math.Min(effectiveDurationMs, anchorMs + (b * DefaultBurstStepMs));
 							frames.Add(new SampledVideoFrame(outIdx++, tsMs, bmp));
 						}
 					}

@@ -589,6 +589,23 @@ def _render_grouping_scenarios(
     rng = random.Random(seed)
     clips_meta = []
     portraits = [Image.open(pool_dir / r["file"]).convert("RGB") for r in ids]
+    # Center-crop FairFace 1.25 portraits to [0.18, 0.82] (~0.50 face margin) before pasting into synthetic
+    # multi-subject scenes so bystander faces on the outer edges of group photos (e.g., val_01533/01534/01538)
+    # are not pasted as unlabelled human subjects while keeping identical target face scale on canvas.
+    crop_lo, crop_hi = 0.18, 0.82
+    crop_span = crop_hi - crop_lo
+    cropped_rel_box = (
+        (FAIRFACE_125_REL_BOX[0] - crop_lo) / crop_span,
+        (FAIRFACE_125_REL_BOX[1] - crop_lo) / crop_span,
+        FAIRFACE_125_REL_BOX[2] / crop_span,
+        FAIRFACE_125_REL_BOX[3] / crop_span,
+    )
+    single_subject_portraits = []
+    for p in portraits:
+        pw, ph = p.size
+        single_subject_portraits.append(
+            p.crop((int(round(pw * crop_lo)), int(round(ph * crop_lo)), int(round(pw * crop_hi)), int(round(ph * crop_hi))))
+        )
 
     # When long_clips=True, repeat multi-shot blocks so every scoring clip spans >= 32 seconds (64-72 frames @ 2fps),
     # genuinely exercising PlaylistFaceScanner's >= 30s seek-burst path (App2-E1, App2-B1).
@@ -666,8 +683,17 @@ def _render_grouping_scenarios(
                     sx, sy = slot_positions[slot]
                     jx = sx + rng.randint(-15, 15)
                     jy = sy + rng.randint(-15, 15)
-                    aug = augment_portrait(portraits[id_idx], rng, low_quality=low_q)
-                    bx, by, bw, bh = paste_feathered_portrait(canvas, aug, jx, jy, tile_size)
+                    aug = augment_portrait(single_subject_portraits[id_idx], rng, low_quality=low_q)
+                    paste_size = max(48, int(round(tile_size * crop_span)))
+                    pad_xy = (tile_size - paste_size) // 2
+                    bx, by, bw, bh = paste_feathered_portrait(
+                        canvas,
+                        aug,
+                        jx + pad_xy,
+                        jy + pad_xy,
+                        paste_size,
+                        rel_box=cropped_rel_box,
+                    )
                     unique_ids.add(id_idx)
                     gt_faces.append(
                         {
