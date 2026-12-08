@@ -94,7 +94,7 @@ jobs:
             choco install ffmpeg --version=7.1.1 -y --no-progress
             $env:PATH = "$env:PATH;C:\ProgramData\chocolatey\bin"
           }
-          python -m pip install --quiet requests==2.32.3 pillow==11.1.0 numpy==2.2.3
+          python -m pip install --quiet requests==2.32.3 pillow==11.1.0 numpy==2.2.3 pyarrow==20.0.0
           python tools/FaceEval/fetch_eval_data.py --fast
           dotnet run --project tools/FaceEval/FaceEval.csproj -c Release -- --label release-floor --max-attr 120 --floor-check tools/FaceEval/accuracy-floor.json
           if ($LASTEXITCODE -ne 0) { throw "FaceEval accuracy floor gate failed." }

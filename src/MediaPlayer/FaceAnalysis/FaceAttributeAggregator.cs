@@ -11,7 +11,7 @@ namespace MediaPlayer.FaceAnalysis
 		bool IsUncertain,
 		float[] Probabilities);
 
-	/// <summary>Aggregated age distribution with weighted median, interquartile range (IQR), and calibrated bucket.</summary>
+	/// <summary>Aggregated age distribution with pooled-CDF median, central 80% interval, and calibrated bucket.</summary>
 	public readonly record struct CalibratedAgeResult(
 		int? MedianYears,
 		int? IqrLowYears,
@@ -23,16 +23,16 @@ namespace MediaPlayer.FaceAnalysis
 
 	/// <summary>
 	/// Temperature-calibrated probability inference, FairFace + InsightFace <c>genderage.onnx</c> gender ensembling,
-	/// quality-weighted mean log-probability temporal aggregation, weighted median + IQR age estimation,
+	/// quality-weighted mean log-probability temporal aggregation, pooled 9-bucket CDF age range estimation,
 	/// and calibrated abstention (<c>"uncertain"</c>).
 	///
-	/// All temperature scalars, ensemble weights, and abstention thresholds were fitted exclusively on the
-	/// FairFace validation <c>calibration_125</c> split (n=616 quality-eligible faces from rows 0..699,
-	/// recorded in <c>docs/eval/calibration_fit.json</c>) — never on the held-out test split.
+	/// All temperature scalars, ensemble weights, and abstention thresholds are fitted exclusively on the
+	/// disjoint FairFace validation <c>calibration_125</c> split (rows 0..699, recorded under <c>docs/eval/</c>)
+	/// — never on the held-out test split (rows 700..1399).
 	/// </summary>
 	public static class FaceAttributeAggregator
 	{
-		// Temperature-scaling constants fitted by NLL minimization on calibration_125 (n=616 eligible, DlibPadding025):
+		// Temperature-scaling constants fitted by NLL minimization on calibration_125 (FairFaceFitted025):
 		public const float RaceTemperature = 1.20f;
 		public const float FairFaceGenderTemperature = 1.10f;
 		public const float GenderAgeGenderTemperature = 2.46f;

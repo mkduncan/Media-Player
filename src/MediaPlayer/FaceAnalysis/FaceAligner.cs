@@ -23,8 +23,8 @@ namespace MediaPlayer.FaceAnalysis
 		/// <summary>Scaled ArcFace 112×112 reference coordinates mapped to 224×224.</summary>
 		ArcFaceScaled = 0,
 
-		/// <summary>Dlib <c>get_face_chip(size=224, padding=0.25)</c> 5-point canonical geometry matching FairFace training data.</summary>
-		DlibPadding025 = 1
+		/// <summary>Empirically fitted YuNet 5-point median geometry on FairFace <c>padding=0.25</c> calibration chips.</summary>
+		FairFaceFitted025 = 1
 	}
 
 	/// <summary>
@@ -42,7 +42,7 @@ namespace MediaPlayer.FaceAnalysis
 		/// Default 5-point landmark template, zoom, and offsets for FairFace 224×224 alignment.
 		/// Uses the empirically fitted FairFace <c>padding=0.25</c> template (<c>zoom=1.00</c>).
 		/// </summary>
-		public const FairFaceAlignmentTemplate DefaultFairFaceTemplate = FairFaceAlignmentTemplate.DlibPadding025;
+		public const FairFaceAlignmentTemplate DefaultFairFaceTemplate = FairFaceAlignmentTemplate.FairFaceFitted025;
 		public const float DefaultFairFaceZoom = 1.00f;
 		public const float DefaultFairFaceOffsetX = 0.0f;
 		public const float DefaultFairFaceOffsetY = 0.0f;
@@ -101,10 +101,10 @@ namespace MediaPlayer.FaceAnalysis
 			var points = new PointF[ArcFaceReference112.Length];
 			for (int i = 0; i < points.Length; i++)
 			{
-				float baseX = template == FairFaceAlignmentTemplate.DlibPadding025
+				float baseX = template == FairFaceAlignmentTemplate.FairFaceFitted025
 					? FairFaceDlib025Reference224[i].X
 					: ArcFaceReference112[i].X * baseScale;
-				float baseY = template == FairFaceAlignmentTemplate.DlibPadding025
+				float baseY = template == FairFaceAlignmentTemplate.FairFaceFitted025
 					? FairFaceDlib025Reference224[i].Y
 					: ArcFaceReference112[i].Y * baseScale;
 				float x = half + (baseX - half) * zoom + offsetX;

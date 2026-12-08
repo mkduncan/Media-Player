@@ -571,7 +571,7 @@ namespace MediaPlayer
 
 				// Phase 2: download & verify required ONNX models on demand for the videos that need scanning.
 				using var modelManager = new FaceOnnxModelManager();
-				using var batchAnalyzer = new FacialAnalyzer();
+				FacialAnalyzer? batchAnalyzer = null;
 				var extractor = new FfmpegVideoFrameExtractor();
 				extractor.FfmpegMissing += OnFfmpegMissing;
 
@@ -623,17 +623,19 @@ namespace MediaPlayer
 						}
 					}
 
-					batchAnalyzer.SkipAttributesOnLowQualityFaces = true;
-					batchAnalyzer.LoadDetector(detectorPath);
-					batchAnalyzer.LoadRecognitionModel(recognitionPath);
-					if (options.EstimateAgeGender)
-					{
-						batchAnalyzer.LoadGenderAgeModel(FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloGenderAgeFileName));
-					}
-					if (fairFaceAvailable)
-					{
-						batchAnalyzer.LoadEthnicityModel(FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.FairFaceEthnicityFileName));
-					}
+					// App2-E5: Construct via the shared production factory so product scans and FaceEval run identical configuration.
+					var genderAgePath = options.EstimateAgeGender
+						? FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloGenderAgeFileName)
+						: null;
+					var ethnicityPath = fairFaceAvailable
+						? FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.FairFaceEthnicityFileName)
+						: null;
+					batchAnalyzer = FacialAnalyzer.CreateForPlaylistScan(
+						detectorPath,
+						recognitionPath,
+						genderAgePath,
+						ethnicityPath,
+						skipAttributesOnLowQualityFaces: true);
 
 					if (!batchAnalyzer.HasWorkingDetector)
 					{
@@ -711,6 +713,7 @@ namespace MediaPlayer
 				finally
 				{
 					extractor.FfmpegMissing -= OnFfmpegMissing;
+					batchAnalyzer?.Dispose();
 				}
 			}, cancelSameKindQueued: false);
 		}

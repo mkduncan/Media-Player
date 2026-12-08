@@ -64,6 +64,17 @@ namespace MediaPlayer.FaceAnalysis
 		int TotalUniqueSubjects);
 
 	/// <summary>
+	/// Full per-video scan result returned by <see cref="PlaylistFaceScanner.ScanSingleVideoCoreAsync"/>,
+	/// exposing both the production <see cref="VideoFaceScanResult"/> and per-observation cluster assignments
+	/// so <c>FaceEval</c> evaluates the exact production scanner path (App2-E1, App2-E5).
+	/// </summary>
+	public sealed record SingleVideoFaceScanDiagnostics(
+		VideoFaceScanResult ScanResult,
+		IReadOnlyList<FaceObservation> Observations,
+		int[] ObservationSubjectIds,
+		IReadOnlyList<long> SampledTimestampsMs);
+
+	/// <summary>
 	/// Extracts evenly spaced frames via <c>ffmpeg</c> using <see cref="FfmpegProcessRunner"/> and
 	/// <c>ArgumentList</c>, loading decoded bitmaps into memory and removing temporary files immediately.
 	/// </summary>
@@ -557,103 +568,22 @@ namespace MediaPlayer.FaceAnalysis
 				try
 				{
 					long effectiveDurationMs = file.DurationMs > 0 ? file.DurationMs : (cached?.DurationMs ?? 0);
-					var frames = await _frameExtractor.ExtractFramesAsync(
+					var diagnostics = await ScanSingleVideoCoreAsync(
 						file.FilePath,
 						effectiveDurationMs,
-						options.MaxFramesPerVideo,
-						cancellationToken).ConfigureAwait(false);
-
-					VideoFaceScanResult scanResult;
-					try
-					{
-						var signatures = new List<FrameVisualSignature>(frames.Count);
-						var timestamps = new List<long>(frames.Count);
-						foreach (var frame in frames)
-						{
-							signatures.Add(FrameVisualSignature.Compute(frame.Bitmap));
-							timestamps.Add(frame.TimestampMs);
-						}
-						var shotIds = ShotBoundaryDetector.DetectShots(signatures, timestamps);
-
-						var observations = new List<FaceObservation>();
-						for (int fi = 0; fi < frames.Count; fi++)
-						{
-							var frame = frames[fi];
-							cancellationToken.ThrowIfCancellationRequested();
-							progress?.Report(new PlaylistFaceScanProgress(
-								i,
-								total,
-								scanned,
-								skipped,
-								failed,
-								filename,
-								$"Scanning faces ({i + 1}/{total}, frame {fi + 1}/{frames.Count}): {filename}",
-								CurrentVideoFrame: fi + 1,
-								CurrentVideoTotalFrames: frames.Count));
-							var detected = _analyzer.AnalyzeFrameForScan(
-								frame.Bitmap,
-								frame.FrameIndex,
-								frame.TimestampMs,
-								extractEmbedding: true,
-								estimateAgeGender: options.EstimateAgeGender,
-								estimateRace: options.EstimateRace);
-							int shotId = fi < shotIds.Length ? shotIds[fi] : 0;
-							foreach (var obs in detected)
-							{
-								observations.Add(new FaceObservation
-								{
-									FrameIndex = obs.FrameIndex,
-									ShotId = shotId,
-									TimestampMs = obs.TimestampMs,
-									Confidence = obs.Confidence,
-									Box = obs.Box,
-									QualityScore = obs.QualityScore,
-									IsGoodForAttributes = obs.IsGoodForAttributes,
-									Embedding = obs.Embedding,
-									EstimatedAge = obs.EstimatedAge,
-									AgeBucket = obs.AgeBucket,
-									AgeConfidence = obs.AgeConfidence,
-									Gender = obs.Gender,
-									GenderConfidence = obs.GenderConfidence,
-									Race = obs.Race,
-									RaceConfidence = obs.RaceConfidence,
-									RaceLogits = obs.RaceLogits,
-									GenderAgeGenderLogits = obs.GenderAgeGenderLogits,
-									GenderAgePredictedYears = obs.GenderAgePredictedYears,
-									FairFaceGenderLogits = obs.FairFaceGenderLogits,
-									FairFaceAgeLogits = obs.FairFaceAgeLogits
-								});
-							}
-						}
-
-						var subjects = FaceSubjectClusterer.Cluster(
-							observations,
-							includeAgeGender: options.EstimateAgeGender,
-							includeRace: options.EstimateRace);
-						if (_subjectRegistryDb != null)
-						{
-							subjects = await _subjectRegistryDb.ResolveAndSaveVideoSubjectsAsync(
-								file.FilePath,
-								subjects,
-								options.LinkAcrossVideos).ConfigureAwait(false);
-						}
-
-						string? coverageSummary = FormatCoverageSummary(frames, effectiveDurationMs);
-						scanResult = new VideoFaceScanResult
-						{
-							SampledFrameCount = frames.Count,
-							TotalDetections = observations.Count,
-							CoverageSummary = coverageSummary,
-							Subjects = subjects
-						};
-					}
-					finally
-					{
-						foreach (var frame in frames)
-						{
-							frame.Dispose();
-						}
-					}
+						options,
+						onFrameProgress: (fi, frameCount) => progress?.Report(new PlaylistFaceScanProgress(
+							i,
+							total,
+							scanned,
+							skipped,
+							failed,
+							filename,
+							$"Scanning faces ({i + 1}/{total}, frame {fi}/{frameCount}): {filename}",
+							CurrentVideoFrame: fi,
+							CurrentVideoTotalFrames: frameCount)),
+						cancellationToken: cancellationToken).ConfigureAwait(false);
+					var scanResult = diagnostics.ScanResult;
 
 					var baseMetadata = FaceScanMetadata.MergeMetadataPreservingFaceTags(cached?.Metadata, file.Metadata);
 					FaceScanMetadata.ApplyScanResult(baseMetadata, fileIdentityHash, options, scanResult);
@@ -689,6 +619,116 @@ namespace MediaPlayer.FaceAnalysis
 			}
 
 			return new PlaylistFaceScanSummary(total, scanned, skipped, failed, missing, totalSubjects);
+		}
+
+		/// <summary>
+		/// Executes the full single-video face scan pipeline (frame extraction, shot-boundary detection,
+		/// per-frame analysis, clustering with assignments, optional subject registry resolution, and coverage summary).
+		/// Used identically by both <see cref="ScanPlaylistAsync"/> and <c>FaceEval</c>.
+		/// </summary>
+		public async Task<SingleVideoFaceScanDiagnostics> ScanSingleVideoCoreAsync(
+			string videoPath,
+			long effectiveDurationMs,
+			FaceScanOptions options,
+			Action<int, int>? onFrameProgress = null,
+			CancellationToken cancellationToken = default)
+		{
+			ArgumentNullException.ThrowIfNull(options);
+			if (!_analyzer.HasWorkingDetector)
+			{
+				throw new InvalidOperationException("Face detector model is not loaded. Enable face detection or verify cached ONNX models before scanning.");
+			}
+
+			var frames = await _frameExtractor.ExtractFramesAsync(
+				videoPath,
+				effectiveDurationMs,
+				options.MaxFramesPerVideo,
+				cancellationToken).ConfigureAwait(false);
+
+			try
+			{
+				var signatures = new List<FrameVisualSignature>(frames.Count);
+				var timestamps = new List<long>(frames.Count);
+				foreach (var frame in frames)
+				{
+					signatures.Add(FrameVisualSignature.Compute(frame.Bitmap));
+					timestamps.Add(frame.TimestampMs);
+				}
+				var shotIds = ShotBoundaryDetector.DetectShots(signatures, timestamps);
+
+				var observations = new List<FaceObservation>();
+				for (int fi = 0; fi < frames.Count; fi++)
+				{
+					var frame = frames[fi];
+					cancellationToken.ThrowIfCancellationRequested();
+					onFrameProgress?.Invoke(fi + 1, frames.Count);
+
+					var detected = _analyzer.AnalyzeFrameForScan(
+						frame.Bitmap,
+						frame.FrameIndex,
+						frame.TimestampMs,
+						extractEmbedding: true,
+						estimateAgeGender: options.EstimateAgeGender,
+						estimateRace: options.EstimateRace);
+					int shotId = fi < shotIds.Length ? shotIds[fi] : 0;
+					foreach (var obs in detected)
+					{
+						observations.Add(new FaceObservation
+						{
+							FrameIndex = obs.FrameIndex,
+							ShotId = shotId,
+							TimestampMs = obs.TimestampMs,
+							Confidence = obs.Confidence,
+							Box = obs.Box,
+							QualityScore = obs.QualityScore,
+							IsGoodForAttributes = obs.IsGoodForAttributes,
+							Embedding = obs.Embedding,
+							EstimatedAge = obs.EstimatedAge,
+							AgeBucket = obs.AgeBucket,
+							AgeConfidence = obs.AgeConfidence,
+							Gender = obs.Gender,
+							GenderConfidence = obs.GenderConfidence,
+							Race = obs.Race,
+							RaceConfidence = obs.RaceConfidence,
+							RaceLogits = obs.RaceLogits,
+							GenderAgeGenderLogits = obs.GenderAgeGenderLogits,
+							GenderAgePredictedYears = obs.GenderAgePredictedYears,
+							FairFaceGenderLogits = obs.FairFaceGenderLogits,
+							FairFaceAgeLogits = obs.FairFaceAgeLogits
+						});
+					}
+				}
+
+				var (subjects, subjectIds) = FaceSubjectClusterer.ClusterWithAssignments(
+					observations,
+					includeAgeGender: options.EstimateAgeGender,
+					includeRace: options.EstimateRace);
+				if (_subjectRegistryDb != null)
+				{
+					subjects = await _subjectRegistryDb.ResolveAndSaveVideoSubjectsAsync(
+						videoPath,
+						subjects,
+						options.LinkAcrossVideos).ConfigureAwait(false);
+				}
+
+				string? coverageSummary = FormatCoverageSummary(frames, effectiveDurationMs);
+				var scanResult = new VideoFaceScanResult
+				{
+					SampledFrameCount = frames.Count,
+					TotalDetections = observations.Count,
+					CoverageSummary = coverageSummary,
+					Subjects = subjects
+				};
+
+				return new SingleVideoFaceScanDiagnostics(scanResult, observations, subjectIds, timestamps);
+			}
+			finally
+			{
+				foreach (var frame in frames)
+				{
+					frame.Dispose();
+				}
+			}
 		}
 
 		internal static string? FormatCoverageSummary(IReadOnlyList<SampledVideoFrame> frames, long durationMs)

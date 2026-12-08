@@ -30,6 +30,11 @@ namespace MediaPlayer.FaceAnalysis
 	{
 		/// <summary>Minimum composite quality required to participate in demographic attribute voting.</summary>
 		public const float DefaultAttributeMinQuality = 0.42f;
+		public const float MinSharpnessForAttributes = 0.20f;
+		public const float MinSizeForAttributes = 0.20f;
+		public const float MinPoseForAttributes = 0.20f;
+		public const float MinLightingForAttributes = 0.35f;
+		public const float MinOcclusionForAttributes = 0.40f;
 
 		/// <summary>Minimum composite quality for strong centroid weighting during subject grouping.</summary>
 		public const float MinGroupingWeight = 0.15f;
@@ -76,11 +81,11 @@ namespace MediaPlayer.FaceAnalysis
 
 			bool goodForAttributes =
 				overall >= DefaultAttributeMinQuality &&
-				sharpnessScore >= 0.20f &&
-				sizeScore >= 0.20f &&
-				poseScore >= 0.20f &&
-				lightingScore >= 0.35f &&
-				occlusionScore >= 0.40f;
+				sharpnessScore >= MinSharpnessForAttributes &&
+				sizeScore >= MinSizeForAttributes &&
+				poseScore >= MinPoseForAttributes &&
+				lightingScore >= MinLightingForAttributes &&
+				occlusionScore >= MinOcclusionForAttributes;
 
 			return new FaceQualityAssessment(
 				OverallScore: overall,

@@ -108,7 +108,13 @@ namespace MediaPlayer.FaceEval
 		public string ClipName { get; init; } = string.Empty;
 		public int TrueSubjects { get; set; }
 		public int PredictedSubjects { get; set; }
+		public int SampledFrames { get; set; }
+		public string? CoverageSummary { get; set; }
 		public int MatchedObservations { get; set; }
+		/// <summary>Matched ground-truth observations that were dropped/unassigned by the clusterer (subjectId &lt;= 0, D-13).</summary>
+		public int DroppedGtObservations { get; set; }
+		/// <summary>Predicted subjects composed purely of unmatched false detections (0 matched GT observations, D-13).</summary>
+		public int SpuriousPredictedSubjects { get; set; }
 		/// <summary>Detections that matched no labelled ground-truth person (counted as an explicit error class).</summary>
 		public int UnmatchedDetections { get; set; }
 		public double PairwisePrecision { get; set; }
@@ -132,6 +138,7 @@ namespace MediaPlayer.FaceEval
 
 	public sealed class GroupingEvalReport
 	{
+		public EvalProvenance? Provenance { get; set; }
 		public string Dataset { get; init; } = string.Empty;
 		public List<ClipGroupingMetrics> Clips { get; init; } = new();
 		public List<VideoEdgeCaseResult> VideoEdgeCases { get; init; } = new();
@@ -146,9 +153,53 @@ namespace MediaPlayer.FaceEval
 		public double MeanOverMergeRate => Clips.Count == 0 ? 0 : Clips.Average(c => c.OverMergeRate);
 		public int TotalTrueSubjects => Clips.Sum(c => c.TrueSubjects);
 		public int TotalPredictedSubjects => Clips.Sum(c => c.PredictedSubjects);
+		public int TotalDroppedGtObservations => Clips.Sum(c => c.DroppedGtObservations);
+		public int TotalSpuriousPredictedSubjects => Clips.Sum(c => c.SpuriousPredictedSubjects);
 		public int TotalUnmatchedDetections => Clips.Sum(c => c.UnmatchedDetections);
 		public double PredToTrueSubjectRatio => TotalTrueSubjects == 0 ? 1.0 : TotalPredictedSubjects / (double)TotalTrueSubjects;
 		public int EdgeCasesPassed => VideoEdgeCases.Count(e => e.Passed);
+	}
+
+	public sealed class EvalRunConfiguration
+	{
+		public string Mode { get; init; } = "scan";
+		public string DetectorModel { get; init; } = string.Empty;
+		public string RecognitionModel { get; init; } = string.Empty;
+		public string FairFaceTemplate { get; init; } = string.Empty;
+		public float FairFaceZoom { get; init; }
+		public float FairFaceOffsetX { get; init; }
+		public float FairFaceOffsetY { get; init; }
+		public float FairFaceVerticalStretch { get; init; } = 1.0f;
+		public bool SkipAttributesOnLowQualityFaces { get; init; }
+		public bool EnableSmallFaceTiling { get; init; }
+		public float DetectionScoreThreshold { get; init; }
+		public float MinFaceSizePx { get; init; }
+		public int MaxAttrSamples { get; init; }
+		public int SpeedReps { get; init; }
+		public float QualityMinOverall { get; init; }
+		public float QualityMinSharpness { get; init; }
+		public float QualityMinLighting { get; init; }
+		public float QualityMinPose { get; init; }
+		public float QualityMinOcclusion { get; init; }
+		public float QualityMinSize { get; init; }
+	}
+
+	public sealed class EvalProvenance
+	{
+		public string GitCommitFull { get; init; } = string.Empty;
+		public string GitCommitShort { get; init; } = string.Empty;
+		public bool IsDirtyTree { get; init; }
+		public string TimestampUtc { get; init; } = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+		public string CommandLine { get; init; } = string.Empty;
+		public string CpuModel { get; init; } = string.Empty;
+		public int LogicalProcessors { get; init; } = Environment.ProcessorCount;
+		public string OperatingSystem { get; init; } = Environment.OSVersion.ToString();
+		public string OnnxRuntimeVersion { get; init; } = string.Empty;
+		public string SqliteVersion { get; init; } = string.Empty;
+		public string DatasetRevision { get; init; } = string.Empty;
+		public string SourceChecksumManifestSha256 { get; init; } = string.Empty;
+		public Dictionary<string, string> ModelVersions { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+		public EvalRunConfiguration Configuration { get; init; } = new();
 	}
 
 	public sealed class SpeedEvalReport
@@ -171,11 +222,13 @@ namespace MediaPlayer.FaceEval
 
 	public sealed class FullEvalReport
 	{
-		public string SchemaVersion { get; init; } = "1.3.0";
+		public string SchemaVersion { get; init; } = "1.3.1";
 		public string RunLabel { get; init; } = string.Empty;
 		public string GitCommit { get; init; } = string.Empty;
+		public bool IsDirtyTree { get; init; }
 		public string TimestampUtc { get; init; } = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
 		public string OperatingSystem { get; init; } = Environment.OSVersion.ToString();
+		public EvalProvenance? Provenance { get; set; }
 		public Dictionary<string, string> ModelVersions { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 		public Dictionary<string, string> DatasetChecksums { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 		public DetectionEvalReport Detection { get; set; } = new();
@@ -734,33 +787,81 @@ namespace MediaPlayer.FaceEval
 		}
 
 		/// <summary>
-		/// Computes pairwise P/R/F1, BCubed P/R/F1, over-split rate, over-merge rate, and records unmatched detections
-		/// as their own error class.
+		/// Computes pairwise P/R/F1, BCubed P/R/F1, over-split rate, over-merge rate, and records unmatched detections,
+		/// dropped/unassigned ground-truth observations (D-13), and spurious predicted subjects (D-13).
+		/// Unassigned GT observations (PredictedCluster &lt;= 0) are mapped to distinct negative singleton IDs so they
+		/// never inflate precision/recall by collapsing into a fake shared cluster "0". Extra predicted subjects with
+		/// zero matched GT observations penalize both BCubed and Pairwise precision so spurious subjects cannot score 100%.
 		/// </summary>
 		public static void ComputeClusteringMetrics(
 			IReadOnlyList<(int PredictedCluster, string TruePerson)> assignments,
 			int trueSubjectCount,
 			int predictedSubjectCount,
 			ClipGroupingMetrics target,
-			int unmatchedDetections = 0)
+			int unmatchedDetections = 0,
+			IReadOnlyList<int>? spuriousPredictedClusterObservationCounts = null)
 		{
 			target.TrueSubjects = trueSubjectCount;
 			target.PredictedSubjects = predictedSubjectCount;
 			target.MatchedObservations = assignments.Count;
 			target.UnmatchedDetections = Math.Max(0, unmatchedDetections);
+			target.DroppedGtObservations = 0;
+			target.SpuriousPredictedSubjects = 0;
 
 			if (assignments.Count == 0)
 			{
+				target.SpuriousPredictedSubjects = Math.Max(0, predictedSubjectCount);
 				return;
 			}
 
-			long tp = 0, fp = 0, fn = 0;
-			for (int i = 0; i < assignments.Count; i++)
+			// D-13: Never collapse dropped/unassigned observations (PredictedCluster <= 0) into one shared cluster "0".
+			var normalized = new List<(int PredictedCluster, string TruePerson)>(assignments.Count);
+			int droppedCount = 0;
+			var matchedPositiveClusters = new HashSet<int>();
+			foreach (var (predCluster, truePerson) in assignments)
 			{
-				for (int j = i + 1; j < assignments.Count; j++)
+				if (predCluster <= 0)
 				{
-					bool samePred = assignments[i].PredictedCluster == assignments[j].PredictedCluster;
-					bool sameTrue = string.Equals(assignments[i].TruePerson, assignments[j].TruePerson, StringComparison.OrdinalIgnoreCase);
+					droppedCount++;
+					normalized.Add((-droppedCount, truePerson));
+				}
+				else
+				{
+					matchedPositiveClusters.Add(predCluster);
+					normalized.Add((predCluster, truePerson));
+				}
+			}
+			target.DroppedGtObservations = droppedCount;
+
+			// D-13: Penalize extra predicted subjects composed purely of unmatched false detections.
+			int spuriousSubjects = spuriousPredictedClusterObservationCounts?.Count
+				?? Math.Max(0, predictedSubjectCount - matchedPositiveClusters.Count);
+			target.SpuriousPredictedSubjects = Math.Max(0, spuriousSubjects);
+
+			int spuriousItemCount = 0;
+			long spuriousFpPairs = 0;
+			if (spuriousPredictedClusterObservationCounts != null)
+			{
+				foreach (var count in spuriousPredictedClusterObservationCounts)
+				{
+					int k = Math.Max(1, count);
+					spuriousItemCount += k;
+					spuriousFpPairs += Math.Max(1L, (long)k * (k - 1) / 2);
+				}
+			}
+			else if (target.SpuriousPredictedSubjects > 0)
+			{
+				spuriousItemCount = target.SpuriousPredictedSubjects;
+				spuriousFpPairs = target.SpuriousPredictedSubjects;
+			}
+
+			long tp = 0, fp = spuriousFpPairs, fn = 0;
+			for (int i = 0; i < normalized.Count; i++)
+			{
+				for (int j = i + 1; j < normalized.Count; j++)
+				{
+					bool samePred = normalized[i].PredictedCluster == normalized[j].PredictedCluster;
+					bool sameTrue = string.Equals(normalized[i].TruePerson, normalized[j].TruePerson, StringComparison.OrdinalIgnoreCase);
 					if (samePred && sameTrue) tp++;
 					else if (samePred) fp++;
 					else if (sameTrue) fn++;
@@ -770,29 +871,32 @@ namespace MediaPlayer.FaceEval
 			target.PairwisePrecision = tp + fp == 0 ? 1.0 : tp / (double)(tp + fp);
 			target.PairwiseRecall = tp + fn == 0 ? 1.0 : tp / (double)(tp + fn);
 
-			var byCluster = assignments.GroupBy(a => a.PredictedCluster).ToDictionary(g => g.Key, g => g.ToList());
-			var byPerson = assignments.GroupBy(a => a.TruePerson, StringComparer.OrdinalIgnoreCase)
+			var byCluster = normalized.GroupBy(a => a.PredictedCluster).ToDictionary(g => g.Key, g => g.ToList());
+			var byPerson = normalized.GroupBy(a => a.TruePerson, StringComparer.OrdinalIgnoreCase)
 				.ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
 			double bcPrecSum = 0;
 			double bcRecSum = 0;
-			foreach (var item in assignments)
+			foreach (var item in normalized)
 			{
 				var clusterItems = byCluster[item.PredictedCluster];
 				var personItems = byPerson[item.TruePerson];
 				int sameInCluster = clusterItems.Count(x => string.Equals(x.TruePerson, item.TruePerson, StringComparison.OrdinalIgnoreCase));
-				bcPrecSum += sameInCluster / (double)clusterItems.Count;
+				// Dropped/unassigned GT observations received no predicted subject -> BCubed precision for those is 0.
+				bcPrecSum += item.PredictedCluster < 0 ? 0.0 : sameInCluster / (double)clusterItems.Count;
 				bcRecSum += sameInCluster / (double)personItems.Count;
 			}
 
-			target.BCubedPrecision = bcPrecSum / assignments.Count;
-			target.BCubedRecall = bcRecSum / assignments.Count;
+			// Spurious predicted clusters contribute 0 precision across their spuriousItemCount detections.
+			target.BCubedPrecision = bcPrecSum / (normalized.Count + spuriousItemCount);
+			target.BCubedRecall = bcRecSum / normalized.Count;
 
 			int splitIdentities = byPerson.Values.Count(items => items.Select(x => x.PredictedCluster).Distinct().Count() > 1);
 			target.OverSplitRate = byPerson.Count == 0 ? 0.0 : splitIdentities / (double)byPerson.Count;
 
-			int mergedClusters = byCluster.Values.Count(items => items.Select(x => x.TruePerson).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1);
-			target.OverMergeRate = byCluster.Count == 0 ? 0.0 : mergedClusters / (double)byCluster.Count;
+			var positiveClusters = byCluster.Where(kv => kv.Key > 0).ToList();
+			int mergedClusters = positiveClusters.Count(kv => kv.Value.Select(x => x.TruePerson).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1);
+			target.OverMergeRate = positiveClusters.Count == 0 ? 0.0 : mergedClusters / (double)positiveClusters.Count;
 		}
 	}
 }

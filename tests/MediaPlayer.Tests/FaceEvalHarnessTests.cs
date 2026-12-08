@@ -64,7 +64,7 @@ namespace MediaPlayer.Tests
 						TotalEvaluated = 100,
 						ConfidentCount = 75,
 						Top1Accuracy = 0.60,
-						Top1AdjacentBucketAccuracy = 0.90,
+						Top1AdjacentBucketAccuracy = 0.94,
 						ExpectedCalibrationError = 0.035
 					}
 				},
@@ -151,6 +151,24 @@ namespace MediaPlayer.Tests
 			Assert.False(incompleteResult.Passed);
 			Assert.Contains(incompleteResult.Failures, f => f.Contains("Missing required floor key", StringComparison.Ordinal));
 
+			// Rule 6 / D-15 guardrail: accuracy-floor.json must stay at or above ead1457 on every original key and <= 0.08/0.06 ECE ceilings.
+			var floors = JsonSerializer.Deserialize<Dictionary<string, double>>(File.ReadAllText(realFloorPath))!;
+			Assert.True(floors["detection_f1"] >= 0.80);
+			Assert.True(floors["detection_recall"] >= 0.82);
+			Assert.True(floors["race_accuracy"] >= 0.66);
+			Assert.True(floors["race_selective_accuracy"] >= 0.74);
+			Assert.True(floors["race_macro_f1"] >= 0.64);
+			Assert.True(floors["gender_accuracy"] >= 0.90);
+			Assert.True(floors["gender_selective_accuracy"] >= 0.93);
+			Assert.True(floors["gender_coverage"] >= 0.85);
+			Assert.True(floors["age_bucket_accuracy"] >= 0.52);
+			Assert.True(floors["age_adjacent_accuracy"] >= 0.91);
+			Assert.True(floors["grouping_bcubed_f1"] >= 0.95);
+			Assert.True(floors["grouping_pairwise_f1"] >= 0.95);
+			Assert.True(floors["max_race_ece"] <= 0.08);
+			Assert.True(floors["max_gender_ece"] <= 0.06);
+			Assert.True(floors["max_age_ece"] <= 0.08);
+
 			// Exceeding upper-bound ECE or negative-scene FP ceiling MUST fail.
 			report.Detection.NegativeFalsePositives = 2;
 			var fpResult = AccuracyFloorChecker.EvaluateFile(report, realFloorPath);
@@ -202,6 +220,78 @@ namespace MediaPlayer.Tests
 			Assert.Equal(4, target.UnmatchedDetections);
 			Assert.Equal(0.5, target.OverSplitRate, precision: 4);
 			Assert.Equal(0.0, target.OverMergeRate, precision: 4);
+		}
+
+		[Fact]
+		public void ComputeClusteringMetrics_PenalizesDroppedObservationsAndSpuriousPredictedSubjects()
+		{
+			// D-13 part 1: Dropped/unassigned GT observations (cluster <= 0) must NEVER be grouped into one fake cluster "0".
+			var droppedAssignments = new (int, string)[]
+			{
+				(1, "Alice"),
+				(1, "Alice"),
+				(0, "Alice"),
+				(0, "Alice")
+			};
+			var droppedTarget = new ClipGroupingMetrics { ClipName = "dropped_obs" };
+			EvalMetricsCalculator.ComputeClusteringMetrics(droppedAssignments, trueSubjectCount: 1, predictedSubjectCount: 1, droppedTarget);
+			Assert.Equal(2, droppedTarget.DroppedGtObservations);
+			Assert.True(droppedTarget.PairwiseRecall < 0.5, $"Expected dropped observations to reduce PairwiseRecall, got {droppedTarget.PairwiseRecall}");
+			Assert.True(droppedTarget.BCubedF1 < 0.85, $"Expected dropped observations to reduce BCubedF1, got {droppedTarget.BCubedF1}");
+			Assert.Equal(1.0, droppedTarget.OverSplitRate, precision: 4);
+
+			// D-13 part 2: Extra predicted subject composed purely of false detections must penalize Pairwise and BCubed F1 (< 1.0).
+			var spuriousAssignments = new (int, string)[]
+			{
+				(1, "P1"), (1, "P1"),
+				(2, "P2"), (2, "P2"),
+				(3, "P3"), (3, "P3"),
+				(4, "P4"), (4, "P4"),
+				(5, "P5"), (5, "P5")
+			};
+			var spuriousTarget = new ClipGroupingMetrics { ClipName = "spurious_extra_subject" };
+			EvalMetricsCalculator.ComputeClusteringMetrics(
+				spuriousAssignments,
+				trueSubjectCount: 5,
+				predictedSubjectCount: 6,
+				spuriousTarget,
+				unmatchedDetections: 2,
+				spuriousPredictedClusterObservationCounts: new[] { 2 });
+			Assert.Equal(1, spuriousTarget.SpuriousPredictedSubjects);
+			Assert.True(spuriousTarget.BCubedF1 < 1.0, "Spurious extra predicted subject must reduce BCubedF1 below 1.0.");
+			Assert.True(spuriousTarget.PairwiseF1 < 1.0, "Spurious extra predicted subject must reduce PairwiseF1 below 1.0.");
+		}
+
+		[Fact]
+		public void ValidateCleanTreeForCommittedRecord_RefusesDirtyWriteJson_UnlessAllowDirty()
+		{
+			Assert.False(MediaPlayer.FaceEval.Program.ValidateCleanTreeForCommittedRecord(isDirtyTree: true, allowDirty: false, writeJsonPath: "docs/eval/record.json", out var err));
+			Assert.Contains("dirty", err, StringComparison.OrdinalIgnoreCase);
+
+			Assert.True(MediaPlayer.FaceEval.Program.ValidateCleanTreeForCommittedRecord(isDirtyTree: false, allowDirty: false, writeJsonPath: "docs/eval/record.json", out _));
+			Assert.True(MediaPlayer.FaceEval.Program.ValidateCleanTreeForCommittedRecord(isDirtyTree: true, allowDirty: false, writeJsonPath: null, out _));
+			Assert.True(MediaPlayer.FaceEval.Program.ValidateCleanTreeForCommittedRecord(isDirtyTree: true, allowDirty: true, writeJsonPath: "artifacts/tmp.json", out _));
+		}
+
+		[Fact]
+		public void CommittedSourceChecksumManifest_ContainsPinnedSourceFilesOnly()
+		{
+			var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+			var manifestPath = Path.Combine(repoRoot, "tools", "FaceEval", "fairface-source-checksums.json");
+			Assert.True(File.Exists(manifestPath), $"Missing committed source manifest: {manifestPath}");
+
+			using var doc = JsonDocument.Parse(File.ReadAllText(manifestPath));
+			var root = doc.RootElement;
+			Assert.Equal("54d573cdb8b5af490ba8da9da2799628f6e5c496", root.GetProperty("revision").GetString());
+			var files = root.GetProperty("files");
+			var entries = files.EnumerateObject().ToList();
+			Assert.True(entries.Count >= 2000, $"Expected >= 2000 pinned source files, found {entries.Count}.");
+			Assert.Contains(entries, e => e.Name == "_parquet/fairface_125_val.parquet");
+			Assert.Contains(entries, e => e.Name == "_parquet/fairface_025_val.parquet");
+			// Source-only manifest must never pin locally rendered MP4s or Pillow collages.
+			Assert.DoesNotContain(entries, e => e.Name.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase));
+			Assert.DoesNotContain(entries, e => e.Name.StartsWith("detection/", StringComparison.OrdinalIgnoreCase));
+			Assert.DoesNotContain(entries, e => e.Name.StartsWith("grouping/", StringComparison.OrdinalIgnoreCase));
 		}
 
 		[Fact]
