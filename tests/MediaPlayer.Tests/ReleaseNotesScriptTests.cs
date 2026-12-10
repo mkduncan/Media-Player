@@ -130,7 +130,7 @@ namespace MediaPlayer.Tests
 				var notes = File.ReadAllText(outFile);
 				Assert.Contains("### Build and Verification", notes);
 				Assert.Contains(runUrl, notes);
-				Assert.Contains("SLSA build-provenance attested", notes);
+				Assert.Contains("SLSA build-provenance attestation", notes);
 			}
 			finally
 			{
