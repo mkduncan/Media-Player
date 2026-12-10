@@ -165,7 +165,7 @@ namespace MediaPlayer.Tests
 			// 1. Live analysis path: CreateForLiveAnalysis -> 4 frames trigger InferGenderAge + DescribeRgbStats + InferFairFace + pooling.
 			using (var liveAnalyzer = FacialAnalyzer.CreateForLiveAnalysis(yunetPath, gaPath, ffPath))
 			{
-				var tracker = new FaceTrackAssigner();
+				var tracker = new FaceTrackAssigner(Constants.FaceTrackMatchIoU, Constants.FaceTrackMaxMissedFrames);
 				FaceAnalysisFrameResult? lastResult = null;
 				for (int f = 0; f < 4; f++)
 				{

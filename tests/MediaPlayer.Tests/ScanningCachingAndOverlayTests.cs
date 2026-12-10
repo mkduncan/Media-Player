@@ -164,7 +164,7 @@ namespace MediaPlayer.Tests
 					var dbPath = Path.Combine(tempDir, "refresh_subjects.db");
 					using var db = new PlaylistDatabase(dbPath);
 					StaTestHelper.WaitPumping(db.UpsertFilesAsync(new[] { video }));
-					StaTestHelper.WaitPumping(db.SaveVideoFaceSubjectsAsync(
+					StaTestHelper.WaitPumping(db.ResolveAndSaveVideoSubjectsAsync(
 						videoPath,
 						new[]
 						{
@@ -458,7 +458,7 @@ namespace MediaPlayer.Tests
 					}));
 					StaTestHelper.WaitPumping(diskDb.CacheDirectoryScanAsync(tempDir, new List<string> { clip }, 0, 512, isComplete: true));
 
-					using var viewer = new DatabaseViewerForm(ThemeManager.GetThemeColors(UITheme.Light));
+					using var viewer = new DatabaseViewerForm(ThemeManager.GetThemeColors(UITheme.LightMinimal));
 					Assert.True(viewer.DriveSelectorForTests.Items.Count >= 1);
 					StaTestHelper.WaitPumping(viewer.LoadDataForTestsAsync());
 					Assert.True(viewer.GridViewForTests.Rows.Count >= 1);
