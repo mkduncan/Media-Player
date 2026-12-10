@@ -123,6 +123,11 @@ namespace MediaPlayer.Tests
 					Assert.Equal("Fit to window", form.StatusLabelForTests.Text);
 					Assert.Equal(0f, backend.Scale);
 
+					form.Show();
+					Application.DoEvents();
+					Assert.True(form.MainMenuStrip!.Visible);
+					Assert.True(form.StatusStripForTests.Visible);
+
 					form.SetDisplayModeForTests(VideoDisplayMode.Fullscreen);
 					Assert.True(form.IsFullscreenForTests);
 					Assert.False(form.MainMenuStrip!.Visible);
@@ -133,6 +138,7 @@ namespace MediaPlayer.Tests
 					Assert.False(form.IsFullscreenForTests);
 					Assert.True(form.MainMenuStrip!.Visible);
 					Assert.True(form.StatusStripForTests.Visible);
+					form.Close();
 				}
 				finally
 				{
@@ -218,16 +224,17 @@ namespace MediaPlayer.Tests
 					using var form = new MainForm();
 					form.InitializeForTestsWithBackend(backend);
 
-					form.SeekBarForTests.Width = 200;
-					form.VolumeBarForTests.Width = 100;
-
-					form.TriggerSeekDragForTests(downX: 20, moveX: 100, upX: 150);
+					int seekWidth = Math.Max(form.SeekBarForTests.Width, 1);
+					form.TriggerSeekDragForTests(downX: seekWidth / 10, moveX: seekWidth / 2, upX: (seekWidth * 3) / 4);
 					Assert.NotEmpty(backend.PositionWrites);
 					Assert.InRange(backend.Position, 0.70f, 0.80f);
 
-					form.TriggerVolumeDragAndClickForTests(downX: 30, moveX: 50, upX: 70, clickX: 60);
-					Assert.Equal(60, form.VolumeForTests);
-					Assert.Equal(60, backend.Volume);
+					int volWidth = Math.Max(form.VolumeBarForTests.Width, 1);
+					int click60 = (int)Math.Round(volWidth * 0.60);
+					form.TriggerVolumeDragAndClickForTests(downX: volWidth / 4, moveX: volWidth / 2, upX: (volWidth * 7) / 10, clickX: click60);
+					int expectedVol = form.VolumeForTests;
+					Assert.InRange(expectedVol, 58, 62);
+					Assert.Equal(expectedVol, backend.Volume);
 
 					// Muting zeroes backend volume while restoring slider value on unmute.
 					form.ToggleMuteForTests();
@@ -237,7 +244,7 @@ namespace MediaPlayer.Tests
 
 					form.ToggleMuteForTests();
 					Assert.False(form.IsMutedForTests);
-					Assert.Equal(60, backend.Volume);
+					Assert.Equal(expectedVol, backend.Volume);
 					Assert.Equal("Unmuted", form.StatusLabelForTests.Text);
 				}
 				finally
@@ -274,6 +281,7 @@ namespace MediaPlayer.Tests
 					// Hitting error cap (Min(count, MaxPlaybackRetries) == 3) stops playback instead of looping forever.
 					StaTestHelper.WaitPumping(form.TriggerEncounteredErrorForTestsAsync());
 					StaTestHelper.WaitPumping(form.TriggerEncounteredErrorForTestsAsync());
+					Application.DoEvents();
 					Assert.False(backend.IsPlaying);
 					Assert.Contains("Couldn't play", form.StatusLabelForTests.Text ?? string.Empty, StringComparison.Ordinal);
 				}
@@ -332,7 +340,7 @@ namespace MediaPlayer.Tests
 					Assert.Single(form.PlaylistViewForTests.Columns);
 
 					// Switching away from Details view suppresses header menu cleanly.
-					form.SetPlaylistViewModeForTests(PlaylistViewMode.Hidden);
+					form.SetPlaylistViewModeForTests(PlaylistViewMode.Thumbnails);
 					Assert.Null(form.BuildColumnHeaderContextMenuForTests(0));
 				}
 				finally

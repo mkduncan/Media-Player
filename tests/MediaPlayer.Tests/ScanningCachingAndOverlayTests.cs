@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Forms;
 using MediaPlayer;
 using MediaPlayer.FaceAnalysis;
 using Xunit;
@@ -192,7 +194,11 @@ namespace MediaPlayer.Tests
 						linkAcrossVideos: false));
 
 					StaTestHelper.WaitPumping(form.RefreshVideosAfterSubjectEditForTestsAsync(db, new[] { videoPath }));
-					Assert.Contains("1 video", form.StatusLabelForTests.Text ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+					Application.DoEvents();
+					var refreshed = form.GetPlaylistSnapshotForTests().Single(v =>
+						string.Equals(v.FilePath, videoPath, StringComparison.OrdinalIgnoreCase));
+					Assert.Contains("Alex Mercer", refreshed.Metadata[FaceScanMetadata.SubjectsSummaryKey], StringComparison.Ordinal);
+					Assert.Equal(1, FaceScanMetadata.GetSubjectCount(refreshed));
 
 					// 4. Overlay Paint + UserClosing hides rather than disposes.
 					using var overlay = new FaceOverlayForm
@@ -355,21 +361,32 @@ namespace MediaPlayer.Tests
 			var logPath = Path.Combine(tempDir, "app.log");
 			try
 			{
-				// Tiny 256-byte cap triggers async log rotation, plus tight rate limit tests suppression & error bypass.
-				Logger.Initialize(new LoggerOptions(logPath, maxFileSizeBytes: 256, maxEntriesPerSecond: 3));
-				for (int i = 0; i < 12; i++)
+				// Trigger log rotation first with oversized lines, wait for reopening, then verify burst rate-limit + Error bypass.
+				Logger.Initialize(new LoggerOptions(logPath, maxFileSizeBytes: 256, maxEntriesPerSecond: 100));
+				for (int i = 0; i < 3; i++)
 				{
-					Logger.Log(Logger.Level.Info, $"Info payload line {i:D2} adding bytes for rotation trigger");
+					Logger.Log(Logger.Level.Info, $"Rotation seed line {i:D2} with enough padding characters to exceed the 256-byte limit quickly");
+				}
+				await Logger.WaitForRotationForTestsAsync();
+				Logger.Shutdown();
+
+				Assert.True(File.Exists(logPath + ".old"), "Expected rotated .old backup file.");
+
+				Logger.Initialize(new LoggerOptions(logPath, maxFileSizeBytes: 64 * 1024, maxEntriesPerSecond: 3));
+				for (int i = 0; i < 10; i++)
+				{
+					Logger.Log(Logger.Level.Info, $"Info burst line {i:D2}");
 				}
 				Logger.Log(Logger.Level.Error, "Critical failure bypasses rate limit");
 				await Logger.WaitForRotationForTestsAsync();
 				Logger.Shutdown();
 
-				Assert.True(File.Exists(logPath) || File.Exists(logPath + ".old"), "Expected log file or rotated .old backup.");
-				var combinedText = (File.Exists(logPath) ? File.ReadAllText(logPath) : string.Empty) +
+				Assert.True(File.Exists(logPath), "Expected active log file after reopen.");
+				var combinedText = File.ReadAllText(logPath) +
 					Environment.NewLine +
-					(File.Exists(logPath + ".old") ? File.ReadAllText(logPath + ".old") : string.Empty);
+					File.ReadAllText(logPath + ".old");
 				Assert.Contains("Critical failure bypasses rate limit", combinedText, StringComparison.Ordinal);
+				Assert.DoesNotContain("Info burst line 09", combinedText, StringComparison.Ordinal);
 			}
 			finally
 			{
@@ -420,11 +437,11 @@ namespace MediaPlayer.Tests
 				Assert.Equal(1, stats.totalFiles);
 
 				db.Dispose();
-				int deleted = await PersistentDiskDatabase.DeleteAllCachesAsync(
+				int failed = await PersistentDiskDatabase.DeleteAllCachesAsync(
 					Path.GetDirectoryName(dbPath)!,
 					Array.Empty<PersistentDiskDatabase>(),
 					CancellationToken.None);
-				Assert.True(deleted >= 1);
+				Assert.Equal(0, failed);
 				Assert.False(File.Exists(dbPath));
 			}
 			finally
