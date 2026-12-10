@@ -159,7 +159,11 @@ namespace MediaPlayer.Tests
 						Filename = "panel.mp4",
 						Directory = tempDir,
 						Extension = ".mp4",
-						DurationMs = 30_000
+						DurationMs = 30_000,
+						Metadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+						{
+							[FaceScanMetadata.ScanHashKey] = "test-scan-hash"
+						}
 					};
 					form.SetPlaylistForTests(new[] { video });
 
