@@ -1,12 +1,13 @@
 # Media Player Conformance Ledger
 
-Tracks every defect (`D-1..D-21`, `D-6b`, legacy plaintext, `N-1..N-13`) and every requirement item from the conformance audit (Appendix 1: player, library, playlists, persistence, accessibility, security; Appendix 2: face analysis, evaluation, privacy, models, licences; Part A: CI, licensing, features, release hygiene) through **`v1.3.1`**.
+Tracks every defect (`D-1..D-21`, `D-6b`, legacy plaintext, `N-1..N-13`) and every requirement item from the conformance audit (Appendix 1: player, library, playlists, persistence, accessibility, security; Appendix 2: face analysis, evaluation, privacy, models, licences; Part A: CI, licensing, features, release hygiene) through **`v1.3.3`**.
 
 **Rule 16 Status Vocabulary** (no other statuses are permitted):
 - `open` — not yet fixed or unverified with no code change landed
 - `implemented` — code/test landed on `fix/1.3.1`, awaiting final clean-tree full-suite verification record in `docs/VERIFICATION.md`
 - `verified` — clean-tree run recorded in [docs/VERIFICATION.md](VERIFICATION.md) on a commit containing the change passed the guarding test (with Rule 17 revert proof where applicable)
 - `closed-doc` — closed by correcting specification or documentation
+- `closed` — accepted historical deviation closed by recorded owner decision
 - `owner-decision` — resolved by a recorded owner decision (see [docs/VERIFICATION.md](VERIFICATION.md#owner-decisions-delegated)) or waiting on owner external action (e.g., re-enabling GitHub Actions CI / remote repository settings)
 
 ---
@@ -57,7 +58,7 @@ Tracks every defect (`D-1..D-21`, `D-6b`, legacy plaintext, `N-1..N-13`) and eve
 | N-10 | `ScannerVersion` 2 → 3 forced rescan, triggering D-10 name loss | `verified` | `ecd8736` | Fixed `D-10` deterministic per-video relinking + embedding migration so forced rescan preserves `v1.2` custom names |
 | N-11 | `SeekTrackBar` `AccessibleDescription` updates on every position tick | `closed-doc` | `6f632d0`, `fix/1.3.1` | Documented native percent `ValuePattern` + formatted `"mm:ss / mm:ss"` `AccessibleDescription` honestly in `docs/accessibility.md` |
 | N-12 | Substring-only doc-vs-JSON test & circular floor test | `verified` | `c42eb55`, `f90da4c` | Upgraded `FaceEvalHarnessTests` to anchored Markdown table-row Regex assertions and non-circular floor assertions (`v1.3.1` passes AND `baseline-v130-on-pinned` fails); verified in full TRX `409/409` (Run 7) |
-| N-13 | Unrecorded direct push / tag / release & unrecorded `v1.1.0`/`v1.2.0` note edits | `owner-decision` | `5ab87e7` | Recorded as unaccepted process deviation in `docs/VERIFICATION.md` (no history rewrite); `v1.3.1` merges/tags/releases under recorded owner chat permission with verified local evidence |
+| N-13 | Unrecorded direct push / tag / release & unrecorded `v1.1.0`/`v1.2.0` note edits | `closed` | `5ab87e7` | 2026-12-10: Owner accepted the old unrecorded pushes and release-note edits as a historical deviation; published history stays as is, and the release gate now prevents a repeat. |
 
 ---
 
