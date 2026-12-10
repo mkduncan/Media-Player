@@ -63,11 +63,22 @@ namespace MediaPlayer
 			sortByMenu.DropDownItems.Add(new ToolStripMenuItem("Clear All Sort Levels", null, (_, __) => ChangeSortStack(stack => stack.Clear())));
 		}
 
+		internal ContextMenuStrip? BuildColumnHeaderContextMenuForTests(int displayColumn) =>
+			BuildColumnHeaderContextMenu(displayColumn);
+
 		private void OnPlaylistColumnHeaderRightClicked(int displayColumn, Point location)
 		{
-			if (_playlistView.View != View.Details) return;
+			var menu = BuildColumnHeaderContextMenu(displayColumn);
+			if (menu == null) return;
+			menu.Closed += (_, __) => BeginInvoke(new Action(() => menu.Dispose()));
+			menu.Show(_playlistView, location);
+		}
+
+		private ContextMenuStrip? BuildColumnHeaderContextMenu(int displayColumn)
+		{
+			if (_playlistView.View != View.Details) return null;
 			var specIndex = _columnLayout.SpecIndexFromDisplay(displayColumn, _showExtendedPlaylistColumns);
-			if (specIndex < 0) return;
+			if (specIndex < 0) return null;
 			var specs = PlaylistColumns.GetSpecs(_showExtendedPlaylistColumns);
 			var spec = specs[specIndex];
 
@@ -115,8 +126,7 @@ namespace MediaPlayer
 				menu.Close();
 			}));
 			menu.Items.Add(sortByMenu);
-			menu.Closed += (_, __) => BeginInvoke(new Action(() => menu.Dispose()));
-			menu.Show(_playlistView, location);
+			return menu;
 		}
 
 		private void HidePlaylistColumn(string key)

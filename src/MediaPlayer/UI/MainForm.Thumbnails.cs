@@ -25,6 +25,14 @@ namespace MediaPlayer
 
 		internal string? GetThumbnailImageKeyForTests(string filePath) =>
 			_filePathToListViewItem.TryGetValue(filePath, out var item) ? item.ImageKey : null;
+		internal List<string> GetVisibleThumbnailPathsForTests() => GetVisibleThumbnailPaths();
+		internal void ApplyPlaceholderToAllThumbnailItemsForTests() => ApplyPlaceholderToAllThumbnailItems();
+		internal void AddThumbnailToLruCacheForTests(string key, Image image, HashSet<string>? protectedVisiblePaths = null) =>
+			AddThumbnailToLruCache(key, image, protectedVisiblePaths);
+		internal void ClearThumbnailCacheForTests() => ClearThumbnailCache();
+		internal int LoadedThumbnailCountForTests { get { lock (_thumbnailLock) return _loadedThumbnails.Count; } }
+		internal void SetPlaylistViewModeForTests(PlaylistViewMode mode) => SetPlaylistViewMode(mode);
+		internal static Bitmap? LoadThumbnailBitmapForTests(string path) => LoadThumbnailBitmap(path);
 
 		internal void SetPlaylistViewItemsForThumbnailTests(IReadOnlyList<VideoFileInfo> files)
 		{

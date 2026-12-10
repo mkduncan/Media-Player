@@ -134,6 +134,94 @@ namespace MediaPlayer.Tests
 			}
 		}
 
+		[Fact]
+		public void RealModels_LiveAnalysisScanFrameAndTiledScfrd_TrackFacesAndRunAllHeads()
+		{
+			var yunetPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.YuNetFileName);
+			var sfacePath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.SFaceRecognitionFileName);
+			var scfrdPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloDetFileName);
+			var gaPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.BuffaloGenderAgeFileName);
+			var ffPath = FaceOnnxModelManager.GetModelPath(FaceOnnxModelManager.FairFaceEthnicityFileName);
+
+			var repoRoot = FindRepoRoot();
+			var studioScreenshotPath = Path.Combine(repoRoot, "docs", "images", "face-subjects.png");
+			Assert.True(File.Exists(studioScreenshotPath), $"Missing synthetic portrait source at {studioScreenshotPath}");
+
+			using var fullImage = new Bitmap(studioScreenshotPath);
+			using var singleFace = new Bitmap(640, 360, PixelFormat.Format32bppArgb);
+			using (var g = Graphics.FromImage(singleFace))
+			{
+				g.DrawImage(fullImage, new Rectangle(0, 0, 640, 360), new Rectangle(690, 185, 640, 360), GraphicsUnit.Pixel);
+			}
+
+			// Format24bppRgb composite forces ConvertTo32bppArgb + multi-face batch inference in AnalyzeFrameForScan.
+			using var twoFaceRgb24 = new Bitmap(1280, 360, PixelFormat.Format24bppRgb);
+			using (var g2 = Graphics.FromImage(twoFaceRgb24))
+			{
+				g2.DrawImage(singleFace, 0, 0, 640, 360);
+				g2.DrawImage(singleFace, 640, 0, 640, 360);
+			}
+
+			// 1. Live analysis path: CreateForLiveAnalysis -> 4 frames trigger InferGenderAge + DescribeRgbStats + InferFairFace + pooling.
+			using (var liveAnalyzer = FacialAnalyzer.CreateForLiveAnalysis(yunetPath, gaPath, ffPath))
+			{
+				var tracker = new FaceTrackAssigner();
+				FaceAnalysisFrameResult? lastResult = null;
+				for (int f = 0; f < 4; f++)
+				{
+					lastResult = liveAnalyzer.Analyze(singleFace, tracker, estimateAgeGender: true, estimateRace: true);
+					Assert.NotEmpty(lastResult.Faces);
+				}
+
+				Assert.NotNull(lastResult);
+				var primaryTrack = lastResult!.Faces[0];
+				Assert.False(string.IsNullOrWhiteSpace(primaryTrack.GenderLabel));
+				Assert.False(string.IsNullOrWhiteSpace(primaryTrack.AgeLabel));
+				Assert.False(string.IsNullOrWhiteSpace(primaryTrack.EthnicityLabel));
+				Assert.Contains("Ages:", lastResult.SummaryLine, StringComparison.Ordinal);
+				Assert.Contains("Races:", lastResult.SummaryLine, StringComparison.Ordinal);
+
+				liveAnalyzer.UnloadAttributeModels();
+				Assert.False(liveAnalyzer.HasGenderAgeModel);
+				Assert.False(liveAnalyzer.HasEthnicityModel);
+			}
+
+			// 2. Scan frame path across 2 faces with SFace + GenderAge + FairFace.
+			using (var scanAnalyzer = FacialAnalyzer.CreateForPlaylistScan(yunetPath, sfacePath, gaPath, ffPath))
+			{
+				var obs = scanAnalyzer.AnalyzeFrameForScan(
+					twoFaceRgb24,
+					frameIndex: 0,
+					timestampMs: 1000,
+					extractEmbedding: true,
+					estimateAgeGender: true,
+					estimateRace: true);
+
+				Assert.True(obs.Count >= 2, $"Expected >= 2 detections on side-by-side synthetic canvas, got {obs.Count}");
+				Assert.All(obs, o => Assert.Equal(128, o.Embedding.Length));
+				Assert.Contains(obs, o => o.EstimatedAge.HasValue && !string.IsNullOrWhiteSpace(o.Gender));
+			}
+
+			// 3. SCRFD tiled detection path on high-res canvas (>640px wide triggers 2x2 overlap tiling + NMS).
+			using var scfrd = new ScfrdFaceDetector(scfrdPath);
+			var scfrdDetections = scfrd.Detect(twoFaceRgb24, enableSmallFaceTiling: true);
+			Assert.True(scfrdDetections.Count >= 2, $"Expected >= 2 tiled SCRFD detections, got {scfrdDetections.Count}");
+		}
+
+		private static string FindRepoRoot()
+		{
+			var dir = new DirectoryInfo(AppContext.BaseDirectory);
+			while (dir != null)
+			{
+				if (File.Exists(Path.Combine(dir.FullName, "MediaPlayer.sln")))
+				{
+					return dir.FullName;
+				}
+				dir = dir.Parent;
+			}
+			throw new DirectoryNotFoundException("Could not locate repository root containing MediaPlayer.sln.");
+		}
+
 		private static Bitmap CreateSyntheticMultiCropFrame()
 		{
 			var bmp = new Bitmap(440, 240, PixelFormat.Format32bppArgb);
