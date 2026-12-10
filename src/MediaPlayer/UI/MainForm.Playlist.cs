@@ -667,6 +667,10 @@ namespace MediaPlayer
 			}
 		}
 
+		internal static VideoFileInfo MergeMetadataForTests(VideoFileInfo existing, VideoFileInfo incoming) => MergeMetadata(existing, incoming);
+		internal static VideoFileInfo MergeScanIntoEntryForTests(VideoFileInfo existing, VideoFileInfo scanned) => MergeScanIntoEntry(existing, scanned);
+		internal Task RestoreSavedPlaylistForTestsAsync(PlaylistDatabase db) { _playlistDatabase = db; return RestoreSavedPlaylistAsync(); }
+
 		private static VideoFileInfo MergeMetadata(VideoFileInfo existing, VideoFileInfo incoming)
 		{
 			return new VideoFileInfo

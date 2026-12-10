@@ -11,4 +11,9 @@ namespace MediaPlayer.Tests
 	public sealed class SmokeCollection
 	{
 	}
+
+	[CollectionDefinition("Logger", DisableParallelization = true)]
+	public sealed class LoggerCollection
+	{
+	}
 }

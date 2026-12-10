@@ -51,6 +51,18 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 
 ---
 
+## CI Verification Ledger
+
+| Date (UTC) | Commit | Workflow | Run URL | Jobs | Key Counts |
+| --- | --- | --- | --- | :---: | --- |
+| 2026-12-08 | `7d81592` | CI (`v1.3.2` `main`) | https://github.com/mkduncan/Media-Player/actions/runs/48191719352 | 3/3 | `427/427` passed (`0` skipped); `66.56%` lines / `53.32%` branches; `21/21` floors; `0` advisories |
+| 2026-12-08 | `7d81592` | CodeQL (`v1.3.2` `main`) | https://github.com/mkduncan/Media-Player/actions/runs/48191719345 | 1/1 | `0` open alerts |
+| 2026-12-08 | `7d81592` | Release (`v1.3.2`) | https://github.com/mkduncan/Media-Player/actions/runs/48194006502 | 1/1 | `427/427` passed; `21/21` floors; ZIP `sha256:531938fb...` + SLSA attestation |
+| 2026-12-10 | `3ad6074` | CI (`feat/1.3.3`) | https://github.com/mkduncan/Media-Player/actions/runs/48488696937 | 3/3 | `445/445` passed (`0` skipped); `72.00%` lines / `58.39%` branches; `21/21` floors; `windows-2025` UIA `PASS`; `0` advisories |
+| 2026-12-10 | `3ad6074` | CodeQL (`feat/1.3.3`) | https://github.com/mkduncan/Media-Player/actions/runs/48488699862 | 1/1 | `0` open alerts |
+
+---
+
 ## Verification Runs
 
 ### Run 1 — Clean-Tree Baseline on `665a4da` (Release Build, Full Test Suite, Released Zip `a142c84e…` Smoke, SQLitePCLRaw 3.0.5 Subset)

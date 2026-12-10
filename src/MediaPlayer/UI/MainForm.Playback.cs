@@ -66,6 +66,28 @@ namespace MediaPlayer
 		internal void InvokeSeekBarScrollForTests() => SeekBar_Scroll(_seekBar, EventArgs.Empty);
 		internal void InvokeKeyDownForTests(KeyEventArgs e) => OnMainFormKeyDown(this, e);
 		internal Task SeekRelativeForTestsAsync(int seconds) => SeekRelativeCoreAsync(seconds);
+		internal void PopulateSubtitleTrackMenuForTests() => PopulateSubtitleTrackMenu();
+		internal void PopulateAudioTrackMenuForTests() => PopulateAudioTrackMenu();
+		internal void CycleShuffleModeForTests() => CycleShuffleMode();
+		internal void CycleLoopModeForTests() => CycleLoopMode();
+		internal void SetDisplayModeForTests(VideoDisplayMode mode) => SetDisplayMode(mode);
+		internal void TriggerSeekDragForTests(int downX, int moveX, int upX)
+		{
+			SeekBar_MouseDown(_seekBar, new MouseEventArgs(MouseButtons.Left, 1, downX, 5, 0));
+			SeekBar_MouseMove(_seekBar, new MouseEventArgs(MouseButtons.Left, 0, moveX, 5, 0));
+			SeekBar_MouseUp(_seekBar, new MouseEventArgs(MouseButtons.Left, 1, upX, 5, 0));
+		}
+		internal void TriggerVolumeDragAndClickForTests(int downX, int moveX, int upX, int clickX)
+		{
+			VolumeBar_MouseClick(new MouseEventArgs(MouseButtons.Left, 1, clickX, 5, 0));
+			VolumeBar_MouseDown(_volumeBar, new MouseEventArgs(MouseButtons.Left, 1, downX, 5, 0));
+			VolumeBar_MouseMove(_volumeBar, new MouseEventArgs(MouseButtons.Left, 0, moveX, 5, 0));
+			VolumeBar_Scroll(_volumeBar, EventArgs.Empty);
+			VolumeBar_MouseUp(_volumeBar, new MouseEventArgs(MouseButtons.Left, 1, upX, 5, 0));
+		}
+		internal void ToggleMuteForTests() => ToggleMute();
+		internal void StepPlaybackRateForTests(bool increase) => StepPlaybackRate(increase);
+		internal void SetPlaybackRateForTests(float rate) => SetPlaybackRate(rate);
 
 		private void PopulateSubtitleTrackMenu()
 		{

@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
 env:
   DOTNET_NOLOGO: true
@@ -85,6 +85,10 @@ jobs:
           if ($failed -ne 0) { throw "$failed test(s) failed." }
           if ($skipped -ne 0) { throw "$skipped test(s) were skipped; zero skipped tests are required." }
 
+      - name: Summarize code coverage (report only)
+        shell: pwsh
+        run: pwsh tools/Write-CoverageSummary.ps1 -ResultsDirectory TestResults
+
       - name: Upload test results and coverage
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -151,8 +155,8 @@ jobs:
     name: Publish and smoke-test win-x64
     needs: [build-test, face-eval-floor]
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    runs-on: windows-latest
-    timeout-minutes: 20
+    runs-on: windows-2025
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -172,6 +176,17 @@ jobs:
           $env:MEDIAPLAYER_SMOKE_EXE_PATH = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
           dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release `
             --filter "FullyQualifiedName~BuiltExecutable_StartsReachesReadyAndShutsDownCleanly"
+
+      - name: Ensure FFmpeg and run clean-profile UI Automation check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            $env:PATH = "$env:PATH;C:\ProgramData\chocolatey\bin"
+          }
+          $exePath = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $exePath
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

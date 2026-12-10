@@ -15,6 +15,10 @@ param(
 
     [string]$CiRunUrl = '',
 
+    [string]$MainCiRunUrl = '',
+
+    [switch]$UiaVerifiedInRelease,
+
     [string]$OutFile
 )
 
@@ -78,12 +82,31 @@ $sectionBody = $linkRegex.Replace($sectionBody, {
 $zipName = "MediaPlayer-$Version-win-x64.zip"
 $buildProvenanceSection = ''
 if (-not [string]::IsNullOrWhiteSpace($CiRunUrl)) {
+    $uiaCheckLine = if ($UiaVerifiedInRelease) {
+        'Clean-profile Windows UI Automation check (2 sessions: schema/settings v4, `Seek` UIA `Slider`/`ValuePattern`, all interactive controls named, consent decline/accept, permissive YuNet + SFace scan, DPAPI `MPDP` encryption, `Clear Playlist`, `Clear Face Data`) against the extracted release zip on `windows-2025`'
+    } else {
+        'Clean-profile Windows UI Automation check: **not run on hosted CI runners** (see `docs/manual-testing.md` / `docs/VERIFICATION.md`)'
+    }
+    $mainCiLine = if (-not [string]::IsNullOrWhiteSpace($MainCiRunUrl)) {
+        "`n- **Verified ``main`` CI run on tagged commit:** $MainCiRunUrl"
+    } else {
+        ''
+    }
     $buildProvenanceSection = @"
 
 
 ### Build and Verification
 
-- Built, tested (``0`` skipped), NuGet-audited, accuracy-floor-gated (``21/21``), smoke-tested, and SLSA build-provenance attested on standard GitHub-hosted ``windows-latest`` runners in GitHub Actions release workflow run: $CiRunUrl
+- **Release workflow run (``windows-2025``):** $CiRunUrl$mainCiLine
+- **Checks executed in the release workflow:**
+  - Git tag vs ``Directory.Build.props`` version match check
+  - Live-network NuGet vulnerability audit (``0`` advisories)
+  - Warnings-as-errors Release build (``0`` warnings)
+  - Full unfiltered xUnit suite (``0`` skipped) with Coverlet Cobertura coverage report
+  - ``FaceEval`` accuracy floor gate (21/21 thresholds on pinned FairFace validation splits)
+  - Extracted ``$zipName`` SHA-256 verification and single-file executable smoke test
+  - $uiaCheckLine
+  - SLSA build-provenance attestation (``actions/attest-build-provenance``)
 "@
 }
 

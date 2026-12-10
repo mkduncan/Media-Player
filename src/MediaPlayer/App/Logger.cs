@@ -230,6 +230,8 @@ namespace MediaPlayer
 			}
 		}
 
+		internal static Task WaitForRotationForTestsAsync() => _rotationTask ?? Task.CompletedTask;
+
 		public static void Shutdown()
 		{
 			StreamWriter? writer;

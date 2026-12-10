@@ -5,9 +5,14 @@ on:
     tags: ['v*.*.*']
 
 permissions:
+  actions: read
   contents: write
   id-token: write
   attestations: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   DOTNET_NOLOGO: true
@@ -16,8 +21,8 @@ env:
 
 jobs:
   release:
-    runs-on: windows-latest
-    timeout-minutes: 35
+    runs-on: windows-2025
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -66,9 +71,10 @@ jobs:
         shell: pwsh
         run: pwsh tools/Ensure-FaceModels.ps1
 
-      - name: Test (zero skipped)
+      - name: Test (zero skipped) with coverage
         run: >
           dotnet test MediaPlayer.sln -c Release --no-build
+          --collect:"XPlat Code Coverage"
           --logger "trx;LogFileName=results.trx"
           --results-directory TestResults
 
@@ -82,9 +88,22 @@ jobs:
           $passed = [int]$counters.passed
           $failed = [int]$counters.failed
           $skipped = $total - $passed - $failed
+          Write-Host "TRX summary: total=$total passed=$passed failed=$failed skipped=$skipped"
           if ($total -le 0 -or $failed -ne 0 -or $skipped -ne 0) {
             throw "Release test gate failed: total=$total passed=$passed failed=$failed skipped=$skipped"
           }
+
+      - name: Summarize code coverage (report only)
+        shell: pwsh
+        run: pwsh tools/Write-CoverageSummary.ps1 -ResultsDirectory TestResults
+
+      - name: Upload release test results and coverage
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-test-results
+          path: TestResults
+          retention-days: 14
 
       - name: Run FaceEval accuracy floor gate
         shell: pwsh
@@ -99,7 +118,7 @@ jobs:
           dotnet run --project tools/FaceEval/FaceEval.csproj -c Release -- --label release-floor --speed-reps 1 --floor-check tools/FaceEval/accuracy-floor.json
           if ($LASTEXITCODE -ne 0) { throw "FaceEval accuracy floor gate failed." }
 
-      - name: Publish and smoke-test single-file release
+      - name: Package and smoke-test extracted release zip
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -115,11 +134,6 @@ jobs:
             }
           }
 
-          $env:MEDIAPLAYER_SMOKE_EXE_PATH = (Resolve-Path (Join-Path $publishDir 'MediaPlayer.exe')).Path
-          dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build `
-            --filter "FullyQualifiedName~BuiltExecutable_StartsReachesReadyAndShutsDownCleanly"
-          if ($LASTEXITCODE -ne 0) { throw "Published executable smoke test failed." }
-
           $zipName = "MediaPlayer-$version-win-x64.zip"
           if (Test-Path $zipName) { Remove-Item $zipName -Force }
           Compress-Archive -Path "$publishDir/*" -DestinationPath $zipName
@@ -128,6 +142,27 @@ jobs:
           $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
           [System.IO.File]::WriteAllText((Join-Path $PWD 'SHA256SUMS.txt'), "$hash  $zipName`n", $utf8NoBom)
           Get-Content 'SHA256SUMS.txt'
+
+          $extractedDir = 'artifacts/extracted-release'
+          if (Test-Path $extractedDir) { Remove-Item $extractedDir -Recurse -Force }
+          Expand-Archive -Path $zipName -DestinationPath $extractedDir -Force
+
+          $env:MEDIAPLAYER_SMOKE_EXE_PATH = (Resolve-Path (Join-Path $extractedDir 'MediaPlayer.exe')).Path
+          dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build `
+            --filter "FullyQualifiedName~BuiltExecutable_StartsReachesReadyAndShutsDownCleanly"
+          if ($LASTEXITCODE -ne 0) { throw "Published executable smoke test failed." }
+
+      - name: Clean-profile UI Automation check (extracted release zip)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $extractedExe = (Resolve-Path 'artifacts/extracted-release/MediaPlayer.exe').Path
+          try {
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $extractedExe
+          }
+          finally {
+            if (Test-Path 'artifacts/extracted-release') { Remove-Item 'artifacts/extracted-release' -Recurse -Force -ErrorAction SilentlyContinue }
+          }
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -142,5 +177,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $version = '${{ github.ref_name }}'.TrimStart('v')
           $ciRunUrl = "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          pwsh tools/Get-ReleaseNotes.ps1 -Version $version -CiRunUrl $ciRunUrl -OutFile release-notes.md
+          $mainCiRunUrl = ''
+          try {
+            $runs = gh api "repos/${{ github.repository }}/actions/runs?head_sha=${{ github.sha }}&event=push" | ConvertFrom-Json
+            $ciRun = $runs.workflow_runs | Where-Object { $_.name -eq 'CI' -and $_.conclusion -eq 'success' } | Select-Object -First 1
+            if ($ciRun) { $mainCiRunUrl = [string]$ciRun.html_url }
+          }
+          catch {
+            Write-Warning "Could not query push CI run URL: $($_.Exception.Message)"
+          }
+          pwsh tools/Get-ReleaseNotes.ps1 -Version $version -CiRunUrl $ciRunUrl -MainCiRunUrl $mainCiRunUrl -UiaVerifiedInRelease -OutFile release-notes.md
           gh release create '${{ github.ref_name }}' "MediaPlayer-$version-win-x64.zip" 'SHA256SUMS.txt' --title "Media Player $version" --notes-file release-notes.md

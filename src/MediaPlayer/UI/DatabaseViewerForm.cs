@@ -218,6 +218,14 @@ namespace MediaPlayer
 			}
 		}
 
+		internal DataGridView GridViewForTests => _gridView;
+		internal ComboBox TableSelectorForTests => _tableSelector;
+		internal TextBox SearchBoxForTests => _searchBox;
+		internal Label StatusLabelForTests => _statusLabel;
+		internal Label StatsLabelForTests => _statsLabel;
+		internal ComboBox DriveSelectorForTests => _driveSelector;
+		internal Task LoadDataForTestsAsync() => LoadDataAsync();
+
 		private void SetStatus(string text)
 		{
 			_statusLabel.Text = text;

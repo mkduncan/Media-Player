@@ -280,6 +280,15 @@ namespace MediaPlayer
 				: "Cross-video face subject linking disabled (subjects scoped per video)");
 		}
 
+		internal Task RefreshVideosAfterSubjectEditForTestsAsync(PlaylistDatabase db, IReadOnlyList<string> paths)
+		{
+			_playlistDatabase = db;
+			return RefreshVideosAfterSubjectEditAsync(paths);
+		}
+
+		internal void StartPlaylistFaceScanForTests(bool forceRescan = false, bool triggeredAutomatically = false) =>
+			StartPlaylistFaceScan(forceRescan, triggeredAutomatically);
+
 		private void ShowManageFaceSubjectsDialog()
 		{
 			if (_playlistDatabase == null)

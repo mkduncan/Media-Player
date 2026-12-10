@@ -17,11 +17,11 @@ A keyboard-friendly Windows 10/11 desktop video player and media library browser
 
 ## Install
 
-1. Download `MediaPlayer-1.3.2-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/mkduncan/Media-Player/releases) (or substitute the latest published release version).
+1. Download `MediaPlayer-1.3.3-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/mkduncan/Media-Player/releases) (or substitute the latest published release version).
 2. Verify the archive checksum in PowerShell:
 
    ```powershell
-   $actual = (Get-FileHash .\MediaPlayer-1.3.2-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+   $actual = (Get-FileHash .\MediaPlayer-1.3.3-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
    $expected = (Get-Content .\SHA256SUMS.txt).Split()[0]
    if ($actual -eq $expected) { "Checksum OK" } else { throw "Checksum mismatch: $actual != $expected" }
    ```
@@ -140,7 +140,7 @@ Requires Windows 10 or 11 (x64) and the [.NET 10 SDK](https://dotnet.microsoft.c
 # Build (warnings are errors)
 dotnet build MediaPlayer.sln
 
-# Run the full test suite (330 test methods / 427 test cases, 0 skipped)
+# Run the full test suite (348 test methods / 445 test cases, 0 skipped)
 dotnet test MediaPlayer.sln
 
 # Run unit/UI/database tests without cached ONNX models, 25k UI scale, or exe smoke launches
@@ -229,7 +229,7 @@ See [SECURITY.md](SECURITY.md) for private vulnerability reporting ([GitHub Secu
 
 ## Development Approach
 
-The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Changes are validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`, `AnalysisLevel=latest`, `CheckForOverflowUnderflow`), xUnit test runs with 0 skipped tests, `FaceEval` accuracy floor checks, live NuGet vulnerability auditing, CodeQL static analysis, and clean-profile UI-Automation-scripted verification recorded in [docs/manual-testing.md](docs/manual-testing.md). Every CI and local verification record (including `v1.3.1`'s independent GitHub Actions baseline run `48174560745` and CodeQL run `48174565509`) is logged in [docs/VERIFICATION.md](docs/VERIFICATION.md).
+The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Changes are validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`, `AnalysisLevel=latest`, `CheckForOverflowUnderflow`), xUnit test runs with 0 skipped tests (`445/445` passing; solution Cobertura coverage `72.00%` lines / `58.39%` branches, `MediaPlayer` package `79.10%` lines / `65.12%` branches on [CI run `48488696937`](https://github.com/mkduncan/Media-Player/actions/runs/48488696937)), `FaceEval` accuracy floor checks (`21/21`), live NuGet vulnerability auditing (`0` advisories), CodeQL static analysis (`0` alerts on [CodeQL run `48488699862`](https://github.com/mkduncan/Media-Player/actions/runs/48488699862)), and clean-profile Windows UI Automation verification (`windows-2025`, `ALL_UIA_CHECKS_PASSED=True`, [`tools/Test-CleanProfileUia.ps1`](tools/Test-CleanProfileUia.ps1)) recorded in [docs/manual-testing.md](docs/manual-testing.md). Every CI and local verification record is logged in [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 ## License
 
