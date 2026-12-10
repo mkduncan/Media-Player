@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.3] - 2026-12-10
+
+### Added
+- **Committed clean-profile Windows UI Automation check (`tools/Test-CleanProfileUia.ps1`)**: added an automated UIA + Win32 verification script executed on `windows-2025` inside both `ci.yml` (`Publish and smoke-test win-x64`) and `release.yml` against the extracted self-contained `win-x64` zip — verifying clean-profile cold start (`PRAGMA user_version = 4`, `SettingsVersion = "4"`, `0` automatic model downloads), `21` interactive controls with `0` unnamed controls, native `Slider` + `ValuePattern` on `Seek`, consent decline blocking, consent acceptance running strictly MIT YuNet + Apache-2.0 SFace with DPAPI `MPDP` encryption (`4D504450...`), `Clear Playlist` preserving `FaceSubjects`, and `Clear Face Data` clearing face rows.
+- **Report-only Coverlet Cobertura coverage summary (`tools/Write-CoverageSummary.ps1`) & CI Verification Ledger**: integrated automated coverage summary reporting into `.github/workflows/ci.yml` and `.github/workflows/release.yml` (printing solution, package, and lowest-covered `MediaPlayer` file metrics to the job log and step summary) and added a concise **CI Verification Ledger** table in [docs/VERIFICATION.md](docs/VERIFICATION.md).
+- **Expanded real-logic test coverage (`tests/MediaPlayer.Tests/PlaybackAndMediaStateTests.cs`, `tests/MediaPlayer.Tests/ScanningCachingAndOverlayTests.cs`)**: added behavioral tests across playback track menus, shuffle/loop/display/fullscreen chrome restoration, keyboard shortcuts, seek/volume drag serialization, retry limits on consecutive errors, column-header sort/hide menus, thumbnail LRU eviction, settings migration clamping, metadata merge & playlist restore, consent/overlay lifecycle, `ffmpeg`/`ffprobe` resolver and HDR/adaptive filter builders, fail-closed ONNX download error paths, logger rate-limiting & async rotation, and disk-cache viewer/cleanup — raising the suite to **348 distinct test methods / 445 test cases (`0` skipped)** and solution Cobertura coverage from **`66.56%` lines / `53.32%` branches** (`v1.3.2`) to **`72.00%` lines / `58.39%` branches** (`MediaPlayer` package **`79.10%` lines / `65.12%` branches**).
+
+### Changed
+- **Release & conformance hygiene (`docs/CONFORMANCE.md`, `.github/workflows/release.yml`, `tools/Get-ReleaseNotes.ps1`)**: closed historical conformance row `N-13` as `closed` (`0` remaining `owner-decision` rows), added Coverlet coverage reporting and extracted-zip clean-profile UIA verification to the release pipeline, and updated generated release notes to enumerate every executed release check alongside both the `main` push CI run URL and `release.yml` run URL.
+
 ## [1.3.2] - 2026-12-08
 
 ### Added
@@ -130,7 +140,8 @@ Initial public release of Media Player.
 - **Desktop integration, theming, and accessibility**: single-instance per-user named pipe forwarding, `MEDIAPLAYER_DATA_DIR` storage override, five WCAG-checked themes (Dark, Light, Cyberpunk, Retro, Frost) with matching Windows title bars, menus, scroll bars, headers, and DPI-aware vector icons, full session persistence, keyboard context menus (`Shift+F10` / `Apps`), and accessible control names.
 - **Help, security, and release automation**: keyboard shortcuts dialog (`F1`) with all 19 shortcuts, Open Log Folder, About dialog with version and license notices, `SECURITY.md`, bundled `LICENSE` and `THIRD-PARTY-NOTICES.txt` (including full LGPL-2.1 and Apache-2.0 texts), self-contained single-file `win-x64` publish profile, CI vulnerability gate, and automated tagged GitHub releases with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.3.2...HEAD
+[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.3.3...HEAD
+[1.3.3]: https://github.com/mkduncan/Media-Player/compare/v1.3.2...v1.3.3
 [1.3.2]: https://github.com/mkduncan/Media-Player/compare/v1.3.1...v1.3.2
 [1.3.1]: https://github.com/mkduncan/Media-Player/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/mkduncan/Media-Player/compare/v1.2.0...v1.3.0

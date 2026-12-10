@@ -4,6 +4,15 @@ This document records clean-profile UI-Automation-scripted and live-application 
 
 ---
 
+## Automated CI Clean-Profile UI Automation Check (`windows-2025`, Commit `3ad6074`) — 2026-12-10
+
+- **Script:** [`tools/Test-CleanProfileUia.ps1`](../tools/Test-CleanProfileUia.ps1) executed inside the `Publish and smoke-test win-x64` (`windows-2025`) job of CI run https://github.com/mkduncan/Media-Player/actions/runs/48488696937 (Job `148961424847`).
+- **Session 1 (clean empty `MEDIAPLAYER_DATA_DIR`):** `S1_PASS=True EXIT=0 USER_VER=4 SETTINGS_VER=4 CONSENT=False FACE_ON=False MODELS_COUNT=0 UIA_CHECKED=21 UIA_UNNAMED=0 SEEK_SLIDER=True SEEK_PATTERNS=ValuePatternIdentifiers.Pattern`.
+- **Session 2 (consent gating, SFace-only scan, `MPDP` DPAPI encryption, `Clear Playlist`, `Clear Face Data`):** `S2_PASS=True EXIT=0 MEDIA_ADD=1 SUBJ_DECLINE=0 SUBJ_SCAN=2 HAS_MPDP=True DPAPI_PREFIX=4D5044500100000001000000D08C9DDF MODELS=face_detection_yunet_2023mar.onnx,face_recognition_sface_2021dec.onnx MEDIA_AFTER_CLEAR_PL=0 SUBJ_AFTER_CLEAR_PL=2 SUBJ_AFTER_CLEAR_FACE=0 VFS_AFTER_CLEAR_FACE=0`.
+- **Result:** **`ALL_UIA_CHECKS_PASSED=True`**. Runs in every push/PR CI build and in `.github/workflows/release.yml` against the extracted self-contained `win-x64` release archive.
+
+---
+
 ## Release `v1.3.1` (UI-Automation-Scripted Clean-Profile Verification on Exact Published Zip, Commit `f90da4c`) — 2026-12-07
 
 ### Environment & Published Binary
