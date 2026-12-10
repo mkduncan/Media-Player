@@ -60,6 +60,9 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-08 | `7d81592` | Release (`v1.3.2`) | https://github.com/mkduncan/Media-Player/actions/runs/48194006502 | 1/1 | `427/427` passed; `21/21` floors; ZIP `sha256:531938fb...` + SLSA attestation |
 | 2026-12-10 | `3ad6074` | CI (`feat/1.3.3`) | https://github.com/mkduncan/Media-Player/actions/runs/48488696937 | 3/3 | `445/445` passed (`0` skipped); `72.00%` lines / `58.39%` branches; `21/21` floors; `windows-2025` UIA `PASS`; `0` advisories |
 | 2026-12-10 | `3ad6074` | CodeQL (`feat/1.3.3`) | https://github.com/mkduncan/Media-Player/actions/runs/48488699862 | 1/1 | `0` open alerts |
+| 2026-12-10 | `78d21cb` | CI (`v1.3.3` `main`) | https://github.com/mkduncan/Media-Player/actions/runs/48494061136 | 3/3 | `445/445` passed (`0` skipped); `72.04%` lines / `58.41%` branches; `21/21` floors; `windows-2025` UIA `PASS`; `0` advisories |
+| 2026-12-10 | `78d21cb` | CodeQL (`v1.3.3` `main`) | https://github.com/mkduncan/Media-Player/actions/runs/48494061012 | 1/1 | `0` open alerts |
+| 2026-12-10 | `78d21cb` | Release (`v1.3.3`) | https://github.com/mkduncan/Media-Player/actions/runs/48498126425 | 1/1 | `445/445` passed (`0` skipped); `72.04%` lines / `58.41%` branches; `21/21` floors; `windows-2025` UIA `PASS`; ZIP `sha256:7b8deaf8...` == `SHA256SUMS.txt` + SLSA attestation |
 
 ---
 
