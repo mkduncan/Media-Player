@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using MediaPlayer.FaceAnalysis;
+using Microsoft.Win32;
 
 namespace MediaPlayer
 {
@@ -12,11 +13,13 @@ namespace MediaPlayer
 	/// Accessible dialog for inspecting, renaming, and merging stored face subjects.
 	/// User names and merges are stored in <see cref="PlaylistDatabase"/> and preserved across re-scans.
 	/// </summary>
-	public sealed class ManageFaceSubjectsForm : Form
+	public sealed class ManageFaceSubjectsForm : Form, IThemeAwareForm
 	{
 		private readonly PlaylistDatabase _database;
 		private readonly Func<IReadOnlyList<string>, Task>? _onVideosUpdated;
-		private readonly ThemeColors _theme;
+		private ThemeColors _theme;
+		private ThemeColors _baseCustomTheme;
+		private bool _userPreferenceSubscribed;
 
 		private ListView _listView = null!;
 		private TextBox _nameTextBox = null!;
@@ -32,11 +35,48 @@ namespace MediaPlayer
 			Func<IReadOnlyList<string>, Task>? onVideosUpdated = null)
 		{
 			_database = database ?? throw new ArgumentNullException(nameof(database));
-			_theme = theme ?? ThemeManager.GetThemeColors(UITheme.ModernDark);
+			_baseCustomTheme = theme is { IsHighContrast: false } custom
+				? custom
+				: ThemeManager.GetThemeColors(UITheme.ModernDark);
+			_theme = theme ?? ThemeManager.GetEffectiveThemeColors(UITheme.ModernDark);
 			_onVideosUpdated = onVideosUpdated;
 			InitializeComponent();
 			ApplyTheme();
+			SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+			_userPreferenceSubscribed = true;
+			Disposed += (_, __) =>
+			{
+				if (_userPreferenceSubscribed)
+				{
+					SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+					_userPreferenceSubscribed = false;
+				}
+			};
 			Shown += async (_, __) => await ReloadSubjectsAsync();
+		}
+
+		internal ThemeColors ActiveThemeForTests => _theme;
+
+		public void ApplyTheme(ThemeColors theme)
+		{
+			_theme = theme;
+			if (!theme.IsHighContrast)
+			{
+				_baseCustomTheme = theme;
+			}
+			ApplyTheme();
+		}
+
+		private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+		{
+			if (!ThemeManager.ShouldRefreshThemeOnPreferenceChange(e.Category)) return;
+			UiHelpers.SafeInvoke(this, () =>
+			{
+				var effective = ThemeManager.IsHighContrastActive()
+					? ThemeManager.ResolveThemeColors(UITheme.ModernDark, true, ThemeManager.GetCurrentSystemColors())
+					: _baseCustomTheme;
+				ApplyTheme(effective);
+			}, "ManageSubjectsPreferenceChanged");
 		}
 
 		internal ListView SubjectsListView => _listView;
@@ -172,7 +212,10 @@ namespace MediaPlayer
 			ForeColor = _theme.Foreground;
 			_listView.BackColor = _theme.ListBackground;
 			_listView.ForeColor = _theme.Foreground;
-			var border = ThemeManager.Blend(_theme.ControlBackground, _theme.Foreground, 0.25f);
+			WindowTheming.ApplyListView(_listView, _theme);
+			var border = _theme.IsHighContrast
+				? _theme.Border
+				: ThemeManager.Blend(_theme.ControlBackground, _theme.Foreground, 0.25f);
 			_nameTextBox.BackColor = _theme.InputBackground;
 			_nameTextBox.ForeColor = _theme.Foreground;
 			foreach (var btn in new[] { _renameButton, _mergeButton, _closeButton })
@@ -181,6 +224,10 @@ namespace MediaPlayer
 				btn.BackColor = _theme.ControlBackground;
 				btn.ForeColor = _theme.ButtonForeground;
 				btn.FlatAppearance.BorderColor = border;
+			}
+			if (IsHandleCreated)
+			{
+				WindowTheming.ApplyTitleBar(this, _theme);
 			}
 		}
 

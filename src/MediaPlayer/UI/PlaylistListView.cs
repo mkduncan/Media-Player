@@ -121,7 +121,9 @@ namespace MediaPlayer
 
 			using var g = CreateGraphics();
 			var bounds = Rectangle.Inflate(ClientRectangle, -LogicalToDeviceUnits(16), 0);
-			var hintColor = ThemeManager.EnsureContrast(ThemeManager.Blend(ForeColor, BackColor, 0.35f), BackColor, 4.5);
+			var hintColor = _theme is { IsHighContrast: true } hc
+				? hc.Foreground
+				: ThemeManager.EnsureContrast(ThemeManager.Blend(ForeColor, BackColor, 0.35f), BackColor, 4.5);
 			TextRenderer.DrawText(g, EmptyText, Font, bounds, hintColor,
 				TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
 			_paintedEmptyText = true;
@@ -164,7 +166,10 @@ namespace MediaPlayer
 					}
 					if (draw.dwDrawStage == CDDS_ITEMPREPAINT)
 					{
-						_ = SetTextColor(draw.hdc, ColorTranslator.ToWin32(ThemeManager.Blend(theme.Foreground, theme.ListBackground, 0.15f)));
+						var headerTextColor = theme.IsHighContrast
+							? theme.ButtonForeground
+							: ThemeManager.Blend(theme.Foreground, theme.ListBackground, 0.15f);
+						_ = SetTextColor(draw.hdc, ColorTranslator.ToWin32(headerTextColor));
 						m.Result = (IntPtr)CDRF_DODEFAULT;
 						return true;
 					}

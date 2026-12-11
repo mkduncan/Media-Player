@@ -18,24 +18,40 @@ namespace MediaPlayer
 			RoundedEdges = false;
 		}
 
-		private Color DisabledText => ThemeManager.Blend(_theme.Foreground, _theme.MenuBackground, 0.55f);
+		internal ThemeColors Theme => _theme;
+
+		private Color DisabledText => _theme.IsHighContrast
+			? _theme.DisabledForeground
+			: ThemeManager.Blend(_theme.Foreground, _theme.MenuBackground, 0.55f);
+
+		internal Color ResolveItemTextColor(bool enabled, bool selectedOrPressed)
+		{
+			if (!enabled) return DisabledText;
+			if (_theme.IsHighContrast && selectedOrPressed) return _theme.HighlightText;
+			return _theme.Foreground;
+		}
 
 		protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
 		{
-			e.TextColor = e.Item.Enabled ? _theme.Foreground : DisabledText;
+			e.TextColor = ResolveItemTextColor(e.Item.Enabled, e.Item.Selected || e.Item.Pressed);
 			base.OnRenderItemText(e);
 		}
 
 		protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
 		{
-			e.ArrowColor = e.Item?.Enabled == false ? DisabledText : _theme.Foreground;
+			bool enabled = e.Item?.Enabled != false;
+			bool selectedOrPressed = e.Item is { Selected: true } or { Pressed: true };
+			e.ArrowColor = ResolveItemTextColor(enabled, selectedOrPressed);
 			base.OnRenderArrow(e);
 		}
 
 		protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
 		{
 			var box = Rectangle.Inflate(e.ImageRectangle, 2, 2);
-			using (var fill = new SolidBrush(ThemeManager.Blend(_theme.MenuBackground, _theme.Accent, 0.35f)))
+			var boxFill = _theme.IsHighContrast
+				? _theme.Highlight
+				: ThemeManager.Blend(_theme.MenuBackground, _theme.Accent, 0.35f);
+			using (var fill = new SolidBrush(boxFill))
 			{
 				e.Graphics.FillRectangle(fill, box);
 			}
@@ -46,7 +62,8 @@ namespace MediaPlayer
 			var oldMode = g.SmoothingMode;
 			g.SmoothingMode = SmoothingMode.AntiAlias;
 			var r = e.ImageRectangle;
-			using var pen = new Pen(_theme.Foreground, Math.Max(1.5f, r.Height / 9f))
+			var glyphColor = _theme.IsHighContrast ? _theme.HighlightText : _theme.Foreground;
+			using var pen = new Pen(glyphColor, Math.Max(1.5f, r.Height / 9f))
 			{
 				StartCap = LineCap.Round,
 				EndCap = LineCap.Round,
@@ -71,9 +88,9 @@ namespace MediaPlayer
 				UseSystemColors = false;
 			}
 
-			private Color Selected => ThemeManager.Blend(_t.MenuBackground, _t.Accent, 0.28f);
-			private Color Pressed => ThemeManager.Blend(_t.MenuBackground, _t.Accent, 0.35f);
-			private Color Border => ThemeManager.Blend(_t.MenuBackground, _t.Foreground, 0.18f);
+			private Color Selected => _t.IsHighContrast ? _t.Highlight : ThemeManager.Blend(_t.MenuBackground, _t.Accent, 0.28f);
+			private Color Pressed => _t.IsHighContrast ? _t.Highlight : ThemeManager.Blend(_t.MenuBackground, _t.Accent, 0.35f);
+			private Color Border => _t.IsHighContrast ? _t.Border : ThemeManager.Blend(_t.MenuBackground, _t.Foreground, 0.18f);
 
 			public override Color MenuStripGradientBegin => _t.MenuBackground;
 			public override Color MenuStripGradientEnd => _t.MenuBackground;

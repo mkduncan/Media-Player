@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace MediaPlayer
 {
@@ -53,14 +54,101 @@ namespace MediaPlayer
 		/// <summary>Computes WCAG AA (&gt;= 4.5:1) foreground and background colors for shortcut group headers.</summary>
 		internal static (Color Foreground, Color Background) GetShortcutGroupHeaderColors(ThemeColors theme)
 		{
+			if (theme.IsHighContrast)
+			{
+				return (theme.HighlightText, theme.Highlight);
+			}
 			var background = ThemeManager.Blend(theme.ListBackground, theme.ControlBackground, 0.55f);
 			var foreground = ThemeManager.EnsureContrast(theme.Accent, background, 4.5);
 			return (foreground, background);
 		}
 
+		internal sealed class KeyboardShortcutsForm : Form, IThemeAwareForm
+		{
+			private readonly PlaylistListView _list;
+			private ThemeColors _theme;
+			private ThemeColors _baseCustomTheme;
+			private bool _userPreferenceSubscribed;
+
+			public KeyboardShortcutsForm(PlaylistListView list, ThemeColors theme)
+			{
+				_list = list;
+				_theme = theme;
+				_baseCustomTheme = theme.IsHighContrast
+					? ThemeManager.GetThemeColors(UITheme.ModernDark)
+					: theme;
+				SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+				_userPreferenceSubscribed = true;
+			}
+
+			internal ThemeColors ActiveThemeForTests => _theme;
+
+			public void ApplyTheme(ThemeColors theme)
+			{
+				_theme = theme;
+				if (!theme.IsHighContrast)
+				{
+					_baseCustomTheme = theme;
+				}
+				BackColor = theme.Background;
+				ForeColor = theme.Foreground;
+				_list.ApplyTheme(theme);
+				var (groupFore, groupBack) = GetShortcutGroupHeaderColors(theme);
+				foreach (ListViewItem item in _list.Items)
+				{
+					if (ReferenceEquals(item.Tag, "group"))
+					{
+						item.ForeColor = groupFore;
+						item.BackColor = groupBack;
+					}
+					else
+					{
+						item.ForeColor = theme.Foreground;
+						item.BackColor = theme.ListBackground;
+					}
+				}
+				if (IsHandleCreated)
+				{
+					WindowTheming.ApplyTitleBar(this, theme);
+				}
+			}
+
+			private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+			{
+				if (!ThemeManager.ShouldRefreshThemeOnPreferenceChange(e.Category)) return;
+				UiHelpers.SafeInvoke(this, () =>
+				{
+					var effective = ThemeManager.IsHighContrastActive()
+						? ThemeManager.ResolveThemeColors(UITheme.ModernDark, true, ThemeManager.GetCurrentSystemColors())
+						: _baseCustomTheme;
+					ApplyTheme(effective);
+				}, "ShortcutsPreferenceChanged");
+			}
+
+			protected override void Dispose(bool disposing)
+			{
+				if (disposing && _userPreferenceSubscribed)
+				{
+					SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+					_userPreferenceSubscribed = false;
+				}
+				base.Dispose(disposing);
+			}
+		}
+
 		internal static Form CreateKeyboardShortcutsDialog(ThemeColors theme)
 		{
-			var dialog = new Form
+			var list = new PlaylistListView
+			{
+				Dock = DockStyle.Fill,
+				View = View.Details,
+				FullRowSelect = true,
+				HeaderStyle = ColumnHeaderStyle.Nonclickable,
+				BorderStyle = BorderStyle.None,
+				ShowGroups = false,
+				AccessibleName = "Keyboard shortcuts"
+			};
+			var dialog = new KeyboardShortcutsForm(list, theme)
 			{
 				Text = "Keyboard Shortcuts",
 				Icon = AppIcon.Get(),
@@ -75,16 +163,6 @@ namespace MediaPlayer
 			};
 			dialog.ClientSize = new Size(dialog.LogicalToDeviceUnits(540), dialog.LogicalToDeviceUnits(590));
 
-			var list = new PlaylistListView
-			{
-				Dock = DockStyle.Fill,
-				View = View.Details,
-				FullRowSelect = true,
-				HeaderStyle = ColumnHeaderStyle.Nonclickable,
-				BorderStyle = BorderStyle.None,
-				ShowGroups = false,
-				AccessibleName = "Keyboard shortcuts"
-			};
 			list.Columns.Add("Shortcut", dialog.LogicalToDeviceUnits(200));
 			list.Columns.Add("Action", dialog.LogicalToDeviceUnits(320));
 

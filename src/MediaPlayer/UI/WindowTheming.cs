@@ -30,10 +30,12 @@ namespace MediaPlayer
 
 		/// <summary>Computes a WCAG 1.4.11 (&gt;= 3.0:1) border color for flat input controls in the active theme.</summary>
 		public static Color GetInputBorderColor(ThemeColors theme) =>
-			ThemeManager.EnsureContrast(
-				ThemeManager.Blend(theme.InputBackground, theme.Foreground, 0.45f),
-				theme.InputBackground,
-				3.3);
+			theme.IsHighContrast
+				? theme.Border
+				: ThemeManager.EnsureContrast(
+					ThemeManager.Blend(theme.InputBackground, theme.Foreground, 0.45f),
+					theme.InputBackground,
+					3.3);
 
 		/// <summary>
 		/// Subclasses a flat WinForms <see cref="ComboBox"/> so its outer border is painted with a
@@ -109,10 +111,24 @@ namespace MediaPlayer
 		}
 
 		/// <summary>Matches the caption to the theme: dark mode on Windows 10 1809+, and the exact menu
-		/// color on Windows 11.</summary>
+		/// color on Windows 11. Resets to system defaults under Windows High Contrast.</summary>
 		public static void ApplyTitleBar(Form form, ThemeColors theme)
 		{
 			if (!form.IsHandleCreated || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763)) return;
+
+			if (theme.IsHighContrast)
+			{
+				if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+				{
+					var defaultColor = unchecked((int)0xFFFFFFFF);
+					_ = DwmSetWindowAttribute(form.Handle, DwmwaCaptionColor, ref defaultColor, sizeof(int));
+					_ = DwmSetWindowAttribute(form.Handle, DwmwaTextColor, ref defaultColor, sizeof(int));
+				}
+
+				SetWindowPos(form.Handle, IntPtr.Zero, 0, 0, 0, 0,
+					SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
+				return;
+			}
 
 			var dark = theme.IsDark ? 1 : 0;
 			var attribute = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 18985)
@@ -134,16 +150,30 @@ namespace MediaPlayer
 		}
 
 		/// <summary>Gives a list view dark or light Explorer scroll bars and
-		/// a matching column header.</summary>
+		/// a matching column header, or native High Contrast chrome when active.</summary>
 		public static void ApplyListView(ListView list, ThemeColors theme)
 		{
 			if (!list.IsHandleCreated) return;
-			_ = SetWindowTheme(list.Handle, theme.IsDark ? "DarkMode_Explorer" : "Explorer", null);
+			var listTheme = theme.IsHighContrast ? null : (theme.IsDark ? "DarkMode_Explorer" : "Explorer");
+			_ = SetWindowTheme(list.Handle, listTheme, null);
 			var header = SendMessage(list.Handle, LvmGetHeader, IntPtr.Zero, IntPtr.Zero);
 			if (header != IntPtr.Zero)
 			{
-				_ = SetWindowTheme(header, theme.IsDark ? "DarkMode_ItemsView" : "ItemsView", null);
+				var headerTheme = theme.IsHighContrast ? null : (theme.IsDark ? "DarkMode_ItemsView" : "ItemsView");
+				_ = SetWindowTheme(header, headerTheme, null);
 			}
+		}
+
+		/// <summary>Applies control colors and clears visual-style overrides when High Contrast is active.</summary>
+		public static void ApplyTrackBar(TrackBar trackBar, ThemeColors theme)
+		{
+			trackBar.BackColor = theme.ControlBackground;
+			trackBar.ForeColor = theme.Foreground;
+			if (trackBar.IsHandleCreated && theme.IsHighContrast)
+			{
+				_ = SetWindowTheme(trackBar.Handle, null, null);
+			}
+			trackBar.Invalidate();
 		}
 
 		private static int ToColorRef(Color color) => color.R | (color.G << 8) | (color.B << 16);

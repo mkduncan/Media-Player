@@ -395,13 +395,15 @@ function Close-Cleanly([System.Diagnostics.Process]$Proc, [IntPtr]$Hwnd) {
 $workRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("mp_uia_" + [Guid]::NewGuid().ToString('N'))
 $s1Profile = Join-Path $workRoot 's1_profile'
 $s2Profile = Join-Path $workRoot 's2_profile'
+$s3Profile = Join-Path $workRoot 's3_profile'
 $sampleDir = Join-Path $workRoot 'sample'
 $sampleVideo = Join-Path $sampleDir 'uia_studio_sample.mp4'
 $spawnedProcs = New-Object System.Collections.Generic.List[System.Diagnostics.Process]
 
-New-Item -ItemType Directory -Force -Path $s1Profile, $s2Profile, $sampleDir | Out-Null
+New-Item -ItemType Directory -Force -Path $s1Profile, $s2Profile, $s3Profile, $sampleDir | Out-Null
 
 $prevDataDir = [Environment]::GetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', 'Process')
+$prevForceHc = [Environment]::GetEnvironmentVariable('MEDIAPLAYER_FORCE_HIGH_CONTRAST', 'Process')
 try {
     Write-UiaLog "Generating 4s H.264 synthetic sample video from $PortraitSourcePath..."
     & $ffmpegCmd.Source -y -hide_banner -loglevel error -loop 1 -i $PortraitSourcePath -vf $CropFilter -t 4 -r 10 -c:v libx264 -pix_fmt yuv420p $sampleVideo
@@ -640,10 +642,122 @@ try {
 
     Close-Cleanly -Proc $p2 -Hwnd $hwnd2
     Write-UiaLog "S2_PASS=True EXIT=0 MEDIA_ADD=$mediaCount SUBJ_DECLINE=$subjAfterDecline SUBJ_SCAN=$subjAfterScan HAS_MPDP=True DPAPI_PREFIX=$dpapiPrefix MODELS=$($downloadedModels -join ',') MEDIA_AFTER_CLEAR_PL=$mediaAfterClearPl SUBJ_AFTER_CLEAR_PL=$subjAfterClearPl SUBJ_AFTER_CLEAR_FACE=$subjAfterClearFace VFS_AFTER_CLEAR_FACE=$vfsAfterClearFace"
+
+    # ================================================================
+    # Session 3: Forced Windows High Contrast (MEDIAPLAYER_FORCE_HIGH_CONTRAST=1)
+    # ================================================================
+    Write-UiaLog "Starting Session 3 (forced High Contrast) with MEDIAPLAYER_DATA_DIR=$s3Profile"
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s3Profile, 'Process')
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_FORCE_HIGH_CONTRAST', '1', 'Process')
+    $p3 = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p3)
+
+    $hwnd3 = Wait-UntilReady -Proc $p3 -ProfileDir $s3Profile -TimeoutSeconds 60
+    $s3LogPath = Join-Path $s3Profile 'Logs\app.log'
+    $hcLogVerified = $false
+    if (Test-Path $s3LogPath) {
+        $fs3 = [System.IO.File]::Open($s3LogPath, 'Open', 'Read', 'ReadWrite')
+        try {
+            $sr3 = New-Object System.IO.StreamReader($fs3)
+            $hcLogText = $sr3.ReadToEnd()
+            $hcLogVerified = $hcLogText.Contains('High Contrast theme active (SystemColors)')
+        }
+        finally {
+            $fs3.Dispose()
+        }
+    }
+    if (-not $hcLogVerified) {
+        throw "Session 3 did not record 'High Contrast theme active (SystemColors)' in $s3LogPath."
+    }
+
+    $main3 = Get-MainAutomationElement -Hwnd $hwnd3 -ProcessId $p3.Id
+    $all3 = $main3.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    $hcChecked = 0
+    $hcUnnamedList = New-Object System.Collections.Generic.List[string]
+    $hcSeekSliderFound = $false
+    $hcElementsByName = @{}
+
+    foreach ($el in $all3) {
+        $ct = $el.Current.ControlType
+        if ($interactiveTypes -notcontains $ct) { continue }
+        $parent = $null
+        try { $parent = $walker.GetParent($el) } catch { }
+        if ($parent -and $parent.Current.ControlType -eq [System.Windows.Automation.ControlType]::ScrollBar) {
+            continue
+        }
+        $hcChecked++
+        $name = [string]$el.Current.Name
+        if ([string]::IsNullOrWhiteSpace($name)) {
+            $hcUnnamedList.Add("$($ct.ProgrammaticName) (AutomationId=$($el.Current.AutomationId), Class=$($el.Current.ClassName))")
+        }
+        else {
+            if (-not $hcElementsByName.ContainsKey($name)) {
+                $hcElementsByName[$name] = $el
+            }
+        }
+        if ($name -eq 'Seek') {
+            if ($ct -ne [System.Windows.Automation.ControlType]::Slider) {
+                throw "High Contrast Seek control has ControlType $($ct.ProgrammaticName), expected ControlType.Slider."
+            }
+            $hasVal = $el.GetSupportedPatterns() | Where-Object { $_.Id -eq [System.Windows.Automation.ValuePattern]::Pattern.Id }
+            if (-not $hasVal) {
+                throw "High Contrast Seek Slider does not expose ValuePattern."
+            }
+            $hcSeekSliderFound = $true
+        }
+    }
+
+    if ($hcChecked -lt 15) {
+        throw "Expected at least 15 UIA interactive controls in High Contrast Session 3, found $hcChecked."
+    }
+    if ($hcUnnamedList.Count -gt 0) {
+        throw "Found $($hcUnnamedList.Count) unnamed UIA interactive control(s) in High Contrast: $($hcUnnamedList -join '; ')"
+    }
+    if (-not $hcSeekSliderFound) {
+        throw "Could not find UIA Seek Slider control in High Contrast Session 3."
+    }
+
+    $requiredFocusableNames = @(
+        'Playlist',
+        'Playlist metadata filter',
+        'Metadata filter field',
+        'Play',
+        'Stop',
+        'Next',
+        'Previous',
+        'Seek',
+        'Volume',
+        'Mute',
+        'Shuffle',
+        'Repeat'
+    )
+    foreach ($reqName in $requiredFocusableNames) {
+        if (-not $hcElementsByName.ContainsKey($reqName)) {
+            throw "Required UIA control '$reqName' not found in High Contrast Session 3."
+        }
+        $targetEl = $hcElementsByName[$reqName]
+        if (-not $targetEl.Current.IsEnabled) {
+            throw "Required UIA control '$reqName' is disabled in High Contrast Session 3."
+        }
+        if (-not $targetEl.Current.IsKeyboardFocusable) {
+            throw "Required UIA control '$reqName' is not keyboard-focusable in High Contrast Session 3."
+        }
+    }
+
+    $focusTargets = @('Playlist', 'Playlist metadata filter', 'Play', 'Seek', 'Volume')
+    foreach ($focusName in $focusTargets) {
+        $hcElementsByName[$focusName].SetFocus()
+        Start-Sleep -Milliseconds 75
+    }
+
+    Close-Cleanly -Proc $p3 -Hwnd $hwnd3
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_FORCE_HIGH_CONTRAST', $null, 'Process')
+    Write-UiaLog "S3_HC_PASS=True EXIT=0 UIA_CHECKED=$hcChecked UIA_UNNAMED=0 SEEK_SLIDER=$hcSeekSliderFound FOCUS_VERIFIED=$($focusTargets.Count)"
     Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
 }
 finally {
     [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $prevDataDir, 'Process')
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_FORCE_HIGH_CONTRAST', $prevForceHc, 'Process')
     foreach ($p in $spawnedProcs) {
         try {
             if ($p -and -not $p.HasExited) { $p.Kill() }

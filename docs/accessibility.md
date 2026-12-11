@@ -15,6 +15,9 @@ This document records the accessibility checks, keyboard navigation coverage, co
    - `MainForm_LiveControlColorsPanelsAndTabOrder_MeetAccessibilityRequirements` verifies live control contrast (`>= 4.5:1`) across all five themes, checks the named container `Panel`s (`Playback controls`, `Playlist container`, `Video container`), and verifies deterministic tab-index order across the primary regions (`Playlist` → `Transport` → `Seek` → `Volume`, with the filter input reachable via `Ctrl+F` and Tab). `SeekTrackBar` preserves native `AccessibleRole.Slider`, handles keyboard `Scroll` seeking (`PlaybackBackendAndConformanceTests`), and exposes formatted `"mm:ss / mm:ss"` playback time in `AccessibleDescription` (`AccessibleTimeValue`).
    - `UiConformanceTests` verifies main-menu keyboard access (`View > Sort By`, `View > Columns`, `File > Clear Playlist...`, `File > Open File Location`), `ComboBox` arrow/typing key preservation (`UiInputFocus`), and keyboard `WM_CONTEXTMENU` (`Shift+F10` / `Apps`, `lParam == -1`) on `PlaylistListView`.
    - `DatabaseViewerForm_AllInteractiveControlsHaveAccessibleNames` and `ManageFaceSubjectsForm_AllInteractiveControlsHaveAccessibleNamesAndContrast` verify every interactive control in both dialogs exposes a non-empty `AccessibleName` and meets **>= 4.5:1** contrast.
+4. **Windows High Contrast support** (`HighContrastThemeTests`, `tools/Test-CleanProfileUia.ps1`):
+   - `ThemeManager.ResolveThemeColors` switches all forms, owner-drawn controls (`PlaylistListView`, `TransportButton`, `SeekTrackBar`, `ThumbnailPlaceholder`, `FaceOverlayForm`), menus (`ThemedToolStripRenderer`), and dialogs (`DatabaseViewerForm`, `ManageFaceSubjectsForm`, `KeyboardShortcutsForm`) to `SystemColors` when Windows High Contrast is active, and responds live to `SystemEvents.UserPreferenceChanged` without restarting or overwriting the saved custom theme.
+   - `tools/Test-CleanProfileUia.ps1` runs an additional clean-profile session with `MEDIAPLAYER_FORCE_HIGH_CONTRAST=1`, verifying `0` unnamed controls, `Seek` `Slider` + `ValuePattern`, and keyboard focusability across all primary controls.
 
 ## Live UI Automation Inspection
 
@@ -50,7 +53,6 @@ Before publishing a public release on an interactive desktop with audio output, 
 
 ## Known Limits
 
-- **No Windows High Contrast theme override:** Media Player paints its five custom themes directly (`Dark`, `Light`, `Cyberpunk`, `Retro`, `Frost`) and does not automatically switch to Windows High Contrast system colors (`SystemInformation.HighContrast`).
 - **Live screen-reader audio pass pending:** Automated UI Automation tree verification confirms the exact names, roles, formatted `Seek` value, and invokable patterns Windows Narrator and NVDA consume, but live spoken announcement quality and reading cadence with Narrator/NVDA audio enabled have **not** yet been audited by ear.
 - **Volume slider value announcements:** The `Seek` slider (`SeekTrackBar`) keeps the native WinForms `TrackBar` `Slider` provider (percentage UIA `ValuePattern`) while publishing formatted `"mm:ss / mm:ss"` playback time in `AccessibleDescription`; the volume slider relies on the standard WinForms `TrackBar` provider (numeric `0–100`) with percentage tooltips on pointer drag.
 - **Column drag-reordering:** Column visibility and sort keys are keyboard-accessible via `View > Columns` and `View > Sort By`; dragging column headers to reorder display positions remains pointer-only.

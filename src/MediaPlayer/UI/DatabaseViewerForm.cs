@@ -6,10 +6,11 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace MediaPlayer
 {
-	public sealed class DatabaseViewerForm : Form
+	public sealed class DatabaseViewerForm : Form, IThemeAwareForm
 	{
 		private DataGridView _gridView = null!;
 		private ComboBox _driveSelector = null!;
@@ -23,12 +24,41 @@ namespace MediaPlayer
 		private int _loadVersion;
 		private CancellationTokenSource? _loadCts;
 		private ThemeColors _theme;
+		private ThemeColors _baseCustomTheme;
+		private bool _userPreferenceSubscribed;
 
 		public DatabaseViewerForm(ThemeColors? theme = null)
 		{
-			_theme = theme ?? ThemeManager.GetThemeColors(UITheme.ModernDark);
+			_baseCustomTheme = theme is { IsHighContrast: false } custom
+				? custom
+				: ThemeManager.GetThemeColors(UITheme.ModernDark);
+			_theme = theme ?? ThemeManager.GetEffectiveThemeColors(UITheme.ModernDark);
 			InitializeComponent();
 			LoadDrives();
+		}
+
+		internal ThemeColors ActiveThemeForTests => _theme;
+
+		public void ApplyTheme(ThemeColors theme)
+		{
+			_theme = theme;
+			if (!theme.IsHighContrast)
+			{
+				_baseCustomTheme = theme;
+			}
+			ApplyTheme();
+		}
+
+		private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+		{
+			if (!ThemeManager.ShouldRefreshThemeOnPreferenceChange(e.Category)) return;
+			UiHelpers.SafeInvoke(this, () =>
+			{
+				var effective = ThemeManager.IsHighContrastActive()
+					? ThemeManager.ResolveThemeColors(UITheme.ModernDark, true, ThemeManager.GetCurrentSystemColors())
+					: _baseCustomTheme;
+				ApplyTheme(effective);
+			}, "DbViewerPreferenceChanged");
 		}
 
 		private void InitializeComponent()
@@ -93,6 +123,16 @@ namespace MediaPlayer
 				_loadCts?.Cancel();
 				_loadCts?.Dispose();
 			};
+			SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+			_userPreferenceSubscribed = true;
+			Disposed += (_, __) =>
+			{
+				if (_userPreferenceSubscribed)
+				{
+					SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+					_userPreferenceSubscribed = false;
+				}
+			};
 
 			ApplyTheme();
 		}
@@ -104,7 +144,13 @@ namespace MediaPlayer
 			ApplyThemeToControl(this, _theme);
 			_gridView.BackgroundColor = _theme.ListBackground;
 			_gridView.ForeColor = _theme.Foreground;
-			_gridView.GridColor = ThemeManager.Blend(_theme.ListBackground, _theme.Foreground, 0.12f);
+			_gridView.GridColor = _theme.IsHighContrast
+				? _theme.Border
+				: ThemeManager.Blend(_theme.ListBackground, _theme.Foreground, 0.12f);
+			if (IsHandleCreated)
+			{
+				WindowTheming.ApplyTitleBar(this, _theme);
+			}
 		}
 
 		private static void ApplyThemeToControl(Control root, ThemeColors theme)
@@ -113,19 +159,53 @@ namespace MediaPlayer
 			{
 				ctrl.BackColor = theme.ControlBackground;
 				ctrl.ForeColor = theme.Foreground;
-				if (ctrl is DataGridView grid)
+				if (ctrl is Button btn)
 				{
-					grid.DefaultCellStyle.BackColor = theme.ControlBackground;
-					grid.DefaultCellStyle.ForeColor = theme.Foreground;
+					btn.FlatStyle = theme.IsHighContrast ? FlatStyle.Flat : FlatStyle.Standard;
+					btn.BackColor = theme.ControlBackground;
+					btn.ForeColor = theme.ButtonForeground;
+					if (theme.IsHighContrast)
+					{
+						btn.FlatAppearance.BorderColor = theme.Border;
+					}
+				}
+				else if (ctrl is TextBox or ComboBox)
+				{
+					ctrl.BackColor = theme.InputBackground;
+					ctrl.ForeColor = theme.Foreground;
+				}
+				else if (ctrl is DataGridView grid)
+				{
 					// Visual-styles headers ignore the colors below, so turn them off.
 					grid.EnableHeadersVisualStyles = false;
-					grid.ColumnHeadersDefaultCellStyle.BackColor = theme.MenuBackground;
-					grid.ColumnHeadersDefaultCellStyle.ForeColor = theme.Foreground;
-					grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = theme.MenuBackground;
-					grid.RowHeadersDefaultCellStyle.BackColor = theme.MenuBackground;
-					grid.DefaultCellStyle.SelectionBackColor = ThemeManager.Blend(theme.ControlBackground, theme.Accent, 0.32f);
-					grid.DefaultCellStyle.SelectionForeColor = theme.Foreground;
-					grid.AlternatingRowsDefaultCellStyle.BackColor = ThemeManager.Blend(theme.ControlBackground, theme.Foreground, 0.04f);
+					if (theme.IsHighContrast)
+					{
+						grid.DefaultCellStyle.BackColor = theme.ListBackground;
+						grid.DefaultCellStyle.ForeColor = theme.Foreground;
+						grid.DefaultCellStyle.SelectionBackColor = theme.Highlight;
+						grid.DefaultCellStyle.SelectionForeColor = theme.HighlightText;
+						grid.AlternatingRowsDefaultCellStyle.BackColor = theme.ListBackground;
+						grid.ColumnHeadersDefaultCellStyle.BackColor = theme.MenuBackground;
+						grid.ColumnHeadersDefaultCellStyle.ForeColor = theme.Foreground;
+						grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = theme.Highlight;
+						grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = theme.HighlightText;
+						grid.RowHeadersDefaultCellStyle.BackColor = theme.MenuBackground;
+						grid.RowHeadersDefaultCellStyle.ForeColor = theme.Foreground;
+					}
+					else
+					{
+						grid.DefaultCellStyle.BackColor = theme.ControlBackground;
+						grid.DefaultCellStyle.ForeColor = theme.Foreground;
+						grid.ColumnHeadersDefaultCellStyle.BackColor = theme.MenuBackground;
+						grid.ColumnHeadersDefaultCellStyle.ForeColor = theme.Foreground;
+						grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = theme.MenuBackground;
+						grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = theme.Foreground;
+						grid.RowHeadersDefaultCellStyle.BackColor = theme.MenuBackground;
+						grid.RowHeadersDefaultCellStyle.ForeColor = theme.Foreground;
+						grid.DefaultCellStyle.SelectionBackColor = ThemeManager.Blend(theme.ControlBackground, theme.Accent, 0.32f);
+						grid.DefaultCellStyle.SelectionForeColor = theme.Foreground;
+						grid.AlternatingRowsDefaultCellStyle.BackColor = ThemeManager.Blend(theme.ControlBackground, theme.Foreground, 0.04f);
+					}
 				}
 				ApplyThemeToControl(ctrl, theme);
 			}
