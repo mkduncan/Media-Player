@@ -86,6 +86,9 @@ public static class UiaWin32Helper
     [DllImport("user32.dll")]
     public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+
     public const uint WM_CLOSE = 0x0010;
     public const uint WM_COMMAND = 0x0111;
     public const uint BM_CLICK = 0x00F5;
@@ -647,9 +650,9 @@ try {
     Write-UiaLog "S2_PASS=True EXIT=0 MEDIA_ADD=$mediaCount SUBJ_DECLINE=$subjAfterDecline SUBJ_SCAN=$subjAfterScan HAS_MPDP=True DPAPI_PREFIX=$dpapiPrefix MODELS=$($downloadedModels -join ',') MEDIA_AFTER_CLEAR_PL=$mediaAfterClearPl SUBJ_AFTER_CLEAR_PL=$subjAfterClearPl SUBJ_AFTER_CLEAR_FACE=$subjAfterClearFace VFS_AFTER_CLEAR_FACE=$vfsAfterClearFace"
 
     # ================================================================
-    # Session 3: Forced Windows High Contrast (MEDIAPLAYER_FORCE_HIGH_CONTRAST=1)
+    # Session 3: Forced high-contrast session (MEDIAPLAYER_FORCE_HIGH_CONTRAST=1)
     # ================================================================
-    Write-UiaLog "Starting Session 3 (forced High Contrast) with MEDIAPLAYER_DATA_DIR=$s3Profile"
+    Write-UiaLog "Starting Session 3 (forced high-contrast session) with MEDIAPLAYER_DATA_DIR=$s3Profile"
     [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s3Profile, 'Process')
     [Environment]::SetEnvironmentVariable('MEDIAPLAYER_FORCE_HIGH_CONTRAST', '1', 'Process')
     $p3 = Start-Process -FilePath $resolvedExe -PassThru
@@ -703,24 +706,24 @@ try {
         }
         if ($name -eq 'Seek') {
             if ($ct -ne [System.Windows.Automation.ControlType]::Slider) {
-                throw "High Contrast Seek control has ControlType $($ct.ProgrammaticName), expected ControlType.Slider."
+                throw "Forced high-contrast session Seek control has ControlType $($ct.ProgrammaticName), expected ControlType.Slider."
             }
             $hasVal = $el.GetSupportedPatterns() | Where-Object { $_.Id -eq [System.Windows.Automation.ValuePattern]::Pattern.Id }
             if (-not $hasVal) {
-                throw "High Contrast Seek Slider does not expose ValuePattern."
+                throw "Forced high-contrast session Seek Slider does not expose ValuePattern."
             }
             $hcSeekSliderFound = $true
         }
     }
 
     if ($hcChecked -lt 15) {
-        throw "Expected at least 15 UIA interactive controls in High Contrast Session 3, found $hcChecked."
+        throw "Expected at least 15 UIA interactive controls in forced high-contrast session, found $hcChecked."
     }
     if ($hcUnnamedList.Count -gt 0) {
-        throw "Found $($hcUnnamedList.Count) unnamed UIA interactive control(s) in High Contrast: $($hcUnnamedList -join '; ')"
+        throw "Found $($hcUnnamedList.Count) unnamed UIA interactive control(s) in forced high-contrast session: $($hcUnnamedList -join '; ')"
     }
     if (-not $hcSeekSliderFound) {
-        throw "Could not find UIA Seek Slider control in High Contrast Session 3."
+        throw "Could not find UIA Seek Slider control in forced high-contrast session."
     }
 
     $requiredFocusableNames = @(
@@ -740,24 +743,75 @@ try {
     $hcFocusableByName = @{}
     foreach ($reqName in $requiredFocusableNames) {
         if (-not $hcElementsByName.ContainsKey($reqName)) {
-            throw "Required UIA control '$reqName' not found in High Contrast Session 3. Discovered: $($hcDiscoveredSummary -join '; ')"
+            throw "Required UIA control '$reqName' not found in forced high-contrast session. Discovered: $($hcDiscoveredSummary -join '; ')"
         }
         $targetEl = $hcElementsByName[$reqName] | Where-Object { $_.Current.IsEnabled -and $_.Current.IsKeyboardFocusable } | Select-Object -First 1
         if (-not $targetEl) {
-            throw "Required UIA control '$reqName' has no enabled, keyboard-focusable element in High Contrast Session 3. Discovered: $($hcDiscoveredSummary -join '; ')"
+            throw "Required UIA control '$reqName' has no enabled, keyboard-focusable element in forced high-contrast session. Discovered: $($hcDiscoveredSummary -join '; ')"
         }
         $hcFocusableByName[$reqName] = $targetEl
     }
 
-    $focusTargets = @('Playlist', 'Playlist metadata filter', 'Play', 'Seek', 'Volume')
+    [void][UiaHelpers.NativeWin32]::SetForegroundWindow($hwnd3)
+    Start-Sleep -Milliseconds 100
+
+    function Test-FocusInSubtree {
+        param(
+            [System.Windows.Automation.AutomationElement]$Target,
+            [System.Windows.Automation.TreeWalker]$ControlWalker
+        )
+        $focused = $null
+        try {
+            $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+        }
+        catch {
+            return $null
+        }
+        if (-not $focused) { return $null }
+        $cursor = $focused
+        for ($depth = 0; $depth -lt 4 -and $cursor; $depth++) {
+            try {
+                if ([System.Windows.Automation.Automation]::Compare($cursor, $Target)) {
+                    return $focused
+                }
+                $cursor = $ControlWalker.GetParent($cursor)
+            }
+            catch {
+                break
+            }
+        }
+        return $null
+    }
+
+    $focusTargets = @('Playlist metadata filter', 'Play', 'Seek', 'Volume', 'Playlist')
+    $focusVerifiedCount = 0
     foreach ($focusName in $focusTargets) {
-        $hcFocusableByName[$focusName].SetFocus()
-        Start-Sleep -Milliseconds 75
+        $targetEl = $hcFocusableByName[$focusName]
+        $targetEl.SetFocus()
+        $focusDeadline = (Get-Date).AddMilliseconds(1500)
+        $landed = $null
+        while ((Get-Date) -lt $focusDeadline) {
+            $landed = Test-FocusInSubtree -Target $targetEl -ControlWalker $walker
+            if ($landed) { break }
+            Start-Sleep -Milliseconds 25
+        }
+        if (-not $landed) {
+            $actualFocusDesc = '<null>'
+            try {
+                $cur = [System.Windows.Automation.AutomationElement]::FocusedElement
+                if ($cur) {
+                    $actualFocusDesc = "$($cur.Current.Name) [$($cur.Current.ControlType.ProgrammaticName), Id=$($cur.Current.AutomationId)]"
+                }
+            }
+            catch { }
+            throw "Focus did not land on '$focusName' in forced high-contrast session; FocusedElement=$actualFocusDesc"
+        }
+        $focusVerifiedCount++
     }
 
     Close-Cleanly -Proc $p3 -Hwnd $hwnd3
     [Environment]::SetEnvironmentVariable('MEDIAPLAYER_FORCE_HIGH_CONTRAST', $null, 'Process')
-    Write-UiaLog "S3_HC_PASS=True EXIT=0 UIA_CHECKED=$hcChecked UIA_UNNAMED=0 SEEK_SLIDER=$hcSeekSliderFound FOCUS_VERIFIED=$($focusTargets.Count)"
+    Write-UiaLog "S3_HC_PASS=True EXIT=0 UIA_CHECKED=$hcChecked UIA_UNNAMED=0 SEEK_SLIDER=$hcSeekSliderFound FOCUS_VERIFIED=$focusVerifiedCount"
     Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
 }
 finally {
