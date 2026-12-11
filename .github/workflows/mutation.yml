@@ -18,10 +18,10 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
 
 jobs:
-  mutation-core:
-    name: Mutation (core non-UI logic)
-    runs-on: windows-latest
-    timeout-minutes: 35
+  mutation-filter:
+    name: Mutation (filter parser & CSV)
+    runs-on: windows-2025
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -41,30 +41,202 @@ jobs:
           dotnet tool install --global dotnet-stryker --version 5.2.0
           "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Run Stryker.NET on core non-UI logic
+      - name: Run Stryker.NET on filter parser & CSV
         working-directory: tests/MediaPlayer.Tests
-        run: dotnet stryker --config-file stryker-core.json --output ../../artifacts/stryker/core
+        run: dotnet stryker --config-file stryker-filter.json --output ../../artifacts/stryker/filter
 
       - name: Summarize mutation score
         if: always()
         shell: pwsh
         run: |
-          if (Test-Path 'artifacts/stryker/core') {
-            pwsh tools/Write-MutationSummary.ps1 -ReportDirectory artifacts/stryker/core -SuiteName 'Mutation (Core Non-UI Logic)'
+          if (Test-Path 'artifacts/stryker/filter') {
+            pwsh tools/Write-MutationSummary.ps1 -ReportDirectory artifacts/stryker/filter -SuiteName 'Mutation (Filter Parser & CSV)'
           }
 
-      - name: Upload mutation report (core)
+      - name: Upload mutation report (filter)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: stryker-core-report
-          path: artifacts/stryker/core
+          name: stryker-filter-report
+          path: artifacts/stryker/filter
+          retention-days: 14
+
+  mutation-columns:
+    name: Mutation (default columns & sorting)
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Restore solution
+        run: dotnet restore MediaPlayer.sln
+
+      - name: Install dotnet-stryker (5.2.0)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --global dotnet-stryker --version 5.2.0
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Run Stryker.NET on default columns & sorting
+        working-directory: tests/MediaPlayer.Tests
+        run: dotnet stryker --config-file stryker-columns.json --output ../../artifacts/stryker/columns
+
+      - name: Summarize mutation score
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path 'artifacts/stryker/columns') {
+            pwsh tools/Write-MutationSummary.ps1 -ReportDirectory artifacts/stryker/columns -SuiteName 'Mutation (Default Columns & Sorting)'
+          }
+
+      - name: Upload mutation report (columns)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stryker-columns-report
+          path: artifacts/stryker/columns
+          retention-days: 14
+
+  mutation-columns-extended:
+    name: Mutation (extended columns)
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Restore solution
+        run: dotnet restore MediaPlayer.sln
+
+      - name: Install dotnet-stryker (5.2.0)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --global dotnet-stryker --version 5.2.0
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Run Stryker.NET on extended columns
+        working-directory: tests/MediaPlayer.Tests
+        run: dotnet stryker --config-file stryker-columns-extended.json --output ../../artifacts/stryker/columns-extended
+
+      - name: Summarize mutation score
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path 'artifacts/stryker/columns-extended') {
+            pwsh tools/Write-MutationSummary.ps1 -ReportDirectory artifacts/stryker/columns-extended -SuiteName 'Mutation (Extended Columns)'
+          }
+
+      - name: Upload mutation report (columns-extended)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stryker-columns-extended-report
+          path: artifacts/stryker/columns-extended
+          retention-days: 14
+
+  mutation-playlist-io:
+    name: Mutation (playlist readers & writers)
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Restore solution
+        run: dotnet restore MediaPlayer.sln
+
+      - name: Install dotnet-stryker (5.2.0)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --global dotnet-stryker --version 5.2.0
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Run Stryker.NET on playlist readers & writers
+        working-directory: tests/MediaPlayer.Tests
+        run: dotnet stryker --config-file stryker-playlist-io.json --output ../../artifacts/stryker/playlist-io
+
+      - name: Summarize mutation score
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path 'artifacts/stryker/playlist-io') {
+            pwsh tools/Write-MutationSummary.ps1 -ReportDirectory artifacts/stryker/playlist-io -SuiteName 'Mutation (Playlist Readers & Writers)'
+          }
+
+      - name: Upload mutation report (playlist-io)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stryker-playlist-io-report
+          path: artifacts/stryker/playlist-io
+          retention-days: 14
+
+  mutation-settings-model:
+    name: Mutation (settings, paths & sort/column model)
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Restore solution
+        run: dotnet restore MediaPlayer.sln
+
+      - name: Install dotnet-stryker (5.2.0)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --global dotnet-stryker --version 5.2.0
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Run Stryker.NET on settings, paths & sort/column model
+        working-directory: tests/MediaPlayer.Tests
+        run: dotnet stryker --config-file stryker-settings-model.json --output ../../artifacts/stryker/settings-model
+
+      - name: Summarize mutation score
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path 'artifacts/stryker/settings-model') {
+            pwsh tools/Write-MutationSummary.ps1 -ReportDirectory artifacts/stryker/settings-model -SuiteName 'Mutation (Settings, Paths & Sort/Column Model)'
+          }
+
+      - name: Upload mutation report (settings-model)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stryker-settings-model-report
+          path: artifacts/stryker/settings-model
           retention-days: 14
 
   mutation-database:
     name: Mutation (database & migrations)
-    runs-on: windows-latest
-    timeout-minutes: 35
+    runs-on: windows-2025
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
