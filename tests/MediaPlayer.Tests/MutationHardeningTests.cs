@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -12,6 +13,7 @@ using Xunit;
 
 namespace MediaPlayer.Tests
 {
+	[Collection("DiskDatabase")]
 	public sealed class MutationHardeningTests
 	{
 		private static VideoFileInfo CreateRichVideo(
@@ -108,7 +110,7 @@ namespace MediaPlayer.Tests
 			Assert.Equal("Alpha Cut", defaultRow[PlaylistColumns.IndexOfKey("displayName", false)]);
 			Assert.Equal("1920x1080", defaultRow[PlaylistColumns.IndexOfKey("resolution", false)]);
 			Assert.Equal("Yes", defaultRow[PlaylistColumns.IndexOfKey("hasAudio", false)]);
-			Assert.Equal("29.97", defaultRow[PlaylistColumns.IndexOfKey("frameRate", false)]);
+			Assert.Equal(29.97.ToString("0.###", CultureInfo.CurrentCulture), defaultRow[PlaylistColumns.IndexOfKey("frameRate", false)]);
 			Assert.Equal("Yes", defaultRow[PlaylistColumns.IndexOfKey("probeError", false)]);
 
 			var extRow = PlaylistColumns.BuildRow(rich, extended: true);
@@ -116,7 +118,7 @@ namespace MediaPlayer.Tests
 			Assert.Equal("95000", extRow[PlaylistColumns.IndexOfKey("durationMs", true)]);
 			Assert.Equal("1920", extRow[PlaylistColumns.IndexOfKey("width", true)]);
 			Assert.Equal("1080", extRow[PlaylistColumns.IndexOfKey("height", true)]);
-			Assert.Equal("29.97", extRow[PlaylistColumns.IndexOfKey("frameRate", true)]);
+			Assert.Equal(29.97.ToString("0.###", CultureInfo.CurrentCulture), extRow[PlaylistColumns.IndexOfKey("frameRate", true)]);
 			Assert.Equal("4500000", extRow[PlaylistColumns.IndexOfKey("videoBitrate", true)]);
 			Assert.Equal("Yes", extRow[PlaylistColumns.IndexOfKey("hasVideo", true)]);
 			Assert.Equal("Yes", extRow[PlaylistColumns.IndexOfKey("hasAudio", true)]);
