@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Runs a three-session clean-profile Windows UI Automation verification against a built MediaPlayer.exe
-    (normal clean first run, consent/SFace/DPAPI/clear, and forced Windows High Contrast).
+    (normal clean first run, consent/SFace/DPAPI/clear, and a forced high-contrast session).
     Uses isolated temporary profile directories and a short synthetic clip generated from a repository portrait;
     never reads or modifies %LocalAppData%\MediaPlayer.
 #>
@@ -752,13 +752,15 @@ try {
         $hcFocusableByName[$reqName] = $targetEl
     }
 
-    [void][UiaHelpers.NativeWin32]::SetForegroundWindow($hwnd3)
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd3)
     Start-Sleep -Milliseconds 100
 
     function Test-FocusInSubtree {
         param(
             [System.Windows.Automation.AutomationElement]$Target,
-            [System.Windows.Automation.TreeWalker]$ControlWalker
+            [System.Windows.Automation.TreeWalker]$ControlWalker,
+            [int]$ProcessId,
+            [string]$ExpectedName
         )
         $focused = $null
         try {
@@ -768,6 +770,15 @@ try {
             return $null
         }
         if (-not $focused) { return $null }
+        try {
+            if ($focused.Current.ProcessId -ne $ProcessId) { return $null }
+            if (-not [string]::IsNullOrWhiteSpace($ExpectedName) -and $focused.Current.Name -eq $ExpectedName) {
+                return $focused
+            }
+        }
+        catch {
+            return $null
+        }
         $cursor = $focused
         for ($depth = 0; $depth -lt 4 -and $cursor; $depth++) {
             try {
@@ -791,7 +802,7 @@ try {
         $focusDeadline = (Get-Date).AddMilliseconds(1500)
         $landed = $null
         while ((Get-Date) -lt $focusDeadline) {
-            $landed = Test-FocusInSubtree -Target $targetEl -ControlWalker $walker
+            $landed = Test-FocusInSubtree -Target $targetEl -ControlWalker $walker -ProcessId $p3.Id -ExpectedName $focusName
             if ($landed) { break }
             Start-Sleep -Milliseconds 25
         }
@@ -806,6 +817,7 @@ try {
             catch { }
             throw "Focus did not land on '$focusName' in forced high-contrast session; FocusedElement=$actualFocusDesc"
         }
+        Write-UiaLog "[S3] Focus landed on '$focusName' -> '$($landed.Current.Name)' [$($landed.Current.ControlType.ProgrammaticName)]"
         $focusVerifiedCount++
     }
 

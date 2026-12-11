@@ -17,7 +17,7 @@ This document records the accessibility checks, keyboard navigation coverage, co
    - `DatabaseViewerForm_AllInteractiveControlsHaveAccessibleNames` and `ManageFaceSubjectsForm_AllInteractiveControlsHaveAccessibleNamesAndContrast` verify every interactive control in both dialogs exposes a non-empty `AccessibleName` and meets **>= 4.5:1** contrast.
 4. **Windows High Contrast support** (`HighContrastThemeTests`, `tools/Test-CleanProfileUia.ps1`):
    - `ThemeManager.ResolveThemeColors` switches all forms, owner-drawn controls (`PlaylistListView`, `TransportButton`, `SeekTrackBar`, `ThumbnailPlaceholder`, `FaceOverlayForm`), menus (`ThemedToolStripRenderer`), and dialogs (`DatabaseViewerForm`, `ManageFaceSubjectsForm`, `KeyboardShortcutsForm`) to `SystemColors` when Windows High Contrast is active, and responds live to `SystemEvents.UserPreferenceChanged` without restarting or overwriting the saved custom theme.
-   - `tools/Test-CleanProfileUia.ps1` runs a forced high-contrast session with `MEDIAPLAYER_FORCE_HIGH_CONTRAST=1`, verifying `0` unnamed controls, `Seek` `Slider` + `ValuePattern`, enabled/focusable primary controls, and confirming `AutomationElement.FocusedElement` lands on each targeted interactive control after `SetFocus()`.
+   - `tools/Test-CleanProfileUia.ps1` runs a forced high-contrast session with `MEDIAPLAYER_FORCE_HIGH_CONTRAST=1`, verifying `0` unnamed controls, `Seek` `Slider` + `ValuePattern`, enabled/focusable status on 12 named controls, and confirming `AutomationElement.FocusedElement` lands on 5 interactive controls after `SetFocus()`.
 
 ## Live UI Automation Inspection
 
