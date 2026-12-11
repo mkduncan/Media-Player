@@ -1,0 +1,25 @@
+{
+  "stryker-config": {
+    "solution": "../../MediaPlayer.sln",
+    "project": "MediaPlayer.csproj",
+    "test-projects": [
+      "MediaPlayer.Tests.csproj"
+    ],
+    "mutate": [
+      "**/Playlist/PlaylistExtendedColumns.cs"
+    ],
+    "test-case-filter": "Category!=FaceModels&Category!=Scale&Category!=Smoke",
+    "reporters": [
+      "progress",
+      "cleartext",
+      "json",
+      "markdown"
+    ],
+    "thresholds": {
+      "high": 80,
+      "low": 60,
+      "break": 0
+    },
+    "concurrency": 4
+  }
+}

@@ -90,7 +90,8 @@ if ($report.files) {
         $detected = $killed + $timeout
         $undetected = $survived + $noCov
         $valid = $detected + $undetected
-        $score = if ($valid -gt 0) { ($detected * 100.0) / $valid } else { 100.0 }
+        if ($valid -eq 0) { continue }
+        $score = ($detected * 100.0) / $valid
 
         $fileRows.Add([pscustomobject]@{
             File = [System.IO.Path]::GetFileName($filePath)

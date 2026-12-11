@@ -6,7 +6,7 @@
       "MediaPlayer.Tests.csproj"
     ],
     "mutate": [
-      "**/Playlist/PlaylistColumns.cs",
+      "**/Playlist/PlaylistFilterParser.cs",
       "**/Playlist/CsvUtils.cs"
     ],
     "test-case-filter": "Category!=FaceModels&Category!=Scale&Category!=Smoke",
