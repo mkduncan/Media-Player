@@ -63,6 +63,9 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-10 | `78d21cb` | CI (`v1.3.3` `main`) | https://github.com/mkduncan/Media-Player/actions/runs/48494061136 | 3/3 | `445/445` passed (`0` skipped); `72.04%` lines / `58.41%` branches; `21/21` floors; `windows-2025` UIA `PASS`; `0` advisories |
 | 2026-12-10 | `78d21cb` | CodeQL (`v1.3.3` `main`) | https://github.com/mkduncan/Media-Player/actions/runs/48494061012 | 1/1 | `0` open alerts |
 | 2026-12-10 | `78d21cb` | Release (`v1.3.3`) | https://github.com/mkduncan/Media-Player/actions/runs/48498126425 | 1/1 | `445/445` passed (`0` skipped); `72.04%` lines / `58.41%` branches; `21/21` floors; `windows-2025` UIA `PASS`; ZIP `sha256:7b8deaf8...` == `SHA256SUMS.txt` + SLSA attestation |
+| 2026-12-11 | `484af4d` | CI (`main`) | https://github.com/mkduncan/Media-Player/actions/runs/48740709834 | 3/3 | `536/536` passed (`0` skipped); `77.87%` lines / `64.85%` branches; `21/21` floors; `windows-2025` 3-session UIA (forced HC `PASS`, `22` controls, `0` unnamed); `0` advisories |
+| 2026-12-11 | `484af4d` | CodeQL (`main`) | https://github.com/mkduncan/Media-Player/actions/runs/48740709791 | 1/1 | `0` open alerts |
+| 2026-12-11 | `637f481` | Mutation baseline (PR #13) | https://github.com/mkduncan/Media-Player/actions/runs/48751419117 | 6/6 | **52.65%** (`1081/2053` detected across 12 non-UI files): Filter/CSV `80.81%`, Default Cols `41.38%`, Extended Cols `1.35%`, Playlist I/O `50.59%`, Settings/Models `53.63%`, Database `56.75%` |
 
 ---
 
