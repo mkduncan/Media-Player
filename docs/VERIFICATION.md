@@ -63,6 +63,14 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-10 | `78d21cb` | CI (`v1.3.3` `main`) | https://github.com/mkduncan/Media-Player/actions/runs/48494061136 | 3/3 | `445/445` passed (`0` skipped); `72.04%` lines / `58.41%` branches; `21/21` floors; `windows-2025` UIA `PASS`; `0` advisories |
 | 2026-12-10 | `78d21cb` | CodeQL (`v1.3.3` `main`) | https://github.com/mkduncan/Media-Player/actions/runs/48494061012 | 1/1 | `0` open alerts |
 | 2026-12-10 | `78d21cb` | Release (`v1.3.3`) | https://github.com/mkduncan/Media-Player/actions/runs/48498126425 | 1/1 | `445/445` passed (`0` skipped); `72.04%` lines / `58.41%` branches; `21/21` floors; `windows-2025` UIA `PASS`; ZIP `sha256:7b8deaf8...` == `SHA256SUMS.txt` + SLSA attestation |
+| 2026-12-11 | `5320642` | Mutation (`main`) | https://github.com/mkduncan/Media-Player/actions/runs/48738223429 | 1/2 | Cancelled at 35m timeout on 9-file `mutation-core`; `PlaylistDatabase` `56.75%` (`563/992`) |
+| 2026-12-11 | `484af4d` | CI (`main`) | https://github.com/mkduncan/Media-Player/actions/runs/48740709834 | 3/3 | `536/536` passed (`0` skipped); `77.87%` lines / `64.85%` branches; `21/21` floors; `windows-2025` 3-session UIA (forced high-contrast session `PASS`, `22` controls, `0` unnamed); `0` advisories |
+| 2026-12-11 | `484af4d` | CodeQL (`main`) | https://github.com/mkduncan/Media-Player/actions/runs/48740709791 | 1/1 | `0` open alerts |
+| 2026-12-11 | `da47e42` | Mutation (PR #13) | https://github.com/mkduncan/Media-Player/actions/runs/48744443906 | 3/4 | Cancelled at 40m timeout on `PlaylistColumns.cs` static initializers; `playlist-io` `50.59%`, `settings-model` `53.63%`, `database` `57.16%` |
+| 2026-12-11 | `637f481` | Mutation baseline (PR #13) | https://github.com/mkduncan/Media-Player/actions/runs/48751419117 | 6/6 | **52.65%** (`1081/2053` detected across 12 non-UI files): Filter/CSV `80.81%`, Default Cols `41.38%`, Extended Cols `1.35%`, Playlist I/O `50.59%`, Settings/Models `53.13%`, Database `56.75%` |
+| 2026-12-11 | `fd310d4` | CI (`main`) | https://github.com/mkduncan/Media-Player/actions/runs/48759473184 | 3/3 | `536/536` passed (`0` skipped); `77.82%` lines / `64.80%` branches; `21/21` floors; `windows-2025` 3-session UIA (forced high-contrast session `PASS`, `22` controls, `0` unnamed); `0` advisories |
+| 2026-12-11 | `fd310d4` | CodeQL (`main`) | https://github.com/mkduncan/Media-Player/actions/runs/48759473034 | 1/1 | `0` open alerts |
+| 2026-12-11 | `bb1aaed` | Mutation (PR #14) | https://github.com/mkduncan/Media-Player/actions/runs/48760087259 | 6/6 | **65.56%** (`1346/2053` detected across 12 non-UI files): Filter/CSV `90.12%`, Default Cols `74.71%`, Extended Cols `60.81%`, Playlist I/O `60.00%`, Settings/Models `72.68%`, Database `59.78%` |
 
 ---
 
