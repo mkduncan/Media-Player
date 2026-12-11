@@ -816,7 +816,7 @@ namespace MediaPlayer.FaceEval
 			File.WriteAllText(Path.Combine(outDir, "align_sweep.json"), JsonSerializer.Serialize(sweepPayload, JsonOptions));
 		}
 
-		private static int ArgMax(float[] values)
+		internal static int ArgMax(float[] values)
 		{
 			int best = 0;
 			for (int i = 1; i < values.Length; i++)
@@ -1004,7 +1004,7 @@ namespace MediaPlayer.FaceEval
 			File.WriteAllText(Path.Combine(outDir, "calibration_fit.json"), JsonSerializer.Serialize(fitSummary, JsonOptions));
 		}
 
-		private static List<(float[] Logits, int GtIdx)> BuildGenderEnsembleLogits(
+		internal static List<(float[] Logits, int GtIdx)> BuildGenderEnsembleLogits(
 			List<(float[] FfLogits, float[] GaLogits, int GtIdx)> paired,
 			float tFf,
 			float tGa,
@@ -1229,7 +1229,7 @@ namespace MediaPlayer.FaceEval
 				$"[FitGrouping] Pairs Genuine={primaryGenuine.Count} (med={result.genuine_median:F3}) | Impostor={primaryImpostor.Count} (med={result.impostor_median:F3}, res={result.fmr_resolution:P4}) | BestF1={bestF1:P1}@th={bestTh:F2} | FMR@1%={result.threshold_at_1pct_fmr:F3} | FMR@0.5%={result.threshold_at_0_5pct_fmr:F3} | FMR@0.1%={result.threshold_at_0_1pct_fmr:F3} -> {outPath}"));
 		}
 
-		private static double QuantileThreshold(List<double> sortedOrUnsorted, double quantile)
+		internal static double QuantileThreshold(List<double> sortedOrUnsorted, double quantile)
 		{
 			if (sortedOrUnsorted.Count == 0) return 0.5;
 			var arr = sortedOrUnsorted.OrderBy(x => x).ToArray();
@@ -1237,7 +1237,7 @@ namespace MediaPlayer.FaceEval
 			return arr[idx];
 		}
 
-		private static double CosineSimilarity(float[] a, float[] b)
+		internal static double CosineSimilarity(float[] a, float[] b)
 		{
 			if (a.Length != b.Length || a.Length == 0) return 0;
 			double dot = 0, na = 0, nb = 0;
@@ -1251,7 +1251,7 @@ namespace MediaPlayer.FaceEval
 			return denom <= 1e-12 ? 0 : dot / denom;
 		}
 
-		private static (float BestT, double NllBefore, double NllAfter, double EceBefore, double EceAfter, double Acc)
+		internal static (float BestT, double NllBefore, double NllAfter, double EceBefore, double EceAfter, double Acc)
 			FitTemperature(List<(float[] Logits, int GtIdx)> samples)
 		{
 			if (samples.Count == 0) return (1.0f, 0, 0, 0, 0, 0);
@@ -1275,7 +1275,7 @@ namespace MediaPlayer.FaceEval
 			return (bestT, nllBefore, bestNll, eceBefore, bestEce, acc);
 		}
 
-		private static (double Nll, double Ece, double Acc) EvalCalibration(List<(float[] Logits, int GtIdx)> samples, float temperature)
+		internal static (double Nll, double Ece, double Acc) EvalCalibration(List<(float[] Logits, int GtIdx)> samples, float temperature)
 		{
 			double nll = 0;
 			int correct = 0;
@@ -1309,7 +1309,7 @@ namespace MediaPlayer.FaceEval
 			return (nll / samples.Count, ece, correct / (double)samples.Count);
 		}
 
-		private static List<object> ComputeAbstentionCurve(string name, List<(float[] Logits, int GtIdx)> samples, float temperature, float[] thresholds)
+		internal static List<object> ComputeAbstentionCurve(string name, List<(float[] Logits, int GtIdx)> samples, float temperature, float[] thresholds)
 		{
 			var rows = new List<object>();
 			Console.WriteLine($"[CalFit] Abstention Curve — {name} (T={temperature:F2}):");
@@ -1380,7 +1380,7 @@ namespace MediaPlayer.FaceEval
 
 		private sealed class DummyDisposable : IDisposable { public void Dispose() { } }
 
-		private readonly record struct DetectionTiming(
+		internal readonly record struct DetectionTiming(
 			double DecodeMsMedian,
 			double DecodeMsMin,
 			double DecodeMsMax,
@@ -1399,7 +1399,7 @@ namespace MediaPlayer.FaceEval
 				detManifestPath,
 				warmReps);
 
-		private static (DetectionEvalReport Report, DetectionTiming Timing) EvaluateDetectionFn(
+		internal static (DetectionEvalReport Report, DetectionTiming Timing) EvaluateDetectionFn(
 			Func<Bitmap, IReadOnlyList<FaceBox>> detectFn,
 			string detManifestPath,
 			int warmReps)
@@ -1566,14 +1566,14 @@ namespace MediaPlayer.FaceEval
 			}
 		}
 
-		private static string ResolveSizeBucket(DetectionGtBox box)
+		internal static string ResolveSizeBucket(DetectionGtBox box)
 		{
 			if (!string.IsNullOrWhiteSpace(box.SizeBucket)) return box.SizeBucket;
 			float side = Math.Min(box.Width, box.Height);
 			return side < 32f ? "tiny" : side < 64f ? "small" : side < 128f ? "medium" : "large";
 		}
 
-		private static void AttachDetectionIntervals(DetectionBucketMetrics bucket, List<(int Tp, int Fp, int Fn)>? sceneOutcomes)
+		internal static void AttachDetectionIntervals(DetectionBucketMetrics bucket, List<(int Tp, int Fp, int Fn)>? sceneOutcomes)
 		{
 			bucket.PrecisionCi = EvalMetricsCalculator.WilsonInterval(bucket.TruePositives, bucket.TruePositives + bucket.FalsePositives);
 			bucket.RecallCi = EvalMetricsCalculator.WilsonInterval(bucket.TruePositives, bucket.GroundTruthCount);
@@ -1896,7 +1896,7 @@ namespace MediaPlayer.FaceEval
 			return (report, fps);
 		}
 
-		private static GroupingFrame? FindNearestFrameMeta(GroupingClip clip, long timestampMs)
+		internal static GroupingFrame? FindNearestFrameMeta(GroupingClip clip, long timestampMs)
 		{
 			if (clip.Frames.Count == 0) return null;
 			double stepMs = clip.DurationMs / (double)Math.Max(1, clip.Frames.Count);
@@ -1915,7 +1915,7 @@ namespace MediaPlayer.FaceEval
 			return best;
 		}
 
-		private static string? MatchObservationToGtPerson(FaceObservation obs, GroupingFrame frameMeta)
+		internal static string? MatchObservationToGtPerson(FaceObservation obs, GroupingFrame frameMeta)
 		{
 			string? matchedPerson = null;
 			float bestIoU = 0.25f;
@@ -1933,7 +1933,7 @@ namespace MediaPlayer.FaceEval
 			return matchedPerson;
 		}
 
-		private static ClassificationSample BuildRaceEvalSample(FaceObservation best, string gtRace)
+		internal static ClassificationSample BuildRaceEvalSample(FaceObservation best, string gtRace)
 		{
 			var probs = FaceAttributeAggregator.ComputeObservationRaceProbabilities(best);
 			string rawPred = probs is { Length: 7 }
@@ -1951,7 +1951,7 @@ namespace MediaPlayer.FaceEval
 			};
 		}
 
-		private static ClassificationSample BuildGenderEvalSample(FaceObservation best, string gtGender, string gtRace)
+		internal static ClassificationSample BuildGenderEvalSample(FaceObservation best, string gtGender, string gtRace)
 		{
 			var probs = FaceAttributeAggregator.ComputeObservationGenderProbabilities(best);
 			string rawPred = probs is { Length: 2 }
@@ -1969,7 +1969,7 @@ namespace MediaPlayer.FaceEval
 			};
 		}
 
-		private static ClassificationSample BuildAgeEvalSample(FaceObservation best, string gtAge)
+		internal static ClassificationSample BuildAgeEvalSample(FaceObservation best, string gtAge)
 		{
 			var (probs, continuousYears) = FaceAttributeAggregator.ComputeObservationAgeEstimate(best);
 			string rawPred = probs is { Length: 9 }
@@ -1990,7 +1990,7 @@ namespace MediaPlayer.FaceEval
 			};
 		}
 
-		private static FaceObservation PickCenterFace(IReadOnlyList<FaceObservation> obs, int width, int height)
+		internal static FaceObservation PickCenterFace(IReadOnlyList<FaceObservation> obs, int width, int height)
 		{
 			float cx = width * 0.5f;
 			float cy = height * 0.5f;
@@ -2052,7 +2052,7 @@ namespace MediaPlayer.FaceEval
 			}
 		}
 
-		private static string FormatEce(double? ece, ConfidenceInterval? ci)
+		internal static string FormatEce(double? ece, ConfidenceInterval? ci)
 		{
 			if (!ece.HasValue) return "not applicable";
 			return ci.HasValue
@@ -2060,7 +2060,7 @@ namespace MediaPlayer.FaceEval
 				: string.Create(CultureInfo.InvariantCulture, $"{ece.Value:F3}");
 		}
 
-		private static string RenderMarkdownReport(FullEvalReport r)
+		internal static string RenderMarkdownReport(FullEvalReport r)
 		{
 			var sb = new StringBuilder();
 			sb.AppendLine($"# Face Analysis Evaluation — `{r.RunLabel}`");
@@ -2164,7 +2164,7 @@ namespace MediaPlayer.FaceEval
 			}
 		}
 
-		private static void PrintConsoleSummary(FullEvalReport r)
+		internal static void PrintConsoleSummary(FullEvalReport r)
 		{
 			Console.WriteLine("============================================================");
 			Console.WriteLine($"FaceEval Summary ({r.RunLabel} @ {r.GitCommit})");
@@ -2180,13 +2180,13 @@ namespace MediaPlayer.FaceEval
 		}
 
 		// Manifest DTOs
-		private sealed class DetectionManifest
+		internal sealed class DetectionManifest
 		{
 			public string Dataset { get; set; } = string.Empty;
 			public List<DetectionScene> Scenes { get; set; } = new();
 		}
 
-		private sealed class DetectionScene
+		internal sealed class DetectionScene
 		{
 			public string Id { get; set; } = string.Empty;
 			public string File { get; set; } = string.Empty;
@@ -2194,7 +2194,7 @@ namespace MediaPlayer.FaceEval
 			public List<DetectionGtBox> Boxes { get; set; } = new();
 		}
 
-		private sealed class DetectionGtBox
+		internal sealed class DetectionGtBox
 		{
 			public float X { get; set; }
 			public float Y { get; set; }
@@ -2261,7 +2261,7 @@ namespace MediaPlayer.FaceEval
 			public List<GroupingEdgeCase> VideoEdgeCases { get; set; } = new();
 		}
 
-		private sealed class GroupingClip
+		internal sealed class GroupingClip
 		{
 			public string Name { get; set; } = string.Empty;
 			[JsonPropertyName("video_file")]
@@ -2273,7 +2273,7 @@ namespace MediaPlayer.FaceEval
 			public List<GroupingFrame> Frames { get; set; } = new();
 		}
 
-		private sealed class GroupingFrame
+		internal sealed class GroupingFrame
 		{
 			[JsonPropertyName("frame_index")]
 			public int FrameIndex { get; set; }
@@ -2284,7 +2284,7 @@ namespace MediaPlayer.FaceEval
 			public List<GroupingFace> Faces { get; set; } = new();
 		}
 
-		private sealed class GroupingFace
+		internal sealed class GroupingFace
 		{
 			[JsonPropertyName("person_id")]
 			public string PersonId { get; set; } = string.Empty;

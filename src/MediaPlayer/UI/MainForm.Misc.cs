@@ -139,6 +139,16 @@ namespace MediaPlayer
 			return new CacheUsage(scanBytes, thumbnails, thumbnailBytes);
 		}
 
+		internal async Task<(long ScanBytes, int Thumbnails, long ThumbnailBytes, long TotalBytes)> GetCacheUsageForTestsAsync(CancellationToken ct = default)
+		{
+			var usage = await GetCacheUsageAsync(ct).ConfigureAwait(false);
+			return (usage.ScanBytes, usage.Thumbnails, usage.ThumbnailBytes, usage.TotalBytes);
+		}
+
+		internal Task RescanLastDirectoryForTestsAsync() => RescanLastDirectoryAsync();
+		internal void SetLastScannedDirectoryForTests(string? dir) => _lastScannedDirectory = dir;
+		internal void SetScanningEnabledForTests(bool enabled) => SetScanningEnabled(enabled);
+
 		/// <summary>Tools > Clean Cache: either remove entries for files that no longer exist, or delete all
 		/// cached scan data and thumbnails.</summary>
 		private async Task CleanupCacheAsync()
@@ -367,10 +377,13 @@ namespace MediaPlayer
 			}, "SetScanningEnabled");
 		}
 
-		private string? FindVlcPath()
+		private string? FindVlcPath() =>
+			FindVlcPathForTests(Environment.GetEnvironmentVariable("VLC_LIB_PATH"), null, includeSystemProgramFiles: true);
+
+		internal static string? FindVlcPathForTests(string? vlcLibPathOverride, string? baseDirOverride = null, bool includeSystemProgramFiles = false)
 		{
 			var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-			foreach (var candidate in EnumerateVlcCandidatePaths())
+			foreach (var candidate in EnumerateVlcCandidatePaths(vlcLibPathOverride, baseDirOverride, includeSystemProgramFiles))
 			{
 				var normalized = NormalizeCandidatePath(candidate);
 				if (string.IsNullOrWhiteSpace(normalized) || !seen.Add(normalized))
@@ -387,18 +400,23 @@ namespace MediaPlayer
 			return null;
 		}
 
-		private static IEnumerable<string> EnumerateVlcCandidatePaths()
+		internal static string? NormalizeCandidatePathForTests(string raw) => NormalizeCandidatePath(raw);
+		internal static bool ContainsLibVlcBinaryForTests(string path) => ContainsLibVlcBinary(path);
+
+		private static IEnumerable<string> EnumerateVlcCandidatePaths(
+			string? vlcLibPathOverride = null,
+			string? baseDirOverride = null,
+			bool includeSystemProgramFiles = true)
 		{
-			var env = Environment.GetEnvironmentVariable("VLC_LIB_PATH");
-			if (!string.IsNullOrWhiteSpace(env))
+			if (!string.IsNullOrWhiteSpace(vlcLibPathOverride))
 			{
-				foreach (var entry in env.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+				foreach (var entry in vlcLibPathOverride.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
 				{
 					yield return entry.Trim();
 				}
 			}
 
-			var baseDir = AppContext.BaseDirectory;
+			var baseDir = string.IsNullOrWhiteSpace(baseDirOverride) ? AppContext.BaseDirectory : baseDirOverride;
 			yield return baseDir;
 			yield return Path.Combine(baseDir, "libvlc");
 			yield return Path.Combine(baseDir, "x64");
@@ -407,15 +425,18 @@ namespace MediaPlayer
 			yield return Path.Combine(baseDir, "runtimes", "win-x64", "native", "libvlc");
 			yield return Path.Combine(baseDir, "libvlc", "win-x64");
 
-			var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-			var programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-			if (!string.IsNullOrWhiteSpace(programFiles))
+			if (includeSystemProgramFiles)
 			{
-				yield return Path.Combine(programFiles, "VideoLAN", "VLC");
-			}
-			if (!string.IsNullOrWhiteSpace(programFilesX86))
-			{
-				yield return Path.Combine(programFilesX86, "VideoLAN", "VLC");
+				var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+				var programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+				if (!string.IsNullOrWhiteSpace(programFiles))
+				{
+					yield return Path.Combine(programFiles, "VideoLAN", "VLC");
+				}
+				if (!string.IsNullOrWhiteSpace(programFilesX86))
+				{
+					yield return Path.Combine(programFilesX86, "VideoLAN", "VLC");
+				}
 			}
 
 			var runtimesDir = Path.Combine(baseDir, "runtimes");
