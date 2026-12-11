@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Threading;
@@ -56,6 +57,11 @@ namespace MediaPlayer.Tests
 				PlaylistFilterSearch = "codec:h264",
 				PlaylistColumnOrderKeys = new() { "displayName", "title" },
 				HiddenPlaylistColumnKeys = new() { "comment" },
+				PlaylistColumnWidths = new(StringComparer.OrdinalIgnoreCase)
+				{
+					["displayName"] = 315,
+					["title"] = 220
+				},
 				PlaylistSortStack = new()
 				{
 					new PlaylistSortEntryDto { ColumnKey = "artist", Order = "Ascending" }
@@ -68,6 +74,8 @@ namespace MediaPlayer.Tests
 			Assert.Equal("codec:h264", restored.PlaylistFilterSearch);
 			Assert.Equal("displayName", restored.PlaylistColumnOrderKeys[0]);
 			Assert.Equal("comment", restored.HiddenPlaylistColumnKeys[0]);
+			Assert.Equal(315, restored.PlaylistColumnWidths["displayName"]);
+			Assert.Equal(220, restored.PlaylistColumnWidths["title"]);
 			Assert.Equal("artist", restored.PlaylistSortStack[0].ColumnKey);
 		}
 
@@ -199,6 +207,90 @@ namespace MediaPlayer.Tests
 				Assert.Equal(expectedAgeGender, loaded.FaceAnalysisEstimateAgeGender);
 				Assert.Equal(expectedRace, loaded.FaceAnalysisEstimateRace);
 				Assert.Null(loaded.FaceAnalysisEstimateAttributes);
+			}
+			finally
+			{
+				if (File.Exists(path)) File.Delete(path);
+			}
+		}
+
+		[Fact]
+		public void LoadFromPath_MigratesV4SettingsToV5_PreservingPreferencesAndInitializingWidths()
+		{
+			var path = Path.Combine(Path.GetTempPath(), $"mediaplayer-v4-{Guid.NewGuid():N}.json");
+			try
+			{
+				var v4Json = """
+				{
+				  "SettingsVersion": "4",
+				  "Theme": 2,
+				  "VolumePercent": 64,
+				  "ShowExtendedPlaylistColumns": true,
+				  "PlaylistColumnOrderKeys": ["duration", "displayName"],
+				  "HiddenPlaylistColumnKeys": ["comment"],
+				  "FaceAnalysisConsentAccepted": true
+				}
+				""";
+				File.WriteAllText(path, v4Json);
+
+				var loaded = UserSettings.LoadFromPath(path);
+				Assert.Equal("5", loaded.SettingsVersion);
+				Assert.Equal(UITheme.Cyberpunk, loaded.Theme);
+				Assert.Equal(64, loaded.VolumePercent);
+				Assert.True(loaded.ShowExtendedPlaylistColumns);
+				Assert.Equal(new[] { "duration", "displayName" }, loaded.PlaylistColumnOrderKeys);
+				Assert.Equal(new[] { "comment" }, loaded.HiddenPlaylistColumnKeys);
+				Assert.True(loaded.FaceAnalysisConsentAccepted);
+				Assert.NotNull(loaded.PlaylistColumnWidths);
+				Assert.Empty(loaded.PlaylistColumnWidths);
+			}
+			finally
+			{
+				if (File.Exists(path)) File.Delete(path);
+			}
+		}
+
+		[Fact]
+		public void LoadFromPath_SanitizesColumnWidths_IgnoringOutOfRangeAndUnknownColumns()
+		{
+			var path = Path.Combine(Path.GetTempPath(), $"mediaplayer-widths-{Guid.NewGuid():N}.json");
+			try
+			{
+				var json = """
+				{
+				  "SettingsVersion": "5",
+				  "PlaylistColumnWidths": {
+				    "displayName": 320,
+				    "DURATION": 110,
+				    "title": 24,
+				    "comment": 2000,
+				    "artist": 0,
+				    "album": -5,
+				    "genre": 23,
+				    "format": 2001,
+				    "filename": 99999,
+				    "bogusColumn": 250,
+				    "": 120,
+				    "   ": 120
+				  }
+				}
+				""";
+				File.WriteAllText(path, json);
+
+				var loaded = UserSettings.LoadFromPath(path);
+				Assert.Equal("5", loaded.SettingsVersion);
+				Assert.Equal(4, loaded.PlaylistColumnWidths.Count);
+				Assert.Equal(320, loaded.PlaylistColumnWidths["displayName"]);
+				Assert.Equal(110, loaded.PlaylistColumnWidths["duration"]);
+				Assert.Contains("duration", loaded.PlaylistColumnWidths.Keys, StringComparer.Ordinal);
+				Assert.Equal(24, loaded.PlaylistColumnWidths["title"]);
+				Assert.Equal(2000, loaded.PlaylistColumnWidths["comment"]);
+				Assert.False(loaded.PlaylistColumnWidths.ContainsKey("artist"));
+				Assert.False(loaded.PlaylistColumnWidths.ContainsKey("album"));
+				Assert.False(loaded.PlaylistColumnWidths.ContainsKey("genre"));
+				Assert.False(loaded.PlaylistColumnWidths.ContainsKey("format"));
+				Assert.False(loaded.PlaylistColumnWidths.ContainsKey("filename"));
+				Assert.False(loaded.PlaylistColumnWidths.ContainsKey("bogusColumn"));
 			}
 			finally
 			{

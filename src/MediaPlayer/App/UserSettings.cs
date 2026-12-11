@@ -18,8 +18,8 @@ namespace MediaPlayer
 
 	public sealed class UserSettings
 	{
-		public const int CurrentSettingsVersion = 4;
-		public string SettingsVersion { get; set; } = "4";
+		public const int CurrentSettingsVersion = 5;
+		public string SettingsVersion { get; set; } = "5";
 		public UITheme Theme { get; set; } = UITheme.ModernDark;
 		public int VolumePercent { get; set; } = Constants.DefaultVolumePercent;
 		public bool IsMuted { get; set; }
@@ -54,6 +54,7 @@ namespace MediaPlayer
 		public string PlaylistFilterSearch { get; set; } = string.Empty;
 		public List<string> PlaylistColumnOrderKeys { get; set; } = new();
 		public List<string> HiddenPlaylistColumnKeys { get; set; } = new();
+		public Dictionary<string, int> PlaylistColumnWidths { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 		public List<PlaylistSortEntryDto> PlaylistSortStack { get; set; } = new();
 
 		public static string GetSettingsFilePath()
@@ -113,6 +114,10 @@ namespace MediaPlayer
 				? Math.Clamp(PlaybackRate, 0.25f, 4.0f)
 				: 1.0f;
 			VolumePercent = Math.Clamp(VolumePercent, 0, 100);
+			PlaylistColumnOrderKeys ??= new();
+			HiddenPlaylistColumnKeys ??= new();
+			PlaylistColumnWidths = PlaylistColumnLayout.SanitizeColumnWidths(PlaylistColumnWidths);
+			PlaylistSortStack ??= new();
 
 			if (!hasNewerVersion)
 			{
