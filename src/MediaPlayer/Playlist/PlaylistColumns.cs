@@ -42,6 +42,15 @@ namespace MediaPlayer
 		public static IReadOnlyList<PlaylistColumnSpec> GetSpecs(bool extended) =>
 			extended ? ExtendedSpecs : DefaultSpecs;
 
+		public static bool IsKnownColumnKey(string? key) =>
+			TryCanonicalizeColumnKey(key) != null;
+
+		public static string? TryCanonicalizeColumnKey(string? key)
+		{
+			if (string.IsNullOrWhiteSpace(key)) return null;
+			return CanonicalColumnKeys.TryGetValue(key.Trim(), out var canonical) ? canonical : null;
+		}
+
 		public static int IndexOfKey(string key, bool extended)
 		{
 			var specs = GetSpecs(extended);
@@ -412,6 +421,22 @@ namespace MediaPlayer
 			new("faceScanHash", "Face Scan Hash", 180, FaceScanMetadata.GetScanHash),
 			new("metadata", "Metadata", 300, FormatMetadata)
 		};
+
+		private static readonly Dictionary<string, string> CanonicalColumnKeys = BuildCanonicalColumnKeys();
+
+		private static Dictionary<string, string> BuildCanonicalColumnKeys()
+		{
+			var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+			foreach (var spec in DefaultSpecs)
+			{
+				map.TryAdd(spec.Key, spec.Key);
+			}
+			foreach (var spec in ExtendedSpecs)
+			{
+				map.TryAdd(spec.Key, spec.Key);
+			}
+			return map;
+		}
 
 		private static int CompareFaceSubjects(VideoFileInfo a, VideoFileInfo b)
 		{

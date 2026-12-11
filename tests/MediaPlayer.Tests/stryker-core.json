@@ -1,0 +1,33 @@
+{
+  "stryker-config": {
+    "solution": "../../MediaPlayer.sln",
+    "project": "MediaPlayer.csproj",
+    "test-projects": [
+      "MediaPlayer.Tests.csproj"
+    ],
+    "mutate": [
+      "**/Playlist/PlaylistColumns.cs",
+      "**/Playlist/PlaylistFiles.cs",
+      "**/Playlist/CsvUtils.cs",
+      "**/App/UserSettings.cs",
+      "**/App/AppPaths.cs",
+      "**/Library/PathValidator.cs",
+      "**/Playlist/PlaylistSortStack.cs",
+      "**/Playlist/PlaylistColumnLayout.cs",
+      "**/Playlist/PlaylistPathIndex.cs"
+    ],
+    "test-case-filter": "Category!=FaceModels&Category!=Scale&Category!=Smoke",
+    "reporters": [
+      "progress",
+      "cleartext",
+      "json",
+      "markdown"
+    ],
+    "thresholds": {
+      "high": 80,
+      "low": 60,
+      "break": 0
+    },
+    "concurrency": 4
+  }
+}

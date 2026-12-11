@@ -33,6 +33,9 @@ namespace MediaPlayer
 		internal int LoadedThumbnailCountForTests { get { lock (_thumbnailLock) return _loadedThumbnails.Count; } }
 		internal void SetPlaylistViewModeForTests(PlaylistViewMode mode) => SetPlaylistViewMode(mode);
 		internal static Bitmap? LoadThumbnailBitmapForTests(string path) => LoadThumbnailBitmap(path);
+		internal void ScheduleThumbnailUpdateForTests() => ScheduleThumbnailUpdate();
+		internal Task RunThumbnailGenerationForTestsAsync(IProgress<BackgroundWorkProgress> progress, CancellationToken ct) => RunThumbnailGenerationAsync(progress, ct);
+		internal void RefreshDefaultThumbnailForTests() => RefreshDefaultThumbnail();
 
 		internal void SetPlaylistViewItemsForThumbnailTests(IReadOnlyList<VideoFileInfo> files)
 		{
