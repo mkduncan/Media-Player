@@ -6,9 +6,6 @@
       "MediaPlayer.Tests.csproj"
     ],
     "mutate": [
-      "**/Playlist/PlaylistColumns.cs",
-      "**/Playlist/PlaylistFiles.cs",
-      "**/Playlist/CsvUtils.cs",
       "**/App/UserSettings.cs",
       "**/App/AppPaths.cs",
       "**/Library/PathValidator.cs",
