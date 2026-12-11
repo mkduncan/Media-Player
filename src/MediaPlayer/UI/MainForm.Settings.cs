@@ -60,7 +60,7 @@ namespace MediaPlayer
 				? VideoDisplayMode.FitFrame
 				: settings.DisplayMode;
 
-			_columnLayout.Load(_showExtendedPlaylistColumns, settings.PlaylistColumnOrderKeys, settings.HiddenPlaylistColumnKeys);
+			_columnLayout.Load(_showExtendedPlaylistColumns, settings.PlaylistColumnOrderKeys, settings.HiddenPlaylistColumnKeys, settings.PlaylistColumnWidths);
 			lock (_stateLock)
 			{
 				_sortStack.Load(settings.PlaylistSortStack?.Select(dto => new PlaylistSortEntry(
@@ -149,6 +149,7 @@ namespace MediaPlayer
 
 		private UserSettings BuildUserSettingsSnapshot()
 		{
+			SyncPlaylistColumnWidthsFromView();
 			var bounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
 			ShuffleMode shuffleMode;
 			LoopMode loopMode;
@@ -197,6 +198,7 @@ namespace MediaPlayer
 				PlaylistFilterSearch = _filterSearchStrip?.Text ?? string.Empty,
 				PlaylistColumnOrderKeys = _columnLayout.GetColumnOrderKeysForSave(_showExtendedPlaylistColumns).ToList(),
 				HiddenPlaylistColumnKeys = _columnLayout.HiddenKeys.ToList(),
+				PlaylistColumnWidths = _columnLayout.GetColumnWidthsForSave(),
 				PlaylistSortStack = sortEntries
 			};
 		}

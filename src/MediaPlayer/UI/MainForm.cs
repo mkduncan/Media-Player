@@ -127,6 +127,7 @@ namespace MediaPlayer
 		private System.Windows.Forms.Timer _uiTimer = null!;
 		private CancellationTokenSource? _searchDebounceCts;
 		private readonly PlaylistColumnLayout _columnLayout = new();
+		private bool _isConfiguringPlaylistColumns;
 		private readonly PlaylistSortStack _sortStack = new();
 		private ContextMenuStrip? _playlistContextMenuStrip;
 		private ToolStripMenuItem _playOnAddMenuItem = null!;
@@ -192,11 +193,12 @@ namespace MediaPlayer
 
 		private async Task InitializeAsync()
 		{
+			if (IsReady || _isClosing) return;
 			try
 			{
 				await InitializeCoreAsync();
 			}
-			catch (Exception ex)
+			catch (Exception ex) when (!_isClosing && !IsDisposed)
 			{
 				Logger.Log(Logger.Level.Critical, $"Initialization failed: {ex}");
 				MessageBox.Show(this, $"{Constants.AppName} couldn't start.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
@@ -756,6 +758,7 @@ namespace MediaPlayer
 			};
 			_playlistView.ColumnClick += (_, e) => SortPlaylist(e.Column);
 			_playlistView.ColumnReordered += OnPlaylistColumnReordered;
+			_playlistView.ColumnWidthChanged += OnPlaylistColumnWidthChanged;
 			_playlistView.ColumnHeaderRightClicked += OnPlaylistColumnHeaderRightClicked;
 			_playlistView.VisibleItemsChanged += (_, __) => ScheduleVisibleThumbnailReload();
 
@@ -1340,15 +1343,63 @@ namespace MediaPlayer
 			_filterClearStrip.ForeColor = _themeColors.Foreground;
 		}
 
+		private int DeviceToLogicalUnits(int devicePixels) =>
+			(int)Math.Round(devicePixels * 96.0 / Math.Max(96, DeviceDpi));
+
 		private void ConfigurePlaylistColumns()
 		{
-			_playlistView.Columns.Clear();
-			foreach (var spec in _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns))
+			_isConfiguringPlaylistColumns = true;
+			try
 			{
-				_playlistView.Columns.Add(spec.Header, LogicalToDeviceUnits(spec.Width));
+				_playlistView.Columns.Clear();
+				foreach (var spec in _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns))
+				{
+					_playlistView.Columns.Add(spec.Header, LogicalToDeviceUnits(_columnLayout.GetColumnWidth(spec)));
+				}
+				UpdateSortIndicator();
 			}
-			UpdateSortIndicator();
+			finally
+			{
+				_isConfiguringPlaylistColumns = false;
+			}
 		}
+
+		private void OnPlaylistColumnWidthChanged(object? sender, ColumnWidthChangedEventArgs e)
+		{
+			if (_isConfiguringPlaylistColumns || !_uiReady) return;
+			if (e.ColumnIndex < 0 || e.ColumnIndex >= _playlistView.Columns.Count) return;
+			var visibleSpecs = _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns);
+			if (e.ColumnIndex >= visibleSpecs.Count) return;
+
+			var logicalWidth = DeviceToLogicalUnits(_playlistView.Columns[e.ColumnIndex].Width);
+			if (_columnLayout.SetColumnWidth(visibleSpecs[e.ColumnIndex].Key, logicalWidth))
+			{
+				RequestSaveUserSettings();
+			}
+		}
+
+		private void SyncPlaylistColumnWidthsFromView()
+		{
+			if (_isConfiguringPlaylistColumns || _playlistView == null || _playlistView.IsDisposed || _playlistView.View != View.Details)
+			{
+				return;
+			}
+			var visibleSpecs = _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns);
+			if (_playlistView.Columns.Count != visibleSpecs.Count) return;
+
+			for (int i = 0; i < visibleSpecs.Count; i++)
+			{
+				var expectedDeviceWidth = LogicalToDeviceUnits(_columnLayout.GetColumnWidth(visibleSpecs[i]));
+				var actualDeviceWidth = _playlistView.Columns[i].Width;
+				if (actualDeviceWidth != expectedDeviceWidth)
+				{
+					_columnLayout.SetColumnWidth(visibleSpecs[i].Key, DeviceToLogicalUnits(actualDeviceWidth));
+				}
+			}
+		}
+
+		internal void SimulateColumnWidthChangedForTests(int columnIndex) =>
+			OnPlaylistColumnWidthChanged(_playlistView, new ColumnWidthChangedEventArgs(columnIndex));
 
 		private void OnPlaylistColumnReordered(object? sender, ColumnReorderedEventArgs e)
 		{
@@ -1368,7 +1419,7 @@ namespace MediaPlayer
 		private void ToggleExtendedPlaylistColumns()
 		{
 			_showExtendedPlaylistColumns = _showExtendedColumnsMenuItem.Checked;
-			_columnLayout.Reset(_showExtendedPlaylistColumns);
+			_columnLayout.Reset(_showExtendedPlaylistColumns, preserveWidths: true);
 			ConfigurePlaylistColumns();
 			_ = RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true);
 			RequestSaveUserSettings();

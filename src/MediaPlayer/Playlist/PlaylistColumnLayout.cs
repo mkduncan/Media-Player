@@ -6,13 +6,39 @@ namespace MediaPlayer
 {
 	internal sealed class PlaylistColumnLayout
 	{
+		public const int MinColumnWidth = 24;
+		public const int MaxColumnWidth = 2000;
+
 		private readonly List<int> _displayOrder = new();
 		private readonly HashSet<string> _hiddenKeys = new(StringComparer.OrdinalIgnoreCase);
+		private readonly Dictionary<string, int> _columnWidths = new(StringComparer.OrdinalIgnoreCase);
 
-		public void Reset(bool extended)
+		public static bool IsValidColumnWidth(int width) =>
+			width >= MinColumnWidth && width <= MaxColumnWidth;
+
+		public static Dictionary<string, int> SanitizeColumnWidths(IReadOnlyDictionary<string, int>? widths)
+		{
+			var clean = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+			if (widths == null) return clean;
+			foreach (var kvp in widths)
+			{
+				var canonical = PlaylistColumns.TryCanonicalizeColumnKey(kvp.Key);
+				if (canonical != null && IsValidColumnWidth(kvp.Value))
+				{
+					clean[canonical] = kvp.Value;
+				}
+			}
+			return clean;
+		}
+
+		public void Reset(bool extended, bool preserveWidths = false)
 		{
 			_displayOrder.Clear();
 			_hiddenKeys.Clear();
+			if (!preserveWidths)
+			{
+				_columnWidths.Clear();
+			}
 			var specs = PlaylistColumns.GetSpecs(extended);
 			for (int i = 0; i < specs.Count; i++)
 			{
@@ -20,9 +46,17 @@ namespace MediaPlayer
 			}
 		}
 
-		public void Load(bool extended, IReadOnlyList<string>? orderKeys, IReadOnlyList<string>? hiddenKeys)
+		public void Load(
+			bool extended,
+			IReadOnlyList<string>? orderKeys,
+			IReadOnlyList<string>? hiddenKeys,
+			IReadOnlyDictionary<string, int>? columnWidths = null)
 		{
 			Reset(extended);
+			foreach (var kvp in SanitizeColumnWidths(columnWidths))
+			{
+				_columnWidths[kvp.Key] = kvp.Value;
+			}
 			if (hiddenKeys != null)
 			{
 				foreach (var key in hiddenKeys)
@@ -78,6 +112,23 @@ namespace MediaPlayer
 		}
 
 		public IReadOnlyList<string> HiddenKeys => _hiddenKeys.ToList();
+
+		public int GetColumnWidth(PlaylistColumnSpec spec) =>
+			_columnWidths.TryGetValue(spec.Key, out var width) && IsValidColumnWidth(width)
+				? width
+				: spec.Width;
+
+		public bool SetColumnWidth(string key, int logicalWidth)
+		{
+			var canonical = PlaylistColumns.TryCanonicalizeColumnKey(key);
+			if (canonical == null || !IsValidColumnWidth(logicalWidth)) return false;
+			if (_columnWidths.TryGetValue(canonical, out var existing) && existing == logicalWidth) return false;
+			_columnWidths[canonical] = logicalWidth;
+			return true;
+		}
+
+		public Dictionary<string, int> GetColumnWidthsForSave() =>
+			new(_columnWidths, StringComparer.OrdinalIgnoreCase);
 
 		public int SpecIndexFromDisplay(int displayIndex, bool extended)
 		{

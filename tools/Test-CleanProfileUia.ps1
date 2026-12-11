@@ -490,8 +490,8 @@ try {
     }
 
     $s1Settings = Get-Content -Path $s1SettingsPath -Encoding UTF8 | ConvertFrom-Json
-    if ([string]$s1Settings.SettingsVersion -ne '4') {
-        throw "Expected SettingsVersion == '4', got '$($s1Settings.SettingsVersion)'."
+    if ([string]$s1Settings.SettingsVersion -ne '5') {
+        throw "Expected SettingsVersion == '5', got '$($s1Settings.SettingsVersion)'."
     }
     if ($s1Settings.FaceAnalysisEnabled -ne $false -or $s1Settings.FaceAnalysisConsentAccepted -ne $false) {
         throw "Expected FaceAnalysisEnabled=false and FaceAnalysisConsentAccepted=false on fresh first run."

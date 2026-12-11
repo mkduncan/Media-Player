@@ -211,6 +211,11 @@ namespace MediaPlayer.Tests
 						PlaylistFilterFieldIndex = 3,
 						PlaylistFilterSearch = "codec:hevc",
 						HiddenPlaylistColumnKeys = new List<string> { "artist" },
+						PlaylistColumnWidths = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+						{
+							["displayName"] = 310,
+							["duration"] = 105
+						},
 						PlaylistSortStack = new List<PlaylistSortEntryDto>
 						{
 							new() { ColumnKey = "duration", Order = "Descending" }
@@ -243,6 +248,8 @@ namespace MediaPlayer.Tests
 					Assert.Equal(custom.PlaylistFilterFieldIndex, snap.PlaylistFilterFieldIndex);
 					Assert.Equal(custom.PlaylistFilterSearch, snap.PlaylistFilterSearch);
 					Assert.Contains("artist", snap.HiddenPlaylistColumnKeys);
+					Assert.Equal(310, snap.PlaylistColumnWidths["displayName"]);
+					Assert.Equal(105, snap.PlaylistColumnWidths["duration"]);
 					Assert.Single(snap.PlaylistSortStack);
 					Assert.Equal("duration", snap.PlaylistSortStack[0].ColumnKey);
 					Assert.Equal("Descending", snap.PlaylistSortStack[0].Order);
