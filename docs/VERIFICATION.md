@@ -71,6 +71,11 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-11 | `fd310d4` | CI (`main`) | https://github.com/mkduncan/Media-Player/actions/runs/48759473184 | 3/3 | `536/536` passed (`0` skipped); `77.82%` lines / `64.80%` branches; `21/21` floors; `windows-2025` 3-session UIA (forced high-contrast session `PASS`, `22` controls, `0` unnamed); `0` advisories |
 | 2026-12-11 | `fd310d4` | CodeQL (`main`) | https://github.com/mkduncan/Media-Player/actions/runs/48759473034 | 1/1 | `0` open alerts |
 | 2026-12-11 | `bb1aaed` | Mutation (PR #14) | https://github.com/mkduncan/Media-Player/actions/runs/48760087259 | 6/6 | **65.56%** (`1346/2053` detected across 12 non-UI files): Filter/CSV `90.12%`, Default Cols `74.71%`, Extended Cols `60.81%`, Playlist I/O `60.00%`, Settings/Models `72.68%`, Database `59.78%` |
+| 2026-12-11 | `a706aaa` | CI (`main`, PR #14 merge) | https://github.com/mkduncan/Media-Player/actions/runs/48884302885 | 3/3 | `543/543` passed (`0` skipped); `77.95%` lines / `65.65%` branches; `21/21` floors; `windows-2025` 3-session UIA `PASS`; `0` advisories |
+| 2026-12-11 | `a706aaa` | CodeQL (`main`, PR #14 merge) | https://github.com/mkduncan/Media-Player/actions/runs/48884302650 | 1/1 | `0` open alerts |
+| 2026-12-11 | `a706aaa` | Mutation baseline (`main`) | https://github.com/mkduncan/Media-Player/actions/runs/48884305255 | 6/6 | **65.12%** (`1337/2053` detected across 12 non-UI files): Filter/CSV `90.12%`, Default Cols `71.26%`, Extended Cols `61.49%`, Playlist I/O `60.00%`, Settings/Models `71.93%`, Database `59.38%` |
+| 2026-12-11 | `142edb5` | CI (PR #15 dispatch) | https://github.com/mkduncan/Media-Player/actions/runs/48890351516 | 3/3 | `544/544` passed (`0` skipped); `78.10%` lines / `65.94%` branches; `21/21` floors; `windows-2025` 3-session UIA (`ALL_UIA_CHECKS_PASSED=True`, forced high-contrast session `FOCUS_VERIFIED=5`); `0` advisories |
+| 2026-12-11 | `142edb5` | CodeQL (PR #15) | https://github.com/mkduncan/Media-Player/actions/runs/48890360539 | 1/1 | `0` open alerts |
 
 ---
 
