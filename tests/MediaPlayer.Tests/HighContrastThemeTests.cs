@@ -11,6 +11,7 @@ using Xunit;
 
 namespace MediaPlayer.Tests
 {
+	[Collection("DiskDatabase")]
 	public sealed class HighContrastThemeTests
 	{
 		private static readonly SystemColorPalette HighContrastBlackPalette = new(
@@ -246,6 +247,101 @@ namespace MediaPlayer.Tests
 			}
 			finally
 			{
+				Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void MainForm_WithForcedHighContrastEnv_RendersGridSeekBarAndDialogInSystemColors()
+		{
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_hc_render_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			var prevForceHc = Environment.GetEnvironmentVariable(ThemeManager.ForceHighContrastEnvVar);
+			try
+			{
+				using var dataScope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+				using var overrideClearScope = ThemeManager.OverrideHighContrastForTests(null, null);
+				Environment.SetEnvironmentVariable(ThemeManager.ForceHighContrastEnvVar, "1");
+
+				StaTestHelper.Run(() =>
+				{
+					using var form = new MainForm();
+					form.Show();
+					try
+					{
+						var deadline = Environment.TickCount64 + 60_000;
+						while (Environment.TickCount64 < deadline && !form.IsDisposed && !form.IsReady)
+						{
+							Application.DoEvents();
+							System.Threading.Thread.Sleep(25);
+						}
+
+						Assert.False(form.IsDisposed);
+						Assert.True(form.IsReady);
+
+						var testItems = new List<VideoFileInfo>
+						{
+							new() { FilePath = @"C:\Videos\clip.mp4", Filename = "clip.mp4", Directory = @"C:\Videos" }
+						};
+						form.SetPlaylistForTests(testItems);
+						StaTestHelper.WaitPumping(form.RefreshPlaylistViewForTestsAsync(testItems, clearFirst: true));
+						form.Refresh();
+						Application.DoEvents();
+
+						Assert.True(form.ActiveThemeColorsForTests.IsHighContrast);
+						Assert.Equal(SystemColors.Window, form.BackColor);
+						Assert.Equal(SystemColors.WindowText, form.ForeColor);
+
+						var grid = form.PlaylistViewForTests;
+						Assert.Equal(SystemColors.Window, grid.BackColor);
+						Assert.Equal(SystemColors.WindowText, grid.ForeColor);
+
+						var seekBar = form.SeekBarForTests;
+						Assert.Equal(SystemColors.ButtonFace, seekBar.BackColor);
+						Assert.Equal(SystemColors.WindowText, seekBar.ForeColor);
+
+						using (var formBmp = new Bitmap(Math.Max(1, form.Width), Math.Max(1, form.Height)))
+							form.DrawToBitmap(formBmp, new Rectangle(0, 0, formBmp.Width, formBmp.Height));
+						using (var gridBmp = new Bitmap(Math.Max(1, grid.Width), Math.Max(1, grid.Height)))
+							grid.DrawToBitmap(gridBmp, new Rectangle(0, 0, gridBmp.Width, gridBmp.Height));
+						using (var seekBmp = new Bitmap(Math.Max(1, seekBar.Width), Math.Max(1, seekBar.Height)))
+							seekBar.DrawToBitmap(seekBmp, new Rectangle(0, 0, seekBmp.Width, seekBmp.Height));
+
+						using var shortcutsDialog = MainForm.CreateKeyboardShortcutsDialog(form.ActiveThemeColorsForTests);
+						shortcutsDialog.Owner = form;
+						shortcutsDialog.Show();
+						try
+						{
+							shortcutsDialog.Refresh();
+							Application.DoEvents();
+
+							Assert.Equal(SystemColors.Window, shortcutsDialog.BackColor);
+							Assert.Equal(SystemColors.WindowText, shortcutsDialog.ForeColor);
+							var dialogList = Assert.IsAssignableFrom<ListView>(Assert.Single(shortcutsDialog.Controls.Cast<Control>()));
+							Assert.Equal(SystemColors.Window, dialogList.BackColor);
+							Assert.Equal(SystemColors.WindowText, dialogList.ForeColor);
+
+							using var dialogBmp = new Bitmap(Math.Max(1, shortcutsDialog.Width), Math.Max(1, shortcutsDialog.Height));
+							shortcutsDialog.DrawToBitmap(dialogBmp, new Rectangle(0, 0, dialogBmp.Width, dialogBmp.Height));
+						}
+						finally
+						{
+							if (!shortcutsDialog.IsDisposed)
+								shortcutsDialog.Close();
+						}
+					}
+					finally
+					{
+						if (!form.IsDisposed)
+							form.Close();
+						Application.DoEvents();
+					}
+				});
+			}
+			finally
+			{
+				Environment.SetEnvironmentVariable(ThemeManager.ForceHighContrastEnvVar, prevForceHc);
 				Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
 				try { Directory.Delete(tempDir, recursive: true); } catch { }
 			}
