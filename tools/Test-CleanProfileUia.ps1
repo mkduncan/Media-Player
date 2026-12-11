@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-    Runs a two-session clean-profile Windows UI Automation verification against a built MediaPlayer.exe.
+    Runs a three-session clean-profile Windows UI Automation verification against a built MediaPlayer.exe
+    (normal clean first run, consent/SFace/DPAPI/clear, and forced Windows High Contrast).
     Uses isolated temporary profile directories and a short synthetic clip generated from a repository portrait;
     never reads or modifies %LocalAppData%\MediaPlayer.
 #>
@@ -428,6 +429,8 @@ try {
         [System.Windows.Automation.ControlType]::ComboBox,
         [System.Windows.Automation.ControlType]::Slider,
         [System.Windows.Automation.ControlType]::List,
+        [System.Windows.Automation.ControlType]::DataGrid,
+        [System.Windows.Automation.ControlType]::Table,
         [System.Windows.Automation.ControlType]::MenuBar,
         [System.Windows.Automation.ControlType]::MenuItem
     )
@@ -674,6 +677,7 @@ try {
     $all3 = $main3.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
     $hcChecked = 0
     $hcUnnamedList = New-Object System.Collections.Generic.List[string]
+    $hcDiscoveredSummary = New-Object System.Collections.Generic.List[string]
     $hcSeekSliderFound = $false
     $hcElementsByName = @{}
 
@@ -691,9 +695,11 @@ try {
             $hcUnnamedList.Add("$($ct.ProgrammaticName) (AutomationId=$($el.Current.AutomationId), Class=$($el.Current.ClassName))")
         }
         else {
+            $hcDiscoveredSummary.Add("$name [$($ct.ProgrammaticName), En=$($el.Current.IsEnabled), KF=$($el.Current.IsKeyboardFocusable)]")
             if (-not $hcElementsByName.ContainsKey($name)) {
-                $hcElementsByName[$name] = $el
+                $hcElementsByName[$name] = New-Object System.Collections.Generic.List[System.Windows.Automation.AutomationElement]
             }
+            $hcElementsByName[$name].Add($el)
         }
         if ($name -eq 'Seek') {
             if ($ct -ne [System.Windows.Automation.ControlType]::Slider) {
@@ -731,22 +737,21 @@ try {
         'Shuffle',
         'Repeat'
     )
+    $hcFocusableByName = @{}
     foreach ($reqName in $requiredFocusableNames) {
         if (-not $hcElementsByName.ContainsKey($reqName)) {
-            throw "Required UIA control '$reqName' not found in High Contrast Session 3."
+            throw "Required UIA control '$reqName' not found in High Contrast Session 3. Discovered: $($hcDiscoveredSummary -join '; ')"
         }
-        $targetEl = $hcElementsByName[$reqName]
-        if (-not $targetEl.Current.IsEnabled) {
-            throw "Required UIA control '$reqName' is disabled in High Contrast Session 3."
+        $targetEl = $hcElementsByName[$reqName] | Where-Object { $_.Current.IsEnabled -and $_.Current.IsKeyboardFocusable } | Select-Object -First 1
+        if (-not $targetEl) {
+            throw "Required UIA control '$reqName' has no enabled, keyboard-focusable element in High Contrast Session 3. Discovered: $($hcDiscoveredSummary -join '; ')"
         }
-        if (-not $targetEl.Current.IsKeyboardFocusable) {
-            throw "Required UIA control '$reqName' is not keyboard-focusable in High Contrast Session 3."
-        }
+        $hcFocusableByName[$reqName] = $targetEl
     }
 
     $focusTargets = @('Playlist', 'Playlist metadata filter', 'Play', 'Seek', 'Volume')
     foreach ($focusName in $focusTargets) {
-        $hcElementsByName[$focusName].SetFocus()
+        $hcFocusableByName[$focusName].SetFocus()
         Start-Sleep -Milliseconds 75
     }
 
