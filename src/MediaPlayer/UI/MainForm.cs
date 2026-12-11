@@ -10,6 +10,7 @@ using System.Windows.Forms;
 using LibVLCSharp.Shared;
 using LibVLCSharp.WinForms;
 using MediaPlayer.FaceAnalysis;
+using Microsoft.Win32;
 using VlcMediaPlayer = LibVLCSharp.Shared.MediaPlayer;
 
 namespace MediaPlayer
@@ -72,6 +73,8 @@ namespace MediaPlayer
 		private PlayerState _playerState = PlayerState.Stopped;
 		private UITheme _currentTheme = UITheme.ModernDark;
 		private ThemeColors _themeColors;
+		private bool _userPreferenceSubscribed;
+		private bool? _lastAppliedHighContrast;
 		private IconType _currentPlayIcon = IconType.Play;
 		private IconType _currentMuteIcon = IconType.VolumeHigh;
 		private string? _lastScannedDirectory;
@@ -173,9 +176,10 @@ namespace MediaPlayer
 			StartPosition = FormStartPosition.CenterScreen;
 			MinimumSize = new Size(900, 600);
 			KeyPreview = true;
-			_themeColors = ThemeManager.GetThemeColors(_currentTheme);
+			_themeColors = ThemeManager.GetEffectiveThemeColors(_currentTheme);
 			// Paint in theme colors from the first frame instead of flashing a white window during startup.
 			BackColor = _themeColors.Background;
+			ForeColor = _themeColors.Foreground;
 			HandleCreated += (_, __) => WindowTheming.ApplyTitleBar(this, _themeColors);
 
 			Shown += async (_, __) => await InitializeAsync();
@@ -186,6 +190,11 @@ namespace MediaPlayer
 			DpiChanged += (_, __) => { UpdateDpiScale(); ScaleControls(); ApplyMenuIcons(); };
 			Disposed += (_, __) =>
 			{
+				if (_userPreferenceSubscribed)
+				{
+					SystemEvents.UserPreferenceChanged -= OnSystemUserPreferenceChanged;
+					_userPreferenceSubscribed = false;
+				}
 				_nowPlayingFont?.Dispose();
 				_filterFieldBorder?.Dispose();
 			};
@@ -381,7 +390,22 @@ namespace MediaPlayer
 			_menuStrip.Dock = DockStyle.Top;
 			Controls.Add(_menuStrip);
 			MainMenuStrip = _menuStrip;
+			SubscribeUserPreferenceChanged();
+			ApplyTheme();
 			ResumeLayout(true);
+		}
+
+		private void SubscribeUserPreferenceChanged()
+		{
+			if (_userPreferenceSubscribed) return;
+			SystemEvents.UserPreferenceChanged += OnSystemUserPreferenceChanged;
+			_userPreferenceSubscribed = true;
+		}
+
+		private void OnSystemUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+		{
+			if (!ThemeManager.ShouldRefreshThemeOnPreferenceChange(e.Category)) return;
+			UiHelpers.SafeInvoke(this, ApplyTheme, "SystemPreferenceChanged");
 		}
 
 		private static readonly string[] PlaylistFilterFieldLabels =
@@ -697,6 +721,14 @@ namespace MediaPlayer
 		internal bool IsMutedForTests => _isMuted;
 		internal int VolumeForTests => _volumeBar.Value;
 		internal void SetThemeForTests(UITheme theme) => SetTheme(theme);
+		internal ThemeColors ActiveThemeColorsForTests => _themeColors;
+		internal FaceOverlayForm? FaceOverlayFormForTests => _faceOverlayForm;
+		internal void EnsureOverlayFormForTests() => EnsureOverlayFormCreated();
+		internal void HandleUserPreferenceChangedForTests(UserPreferenceCategory category)
+		{
+			if (!ThemeManager.ShouldRefreshThemeOnPreferenceChange(category)) return;
+			ApplyTheme();
+		}
 
 		private void SetupSplitContainer()
 		{
@@ -1143,7 +1175,10 @@ namespace MediaPlayer
 		/// button, otherwise in <paramref name="colorOverride"/> or the theme's button color.</summary>
 		private void ApplyButtonIcon(TransportButton button, IconType icon, Color? colorOverride = null)
 		{
-			var color = colorOverride ?? (button.IsPrimary ? ThemeManager.ReadableOn(_themeColors.Accent) : _themeColors.ButtonForeground);
+			var primaryGlyph = _themeColors.IsHighContrast
+				? _themeColors.HighlightText
+				: ThemeManager.ReadableOn(_themeColors.Accent);
+			var color = colorOverride ?? (button.IsPrimary ? primaryGlyph : _themeColors.ButtonForeground);
 			button.Image = IconRenderer.GetIcon(icon, button.IconPixelSize, color);
 		}
 
@@ -1284,7 +1319,17 @@ namespace MediaPlayer
 		private void ApplyTheme()
 		{
 			IconRenderer.ClearCache();
-			_themeColors = ThemeManager.GetThemeColors(_currentTheme);
+			_themeColors = ThemeManager.GetEffectiveThemeColors(_currentTheme);
+			if (_themeColors.IsHighContrast && _lastAppliedHighContrast != true)
+			{
+				Logger.Log(Logger.Level.Info, "High Contrast theme active (SystemColors)");
+			}
+			else if (!_themeColors.IsHighContrast && _lastAppliedHighContrast == true)
+			{
+				Logger.Log(Logger.Level.Info, "High Contrast theme deactivated; restored custom theme");
+			}
+			_lastAppliedHighContrast = _themeColors.IsHighContrast;
+
 			ToolStripManager.Renderer = new ThemedToolStripRenderer(_themeColors);
 			WindowTheming.ApplyTitleBar(this, _themeColors);
 			BackColor = _themeColors.Background;
@@ -1294,6 +1339,11 @@ namespace MediaPlayer
 			ApplyMenuStripFilterTheme();
 			_controlPanel.BackColor = _themeColors.ControlBackground;
 			_playlistView.ApplyTheme(_themeColors);
+			foreach (ListViewItem listItem in _playlistView.Items)
+			{
+				listItem.BackColor = _playlistView.BackColor;
+				listItem.ForeColor = _playlistView.ForeColor;
+			}
 			RefreshDefaultThumbnail();
 			HighlightCurrentPlayingItem();
 			_videoView.BackColor = _themeColors.VideoBackground;
@@ -1301,19 +1351,31 @@ namespace MediaPlayer
 			_faceAnalysisSummaryBar.BackColor = _themeColors.ControlBackground;
 			_faceAnalysisSummaryLabel.ForeColor = _themeColors.Foreground;
 			_faceAnalysisSummaryLabel.BackColor = _themeColors.ControlBackground;
-			var noticeBack = ThemeManager.Blend(_themeColors.ControlBackground, _themeColors.Accent, 0.14f);
-			var noticeFore = ThemeManager.EnsureContrast(_themeColors.Foreground, noticeBack, 4.5);
-			_ffmpegNoticeBar.BackColor = noticeBack;
-			_ffmpegNoticeLabel.BackColor = noticeBack;
-			_ffmpegNoticeLabel.ForeColor = noticeFore;
-			_ffmpegNoticeDismissButton.BackColor = _themeColors.ControlBackground;
-			_ffmpegNoticeDismissButton.ForeColor = ThemeManager.EnsureContrast(_themeColors.Foreground, _themeColors.ControlBackground, 4.5);
-			_ffmpegNoticeDismissButton.FlatAppearance.BorderColor = ThemeManager.EnsureContrast(_themeColors.Accent, _themeColors.ControlBackground, 3.0);
+			if (_themeColors.IsHighContrast)
+			{
+				_ffmpegNoticeBar.BackColor = _themeColors.Highlight;
+				_ffmpegNoticeLabel.BackColor = _themeColors.Highlight;
+				_ffmpegNoticeLabel.ForeColor = _themeColors.HighlightText;
+				_ffmpegNoticeDismissButton.BackColor = _themeColors.ControlBackground;
+				_ffmpegNoticeDismissButton.ForeColor = _themeColors.ButtonForeground;
+				_ffmpegNoticeDismissButton.FlatAppearance.BorderColor = _themeColors.Border;
+			}
+			else
+			{
+				var noticeBack = ThemeManager.Blend(_themeColors.ControlBackground, _themeColors.Accent, 0.14f);
+				var noticeFore = ThemeManager.EnsureContrast(_themeColors.Foreground, noticeBack, 4.5);
+				_ffmpegNoticeBar.BackColor = noticeBack;
+				_ffmpegNoticeLabel.BackColor = noticeBack;
+				_ffmpegNoticeLabel.ForeColor = noticeFore;
+				_ffmpegNoticeDismissButton.BackColor = _themeColors.ControlBackground;
+				_ffmpegNoticeDismissButton.ForeColor = ThemeManager.EnsureContrast(_themeColors.Foreground, _themeColors.ControlBackground, 4.5);
+				_ffmpegNoticeDismissButton.FlatAppearance.BorderColor = ThemeManager.EnsureContrast(_themeColors.Accent, _themeColors.ControlBackground, 3.0);
+			}
 			_statusStrip.BackColor = _themeColors.MenuBackground;
 			_statusLabel.ForeColor = _themeColors.Foreground;
 			_progressBar.ForeColor = _themeColors.ProgressBar;
-			_seekBar.BackColor = _themeColors.ControlBackground;
-			_volumeBar.BackColor = _themeColors.ControlBackground;
+			_seekBar.ApplyTheme(_themeColors);
+			WindowTheming.ApplyTrackBar(_volumeBar, _themeColors);
 			_timeLabel.ForeColor = _themeColors.Foreground;
 			_durationLabel.ForeColor = _themeColors.Foreground;
 			foreach (var button in TransportButtons)
@@ -1326,6 +1388,17 @@ namespace MediaPlayer
 			ApplyMenuIcons();
 			SyncPlayPauseButtonIcon();
 			UpdatePlaybackUi();
+			if (_faceOverlayForm is { IsDisposed: false } overlay)
+			{
+				overlay.ApplyTheme(_themeColors);
+			}
+			foreach (var owned in OwnedForms)
+			{
+				if (!owned.IsDisposed && owned is IThemeAwareForm aware)
+				{
+					aware.ApplyTheme(_themeColors);
+				}
+			}
 		}
 
 		private void ApplyMenuStripFilterTheme()
@@ -1452,6 +1525,10 @@ namespace MediaPlayer
 			ApplyTheme();
 			SyncMenuCheckedStates();
 			RequestSaveUserSettings();
+			if (_themeColors.IsHighContrast)
+			{
+				SetStatus("Windows High Contrast is active; custom theme will apply when High Contrast is off");
+			}
 		}
 
 		private void SetStatus(string message)

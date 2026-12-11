@@ -125,6 +125,7 @@ namespace MediaPlayer
 			}
 
 			_faceOverlayForm = new FaceOverlayForm { DrawBoxes = false };
+			_faceOverlayForm.ApplyTheme(_themeColors);
 			// Show with this form as owner so it stays above the main window
 			// (and therefore above VLC's child HWND), then hide immediately.
 			_faceOverlayForm.Show(this);

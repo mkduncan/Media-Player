@@ -12,20 +12,23 @@ namespace MediaPlayer.FaceAnalysis
 	/// VLC video surface. A child control cannot paint above VLC's video window; only a peer top-level
 	/// window owned by the main form sits above it.
 	/// </summary>
-	public sealed class FaceOverlayForm : Form
+	public sealed class FaceOverlayForm : Form, IThemeAwareForm
 	{
-		private static readonly Color KeyColor = Color.FromArgb(255, 0, 255, 0);
+		// Avoid #00FF00 pure green used by Windows High Contrast #1.
+		private static readonly Color KeyColor = Color.FromArgb(255, 1, 254, 1);
 
 		private const int WsExNoActivate = 0x08000000;
 		private const int WsExToolWindow = 0x00000080;
 		private const int WmNcHitTest = 0x0084;
 		private const int HtTransparent = -1;
 
-		private readonly Pen _outlinePen = new(Color.Black, 3f);
-		private readonly Pen _innerPen = new(Color.Gold, 1.5f);
-		private readonly Pen _textOutlinePen = new(Color.Black, 2f) { LineJoin = LineJoin.Round };
-		private readonly SolidBrush _textBrush = new(Color.White);
+		private Pen _outlinePen = new(Color.Black, 3f);
+		private Pen _innerPen = new(Color.Gold, 1.5f);
+		private Pen _textOutlinePen = new(Color.Black, 2f) { LineJoin = LineJoin.Round };
+		private SolidBrush _textBrush = new(Color.White);
 		private readonly FontFamily _labelFamily = new(Constants.DefaultFontFamily);
+		private (Color Outline, Color InnerBox, Color TextOutline, Color TextFill) _activeColors =
+			(Color.Black, Color.Gold, Color.Black, Color.White);
 
 		public FaceOverlayForm()
 		{
@@ -38,6 +41,39 @@ namespace MediaPlayer.FaceAnalysis
 			TabStop = false;
 			SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
 			UpdateStyles();
+		}
+
+		internal (Color Outline, Color InnerBox, Color TextOutline, Color TextFill) ActiveOverlayColorsForTests => _activeColors;
+
+		public static (Color Outline, Color InnerBox, Color TextOutline, Color TextFill) ResolveOverlayColors(ThemeColors theme) =>
+			theme.IsHighContrast
+				? (theme.Background, theme.Highlight, theme.Background, theme.Foreground)
+				: (Color.Black, Color.Gold, Color.Black, Color.White);
+
+		public void ApplyTheme(ThemeColors theme)
+		{
+			var colors = ResolveOverlayColors(theme);
+			_activeColors = colors;
+
+			var oldOutline = _outlinePen;
+			var oldInner = _innerPen;
+			var oldTextOutline = _textOutlinePen;
+			var oldTextBrush = _textBrush;
+
+			_outlinePen = new Pen(colors.Outline, 3f);
+			_innerPen = new Pen(colors.InnerBox, 1.5f);
+			_textOutlinePen = new Pen(colors.TextOutline, 2f) { LineJoin = LineJoin.Round };
+			_textBrush = new SolidBrush(colors.TextFill);
+
+			oldOutline.Dispose();
+			oldInner.Dispose();
+			oldTextOutline.Dispose();
+			oldTextBrush.Dispose();
+
+			if (IsHandleCreated)
+			{
+				Invalidate();
+			}
 		}
 
 		protected override bool ShowWithoutActivation => true;

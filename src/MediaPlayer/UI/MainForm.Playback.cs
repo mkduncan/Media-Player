@@ -724,6 +724,7 @@ namespace MediaPlayer
 			{
 				_nowPlayingItem.Font = _playlistView.Font;
 				_nowPlayingItem.BackColor = _playlistView.BackColor;
+				_nowPlayingItem.ForeColor = _playlistView.ForeColor;
 			}
 			_nowPlayingItem = item;
 			if (item == null) return;
@@ -734,7 +735,16 @@ namespace MediaPlayer
 				_nowPlayingFont = new Font(_playlistView.Font, FontStyle.Bold);
 			}
 			item.Font = _nowPlayingFont;
-			item.BackColor = ThemeManager.Blend(_themeColors.ListBackground, _themeColors.Accent, 0.28f);
+			if (_themeColors.IsHighContrast)
+			{
+				item.BackColor = _themeColors.Highlight;
+				item.ForeColor = _themeColors.HighlightText;
+			}
+			else
+			{
+				item.BackColor = ThemeManager.Blend(_themeColors.ListBackground, _themeColors.Accent, 0.28f);
+				item.ForeColor = _playlistView.ForeColor;
+			}
 			if (reveal)
 			{
 				item.EnsureVisible();
@@ -1055,7 +1065,9 @@ namespace MediaPlayer
 		};
 
 		/// <summary>Accent color for an active mode icon, adjusted to stay legible on the control bar.</summary>
-		private Color ActiveModeColor => ThemeManager.EnsureContrast(_themeColors.Accent, _themeColors.ControlBackground);
+		private Color ActiveModeColor => _themeColors.IsHighContrast
+			? _themeColors.Accent
+			: ThemeManager.EnsureContrast(_themeColors.Accent, _themeColors.ControlBackground);
 
 		internal static IconType GetShuffleIconType(ShuffleMode mode) =>
 			mode == ShuffleMode.Random ? IconType.ShuffleRandom : IconType.Shuffle;

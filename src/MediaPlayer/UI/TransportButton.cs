@@ -124,7 +124,33 @@ namespace MediaPlayer
 			var inset = LogicalToDeviceUnits(2);
 			var radius = LogicalToDeviceUnits(6);
 
-			if (_isPrimary)
+			if (theme.IsHighContrast)
+			{
+				if (_isPrimary)
+				{
+					var diameter = Math.Min(bounds.Width, bounds.Height) - 2 * inset;
+					var circle = new RectangleF((bounds.Width - diameter) / 2f, (bounds.Height - diameter) / 2f, diameter, diameter);
+					var fill = Enabled ? theme.Highlight : back;
+					using (var brush = new SolidBrush(fill))
+					{
+						g.FillEllipse(brush, circle);
+					}
+					var borderColor = !Enabled ? theme.DisabledForeground
+						: (_hovered || _pressed) ? theme.Foreground
+						: theme.Border;
+					var borderWidth = (_hovered || _pressed) ? 2f : 1.5f;
+					using var borderPen = new Pen(borderColor, borderWidth);
+					g.DrawEllipse(borderPen, circle);
+				}
+				else if (Enabled && (_hovered || _pressed))
+				{
+					var outlineColor = _pressed ? theme.Foreground : theme.Highlight;
+					using var pen = new Pen(outlineColor, 2f) { Alignment = PenAlignment.Inset };
+					using var path = RoundedRect(Rectangle.Inflate(bounds, -inset, -inset), radius);
+					g.DrawPath(pen, path);
+				}
+			}
+			else if (_isPrimary)
 			{
 				var diameter = Math.Min(bounds.Width, bounds.Height) - 2 * inset;
 				var circle = new RectangleF((bounds.Width - diameter) / 2f, (bounds.Height - diameter) / 2f, diameter, diameter);
@@ -161,7 +187,10 @@ namespace MediaPlayer
 				{
 					var dot = LogicalToDeviceUnits(4);
 					var dotY = Math.Min(y + image.Height + LogicalToDeviceUnits(2), bounds.Height - dot - inset);
-					using var brush = new SolidBrush(ThemeManager.EnsureContrast(theme.Accent, back));
+					var dotColor = theme.IsHighContrast
+						? (theme.Highlight.ToArgb() == back.ToArgb() ? theme.Foreground : theme.Highlight)
+						: ThemeManager.EnsureContrast(theme.Accent, back);
+					using var brush = new SolidBrush(dotColor);
 					g.FillEllipse(brush, (bounds.Width - dot) / 2f, dotY, dot, dot);
 				}
 			}
