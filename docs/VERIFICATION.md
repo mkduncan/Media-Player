@@ -100,6 +100,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-12 | `bb13e3c` | CI (`v1.5.0` `main`, PR #18 merge) | https://github.com/mkduncan/Media-Player/actions/runs/48917883293 | 3/3 | `570/570` passed (`0` skipped); `78.83%` lines / `66.59%` branches; `21/21` floors; `windows-2025` 3-session UIA (`ALL_UIA_CHECKS_PASSED=True`, `PIC_SOUND_UIA=19`, `PIC_SOUND_FOCUS=5`, forced high-contrast session `FOCUS_VERIFIED=5`); `0` advisories |
 | 2026-12-12 | `bb13e3c` | CodeQL (`v1.5.0` `main`, PR #18 merge) | https://github.com/mkduncan/Media-Player/actions/runs/48917883245 | 1/1 | `0` open alerts |
 | 2026-12-12 | `bb13e3c` | Release (`v1.5.0`) | https://github.com/mkduncan/Media-Player/actions/runs/48919705095 | 1/1 | `570/570` passed (`0` skipped); `78.86%` lines / `66.61%` branches; `21/21` floors; `windows-2025` 3-session UIA `PASS`; ZIP (`204,488,414` bytes) `sha256:6d2b5626...` == `SHA256SUMS.txt` + SLSA attestation |
+| 2026-12-12 | `6137405` | CI (PR #19 dispatch, Win11 ARM Attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/48921930383 | 3/4 | `windows-2025` jobs 3/3 `PASS`; `windows-11-arm` (`10.0.26200` ARM64) FFmpeg 7.1.1 + smoke launch `PASS` (`PE_MACHINE=0x8664`); failed in Session 1 UIA line 583 because WinForms `SendKeys` (`^e`) did not open `Picture & Sound` under Windows 11 ARM |
 
 ---
 

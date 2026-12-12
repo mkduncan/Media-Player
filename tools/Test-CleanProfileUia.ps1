@@ -41,7 +41,6 @@ if ($PSVersionTable.PSEdition -ne 'Desktop') {
 
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
-Add-Type -AssemblyName System.Windows.Forms
 
 Add-Type -ReferencedAssemblies @('UIAutomationClient', 'UIAutomationTypes') -TypeDefinition @"
 using System;
@@ -89,6 +88,103 @@ public static class UiaWin32Helper
 
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MOUSEINPUT
+    {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KEYBDINPUT
+    {
+        public ushort wVk;
+        public ushort wScan;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct HARDWAREINPUT
+    {
+        public uint uMsg;
+        public ushort wParamL;
+        public ushort wParamH;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    public struct InputUnion
+    {
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public HARDWAREINPUT hi;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct INPUT
+    {
+        public uint type;
+        public InputUnion u;
+    }
+
+    private const uint INPUT_KEYBOARD = 1;
+    private const uint KEYEVENTF_KEYUP = 0x0002;
+    private const ushort VK_CONTROL = 0x11;
+
+    private static INPUT MakeKeyInput(ushort vk, bool keyUp)
+    {
+        var input = new INPUT
+        {
+            type = INPUT_KEYBOARD
+        };
+        input.u.ki = new KEYBDINPUT
+        {
+            wVk = vk,
+            wScan = 0,
+            dwFlags = keyUp ? KEYEVENTF_KEYUP : 0u,
+            time = 0,
+            dwExtraInfo = IntPtr.Zero
+        };
+        return input;
+    }
+
+    public static void SendKey(ushort vk)
+    {
+        var inputs = new[] { MakeKeyInput(vk, false), MakeKeyInput(vk, true) };
+        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        if (sent != inputs.Length)
+        {
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "SendInput failed for key " + vk);
+        }
+    }
+
+    public static void SendCtrlKey(ushort vk)
+    {
+        var inputs = new[]
+        {
+            MakeKeyInput(VK_CONTROL, false),
+            MakeKeyInput(vk, false),
+            MakeKeyInput(vk, true),
+            MakeKeyInput(VK_CONTROL, true)
+        };
+        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        if (sent != inputs.Length)
+        {
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "SendInput failed for Ctrl+" + vk);
+        }
+    }
 
     public const uint WM_CLOSE = 0x0010;
     public const uint WM_COMMAND = 0x0111;
@@ -484,6 +580,7 @@ try {
     $unnamedList = New-Object System.Collections.Generic.List[string]
     $seekSliderFound = $false
     $seekPatterns = ''
+    $playEl = $null
 
     foreach ($el in $all1) {
         $ct = $el.Current.ControlType
@@ -498,6 +595,9 @@ try {
         $name = [string]$el.Current.Name
         if ([string]::IsNullOrWhiteSpace($name)) {
             $unnamedList.Add("$($ct.ProgrammaticName) (AutomationId=$($el.Current.AutomationId), Class=$($el.Current.ClassName))")
+        }
+        if ($name -eq 'Play' -and $ct -eq [System.Windows.Automation.ControlType]::Button) {
+            $playEl = $el
         }
         if ($name -eq 'Seek') {
             if ($ct -ne [System.Windows.Automation.ControlType]::Slider) {
@@ -563,12 +663,27 @@ try {
     }
     Start-Sleep -Milliseconds 100
     [void][UiaWin32Helper]::SetForegroundWindow($hwnd1)
-    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    [UiaWin32Helper]::SendKey(0x1B)
     Start-Sleep -Milliseconds 150
+
+    if (-not $playEl) {
+        throw "Could not find 'Play' button in Session 1 UIA tree to focus MainForm."
+    }
+    $playEl.SetFocus()
+    $playFocusDeadline = (Get-Date).AddMilliseconds(1500)
+    $playFocused = $null
+    while ((Get-Date) -lt $playFocusDeadline) {
+        $playFocused = Test-FocusInSubtree -Target $playEl -ControlWalker $walker -ProcessId $p1.Id -ExpectedName 'Play'
+        if ($playFocused) { break }
+        Start-Sleep -Milliseconds 25
+    }
+    if (-not $playFocused) {
+        throw "Failed to focus 'Play' button inside MainForm before sending Ctrl+E (fg=$([UiaWin32Helper]::GetForegroundWindow()), expected=$hwnd1)."
+    }
 
     # Open Picture & Sound dialog via keyboard (Ctrl+E), verify all 19 controls + focus + Esc close
     [void][UiaWin32Helper]::SetForegroundWindow($hwnd1)
-    [System.Windows.Forms.SendKeys]::SendWait('^e')
+    [UiaWin32Helper]::SendCtrlKey(0x45)
 
     $picDlgWin = $null
     $dlgDeadline = [DateTime]::UtcNow.AddSeconds(10)
@@ -580,7 +695,14 @@ try {
         Start-Sleep -Milliseconds 100
     }
     if (-not $picDlgWin) {
-        throw "Ctrl+E did not open 'Picture & Sound' dialog within 10s."
+        $fg = [UiaWin32Helper]::GetForegroundWindow()
+        $focusDesc = '<null>'
+        try {
+            $cur = [System.Windows.Automation.AutomationElement]::FocusedElement
+            if ($cur) { $focusDesc = "pid=$($cur.Current.ProcessId) name='$($cur.Current.Name)' type=$($cur.Current.ControlType.ProgrammaticName)" }
+        }
+        catch { }
+        throw "Ctrl+E did not open 'Picture & Sound' dialog within 10s (fg=$fg, main=$hwnd1, focus=$focusDesc)."
     }
 
     $picDlgEl = [System.Windows.Automation.AutomationElement]::FromHandle($picDlgWin.Hwnd)
@@ -668,7 +790,7 @@ try {
     }
 
     [void][UiaWin32Helper]::SetForegroundWindow($picDlgWin.Hwnd)
-    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    [UiaWin32Helper]::SendKey(0x1B)
     $dlgCloseDeadline = [DateTime]::UtcNow.AddSeconds(10)
     $dlgClosed = $false
     while ([DateTime]::UtcNow -lt $dlgCloseDeadline) {
@@ -910,6 +1032,9 @@ try {
                 $hcElementsByName[$name] = New-Object System.Collections.Generic.List[System.Windows.Automation.AutomationElement]
             }
             $hcElementsByName[$name].Add($el)
+        }
+        if ($name -eq 'Play' -and $ct -eq [System.Windows.Automation.ControlType]::Button) {
+            $playEl = $el
         }
         if ($name -eq 'Seek') {
             if ($ct -ne [System.Windows.Automation.ControlType]::Slider) {
