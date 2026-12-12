@@ -155,7 +155,7 @@ namespace MediaPlayer.Tests
 
 				File.WriteAllText(sampleChangelog, @"# Changelog
 
-## [1.3.3] - 2026-12-10
+## [1.4.0] - 2026-12-11
 
 ### Added
 - Automated UIA and coverage report.
@@ -175,7 +175,7 @@ namespace MediaPlayer.Tests
 				psi.ArgumentList.Add("-File");
 				psi.ArgumentList.Add(scriptPath);
 				psi.ArgumentList.Add("-Version");
-				psi.ArgumentList.Add("1.3.3");
+				psi.ArgumentList.Add("1.4.0");
 				psi.ArgumentList.Add("-ChangelogPath");
 				psi.ArgumentList.Add(sampleChangelog);
 				psi.ArgumentList.Add("-CiRunUrl");
@@ -183,6 +183,10 @@ namespace MediaPlayer.Tests
 				psi.ArgumentList.Add("-MainCiRunUrl");
 				psi.ArgumentList.Add(mainUrl);
 				psi.ArgumentList.Add("-UiaVerifiedInRelease");
+				psi.ArgumentList.Add("-TestSummary");
+				psi.ArgumentList.Add("555/555 passed (0 skipped)");
+				psi.ArgumentList.Add("-CoverageSummary");
+				psi.ArgumentList.Add("Coverage summary (solution): Lines 78.17% (13639/17447), Branches 66.24% (5938/8964)");
 				psi.ArgumentList.Add("-OutFile");
 				psi.ArgumentList.Add(outFile);
 
@@ -196,7 +200,14 @@ namespace MediaPlayer.Tests
 				Assert.Contains(relUrl, notes);
 				Assert.Contains(mainUrl, notes);
 				Assert.Contains("Clean-profile Windows UI Automation check", notes);
+				Assert.Contains("3 sessions:", notes);
+				Assert.Contains("a forced high-contrast session", notes);
+				Assert.Contains("focus landing on 5 interactive controls", notes);
+				Assert.Contains("555/555 passed (0 skipped)", notes);
+				Assert.Contains("Coverage summary (solution): Lines 78.17%", notes);
 				Assert.Contains("Coverlet Cobertura coverage report", notes);
+				Assert.DoesNotContain("2 sessions: schema/settings v4", notes);
+				Assert.DoesNotContain("Windows High Contrast session", notes);
 			}
 			finally
 			{

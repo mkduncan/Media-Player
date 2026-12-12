@@ -46,7 +46,7 @@ A keyboard-friendly Windows 10/11 desktop video player and media library browser
 - Persistent playlist restoration from `playlist.db` at startup, kept in sync when adding files, removing entries (`Delete`), or clearing the playlist (**File > Clear Playlist...** — clearing or replacing the playlist never deletes stored face subjects; use **Tools > Clear Face Data...** for face-data deletion).
 - Open and save **M3U**, **M3U8**, **XSPF**, and **JSON** playlists with local-only path validation (rejecting UNC, `file://host`, device, and extended paths), atomic writes, 16 MB / 100,000-entry limits with truncation reporting, and privacy-preserving JSON export (`face_*` metadata omitted unless opted in).
 - **19 columns by default** and **42 in the extended view** (**View > Show All Metadata Columns**), extracted via `ffprobe`: default columns are **Display Name**, **Duration**, **Resolution**, **Has Audio**, **Video Codec**, **Audio Codec**, **File Size**, **Title**, **Artist**, **Album**, **Genre**, **Comment**, **Frame Rate**, **Format**, **Filename**, **Extension**, **Directory**, **Face Subjects**, and **Probe Error**; the extended view includes those 19 plus 23 additional columns (exact millisecond duration, pixel dimensions, aspect ratio, pixel format, bitrates, audio channels/sample rate, file path, exact byte size, timestamps, file hash, thumbnail path, scan stats, unique subject count, face-scan hash, and full metadata).
-- Show, hide, drag-reorder, and multi-level sort columns (up to 3 sort keys) from either column headers or keyboard menus (**View > Sort By**, **View > Columns**). Display order and hidden columns are persisted; **column widths are not saved between sessions**. The visible (and filtered) playlist order is always the play order.
+- Show, hide, drag-reorder, resize, and multi-level sort columns (up to 3 sort keys) from either column headers or keyboard menus (**View > Sort By**, **View > Columns**). Display order, hidden columns, and logical column widths are persisted across sessions (`SettingsVersion = 5`), and **View > Reset Columns** restores defaults (preserving or resetting widths via **View > Columns**). The visible (and filtered) playlist order is always the play order.
 - **Details**, **Thumbnails**, and **Hidden** playlist views (**View > Playlist View**), with visible-first background thumbnail generation, on-scroll reload of evicted rows, and an LRU-bounded 2 GB on-disk cache.
 - Built-in **Database Viewer** (**Tools > Database Viewer...**) with full metadata search (including indexed face-subject tags) and CSV export.
 
@@ -84,8 +84,8 @@ Press `Ctrl+F` to focus the filter input and choose a target column (or **All fi
 
 ### Desktop Integration and Polish
 - Single instance per Windows user: opening files from Explorer or "Open with" forwards them to the running window over a current-user named pipe with bounded reads.
-- Five themes (**Dark**, **Light**, **Cyberpunk**, **Retro**, and **Frost**) verified against WCAG contrast targets on live controls, with matching Windows title bars, menus, scroll bars, headers, flat input borders, and DPI-crisp procedural vector icons.
-- Persistent window geometry, splitter position, theme, volume, playback preferences, filter, column order/visibility, multi-column sort order, and playlist entries.
+- Five themes (**Dark**, **Light**, **Cyberpunk**, **Retro**, and **Frost**) verified against WCAG contrast targets on live controls, plus automatic Windows High Contrast adaptation (`SystemColors` across forms, owner-drawn controls, menus, and dialogs, switching live on `SystemEvents.UserPreferenceChanged` without overwriting your saved custom theme), matching Windows title bars, menus, scroll bars, headers, flat input borders, and DPI-crisp procedural vector icons.
+- Persistent window geometry, splitter position, theme, volume, playback preferences, filter, column order/visibility/widths, multi-column sort order, and playlist entries.
 - Full keyboard navigation with accessible names, formatted seek announcements, and tab-order verification (see [docs/accessibility.md](docs/accessibility.md)), plus automatic quarantine and recovery for open-time and post-open corrupt SQLite databases with a status-bar notification.
 - Optional on-device face analysis (off by default, gated behind a first-use consent dialog): MIT-licensed OpenCV **YuNet** live face detection and Apache-2.0 OpenCV **SFace** playlist subject scanning, persistent subject management (**Tools > Manage Face Subjects...**), optional calibrated age/gender/race estimation with honest `"uncertain"` abstention, Windows DPAPI encryption of stored embeddings, and one-click **Tools > Clear Face Data...** (see [Face Analysis](#face-analysis) and [Privacy and Legal](#privacy-and-legal)).
 
@@ -140,7 +140,7 @@ Requires Windows 10 or 11 (x64) and the [.NET 10 SDK](https://dotnet.microsoft.c
 # Build (warnings are errors)
 dotnet build MediaPlayer.sln
 
-# Run the full test suite (348 test methods / 445 test cases, 0 skipped)
+# Run the full test suite (395 test methods / 555 test cases, 0 skipped)
 dotnet test MediaPlayer.sln
 
 # Run unit/UI/database tests without cached ONNX models, 25k UI scale, or exe smoke launches
@@ -161,7 +161,7 @@ All user data is stored per Windows user under `%LocalAppData%\MediaPlayer\` (wh
 
 | Path | Contents |
 |---|---|
-| `settings.json` | Window layout, theme, column order/visibility, sort stack, consent flag, and playback preferences |
+| `settings.json` | Window layout, theme, column order/visibility/widths, sort stack, consent flag, and playback preferences |
 | `playlist.db` | SQLite (`user_version = 4`) index of persistent playlist entries, indexed face-scan hashes/summaries, and `FaceSubjects` / `VideoFaceSubjects` tables storing DPAPI-encrypted embeddings (legacy plaintext blobs automatically re-encrypted on upgrade; subject names/summaries stored as plaintext for local search), subject names, merges, and structured attribute columns |
 | `DiskCache\*_cache.db` | Per-volume media probe, directory scan, and face-scan metadata cache (SQLite; WAL locally, TRUNCATE on network paths) |
 | `thumbnails\` | Cached PNG thumbnails, LRU-capped at 2 GB |
@@ -221,7 +221,7 @@ Full confidence intervals, `v1.2.0` → `v1.3.0` → `v1.3.1` one-change-at-a-ti
 - **Playback features not implemented:** No chapter navigation, no automatic playback-position resume across restarts, no graphic equalizer or audio effects beyond Volume normalizer / ReplayGain, and no video brightness/contrast/crop filters.
 - **CPU-only face analysis:** ONNX Runtime runs strictly on CPU (`CPUExecutionProvider`); DirectML GPU acceleration is not bundled.
 - **Cache tools & folder scanning:** **Tools > Clean Cache...** and **Cache Statistics** inspect fixed local drives only; recursive folder discovery stops at depth 20 and skips reparse points (symlinks/junctions) and protected Windows OS folders.
-- **UI & accessibility limits:** Column widths are not saved between sessions (order and visibility are); the five custom themes do not override into Windows High Contrast system colors; the UI is English-only (not localized). See [docs/accessibility.md](docs/accessibility.md#known-limits).
+- **UI & accessibility limits:** The UI is English-only (not localized). See [docs/accessibility.md](docs/accessibility.md#known-limits).
 
 ## Security
 
@@ -229,7 +229,7 @@ See [SECURITY.md](SECURITY.md) for private vulnerability reporting ([GitHub Secu
 
 ## Development Approach
 
-The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Changes are validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`, `AnalysisLevel=latest`, `CheckForOverflowUnderflow`), xUnit test runs with 0 skipped tests (`445/445` passing; solution Cobertura coverage `72.04%` lines / `58.41%` branches, `MediaPlayer` package `79.15%` lines / `65.14%` branches on tagged `v1.3.3` commit `78d21cb`: [`main` CI `48494061136`](https://github.com/mkduncan/Media-Player/actions/runs/48494061136) and [Release `48498126425`](https://github.com/mkduncan/Media-Player/actions/runs/48498126425)), `FaceEval` accuracy floor checks (`21/21`), live NuGet vulnerability auditing (`0` advisories), CodeQL static analysis (`0` alerts on [CodeQL `48494061012`](https://github.com/mkduncan/Media-Player/actions/runs/48494061012)), and clean-profile Windows UI Automation verification (`windows-2025`, `ALL_UIA_CHECKS_PASSED=True`, [`tools/Test-CleanProfileUia.ps1`](tools/Test-CleanProfileUia.ps1)) recorded in [docs/manual-testing.md](docs/manual-testing.md). Every CI and local verification record is logged in [docs/VERIFICATION.md](docs/VERIFICATION.md).
+The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Changes are validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`, `AnalysisLevel=latest`, `CheckForOverflowUnderflow`), xUnit test runs with 0 skipped tests (`395` test methods / `555` test cases, `0` skipped), `FaceEval` accuracy floor checks (`21/21` on `windows-2025`), live NuGet vulnerability auditing (`0` advisories), CodeQL static analysis (`0` open alerts), clean-profile Windows UI Automation verification (`windows-2025`, 3 sessions including a forced high-contrast session with `ALL_UIA_CHECKS_PASSED=True`, [`tools/Test-CleanProfileUia.ps1`](tools/Test-CleanProfileUia.ps1)) recorded in [docs/manual-testing.md](docs/manual-testing.md), and 6-job Stryker.NET mutation testing across the 12 core non-UI source files ([`docs/mutation-equivalents.md`](docs/mutation-equivalents.md)). Every CI and local verification record (with per-commit coverage, mutation scores, and workflow run URLs) is logged in [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 ## License
 

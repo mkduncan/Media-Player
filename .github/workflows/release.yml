@@ -79,6 +79,7 @@ jobs:
           --results-directory TestResults
 
       - name: Verify zero skipped tests in results.trx
+        id: trx_summary
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -92,10 +93,19 @@ jobs:
           if ($total -le 0 -or $failed -ne 0 -or $skipped -ne 0) {
             throw "Release test gate failed: total=$total passed=$passed failed=$failed skipped=$skipped"
           }
+          "test_summary=$passed/$total passed ($skipped skipped)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Summarize code coverage (report only)
+        id: coverage_summary
         shell: pwsh
-        run: pwsh tools/Write-CoverageSummary.ps1 -ResultsDirectory TestResults
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $covLines = pwsh tools/Write-CoverageSummary.ps1 -ResultsDirectory TestResults
+          $covLines | ForEach-Object { Write-Host $_ }
+          $solLine = [string]($covLines | Where-Object { $_ -like 'Coverage summary (solution):*' } | Select-Object -First 1)
+          if (-not [string]::IsNullOrWhiteSpace($solLine)) {
+            "coverage_summary=$($solLine.Trim())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
 
       - name: Upload release test results and coverage
         if: always()
@@ -186,5 +196,7 @@ jobs:
           catch {
             Write-Warning "Could not query push CI run URL: $($_.Exception.Message)"
           }
-          pwsh tools/Get-ReleaseNotes.ps1 -Version $version -CiRunUrl $ciRunUrl -MainCiRunUrl $mainCiRunUrl -UiaVerifiedInRelease -OutFile release-notes.md
+          $testSummary = '${{ steps.trx_summary.outputs.test_summary }}'
+          $coverageSummary = '${{ steps.coverage_summary.outputs.coverage_summary }}'
+          pwsh tools/Get-ReleaseNotes.ps1 -Version $version -CiRunUrl $ciRunUrl -MainCiRunUrl $mainCiRunUrl -UiaVerifiedInRelease -TestSummary $testSummary -CoverageSummary $coverageSummary -OutFile release-notes.md
           gh release create '${{ github.ref_name }}' "MediaPlayer-$version-win-x64.zip" 'SHA256SUMS.txt' --title "Media Player $version" --notes-file release-notes.md
