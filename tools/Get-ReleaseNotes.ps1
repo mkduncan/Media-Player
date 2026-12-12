@@ -19,6 +19,10 @@ param(
 
     [switch]$UiaVerifiedInRelease,
 
+    [string]$TestSummary = '',
+
+    [string]$CoverageSummary = '',
+
     [string]$OutFile
 )
 
@@ -83,12 +87,22 @@ $zipName = "MediaPlayer-$Version-win-x64.zip"
 $buildProvenanceSection = ''
 if (-not [string]::IsNullOrWhiteSpace($CiRunUrl)) {
     $uiaCheckLine = if ($UiaVerifiedInRelease) {
-        'Clean-profile Windows UI Automation check (2 sessions: schema/settings v4, `Seek` UIA `Slider`/`ValuePattern`, all interactive controls named, consent decline/accept, permissive YuNet + SFace scan, DPAPI `MPDP` encryption, `Clear Playlist`, `Clear Face Data`) against the extracted release zip on `windows-2025`'
+        'Clean-profile Windows UI Automation check (3 sessions: clean first run with schema v4 / settings v5, `Seek` UIA `Slider`/`ValuePattern`, and 0 unnamed controls; consent decline/accept, permissive YuNet + SFace scan, DPAPI `MPDP` encryption, `Clear Playlist`, and `Clear Face Data`; plus a forced high-contrast session verifying 12 enabled/focusable controls and focus landing on 5 interactive controls) against the extracted release zip on `windows-2025`'
     } else {
         'Clean-profile Windows UI Automation check: **not run on hosted CI runners** (see `docs/manual-testing.md` / `docs/VERIFICATION.md`)'
     }
     $mainCiLine = if (-not [string]::IsNullOrWhiteSpace($MainCiRunUrl)) {
         "`n- **Verified ``main`` CI run on tagged commit:** $MainCiRunUrl"
+    } else {
+        ''
+    }
+    $xunitBullet = if (-not [string]::IsNullOrWhiteSpace($TestSummary)) {
+        "Full unfiltered xUnit suite (``$TestSummary``) with Coverlet Cobertura coverage report"
+    } else {
+        'Full unfiltered xUnit suite (``0`` skipped) with Coverlet Cobertura coverage report'
+    }
+    $coverageBullet = if (-not [string]::IsNullOrWhiteSpace($CoverageSummary)) {
+        "`n  - $CoverageSummary"
     } else {
         ''
     }
@@ -102,7 +116,7 @@ if (-not [string]::IsNullOrWhiteSpace($CiRunUrl)) {
   - Git tag vs ``Directory.Build.props`` version match check
   - Live-network NuGet vulnerability audit (``0`` advisories)
   - Warnings-as-errors Release build (``0`` warnings)
-  - Full unfiltered xUnit suite (``0`` skipped) with Coverlet Cobertura coverage report
+  - $xunitBullet$coverageBullet
   - ``FaceEval`` accuracy floor gate (21/21 thresholds on pinned FairFace validation splits)
   - Extracted ``$zipName`` SHA-256 verification and single-file executable smoke test
   - $uiaCheckLine

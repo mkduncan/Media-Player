@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-11
+
+### Added
+- **Windows High Contrast support & live theme switching (`ThemeManager`, `WindowTheming`, `HighContrastThemeTests`)**: automatically adapts forms, owner-drawn controls (`PlaylistListView`, `TransportButton`, `SeekTrackBar`, `ThumbnailPlaceholder`, `FaceOverlayForm`), menus (`ThemedToolStripRenderer`), and dialogs (`DatabaseViewerForm`, `ManageFaceSubjectsForm`, `KeyboardShortcutsForm`) to `SystemColors` when Windows High Contrast is active, and updates live on `SystemEvents.UserPreferenceChanged` without restarting or overwriting the saved custom theme. Supports `MEDIAPLAYER_FORCE_HIGH_CONTRAST=1`, verified in a forced high-contrast UIA session (`tools/Test-CleanProfileUia.ps1`, confirming focus landing across 5 interactive controls and 12 enabled/focusable controls) and rendered `SystemColors` checks (`MainForm_WithForcedHighContrastEnv_RendersGridSeekBarAndDialogInSystemColors`).
+- **Saved playlist column widths (`SettingsVersion = 5`, `PlaylistColumnLayout`, `ColumnWidthPersistenceTests`)**: persists logical column widths alongside column display order and hidden columns across sessions, clamps invalid widths on load/migration, and preserves or resets saved widths cleanly via **View > Columns** and **View > Reset Columns**.
+- **Six-job CI mutation testing & core behavioral hardening (`.github/workflows/mutation.yml`, `tests/MediaPlayer.Tests/MutationHardeningTests.cs`, `tests/MediaPlayer.Tests/CoreLogicBehavioralTests.cs`, `docs/mutation-equivalents.md`)**: split 12 core non-UI source files across 6 parallel `windows-2025` Stryker.NET jobs (`65.12%` official `main` baseline in [run 48884305255](https://github.com/mkduncan/Media-Player/actions/runs/48884305255) -> `77.20%`, `1,585/2,053` on `main` in [run 48900237723](https://github.com/mkduncan/Media-Player/actions/runs/48900237723)), documented semantic/hygiene equivalents in [docs/mutation-equivalents.md](docs/mutation-equivalents.md), and expanded the test suite to **395 distinct test methods / 555 test cases (`0` skipped)**.
+
+### Changed
+- **Release notes, conformance & verification records (`tools/Get-ReleaseNotes.ps1`, `.github/workflows/release.yml`, `docs/CONFORMANCE.md`, `docs/VERIFICATION.md`, `docs/accessibility.md`, `docs/manual-testing.md`, `README.md`)**: updated release notes generation to report the 3-session UI Automation check (including the forced high-contrast session) and inject exact tagged-commit test/coverage summaries, resolved outdated column-width and High Contrast limits in `README.md` and conformance rows, and updated `docs/VERIFICATION.md` with complete 2026-12-11 CI, CodeQL, and mutation ledger entries.
+
 ## [1.3.3] - 2026-12-10
 
 ### Added
