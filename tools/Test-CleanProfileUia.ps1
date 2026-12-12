@@ -696,7 +696,7 @@ try {
     if ($userVer -ne 5) {
         throw "Expected playlist.db user_version == 5, got $userVer."
     }
-    $posTableExists = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute(\"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='PlaybackPositions'\").fetchone()[0])")
+    $posTableExists = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM sqlite_master WHERE type=? AND name=?', ('table', 'PlaybackPositions')).fetchone()[0])")
     if ($posTableExists -ne 1) {
         throw "Expected PlaybackPositions table in playlist.db."
     }
