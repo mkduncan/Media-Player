@@ -95,6 +95,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-11 | `d4c992c` | CodeQL (`v1.4.0` `main`, PR #17 merge) | https://github.com/mkduncan/Media-Player/actions/runs/48906825530 | 1/1 | `0` open alerts |
 | 2026-12-11 | `d4c992c` | Release (`v1.4.0`) | https://github.com/mkduncan/Media-Player/actions/runs/48908742092 | 1/1 | `555/555` passed (`0` skipped); `78.19%` lines / `66.26%` branches; `21/21` floors; `windows-2025` 3-session UIA `PASS`; ZIP (`204,470,816` bytes) `sha256:3ae5e3e7...` == `SHA256SUMS.txt` + SLSA attestation |
 | 2026-12-12 | `c41d6f9` | CI (PR #18 dispatch) | https://github.com/mkduncan/Media-Player/actions/runs/48912710493 | 2/3 | `570/570` passed (`0` skipped); `78.83%` lines / `66.59%` branches; `21/21` floors; smoke `PASS`; failed in Session 1 UIA line 699 due to backslash-escaped inner quotes in PowerShell Python snippet |
+| 2026-12-12 | `073048e` | CI (PR #18 dispatch) | https://github.com/mkduncan/Media-Player/actions/runs/48914728286 | 3/3 | `570/570` passed (`0` skipped); `78.83%` lines / `66.61%` branches; `21/21` floors; `windows-2025` 3-session UIA (`ALL_UIA_CHECKS_PASSED=True`, `PIC_SOUND_UIA=19`, `PIC_SOUND_FOCUS=5`, forced high-contrast session `FOCUS_VERIFIED=5`); `0` advisories |
+| 2026-12-12 | `073048e` | CodeQL (PR #18) | https://github.com/mkduncan/Media-Player/actions/runs/48914733926 | 1/1 | `0` open alerts |
 
 ---
 
