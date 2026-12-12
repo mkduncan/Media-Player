@@ -30,7 +30,7 @@ namespace MediaPlayer
 
 				if (index >= 0 && hadMedia)
 				{
-					await PlayCurrentInternalAsync(index).ConfigureAwait(true);
+					await PlayCurrentInternalAsync(index, allowResume: false).ConfigureAwait(true);
 					if (_playbackBackend != null)
 					{
 						_playbackBackend.Position = position;
@@ -83,7 +83,7 @@ namespace MediaPlayer
 			if (_playbackBackend == null) return;
 			var wasPlaying = _playbackBackend.IsPlaying;
 			var position = _playbackBackend.Position;
-			await PlayCurrentInternalAsync(index);
+			await PlayCurrentInternalAsync(index, allowResume: false);
 			if (_playbackBackend != null)
 			{
 				_playbackBackend.Position = position;

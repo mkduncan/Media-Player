@@ -149,7 +149,17 @@ namespace MediaPlayer
 		internal void SetLastScannedDirectoryForTests(string? dir) => _lastScannedDirectory = dir;
 		internal void SetScanningEnabledForTests(bool enabled) => SetScanningEnabled(enabled);
 
-		/// <summary>Tools > Clean Cache: either remove entries for files that no longer exist, or delete all
+		internal Task<int> ClearStoredPlaybackPositionsForTestsAsync() =>
+			ClearStoredPlaybackPositionsCoreAsync();
+
+		private async Task<int> ClearStoredPlaybackPositionsCoreAsync()
+		{
+			_lastKnownPositionMs = 0;
+			if (_playlistDatabase == null) return 0;
+			return await _playlistDatabase.ClearAllPlaybackPositionsAsync().ConfigureAwait(true);
+		}
+
+		/// <summary>Tools > Clean Cache: remove missing entries, clear saved playback positions, or wipe all
 		/// cached scan data and thumbnails.</summary>
 		private async Task CleanupCacheAsync()
 		{
@@ -159,16 +169,19 @@ namespace MediaPlayer
 				var removeInvalid = new TaskDialogCommandLinkButton(
 					"Remove invalid entries",
 					"Forget files that no longer exist and trim thumbnails to the size cap. Everything still valid is kept.");
+				var clearPositions = new TaskDialogCommandLinkButton(
+					"Clear saved playback positions",
+					"Forget saved resume positions for all videos so playback starts from the beginning.");
 				var deleteAll = new TaskDialogCommandLinkButton(
 					"Delete all cache data",
-					"Erase every cached scan result and thumbnail, for every drive. Your playlist and settings are kept.");
+					"Erase every cached scan result, thumbnail, and saved resume position. Your playlist and settings are kept.");
 				var choice = TaskDialog.ShowDialog(this, new TaskDialogPage
 				{
 					Caption = "Clean Cache",
 					Heading = "How do you want to clean the cache?",
 					Text = $"Scan cache: {VideoFileInfo.FormatFileSize(usage.ScanBytes)}{Environment.NewLine}" +
 						$"Thumbnails: {usage.Thumbnails:N0} ({VideoFileInfo.FormatFileSize(usage.ThumbnailBytes)})",
-					Buttons = { removeInvalid, deleteAll, TaskDialogButton.Cancel },
+					Buttons = { removeInvalid, clearPositions, deleteAll, TaskDialogButton.Cancel },
 					DefaultButton = removeInvalid,
 					AllowCancel = true
 				});
@@ -176,6 +189,15 @@ namespace MediaPlayer
 				if (choice == removeInvalid)
 				{
 					StartInvalidCacheCleanup();
+				}
+				else if (choice == clearPositions)
+				{
+					int cleared = await ClearStoredPlaybackPositionsCoreAsync();
+					var summary = cleared == 1
+						? "Cleared 1 saved playback position."
+						: $"Cleared {cleared:N0} saved playback positions.";
+					SetStatus(summary);
+					MessageBox.Show(this, summary, "Clean Cache", MessageBoxButtons.OK, MessageBoxIcon.Information);
 				}
 				else if (choice == deleteAll && ConfirmDeleteAllCacheData(usage))
 				{
@@ -205,7 +227,7 @@ namespace MediaPlayer
 				Text = $"This permanently deletes {VideoFileInfo.FormatFileSize(usage.TotalBytes)} of cached scan results and " +
 					"thumbnails for every drive. Folders will be fully rescanned and thumbnails rebuilt the next time " +
 					$"they are needed.{Environment.NewLine}{Environment.NewLine}" +
-					"Your playlist, settings and face-analysis models are kept.",
+					"Saved playback resume positions are also cleared; your playlist, settings and face-analysis models are kept.",
 				Icon = TaskDialogIcon.Warning,
 				Buttons = { delete, cancel },
 				DefaultButton = cancel,
@@ -258,6 +280,10 @@ namespace MediaPlayer
 				if (_thumbnailCache != null)
 				{
 					failed += await _thumbnailCache.DeleteAllAsync(ct).ConfigureAwait(false);
+				}
+				if (_playlistDatabase != null)
+				{
+					await _playlistDatabase.ClearAllPlaybackPositionsAsync().ConfigureAwait(false);
 				}
 
 				var after = await GetCacheUsageAsync(ct).ConfigureAwait(false);

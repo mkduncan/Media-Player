@@ -12,7 +12,7 @@ namespace MediaPlayer
 {
 	public sealed class PlaylistDatabase : IDisposable
 	{
-		public const int CurrentSchemaVersion = 4;
+		public const int CurrentSchemaVersion = 5;
 
 		private readonly string _dbPath;
 		private SqliteConnection? _connection;
@@ -185,6 +185,16 @@ namespace MediaPlayer
 				EnsureColumnExists("VideoFaceSubjects", "Race", "TEXT NOT NULL DEFAULT ''", txn);
 				EnsureColumnExists("VideoFaceSubjects", "RaceConfidence", "REAL NOT NULL DEFAULT 0", txn);
 				EnsureColumnExists("VideoFaceSubjects", "RaceUncertain", "INTEGER NOT NULL DEFAULT 0", txn);
+
+				const string createPlaybackPositions = @"
+					CREATE TABLE IF NOT EXISTS PlaybackPositions (
+						FilePath TEXT PRIMARY KEY,
+						PositionMs INTEGER NOT NULL DEFAULT 0,
+						DurationMs INTEGER NOT NULL DEFAULT 0,
+						UpdatedUtc TEXT NOT NULL
+					);";
+				using (var posCmd = new SqliteCommand(createPlaybackPositions, _connection, txn)) posCmd.ExecuteNonQuery();
+
 				txn.Commit();
 			}
 			catch (Exception ex)
@@ -668,6 +678,145 @@ namespace MediaPlayer
 			{
 				pKey.Value = key;
 				perKey.ExecuteNonQuery();
+			}
+		}
+
+		// ----------------------------------------------------------------
+		// Persistent Playback Positions (schema v5+)
+		// ----------------------------------------------------------------
+
+		public async Task<long> GetPlaybackPositionAsync(string filePath)
+		{
+			if (_disposed || string.IsNullOrWhiteSpace(filePath)) return 0;
+			bool acquired = false;
+			try
+			{
+				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
+				acquired = true;
+				using var cmd = new SqliteCommand(
+					"SELECT PositionMs, DurationMs FROM PlaybackPositions WHERE FilePath = @FilePath;",
+					_connection);
+				cmd.Parameters.AddWithValue("@FilePath", filePath);
+				using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
+				if (!await reader.ReadAsync().ConfigureAwait(false)) return 0;
+				long pos = reader.IsDBNull(0) ? 0 : reader.GetInt64(0);
+				long dur = reader.IsDBNull(1) ? 0 : reader.GetInt64(1);
+				if (dur > 0) return PlaybackResumePolicy.GetEffectiveResumePositionMs(pos, dur);
+				return pos >= PlaybackResumePolicy.MinResumeMs ? pos : 0;
+			}
+			catch (SqliteException ex) when (IsCorruptionError(ex))
+			{
+				RecoverFromPostOpenCorruption(ex);
+				return 0;
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Warning, $"GetPlaybackPosition failed for {filePath}: {ex.Message}");
+				return 0;
+			}
+			finally
+			{
+				if (acquired) _semaphore.Release();
+			}
+		}
+
+		public async Task SavePlaybackPositionAsync(string filePath, long positionMs, long durationMs)
+		{
+			if (_disposed || string.IsNullOrWhiteSpace(filePath)) return;
+			bool acquired = false;
+			try
+			{
+				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
+				acquired = true;
+				SavePlaybackPositionCore(filePath, positionMs, durationMs);
+			}
+			catch (SqliteException ex) when (IsCorruptionError(ex))
+			{
+				RecoverFromPostOpenCorruption(ex);
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Warning, $"SavePlaybackPosition failed for {filePath}: {ex.Message}");
+			}
+			finally
+			{
+				if (acquired) _semaphore.Release();
+			}
+		}
+
+		public void SavePlaybackPositionSync(string filePath, long positionMs, long durationMs)
+		{
+			if (_disposed || string.IsNullOrWhiteSpace(filePath)) return;
+			bool acquired = false;
+			try
+			{
+				acquired = _semaphore.Wait(TimeSpan.FromSeconds(2));
+				if (!acquired) return;
+				SavePlaybackPositionCore(filePath, positionMs, durationMs);
+			}
+			catch (SqliteException ex) when (IsCorruptionError(ex))
+			{
+				RecoverFromPostOpenCorruption(ex);
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Warning, $"SavePlaybackPositionSync failed for {filePath}: {ex.Message}");
+			}
+			finally
+			{
+				if (acquired) _semaphore.Release();
+			}
+		}
+
+		private void SavePlaybackPositionCore(string filePath, long positionMs, long durationMs)
+		{
+			long effectivePos = PlaybackResumePolicy.GetPositionToPersistMs(positionMs, durationMs);
+			if (effectivePos <= 0)
+			{
+				using var del = new SqliteCommand("DELETE FROM PlaybackPositions WHERE FilePath = @FilePath;", _connection);
+				del.Parameters.AddWithValue("@FilePath", filePath);
+				del.ExecuteNonQuery();
+				return;
+			}
+
+			using var cmd = new SqliteCommand(@"
+				INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc)
+				VALUES (@FilePath, @PositionMs, @DurationMs, @UpdatedUtc)
+				ON CONFLICT(FilePath) DO UPDATE SET
+					PositionMs = excluded.PositionMs,
+					DurationMs = excluded.DurationMs,
+					UpdatedUtc = excluded.UpdatedUtc;", _connection);
+			cmd.Parameters.AddWithValue("@FilePath", filePath);
+			cmd.Parameters.AddWithValue("@PositionMs", effectivePos);
+			cmd.Parameters.AddWithValue("@DurationMs", Math.Max(0L, durationMs));
+			cmd.Parameters.AddWithValue("@UpdatedUtc", DateTime.UtcNow.ToString("O"));
+			cmd.ExecuteNonQuery();
+		}
+
+		public async Task<int> ClearAllPlaybackPositionsAsync()
+		{
+			if (_disposed) return 0;
+			bool acquired = false;
+			try
+			{
+				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
+				acquired = true;
+				using var cmd = new SqliteCommand("DELETE FROM PlaybackPositions;", _connection);
+				return cmd.ExecuteNonQuery();
+			}
+			catch (SqliteException ex) when (IsCorruptionError(ex))
+			{
+				RecoverFromPostOpenCorruption(ex);
+				return 0;
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Warning, $"ClearAllPlaybackPositions failed: {ex.Message}");
+				return 0;
+			}
+			finally
+			{
+				if (acquired) _semaphore.Release();
 			}
 		}
 

@@ -65,11 +65,11 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void D20_UserSettings_BumpsVersionTo5_AndPreservesNewerFileVersionWithoutDowngrade()
+		public void D20_UserSettings_BumpsVersionTo6_AndPreservesNewerFileVersionWithoutDowngrade()
 		{
-			Assert.Equal(5, UserSettings.CurrentSettingsVersion);
+			Assert.Equal(6, UserSettings.CurrentSettingsVersion);
 			var defaults = new UserSettings();
-			Assert.Equal("5", defaults.SettingsVersion);
+			Assert.Equal("6", defaults.SettingsVersion);
 
 			var fromV4 = new UserSettings
 			{
@@ -77,7 +77,7 @@ namespace MediaPlayer.Tests
 				VolumePercent = 65
 			};
 			fromV4.MigrateLegacySettings();
-			Assert.Equal("5", fromV4.SettingsVersion);
+			Assert.Equal("6", fromV4.SettingsVersion);
 			Assert.Equal(65, fromV4.VolumePercent);
 
 			var newer = new UserSettings

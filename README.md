@@ -17,11 +17,11 @@ A keyboard-friendly Windows 10/11 desktop video player and media library browser
 
 ## Install
 
-1. Download `MediaPlayer-1.3.3-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/mkduncan/Media-Player/releases) (or substitute the latest published release version).
+1. Download `MediaPlayer-1.5.0-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/mkduncan/Media-Player/releases) (or substitute the latest published release version).
 2. Verify the archive checksum in PowerShell:
 
    ```powershell
-   $actual = (Get-FileHash .\MediaPlayer-1.3.3-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+   $actual = (Get-FileHash .\MediaPlayer-1.5.0-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
    $expected = (Get-Content .\SHA256SUMS.txt).Split()[0]
    if ($actual -eq $expected) { "Checksum OK" } else { throw "Checksum mismatch: $actual != $expected" }
    ```
@@ -35,6 +35,9 @@ A keyboard-friendly Windows 10/11 desktop video player and media library browser
 ### Playback
 - Plays local video and animated-image files across 47 supported extensions (including MP4, MKV, AVI, MOV, WebM, TS, MPEG, WMV, FLV, GIF, and WebP) via LibVLC.
 - Play/pause, stop, next/previous, live seek scrubbing with time preview tooltips, keyboard/UIA-operable `Seek` slider (native `Slider` role with formatted `"mm:ss / mm:ss"` accessible descriptions), and 5 s / 30 s keyboard jumps.
+- Automatic per-file playback-position resume (**Playback > Resume Playback**, enabled by default): saves playback positions in `playlist.db`, skips resume within the first 5 seconds or last 5% of a file, clears finished files on completion, and clears saved positions via **Tools > Clean Cache...**.
+- Embedded chapter navigation (**Playback > Chapters**) with next (`Ctrl+Shift+N`), previous (`Ctrl+Shift+P`), and a chapter list; hidden automatically when the current media has no chapters.
+- **Picture & Sound...** (`Ctrl+E` / **Playback > Picture & Sound...**): live video adjustments (**Brightness**, **Contrast**, **Saturation**, and **Gamma** via LibVLC's adjust filter) and a **10-band equalizer** with LibVLC presets and **Reset**, persisted across restarts (`SettingsVersion = 6`).
 - Variable playback speed (`0.25×` to `4×`), volume control with mute, **Volume normalizer** (LibVLC dynamic `normvol`) or **ReplayGain** track-tag normalization, subtitle track selection (**Playback > Subtitles**), audio track selection (**Playback > Audio Track**), and video rotation in 90° steps.
 - Fit-to-window, stretch-to-fill, original-size, and borderless full-screen display modes.
 - Shuffle all, random, repeat one, and repeat all modes with right-click and keyboard (`Shift+F10` / `Apps`) mode pickers.
@@ -119,6 +122,9 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playback | `[` / `]` | Slower / faster |
 | Playback | `Up` / `Down` | Volume (`Ctrl+Up` / `Ctrl+Down` in the playlist) |
 | Playback | `M` | Mute |
+| Playback | `Ctrl+Shift+N` | Next chapter |
+| Playback | `Ctrl+Shift+P` | Previous chapter |
+| Playback | `Ctrl+E` | Picture & Sound |
 | View | `F` or `F11` | Full screen |
 | View | `Esc` | Leave full screen |
 | Playlist | `Ctrl+F` | Focus playlist filter |
@@ -140,7 +146,7 @@ Requires Windows 10 or 11 (x64) and the [.NET 10 SDK](https://dotnet.microsoft.c
 # Build (warnings are errors)
 dotnet build MediaPlayer.sln
 
-# Run the full test suite (395 test methods / 555 test cases, 0 skipped)
+# Run the full test suite (401 test methods / 570 test cases, 0 skipped)
 dotnet test MediaPlayer.sln
 
 # Run unit/UI/database tests without cached ONNX models, 25k UI scale, or exe smoke launches
@@ -161,15 +167,15 @@ All user data is stored per Windows user under `%LocalAppData%\MediaPlayer\` (wh
 
 | Path | Contents |
 |---|---|
-| `settings.json` | Window layout, theme, column order/visibility/widths, sort stack, consent flag, and playback preferences |
-| `playlist.db` | SQLite (`user_version = 4`) index of persistent playlist entries, indexed face-scan hashes/summaries, and `FaceSubjects` / `VideoFaceSubjects` tables storing DPAPI-encrypted embeddings (legacy plaintext blobs automatically re-encrypted on upgrade; subject names/summaries stored as plaintext for local search), subject names, merges, and structured attribute columns |
+| `settings.json` | Window layout, theme, column order/visibility/widths, sort stack, consent flag, and playback/picture/equalizer preferences (`SettingsVersion = 6`) |
+| `playlist.db` | SQLite (`user_version = 5`) index of persistent playlist entries, `PlaybackPositions` resume timestamps, indexed face-scan hashes/summaries, and `FaceSubjects` / `VideoFaceSubjects` tables storing DPAPI-encrypted embeddings (legacy plaintext blobs automatically re-encrypted on upgrade; subject names/summaries stored as plaintext for local search), subject names, merges, and structured attribute columns |
 | `DiskCache\*_cache.db` | Per-volume media probe, directory scan, and face-scan metadata cache (SQLite; WAL locally, TRUNCATE on network paths) |
 | `thumbnails\` | Cached PNG thumbnails, LRU-capped at 2 GB |
 | `Models\` | Optional face-analysis ONNX models (`face_detection_yunet_2023mar.onnx`, `face_recognition_sface_2021dec.onnx`, and on-demand `genderage.onnx`, `det_10g.onnx`, `w600k_r50.onnx`, `fairface_ethnicity.onnx`), downloaded only after explicit opt-in and consent |
 | `FaceAnalysisSnapshots\` | Temporary `scan_*` BMP frames streamed one at a time during offline playlist face scans (live analysis captures strictly in memory and writes zero files here); deleted immediately after processing each frame and swept unconditionally on startup |
 | `Logs\` | Rotating application logs (**Help > Open Log Folder**) |
 
-Use **Tools > Clean Cache...** to prune missing entries or delete scan caches and thumbnails (keeping settings and models). Use **Tools > Clear Face Data...** to cancel any active face scan or live analysis loop and clear all stored face subjects, custom names, DPAPI-encrypted embeddings, `face_*` metadata tags across `playlist.db` and volume caches (`PRAGMA secure_delete = ON`, `VACUUM`, and verified `PRAGMA wal_checkpoint(TRUNCATE)`), quarantined `*.corrupt.*` database copies, and temporary snapshots in one action without touching your video files or playlists (note: filesystem deletion does not overwrite raw disk sectors, SSD wear-leveling blocks, OS shadow copies, or previously exported JSON playlists / CSV files). Corrupt SQLite database files are quarantined automatically (`.corrupt.<timestamp>`) and recreated with a status notice. Deleting `%LocalAppData%\MediaPlayer\` resets the application completely.
+Use **Tools > Clean Cache...** to prune missing entries, clear saved playback positions, or delete scan caches and thumbnails (keeping settings and models). Use **Tools > Clear Face Data...** to cancel any active face scan or live analysis loop and clear all stored face subjects, custom names, DPAPI-encrypted embeddings, `face_*` metadata tags across `playlist.db` and volume caches (`PRAGMA secure_delete = ON`, `VACUUM`, and verified `PRAGMA wal_checkpoint(TRUNCATE)`), quarantined `*.corrupt.*` database copies, and temporary snapshots in one action without touching your video files or playlists (note: filesystem deletion does not overwrite raw disk sectors, SSD wear-leveling blocks, OS shadow copies, or previously exported JSON playlists / CSV files). Corrupt SQLite database files are quarantined automatically (`.corrupt.<timestamp>`) and recreated with a status notice. Deleting `%LocalAppData%\MediaPlayer\` resets the application completely.
 
 ## Face Analysis
 
@@ -218,7 +224,6 @@ Full confidence intervals, `v1.2.0` → `v1.3.0` → `v1.3.1` one-change-at-a-ti
 ## Known Limits
 
 - **Local files only:** Media Player intentionally rejects network URLs, UNC paths (`\\server\share`), device paths (`\\.\`), and extended namespaces (`\\?\`) in playlists and path validation.
-- **Playback features not implemented:** No chapter navigation, no automatic playback-position resume across restarts, no graphic equalizer or audio effects beyond Volume normalizer / ReplayGain, and no video brightness/contrast/crop filters.
 - **CPU-only face analysis:** ONNX Runtime runs strictly on CPU (`CPUExecutionProvider`); DirectML GPU acceleration is not bundled.
 - **Cache tools & folder scanning:** **Tools > Clean Cache...** and **Cache Statistics** inspect fixed local drives only; recursive folder discovery stops at depth 20 and skips reparse points (symlinks/junctions) and protected Windows OS folders.
 - **UI & accessibility limits:** The UI is English-only (not localized). See [docs/accessibility.md](docs/accessibility.md#known-limits).
@@ -229,7 +234,7 @@ See [SECURITY.md](SECURITY.md) for private vulnerability reporting ([GitHub Secu
 
 ## Development Approach
 
-The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Changes are validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`, `AnalysisLevel=latest`, `CheckForOverflowUnderflow`), xUnit test runs with 0 skipped tests (`395` test methods / `555` test cases, `0` skipped), `FaceEval` accuracy floor checks (`21/21` on `windows-2025`), live NuGet vulnerability auditing (`0` advisories), CodeQL static analysis (`0` open alerts), clean-profile Windows UI Automation verification (`windows-2025`, 3 sessions including a forced high-contrast session with `ALL_UIA_CHECKS_PASSED=True`, [`tools/Test-CleanProfileUia.ps1`](tools/Test-CleanProfileUia.ps1)) recorded in [docs/manual-testing.md](docs/manual-testing.md), and 6-job Stryker.NET mutation testing across the 12 core non-UI source files ([`docs/mutation-equivalents.md`](docs/mutation-equivalents.md)). Every CI and local verification record (with per-commit coverage, mutation scores, and workflow run URLs) is logged in [docs/VERIFICATION.md](docs/VERIFICATION.md).
+The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Changes are validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`, `AnalysisLevel=latest`, `CheckForOverflowUnderflow`), xUnit test runs with 0 skipped tests (`401` test methods / `570` test cases, `0` skipped), `FaceEval` accuracy floor checks (`21/21` on `windows-2025`), live NuGet vulnerability auditing (`0` advisories), CodeQL static analysis (`0` open alerts), clean-profile Windows UI Automation verification (`windows-2025`, 3 sessions including a forced high-contrast session with `ALL_UIA_CHECKS_PASSED=True`, [`tools/Test-CleanProfileUia.ps1`](tools/Test-CleanProfileUia.ps1)) recorded in [docs/manual-testing.md](docs/manual-testing.md), and 6-job Stryker.NET mutation testing across the 12 core non-UI source files ([`docs/mutation-equivalents.md`](docs/mutation-equivalents.md)). Every CI and local verification record (with per-commit coverage, mutation scores, and workflow run URLs) is logged in [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 ## License
 

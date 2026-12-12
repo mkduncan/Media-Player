@@ -71,6 +71,16 @@ jobs:
         shell: pwsh
         run: pwsh tools/Ensure-FaceModels.ps1
 
+      - name: Ensure pinned FFmpeg on PATH for chapter integration tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+          ffmpeg -version | Select-Object -First 1
+
       - name: Test (zero skipped) with coverage
         run: >
           dotnet test MediaPlayer.sln -c Release --no-build

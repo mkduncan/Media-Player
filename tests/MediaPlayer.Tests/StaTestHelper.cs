@@ -42,7 +42,7 @@ namespace MediaPlayer.Tests
 
 				if (caught != null)
 				{
-					throw caught;
+					System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(caught).Throw();
 				}
 			}
 		}
@@ -62,6 +62,13 @@ namespace MediaPlayer.Tests
 				Thread.Sleep(5);
 			}
 			task.GetAwaiter().GetResult();
+		}
+
+		/// <summary>Pumps WinForms messages on the current STA thread until <paramref name="task"/> finishes and returns its result.</summary>
+		public static T WaitPumping<T>(System.Threading.Tasks.Task<T> task, TimeSpan? timeout = null)
+		{
+			WaitPumping((System.Threading.Tasks.Task)task, timeout);
+			return task.GetAwaiter().GetResult();
 		}
 	}
 }

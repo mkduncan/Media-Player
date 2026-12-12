@@ -36,8 +36,41 @@ namespace MediaPlayer
 		internal SeekTrackBar SeekBarForTests => _seekBar;
 		internal ToolStripMenuItem SubtitleTrackMenuForTests => _subtitleTrackMenu;
 		internal ToolStripMenuItem AudioTrackMenuForTests => _audioTrackMenu;
+		internal ToolStripMenuItem ChaptersMenuForTests => _chaptersMenu;
+		internal ToolStripMenuItem PictureAndSoundMenuItemForTests => _pictureAndSoundMenuItem;
+		internal ToolStripMenuItem ResumePlaybackMenuItemForTests => _resumePlaybackMenuItem;
+		internal bool ResumePlaybackForTests => _resumePlayback;
+		internal PictureAdjustments PictureAdjustmentsForTests => _pictureAdjustments.CloneSanitized();
+		internal EqualizerSettings EqualizerSettingsForTests => _equalizerSettings.CloneSanitized();
 		internal float PlaybackRateForTests => _playbackRate;
+		internal IPlaybackBackend? PlaybackBackendForTests => _playbackBackend;
 		internal int CurrentPlaylistIndexForTests { get { lock (_stateLock) return _currentIndex; } }
+
+		internal Task PlayIndexForTestsAsync(int index, bool allowResume = true) =>
+			RunPlaybackActionAsync(() => PlayCurrentInternalAsync(index, allowResume));
+
+		internal void RefreshChaptersMenuForTests()
+		{
+			SyncChaptersMenuVisibility();
+			PopulateChaptersMenu();
+		}
+
+		internal Task NextChapterForTestsAsync() => NextChapterAsync();
+		internal Task PreviousChapterForTestsAsync() => PreviousChapterAsync();
+		internal Task SelectChapterForTestsAsync(int chapterIndex) => SelectChapterAsync(chapterIndex);
+		internal PictureAndSoundForm CreatePictureAndSoundDialogForTests() => CreatePictureAndSoundDialog();
+
+		internal void ApplyPictureAdjustmentsForTests(PictureAdjustments adjustments)
+		{
+			_pictureAdjustments = (adjustments ?? new PictureAdjustments()).CloneSanitized();
+			_playbackBackend?.ApplyPictureAdjustments(_pictureAdjustments);
+		}
+
+		internal void ApplyEqualizerForTests(EqualizerSettings settings)
+		{
+			_equalizerSettings = (settings ?? new EqualizerSettings()).CloneSanitized();
+			_playbackBackend?.ApplyEqualizer(_equalizerSettings);
+		}
 
 		internal void SetPlaylistForTests(IEnumerable<VideoFileInfo> files, string? searchTerm = null)
 		{
@@ -170,6 +203,122 @@ namespace MediaPlayer
 			SetStatus(trackId < 0 ? "Audio track: Disabled" : $"Audio track selected (#{trackId})");
 		}
 
+		internal void SyncChaptersMenuVisibility()
+		{
+			if (_chaptersMenu == null) return;
+			var backend = _playbackBackend;
+			_chaptersMenu.Visible = backend != null && backend.HasMedia && backend.ChapterCount > 0;
+		}
+
+		private void PopulateChaptersMenu()
+		{
+			_chaptersMenu.DropDownItems.Clear();
+			var backend = _playbackBackend;
+			if (backend == null || !backend.HasMedia || backend.ChapterCount <= 0)
+			{
+				_chaptersMenu.Visible = false;
+				_chaptersMenu.DropDownItems.Add(new ToolStripMenuItem("(No chapters)") { Enabled = false });
+				return;
+			}
+
+			_chaptersMenu.Visible = true;
+			var chapters = backend.GetChapters();
+			var currentChapter = backend.Chapter;
+			_chaptersMenu.DropDownItems.Add(new ToolStripMenuItem("Next Chapter", null, async (_, __) => await NextChapterAsync())
+			{
+				ShortcutKeyDisplayString = "Ctrl+Shift+N",
+				Enabled = chapters.Count > 0 && currentChapter < chapters.Count - 1
+			});
+			_chaptersMenu.DropDownItems.Add(new ToolStripMenuItem("Previous Chapter", null, async (_, __) => await PreviousChapterAsync())
+			{
+				ShortcutKeyDisplayString = "Ctrl+Shift+P",
+				Enabled = chapters.Count > 0 && currentChapter > 0
+			});
+			_chaptersMenu.DropDownItems.Add(new ToolStripSeparator());
+
+			foreach (var ch in chapters)
+			{
+				int chapterIdx = ch.Index;
+				string label = $"{chapterIdx + 1}. {ch.Name} ({VideoFileInfo.FormatTime(ch.TimeOffsetMs)})";
+				_chaptersMenu.DropDownItems.Add(new ToolStripMenuItem(label, null, async (_, __) => await SelectChapterAsync(chapterIdx))
+				{
+					Checked = chapterIdx == currentChapter
+				});
+			}
+		}
+
+		private Task NextChapterAsync() =>
+			RunPlaybackActionAsync(async () =>
+			{
+				var backend = _playbackBackend;
+				if (backend == null || !backend.HasMedia || backend.ChapterCount <= 0) return;
+				if (backend.NextChapter())
+				{
+					SyncChaptersMenuVisibility();
+					UpdatePlaybackUi();
+					SetStatus($"Chapter {Math.Max(1, backend.Chapter + 1)} / {backend.ChapterCount}");
+				}
+				await Task.CompletedTask;
+			});
+
+		private Task PreviousChapterAsync() =>
+			RunPlaybackActionAsync(async () =>
+			{
+				var backend = _playbackBackend;
+				if (backend == null || !backend.HasMedia || backend.ChapterCount <= 0) return;
+				if (backend.PreviousChapter())
+				{
+					SyncChaptersMenuVisibility();
+					UpdatePlaybackUi();
+					SetStatus($"Chapter {Math.Max(1, backend.Chapter + 1)} / {backend.ChapterCount}");
+				}
+				await Task.CompletedTask;
+			});
+
+		private Task SelectChapterAsync(int chapterIndex) =>
+			RunPlaybackActionAsync(async () =>
+			{
+				var backend = _playbackBackend;
+				if (backend == null || !backend.HasMedia) return;
+				var count = backend.ChapterCount;
+				if (chapterIndex < 0 || chapterIndex >= count) return;
+				backend.Chapter = chapterIndex;
+				SyncChaptersMenuVisibility();
+				UpdatePlaybackUi();
+				SetStatus($"Chapter {chapterIndex + 1} / {count}");
+				await Task.CompletedTask;
+			});
+
+		private PictureAndSoundForm CreatePictureAndSoundDialog()
+		{
+			var presets = _playbackBackend?.GetEqualizerPresets() ?? Array.Empty<EqualizerPresetInfo>();
+			var dialog = new PictureAndSoundForm(
+				_pictureAdjustments,
+				_equalizerSettings,
+				presets,
+				_themeColors,
+				picture =>
+				{
+					_pictureAdjustments = picture.CloneSanitized();
+					_playbackBackend?.ApplyPictureAdjustments(_pictureAdjustments);
+					RequestSaveUserSettings();
+				},
+				equalizer =>
+				{
+					_equalizerSettings = equalizer.CloneSanitized();
+					_playbackBackend?.ApplyEqualizer(_equalizerSettings);
+					RequestSaveUserSettings();
+				});
+			dialog.Owner = this;
+			return dialog;
+		}
+
+		private void ShowPictureAndSoundDialog()
+		{
+			using var dialog = CreatePictureAndSoundDialog();
+			dialog.ShowDialog(this);
+		}
+
 		private async Task TogglePlayPauseAsync()
 		{
 			await RunPlaybackActionAsync(async () =>
@@ -281,7 +430,7 @@ namespace MediaPlayer
 			return indices;
 		}
 
-		private async Task<bool> PlayCurrentInternalAsync(int? forcedIndex = null)
+		private async Task<bool> PlayCurrentInternalAsync(int? forcedIndex = null, bool allowResume = true)
 		{
 			if (_playbackBackend == null) return false;
 			int index;
@@ -318,7 +467,7 @@ namespace MediaPlayer
 				{
 					index = visibleIndices[0];
 				}
-				if (await TryPlayIndexAsync(index).ConfigureAwait(true))
+				if (await TryPlayIndexAsync(index, allowResume).ConfigureAwait(true))
 				{
 					return true;
 				}
@@ -424,7 +573,7 @@ namespace MediaPlayer
 			}
 		}
 
-		private async Task<bool> TryPlayIndexAsync(int index)
+		private async Task<bool> TryPlayIndexAsync(int index, bool allowResume = true)
 		{
 			if (_playbackBackend == null) return false;
 			VideoFileInfo? file;
@@ -442,10 +591,25 @@ namespace MediaPlayer
 			await StopAndDisposeCurrentMediaAsync().ConfigureAwait(true);
 			try
 			{
-				var options = VlcMediaOptions.GetVideoRotationOptions(_videoRotation);
+				long resumeMs = 0;
+				if (allowResume && _resumePlayback && _playlistDatabase != null)
+				{
+					var stored = await _playlistDatabase.GetPlaybackPositionAsync(file.FilePath).ConfigureAwait(true);
+					resumeMs = file.DurationMs > 0
+						? PlaybackResumePolicy.GetEffectiveResumePositionMs(stored, file.DurationMs)
+						: (stored >= PlaybackResumePolicy.MinResumeMs ? stored : 0);
+				}
+
+				var options = VlcMediaOptions.GetVideoRotationOptions(_videoRotation).ToList();
+				if (resumeMs > 0)
+				{
+					options.Add($":start-time={(resumeMs / 1000.0).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}");
+				}
 				var volume = _isMuted ? 0 : _volumeBar.Value;
 				var rate = _playbackRate;
 				var backend = _playbackBackend;
+				backend.ApplyPictureAdjustments(_pictureAdjustments);
+				backend.ApplyEqualizer(_equalizerSettings);
 
 				// Run OpenAndPlay on a background thread to avoid UI freezing on unmanaged I/O.
 				var started = await Task.Run(() => backend.OpenAndPlay(file.FilePath, options, rate, volume)).ConfigureAwait(true);
@@ -453,6 +617,12 @@ namespace MediaPlayer
 				{
 					return false;
 				}
+
+				_activeMediaFilePath = file.FilePath;
+				_lastKnownPositionMs = resumeMs;
+				_lastKnownDurationMs = file.DurationMs;
+				Interlocked.Exchange(ref _pendingResumePositionMs, resumeMs);
+				_lastPositionSavedTick = Environment.TickCount64;
 
 				lock (_stateLock)
 				{
@@ -463,7 +633,9 @@ namespace MediaPlayer
 						_shuffledPosition = _shuffledIndices.IndexOf(index);
 					}
 				}
-				SetStatus($"Playing: {file.Filename}");
+				TryApplyPendingResumePosition();
+				SyncChaptersMenuVisibility();
+				SetStatus(resumeMs > 0 ? $"Resuming {file.Filename} at {VideoFileInfo.FormatTime(resumeMs)}" : $"Playing: {file.Filename}");
 				UpdateWindowTitle();
 				ResetPlaybackUiCache();
 				HighlightCurrentPlayingItem(reveal: true);
@@ -478,21 +650,95 @@ namespace MediaPlayer
 			}
 		}
 
+		private void OnBackendPlayingStarted()
+		{
+			if (!_pictureAdjustments.IsDefault)
+			{
+				_playbackBackend?.ApplyPictureAdjustments(_pictureAdjustments);
+			}
+			TryApplyPendingResumePosition();
+			SyncChaptersMenuVisibility();
+		}
+
+		private void OnBackendLengthResolved()
+		{
+			TryApplyPendingResumePosition();
+			SyncChaptersMenuVisibility();
+		}
+
+		private void TryApplyPendingResumePosition()
+		{
+			var backend = _playbackBackend;
+			if (backend == null || !backend.HasMedia) return;
+			long pending = Interlocked.Read(ref _pendingResumePositionMs);
+			if (pending <= 0) return;
+
+			var length = GetPlaybackLengthMs();
+			if (length <= 0) return;
+
+			if (Interlocked.CompareExchange(ref _pendingResumePositionMs, 0, pending) != pending) return;
+
+			if (!PlaybackResumePolicy.ShouldResume(pending, length)) return;
+			if (Math.Abs(backend.Time - pending) > 1500)
+			{
+				backend.Time = pending;
+			}
+			_lastKnownPositionMs = pending;
+			_lastKnownDurationMs = length;
+			UpdatePlaybackUi();
+		}
+
+		private void PersistActivePlaybackPositionSync()
+		{
+			var path = _activeMediaFilePath;
+			if (string.IsNullOrWhiteSpace(path) || _playlistDatabase == null) return;
+			var backend = _playbackBackend;
+			long backendTime = backend != null && backend.HasMedia ? backend.Time : -1;
+			long pos = backendTime > 0 ? backendTime : _lastKnownPositionMs;
+			long backendLength = backend != null && backend.HasMedia ? GetPlaybackLengthMs() : 0;
+			long dur = backendLength > 0 ? backendLength : _lastKnownDurationMs;
+			_playlistDatabase.SavePlaybackPositionSync(path, pos, dur);
+		}
+
+		private async Task SavePlaybackPositionAsync(string filePath, long positionMs, long durationMs)
+		{
+			if (_playlistDatabase == null || string.IsNullOrWhiteSpace(filePath)) return;
+			await _playlistDatabase.SavePlaybackPositionAsync(filePath, positionMs, durationMs).ConfigureAwait(true);
+		}
+
 		[System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
 		internal bool SkipFileExistenceCheckForTests { get; set; }
 
-		private async Task StopAndDisposeCurrentMediaAsync()
+		private async Task StopAndDisposeCurrentMediaAsync(bool clearSavedPosition = false)
 		{
 			var backend = _playbackBackend;
 			if (backend == null) return;
 			bool hadMedia = backend.HasMedia;
+			var outgoingPath = _activeMediaFilePath;
+			long backendTime = hadMedia ? backend.Time : -1;
+			long outgoingPos = backendTime > 0 ? backendTime : _lastKnownPositionMs;
+			long backendLength = hadMedia ? GetPlaybackLengthMs() : 0;
+			long outgoingDur = backendLength > 0 ? backendLength : _lastKnownDurationMs;
+			_activeMediaFilePath = null;
+			_lastKnownPositionMs = 0;
+			_lastKnownDurationMs = 0;
+			Interlocked.Exchange(ref _pendingResumePositionMs, 0);
+
 			PlayerState playerState;
 			lock (_stateLock)
 			{
 				_currentlyPlayingVideoName = null;
 				playerState = _playerState;
 			}
-			if (!hadMedia) return;
+			if (!string.IsNullOrWhiteSpace(outgoingPath) && hadMedia)
+			{
+				await SavePlaybackPositionAsync(outgoingPath, clearSavedPosition ? 0 : outgoingPos, outgoingDur).ConfigureAwait(true);
+			}
+			if (!hadMedia)
+			{
+				UiHelpers.SafeInvoke(this, SyncChaptersMenuVisibility, "ClearChaptersVisibility");
+				return;
+			}
 
 			var shouldStop =
 				backend.IsPlaying ||
@@ -526,6 +772,7 @@ namespace MediaPlayer
 
 			UiHelpers.SafeInvoke(this, () =>
 			{
+				SyncChaptersMenuVisibility();
 				UpdateWindowTitle();
 				ResetPlaybackUiCache();
 				UpdatePlayerState(PlayerState.Stopped);
@@ -677,6 +924,18 @@ namespace MediaPlayer
 				SetElapsedTimeLabel(time);
 				SetDurationLabel(length);
 				UpdateSeekBarAccessibleValue(time, length);
+				if (_playbackBackend.HasMedia && !string.IsNullOrWhiteSpace(_activeMediaFilePath))
+				{
+					_lastKnownPositionMs = time;
+					if (length > 0) _lastKnownDurationMs = length;
+					long nowTick = Environment.TickCount64;
+					if (_playbackBackend.IsPlaying && length > 0 && time > 0 && nowTick - _lastPositionSavedTick >= 5_000)
+					{
+						_lastPositionSavedTick = nowTick;
+						_ = SavePlaybackPositionAsync(_activeMediaFilePath, time, length);
+					}
+				}
+				SyncChaptersMenuVisibility();
 				var desiredPlayIcon = IsTransportPlaying() ? IconType.Pause : IconType.Play;
 				if (_currentPlayIcon != desiredPlayIcon)
 				{
@@ -1393,18 +1652,27 @@ namespace MediaPlayer
 						currentIndexSnapshot = _currentIndex;
 					}
 
+					var endedPath = _activeMediaFilePath;
+					var endedDur = Math.Max(GetPlaybackLengthMs(), _lastKnownDurationMs);
+					if (!string.IsNullOrWhiteSpace(endedPath))
+					{
+						_lastKnownPositionMs = 0;
+						await SavePlaybackPositionAsync(endedPath, 0, endedDur).ConfigureAwait(true);
+						_activeMediaFilePath = null;
+					}
+
 					if (currentLoopMode == LoopMode.One)
 					{
 						// Only replay if we have a valid current index
 						if (currentIndexSnapshot >= 0)
 						{
 							Logger.Log(Logger.Level.Debug, $"Loop One: Replaying current video (index {currentIndexSnapshot})");
-							await PlayCurrentInternalAsync(currentIndexSnapshot).ConfigureAwait(true);
+							await PlayCurrentInternalAsync(currentIndexSnapshot, allowResume: false).ConfigureAwait(true);
 						}
 						else
 						{
 							Logger.Log(Logger.Level.Debug, $"Loop One: No current video to replay, playing first");
-							await PlayCurrentInternalAsync(0).ConfigureAwait(true);
+							await PlayCurrentInternalAsync(0, allowResume: false).ConfigureAwait(true);
 						}
 						return;
 					}
@@ -1484,6 +1752,15 @@ namespace MediaPlayer
 					break;
 				case Keys.F1 when _isFullscreen:
 					ShowKeyboardShortcuts();
+					break;
+				case Keys.Control | Keys.Shift | Keys.N:
+					_ = NextChapterAsync();
+					break;
+				case Keys.Control | Keys.Shift | Keys.P:
+					_ = PreviousChapterAsync();
+					break;
+				case Keys.Control | Keys.E when _isFullscreen:
+					ShowPictureAndSoundDialog();
 					break;
 				case Keys.M:
 					ToggleMute();

@@ -91,6 +91,9 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-11 | `ac7c326` | CI (`main`, PR #16 merge) | https://github.com/mkduncan/Media-Player/actions/runs/48900235042 | 3/3 | `555/555` passed (`0` skipped); `78.17%` lines / `66.24%` branches; `21/21` floors; `windows-2025` 3-session UIA (`ALL_UIA_CHECKS_PASSED=True`, forced high-contrast session `FOCUS_VERIFIED=5`); `0` advisories |
 | 2026-12-11 | `ac7c326` | CodeQL (`main`, PR #16 merge) | https://github.com/mkduncan/Media-Player/actions/runs/48900234752 | 1/1 | `0` open alerts |
 | 2026-12-11 | `ac7c326` | Mutation (`main`, PR #16 merge) | https://github.com/mkduncan/Media-Player/actions/runs/48900237723 | 6/6 | **77.20%** (`1585/2053` detected across 12 non-UI files): Filter/CSV `93.02%`, Default Cols `96.55%`, Extended Cols `99.32%`, Playlist I/O `77.65%`, Settings/Models `88.47%`, Database `64.82%` |
+| 2026-12-11 | `d4c992c` | CI (`v1.4.0` `main`, PR #17 merge) | https://github.com/mkduncan/Media-Player/actions/runs/48906825633 | 3/3 | `555/555` passed (`0` skipped); `78.19%` lines / `66.26%` branches (`MediaPlayer` `82.65%`/`69.58%`); `21/21` floors; `windows-2025` 3-session UIA (`ALL_UIA_CHECKS_PASSED=True`, forced high-contrast session `FOCUS_VERIFIED=5`); `0` advisories |
+| 2026-12-11 | `d4c992c` | CodeQL (`v1.4.0` `main`, PR #17 merge) | https://github.com/mkduncan/Media-Player/actions/runs/48906825530 | 1/1 | `0` open alerts |
+| 2026-12-11 | `d4c992c` | Release (`v1.4.0`) | https://github.com/mkduncan/Media-Player/actions/runs/48908742092 | 1/1 | `555/555` passed (`0` skipped); `78.19%` lines / `66.26%` branches; `21/21` floors; `windows-2025` 3-session UIA `PASS`; ZIP (`204,470,816` bytes) `sha256:3ae5e3e7...` == `SHA256SUMS.txt` + SLSA attestation |
 
 ---
 

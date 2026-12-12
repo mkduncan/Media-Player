@@ -491,7 +491,7 @@ namespace MediaPlayer.Tests
 				Assert.True(defaults.FaceAnalysisShowBoxes);
 				Assert.True(defaults.PlayOnAdd);
 				Assert.Equal(string.Empty, defaults.PlaylistFilterSearch);
-				Assert.Equal("5", defaults.SettingsVersion);
+				Assert.Equal("6", defaults.SettingsVersion);
 				var dto = new PlaylistSortEntryDto();
 				Assert.Equal(string.Empty, dto.ColumnKey);
 				Assert.Equal("Ascending", dto.Order);

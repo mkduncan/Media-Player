@@ -201,6 +201,8 @@ namespace MediaPlayer.Tests
 				Assert.Contains(mainUrl, notes);
 				Assert.Contains("Clean-profile Windows UI Automation check", notes);
 				Assert.Contains("3 sessions:", notes);
+				Assert.Contains("schema v5 / settings v6", notes);
+				Assert.Contains("Picture & Sound", notes);
 				Assert.Contains("a forced high-contrast session", notes);
 				Assert.Contains("focus landing on 5 interactive controls", notes);
 				Assert.Contains("555/555 passed (0 skipped)", notes);

@@ -74,7 +74,7 @@ namespace MediaPlayer.Tests
 		public void KeyboardShortcuts_ListsAllDocumentedShortcutsWithoutDuplicates_AndMatchesReadmeTable()
 		{
 			var shortcuts = MainForm.KeyboardShortcuts;
-			Assert.Equal(19, shortcuts.Count);
+			Assert.Equal(22, shortcuts.Count);
 			Assert.All(shortcuts, s =>
 			{
 				Assert.False(string.IsNullOrWhiteSpace(s.Group));
@@ -194,8 +194,12 @@ namespace MediaPlayer.Tests
 					Assert.Contains(Keys.Control | Keys.Shift | Keys.O, menuKeys);
 					Assert.Contains(Keys.Control | Keys.L, menuKeys);
 					Assert.Contains(Keys.Control | Keys.S, menuKeys);
+					Assert.Contains(Keys.Control | Keys.E, menuKeys);
 					Assert.Contains(Keys.F11, menuKeys);
 					Assert.Contains(Keys.F1, menuKeys);
+
+					AssertKeyHandled(Keys.Control | Keys.Shift | Keys.N);
+					AssertKeyHandled(Keys.Control | Keys.Shift | Keys.P);
 
 					// Ctrl+F focuses the filter search input (handled in OnMainFormKeyDown or ProcessCmdKey).
 					var ctrlF = new KeyEventArgs(Keys.Control | Keys.F);
