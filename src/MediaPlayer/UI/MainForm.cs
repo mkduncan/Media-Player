@@ -67,6 +67,14 @@ namespace MediaPlayer
 		private float _playbackRate = 1.0f;
 		private bool _isMuted;
 		private bool _playOnAdd = true;
+		private bool _resumePlayback = true;
+		private PictureAdjustments _pictureAdjustments = new();
+		private EqualizerSettings _equalizerSettings = new();
+		private string? _activeMediaFilePath;
+		private long _lastKnownPositionMs;
+		private long _lastKnownDurationMs;
+		private long _pendingResumePositionMs;
+		private long _lastPositionSavedTick;
 		private bool _isClosing;
 		private int _volumeBeforeMute = Constants.DefaultVolumePercent;
 		private float _scaleFactor = 1.0f;
@@ -159,6 +167,9 @@ namespace MediaPlayer
 		private ToolStripMenuItem _audioNormLoudnessItem = null!;
 		private ToolStripMenuItem _subtitleTrackMenu = null!;
 		private ToolStripMenuItem _audioTrackMenu = null!;
+		private ToolStripMenuItem _chaptersMenu = null!;
+		private ToolStripMenuItem _pictureAndSoundMenuItem = null!;
+		private ToolStripMenuItem _resumePlaybackMenuItem = null!;
 		private ToolStripMenuItem _rotation0Item = null!;
 		private ToolStripMenuItem _rotation90Item = null!;
 		private ToolStripMenuItem _rotation180Item = null!;
@@ -450,6 +461,7 @@ namespace MediaPlayer
 			});
 
 			var playbackMenu = new ToolStripMenuItem("&Playback");
+			playbackMenu.DropDownOpening += (_, __) => SyncChaptersMenuVisibility();
 			playbackMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Play/Pause", null, async (_, __) => await TogglePlayPauseAsync())
 			{
 				ShortcutKeys = Keys.Control | Keys.P,
@@ -466,6 +478,13 @@ namespace MediaPlayer
 			{
 				ShortcutKeys = Keys.Control | Keys.B,
 			}, IconType.Previous));
+			_chaptersMenu = new ToolStripMenuItem("Chapters")
+			{
+				Visible = false,
+				AccessibleName = "Chapters"
+			};
+			_chaptersMenu.DropDownItems.Add(new ToolStripMenuItem("(No chapters)") { Enabled = false });
+			_chaptersMenu.DropDownOpening += (_, __) => PopulateChaptersMenu();
 			var audioMenu = WithIcon(new ToolStripMenuItem("Audio Normalization"), IconType.AudioLevels);
 			_audioNormNoneItem = new ToolStripMenuItem("None", null, async (_, __) => await ApplyAudioNormalizationAsync(AudioNormalizationMode.None));
 			_audioNormPeakItem = new ToolStripMenuItem("Volume normalizer", null, async (_, __) => await ApplyAudioNormalizationAsync(AudioNormalizationMode.Peak));
@@ -484,6 +503,7 @@ namespace MediaPlayer
 			_rotation270Item = new ToolStripMenuItem("270°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate270));
 			rotationMenu.DropDownItems.AddRange(new ToolStripItem[] { _rotation0Item, _rotation90Item, _rotation180Item, _rotation270Item });
 			playbackMenu.DropDownItems.Add(new ToolStripSeparator());
+			playbackMenu.DropDownItems.Add(_chaptersMenu);
 			playbackMenu.DropDownItems.Add(_subtitleTrackMenu);
 			playbackMenu.DropDownItems.Add(_audioTrackMenu);
 			playbackMenu.DropDownItems.Add(audioMenu);
@@ -502,6 +522,22 @@ namespace MediaPlayer
 				speedMenu.DropDownItems.Add(item);
 			}
 			playbackMenu.DropDownItems.Add(speedMenu);
+			_pictureAndSoundMenuItem = new ToolStripMenuItem("Picture && Sound...", null, (_, __) => BeginInvoke(ShowPictureAndSoundDialog))
+			{
+				ShortcutKeys = Keys.Control | Keys.E,
+				AccessibleName = "Picture & Sound..."
+			};
+			playbackMenu.DropDownItems.Add(_pictureAndSoundMenuItem);
+			_resumePlaybackMenuItem = new ToolStripMenuItem("Resume Playback", null, (_, __) =>
+			{
+				_resumePlayback = _resumePlaybackMenuItem.Checked;
+				RequestSaveUserSettings();
+			})
+			{
+				CheckOnClick = true,
+				Checked = true,
+				AccessibleName = "Resume Playback"
+			};
 			_playOnAddMenuItem = new ToolStripMenuItem("Play When Adding Files", null, (_, __) =>
 			{
 				_playOnAdd = _playOnAddMenuItem.Checked;
@@ -512,6 +548,7 @@ namespace MediaPlayer
 				Checked = true
 			};
 			playbackMenu.DropDownItems.Add(new ToolStripSeparator());
+			playbackMenu.DropDownItems.Add(_resumePlaybackMenuItem);
 			playbackMenu.DropDownItems.Add(_playOnAddMenuItem);
 
 			var viewMenu = new ToolStripMenuItem("&View");
@@ -1517,6 +1554,9 @@ namespace MediaPlayer
 			_rotation90Item.Checked = _videoRotation == VideoRotation.Rotate90;
 			_rotation180Item.Checked = _videoRotation == VideoRotation.Rotate180;
 			_rotation270Item.Checked = _videoRotation == VideoRotation.Rotate270;
+			_resumePlaybackMenuItem.Checked = _resumePlayback;
+			_playOnAddMenuItem.Checked = _playOnAdd;
+			SyncChaptersMenuVisibility();
 		}
 
 		private void SetTheme(UITheme theme)
@@ -1540,6 +1580,7 @@ namespace MediaPlayer
 		private void OnFormClosing(object? sender, FormClosingEventArgs e)
 		{
 			_isClosing = true;
+			PersistActivePlaybackPositionSync();
 			SaveUserSettings();
 			_formCts.Cancel();
 			_backgroundWork?.CancelAll();

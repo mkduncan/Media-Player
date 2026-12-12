@@ -41,6 +41,7 @@ if ($PSVersionTable.PSEdition -ne 'Desktop') {
 
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName System.Windows.Forms
 
 Add-Type -ReferencedAssemblies @('UIAutomationClient', 'UIAutomationTypes') -TypeDefinition @"
 using System;
@@ -396,6 +397,45 @@ function Close-Cleanly([System.Diagnostics.Process]$Proc, [IntPtr]$Hwnd) {
     }
 }
 
+function Test-FocusInSubtree {
+    param(
+        [System.Windows.Automation.AutomationElement]$Target,
+        [System.Windows.Automation.TreeWalker]$ControlWalker,
+        [int]$ProcessId,
+        [string]$ExpectedName
+    )
+    $focused = $null
+    try {
+        $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+    }
+    catch {
+        return $null
+    }
+    if (-not $focused) { return $null }
+    try {
+        if ($focused.Current.ProcessId -ne $ProcessId) { return $null }
+        if (-not [string]::IsNullOrWhiteSpace($ExpectedName) -and $focused.Current.Name -eq $ExpectedName) {
+            return $focused
+        }
+    }
+    catch {
+        return $null
+    }
+    $cursor = $focused
+    for ($depth = 0; $depth -lt 4 -and $cursor; $depth++) {
+        try {
+            if ([System.Windows.Automation.Automation]::Compare($cursor, $Target)) {
+                return $focused
+            }
+            $cursor = $ControlWalker.GetParent($cursor)
+        }
+        catch {
+            break
+        }
+    }
+    return $null
+}
+
 $workRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("mp_uia_" + [Guid]::NewGuid().ToString('N'))
 $s1Profile = Join-Path $workRoot 's1_profile'
 $s2Profile = Join-Path $workRoot 's2_profile'
@@ -483,6 +523,166 @@ try {
         throw "Could not find UIA Seek Slider control."
     }
 
+    # Verify Playback menu items (Chapters hidden without chaptered media; Resume Playback & Picture & Sound named/focusable)
+    $playbackTop = Find-TopMenuItem -MainEl $main1 -TopMenuName 'Playback'
+    if (-not $playbackTop) {
+        throw "Top menu item 'Playback' not found in Session 1 UIA tree."
+    }
+    $pbExpandPat = $null
+    if ($playbackTop.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pbExpandPat)) {
+        $pbExpandPat.Expand()
+    }
+    else {
+        $pbInvPat = $null
+        if ($playbackTop.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pbInvPat)) {
+            $pbInvPat.Invoke()
+        }
+    }
+    $resumeMenuItem = $null
+    $picSoundMenuItem = $null
+    $chaptersMenuItem = $null
+    $menuDeadline = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $menuDeadline) {
+        $resumeMenuItem = Find-MenuItemInProcess -MainEl $main1 -TopMenuItem $playbackTop -MainHwnd $hwnd1 -ProcessId $p1.Id -TargetName 'Resume Playback'
+        $picSoundMenuItem = Find-MenuItemInProcess -MainEl $main1 -TopMenuItem $playbackTop -MainHwnd $hwnd1 -ProcessId $p1.Id -TargetName 'Picture & Sound...'
+        $chaptersMenuItem = Find-MenuItemInProcess -MainEl $main1 -TopMenuItem $playbackTop -MainHwnd $hwnd1 -ProcessId $p1.Id -TargetName 'Chapters'
+        if ($resumeMenuItem -and $picSoundMenuItem) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $resumeMenuItem -or -not $resumeMenuItem.Current.IsEnabled -or -not $resumeMenuItem.Current.IsKeyboardFocusable) {
+        throw "Playback > 'Resume Playback' missing, disabled, or not keyboard focusable."
+    }
+    if (-not $picSoundMenuItem -or -not $picSoundMenuItem.Current.IsEnabled -or -not $picSoundMenuItem.Current.IsKeyboardFocusable) {
+        throw "Playback > 'Picture & Sound...' missing, disabled, or not keyboard focusable."
+    }
+    if ($chaptersMenuItem) {
+        throw "Playback > 'Chapters' should remain hidden when no chaptered media is loaded."
+    }
+    if ($pbExpandPat) {
+        try { $pbExpandPat.Collapse() } catch { }
+    }
+    Start-Sleep -Milliseconds 100
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd1)
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    Start-Sleep -Milliseconds 150
+
+    # Open Picture & Sound dialog via keyboard (Ctrl+E), verify all 19 controls + focus + Esc close
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd1)
+    [System.Windows.Forms.SendKeys]::SendWait('^e')
+
+    $picDlgWin = $null
+    $dlgDeadline = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $dlgDeadline) {
+        $picDlgWin = [UiaWin32Helper]::GetVisibleWindowsForProcess($p1.Id) |
+            Where-Object { $_.Hwnd -ne $hwnd1 -and $_.Title -eq 'Picture & Sound' } |
+            Select-Object -First 1
+        if ($picDlgWin) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $picDlgWin) {
+        throw "Ctrl+E did not open 'Picture & Sound' dialog within 10s."
+    }
+
+    $picDlgEl = [System.Windows.Automation.AutomationElement]::FromHandle($picDlgWin.Hwnd)
+    if (-not $picDlgEl) {
+        throw "Failed to attach UIA element to 'Picture & Sound' dialog."
+    }
+
+    $dlgInteractiveTypes = $interactiveTypes + @([System.Windows.Automation.ControlType]::CheckBox)
+    $dlgAll = $picDlgEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    $dlgUnnamed = New-Object System.Collections.Generic.List[string]
+    $dlgByName = @{}
+    foreach ($el in $dlgAll) {
+        $ct = $el.Current.ControlType
+        if ($dlgInteractiveTypes -notcontains $ct) { continue }
+        $parent = $null
+        try { $parent = $walker.GetParent($el) } catch { }
+        if ($parent -and $parent.Current.ControlType -eq [System.Windows.Automation.ControlType]::ScrollBar) {
+            continue
+        }
+        $elName = [string]$el.Current.Name
+        if ([string]::IsNullOrWhiteSpace($elName)) {
+            $dlgUnnamed.Add("$($ct.ProgrammaticName) (AutomationId=$($el.Current.AutomationId), Class=$($el.Current.ClassName))")
+            continue
+        }
+        if (-not $dlgByName.ContainsKey($elName)) {
+            $dlgByName[$elName] = New-Object System.Collections.Generic.List[System.Windows.Automation.AutomationElement]
+        }
+        $dlgByName[$elName].Add($el)
+    }
+    if ($dlgUnnamed.Count -gt 0) {
+        throw "Found $($dlgUnnamed.Count) unnamed UIA interactive control(s) in Picture & Sound dialog: $($dlgUnnamed -join '; ')"
+    }
+
+    $requiredPicSoundControls = @(
+        'Brightness',
+        'Contrast',
+        'Saturation',
+        'Gamma',
+        'Enable Equalizer',
+        'Equalizer preset',
+        'Equalizer preamp',
+        'Equalizer 60 Hz',
+        'Equalizer 170 Hz',
+        'Equalizer 310 Hz',
+        'Equalizer 600 Hz',
+        'Equalizer 1 kHz',
+        'Equalizer 3 kHz',
+        'Equalizer 6 kHz',
+        'Equalizer 12 kHz',
+        'Equalizer 14 kHz',
+        'Equalizer 16 kHz',
+        'Reset Picture and Sound',
+        'Close'
+    )
+    $picSoundFocusables = @{}
+    foreach ($reqName in $requiredPicSoundControls) {
+        if (-not $dlgByName.ContainsKey($reqName)) {
+            throw "Required Picture & Sound control '$reqName' missing from UIA tree."
+        }
+        $target = $dlgByName[$reqName] | Where-Object { $_.Current.IsEnabled -and $_.Current.IsKeyboardFocusable } | Select-Object -First 1
+        if (-not $target) {
+            throw "Required Picture & Sound control '$reqName' is disabled or not keyboard focusable."
+        }
+        $picSoundFocusables[$reqName] = $target
+    }
+
+    [void][UiaWin32Helper]::SetForegroundWindow($picDlgWin.Hwnd)
+    Start-Sleep -Milliseconds 100
+    $picSoundFocusTargets = @('Brightness', 'Enable Equalizer', 'Equalizer preset', 'Reset Picture and Sound', 'Close')
+    $picSoundFocusCount = 0
+    foreach ($fn in $picSoundFocusTargets) {
+        $ft = $picSoundFocusables[$fn]
+        $ft.SetFocus()
+        $fDeadline = (Get-Date).AddMilliseconds(1500)
+        $landed = $null
+        while ((Get-Date) -lt $fDeadline) {
+            $landed = Test-FocusInSubtree -Target $ft -ControlWalker $walker -ProcessId $p1.Id -ExpectedName $fn
+            if ($landed) { break }
+            Start-Sleep -Milliseconds 25
+        }
+        if (-not $landed) {
+            throw "Focus did not land on Picture & Sound control '$fn'."
+        }
+        $picSoundFocusCount++
+    }
+
+    [void][UiaWin32Helper]::SetForegroundWindow($picDlgWin.Hwnd)
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    $dlgCloseDeadline = [DateTime]::UtcNow.AddSeconds(10)
+    $dlgClosed = $false
+    while ([DateTime]::UtcNow -lt $dlgCloseDeadline) {
+        $still = [UiaWin32Helper]::GetVisibleWindowsForProcess($p1.Id) | Where-Object { $_.Hwnd -eq $picDlgWin.Hwnd }
+        if (-not $still) {
+            $dlgClosed = $true
+            break
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $dlgClosed) {
+        throw "Picture & Sound dialog did not close cleanly after Esc within 10s."
+    }
+
     Close-Cleanly -Proc $p1 -Hwnd $hwnd1
 
     $s1DbPath = Join-Path $s1Profile 'playlist.db'
@@ -493,13 +693,20 @@ try {
     }
 
     $userVer = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('PRAGMA user_version').fetchone()[0])")
-    if ($userVer -ne 4) {
-        throw "Expected playlist.db user_version == 4, got $userVer."
+    if ($userVer -ne 5) {
+        throw "Expected playlist.db user_version == 5, got $userVer."
+    }
+    $posTableExists = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM sqlite_master WHERE type=? AND name=?', ('table', 'PlaybackPositions')).fetchone()[0])")
+    if ($posTableExists -ne 1) {
+        throw "Expected PlaybackPositions table in playlist.db."
     }
 
     $s1Settings = Get-Content -Path $s1SettingsPath -Encoding UTF8 | ConvertFrom-Json
-    if ([string]$s1Settings.SettingsVersion -ne '5') {
-        throw "Expected SettingsVersion == '5', got '$($s1Settings.SettingsVersion)'."
+    if ([string]$s1Settings.SettingsVersion -ne '6') {
+        throw "Expected SettingsVersion == '6', got '$($s1Settings.SettingsVersion)'."
+    }
+    if ($s1Settings.ResumePlayback -ne $true) {
+        throw "Expected ResumePlayback=true on fresh first run."
     }
     if ($s1Settings.FaceAnalysisEnabled -ne $false -or $s1Settings.FaceAnalysisConsentAccepted -ne $false) {
         throw "Expected FaceAnalysisEnabled=false and FaceAnalysisConsentAccepted=false on fresh first run."
@@ -510,7 +717,7 @@ try {
         throw "Expected 0 model downloads on first run without consent, found $modelsCount file(s)."
     }
 
-    Write-UiaLog "S1_PASS=True EXIT=0 USER_VER=$userVer SETTINGS_VER=$($s1Settings.SettingsVersion) CONSENT=$($s1Settings.FaceAnalysisConsentAccepted) FACE_ON=$($s1Settings.FaceAnalysisEnabled) MODELS_COUNT=$modelsCount UIA_CHECKED=$checked UIA_UNNAMED=0 SEEK_SLIDER=$seekSliderFound SEEK_PATTERNS=$seekPatterns"
+    Write-UiaLog "S1_PASS=True EXIT=0 USER_VER=$userVer SETTINGS_VER=$($s1Settings.SettingsVersion) RESUME=$($s1Settings.ResumePlayback) CONSENT=$($s1Settings.FaceAnalysisConsentAccepted) FACE_ON=$($s1Settings.FaceAnalysisEnabled) MODELS_COUNT=$modelsCount UIA_CHECKED=$checked UIA_UNNAMED=0 PIC_SOUND_UIA=$($requiredPicSoundControls.Count) PIC_SOUND_FOCUS=$picSoundFocusCount SEEK_SLIDER=$seekSliderFound SEEK_PATTERNS=$seekPatterns"
 
     # ================================================================
     # Session 2: Consent decline/accept, SFace-only default scan, DPAPI, Clear Playlist & Clear Face Data
@@ -754,45 +961,6 @@ try {
 
     [void][UiaWin32Helper]::SetForegroundWindow($hwnd3)
     Start-Sleep -Milliseconds 100
-
-    function Test-FocusInSubtree {
-        param(
-            [System.Windows.Automation.AutomationElement]$Target,
-            [System.Windows.Automation.TreeWalker]$ControlWalker,
-            [int]$ProcessId,
-            [string]$ExpectedName
-        )
-        $focused = $null
-        try {
-            $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
-        }
-        catch {
-            return $null
-        }
-        if (-not $focused) { return $null }
-        try {
-            if ($focused.Current.ProcessId -ne $ProcessId) { return $null }
-            if (-not [string]::IsNullOrWhiteSpace($ExpectedName) -and $focused.Current.Name -eq $ExpectedName) {
-                return $focused
-            }
-        }
-        catch {
-            return $null
-        }
-        $cursor = $focused
-        for ($depth = 0; $depth -lt 4 -and $cursor; $depth++) {
-            try {
-                if ([System.Windows.Automation.Automation]::Compare($cursor, $Target)) {
-                    return $focused
-                }
-                $cursor = $ControlWalker.GetParent($cursor)
-            }
-            catch {
-                break
-            }
-        }
-        return $null
-    }
 
     $focusTargets = @('Playlist metadata filter', 'Play', 'Seek', 'Volume', 'Playlist')
     $focusVerifiedCount = 0

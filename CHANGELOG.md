@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-12
+
+### Added
+- **Playback-position resume (`playlist.db` `user_version = 5`, `PlaybackResumePolicy`, `Playback > Resume Playback`)**: stores per-file resume positions in the new `PlaybackPositions` table with a tested `v4 -> v5` schema migration, resumes automatically when reopening a file (skipping the first 5 seconds and last 5% of duration), clears completed files on `EndReached`, can be toggled via **Playback > Resume Playback** (on by default), and can be cleared via **Tools > Clean Cache...**.
+- **Chapter navigation (`Playback > Chapters`, `Ctrl+Shift+N` / `Ctrl+Shift+P`)**: exposes Next Chapter, Previous Chapter, and a full clickable chapter list backed by LibVLC `FullChapterDescriptions`, automatically hides the submenu when the loaded media has no chapters, and adds non-colliding shortcuts.
+- **Picture & Sound controls (`PictureAndSoundForm`, `Playback > Picture & Sound...`, `Ctrl+E`, `SettingsVersion = 6`)**: single accessible dialog combining LibVLC video adjust filters (**Brightness**, **Contrast**, **Saturation**, **Gamma**) and a **10-band graphic equalizer** with LibVLC presets and **Reset**, persisted cleanly in `settings.json` with `v5 -> v6` migration.
+- **Automated chapter/resume & UIA verification (`PlaybackFeatures150Tests`, `ChapterAndResumeIntegrationTests`, `tools/Test-CleanProfileUia.ps1`)**: unit tests for resume policy, DB `v5` migration, and settings `v6` round-trip; FFmpeg-generated 3-chapter MKV live LibVLC integration test in CI/release builds; and extended Session 1 UIA checks covering `Playback` menu visibility, `Ctrl+E` -> `Picture & Sound` (19 named focusable controls, focus landing on 5 controls, `Esc` close), `user_version = 5`, and `SettingsVersion = 6`.
+
+### Changed
+- **Documentation & workflows (`README.md`, `docs/accessibility.md`, `docs/CONFORMANCE.md`, `tools/Get-ReleaseNotes.ps1`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`)**: removed the closed playback limits from `README.md`, documented the new shortcuts (`Ctrl+Shift+N`, `Ctrl+Shift+P`, `Ctrl+E`), installed pinned FFmpeg 7.1.1 before CI/release `dotnet test` steps, and updated release notes generation to describe the `user_version = 5` / `SettingsVersion = 6` UIA verification.
+
 ## [1.4.0] - 2026-12-11
 
 ### Added

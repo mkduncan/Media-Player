@@ -17,7 +17,7 @@ dotnet test MediaPlayer.sln
 ```
 
 - The build must finish with 0 warnings (`TreatWarningsAsErrors` is enabled).
-- All tests must pass (395 test methods / 555 test cases, 0 skipped; keep coverage growing).
+- All tests must pass (401 test methods / 570 test cases, 0 skipped; keep coverage growing).
 - For UI or playback changes, also run the app (`dotnet run --project src/MediaPlayer`) and exercise the change manually, since unit tests do not cover live LibVLC rendering.
 
 ## Core Invariants
@@ -27,7 +27,7 @@ dotnet test MediaPlayer.sln
 - **Playback seam & serialization.** Route playback operations through `IPlaybackBackend` (`LibVlcPlaybackBackend` in production) and serialize transport, reload, and seek actions (including drag seeks) through `RunPlaybackActionAsync` / `_playbackSemaphore`.
 - **Playlist state locking.** Hold `_stateLock` only to read or mutate `_playlist`, `_currentIndex`, `_playerState`, shuffle state, `_playlistPathIndex`, or `_sortStack`. Never hold `_stateLock` across an `await` or UI call. Mutate the sort stack through `ChangeSortStack`.
 - **Play order equals view order.** Sorting reorders `_playlist` directly (do not attach a `ListViewItemSorter`), and Next/Previous follow the active filtered view when a search filter is applied.
-- **Atomic writes & DB schema versioning.** Write settings, playlists, and thumbnails to a sibling temp file and move into place. Persist settings through debounced `RequestSaveUserSettings`. Keep `playlist.db` `PRAGMA user_version` (currently `4`) and `MediaFiles` synchronized with Add/Remove/Clear/Startup restore (never deleting stored `FaceSubjects` on Clear/Open Playlist); encrypt stored face embeddings with Win32 `CryptProtectData` P/Invoke (`CurrentUser`, re-encrypting legacy plaintext blobs on `v4` upgrade).
+- **Atomic writes & DB schema versioning.** Write settings, playlists, and thumbnails to a sibling temp file and move into place. Persist settings through debounced `RequestSaveUserSettings`. Keep `playlist.db` `PRAGMA user_version` (currently `5`) and `MediaFiles`/`PlaybackPositions` synchronized with Add/Remove/Clear/Startup restore and Clean Cache (never deleting stored `FaceSubjects` on Clear/Open Playlist); encrypt stored face embeddings with Win32 `CryptProtectData` P/Invoke (`CurrentUser`, re-encrypting legacy plaintext blobs on `v4` upgrade).
 - **Safe child processes.** Resolve `ffmpeg.exe` / `ffprobe.exe` strictly from absolute local `PATH` entries via `FfmpegBinaryResolver` (never CWD or `ffmpeg.config.json`) and pass arguments through `FfmpegProcessRunner` using `ProcessStartInfo.ArgumentList` rather than interpolated shell strings.
 - **Fail-closed models & privacy.** Every ONNX model load enforces `FaceOnnxModelManager.IsVerifiedModel`; default scans use MIT YuNet + Apache-2.0 SFace; live analysis captures frames strictly in memory (`CaptureFrameInMemory`) without writing snapshot files to disk; first-use consent is required before any model download or scan.
 - **Shortcuts.** Keep `MainForm.KeyboardShortcuts` (displayed in the `F1` dialog) in sync with every shortcut.

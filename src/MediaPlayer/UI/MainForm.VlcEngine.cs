@@ -29,13 +29,19 @@ namespace MediaPlayer
 				UiHelpers.SafeInvoke(this, () => _ = MediaPlayer_EncounteredErrorAsync(), "EncounteredError");
 			};
 			_playbackBackend.Buffering += (_, __) => PostPlayerStateFromCallback(PlayerState.Buffering);
-			_playbackBackend.LengthChanged += (_, __) => UpdatePlaybackUi();
+			_playbackBackend.LengthChanged += (_, __) =>
+			{
+				UiHelpers.SafeInvoke(this, OnBackendLengthResolved, "LengthChanged");
+				UpdatePlaybackUi();
+			};
 			_playbackBackend.TimeChanged += (_, timeMs) =>
 			{
 				// Real progress ends a run of decode failures.
 				if (timeMs > 2000) Volatile.Write(ref _consecutivePlaybackErrors, 0);
 				UpdatePlaybackUi();
 			};
+			_playbackBackend.ChapterChanged += (_, __) => UiHelpers.SafeInvoke(this, SyncChaptersMenuVisibility, "ChapterChanged");
+			_playbackBackend.Playing += (_, __) => UiHelpers.SafeInvoke(this, OnBackendPlayingStarted, "PlayingStarted");
 		}
 
 		internal void PostPlayerStateFromCallback(PlayerState state)
@@ -48,6 +54,8 @@ namespace MediaPlayer
 		{
 			_libVLC = new LibVLC(VlcMediaOptions.BuildLibVlcStartupArguments(normalizationMode));
 			_playbackBackend = new LibVlcPlaybackBackend(_libVLC, () => Volatile.Read(ref _videoViewHandle));
+			_playbackBackend.ApplyPictureAdjustments(_pictureAdjustments);
+			_playbackBackend.ApplyEqualizer(_equalizerSettings);
 			_mediaPlayer = _playbackBackend.NativePlayer;
 			WireMediaPlayerEvents();
 			return true;

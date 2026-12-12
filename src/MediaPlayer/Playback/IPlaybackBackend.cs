@@ -31,9 +31,17 @@ namespace MediaPlayer
 		string? AspectRatio { get; set; }
 		int SubtitleTrackId { get; set; }
 		int AudioTrackId { get; set; }
+		int ChapterCount { get; }
+		int Chapter { get; set; }
 
 		IReadOnlyList<MediaTrackInfo> GetSubtitleTracks();
 		IReadOnlyList<MediaTrackInfo> GetAudioTracks();
+		IReadOnlyList<MediaChapterInfo> GetChapters();
+		bool NextChapter();
+		bool PreviousChapter();
+		void ApplyPictureAdjustments(PictureAdjustments adjustments);
+		void ApplyEqualizer(EqualizerSettings settings);
+		IReadOnlyList<EqualizerPresetInfo> GetEqualizerPresets();
 
 		bool Play();
 		void Pause();
@@ -53,6 +61,7 @@ namespace MediaPlayer
 		event EventHandler? Buffering;
 		event EventHandler? LengthChanged;
 		event EventHandler<long>? TimeChanged;
+		event EventHandler<int>? ChapterChanged;
 	}
 
 	internal sealed class LibVlcPlaybackBackend : IPlaybackBackend
@@ -81,6 +90,10 @@ namespace MediaPlayer
 		private readonly Func<IntPtr>? _getVideoWindowHandle;
 		private Media? _currentMedia;
 		private readonly object _mediaLock = new();
+		private PictureAdjustments _activePicture = new();
+		private EqualizerSettings _activeEqualizerSettings = new();
+		private Equalizer? _activeEqualizer;
+		private IReadOnlyList<EqualizerPresetInfo>? _cachedEqualizerPresets;
 		private bool _disposed;
 
 		public LibVlcPlaybackBackend(LibVLC libVlc, Func<IntPtr>? getVideoWindowHandle = null)
@@ -89,13 +102,19 @@ namespace MediaPlayer
 			_getVideoWindowHandle = getVideoWindowHandle;
 			_player = new VlcMediaPlayer(_libVlc);
 			_player.EndReached += (_, _) => EndReached?.Invoke(this, EventArgs.Empty);
-			_player.Playing += (_, _) => Playing?.Invoke(this, EventArgs.Empty);
+			_player.Playing += (_, _) =>
+			{
+				ApplyActivePictureCore();
+				ApplyActiveEqualizerCore();
+				Playing?.Invoke(this, EventArgs.Empty);
+			};
 			_player.Paused += (_, _) => Paused?.Invoke(this, EventArgs.Empty);
 			_player.Stopped += (_, _) => Stopped?.Invoke(this, EventArgs.Empty);
 			_player.EncounteredError += (_, _) => EncounteredError?.Invoke(this, EventArgs.Empty);
 			_player.Buffering += (_, _) => Buffering?.Invoke(this, EventArgs.Empty);
 			_player.LengthChanged += (_, _) => LengthChanged?.Invoke(this, EventArgs.Empty);
 			_player.TimeChanged += (_, e) => TimeChanged?.Invoke(this, e.Time);
+			_player.ChapterChanged += (_, e) => ChapterChanged?.Invoke(this, e.Chapter);
 		}
 
 		public VlcMediaPlayer? NativePlayer => _player;
@@ -146,6 +165,154 @@ namespace MediaPlayer
 		{
 			get => _disposed ? -1 : _player.AudioTrack;
 			set { if (!_disposed) _player.SetAudioTrack(value); }
+		}
+
+		public int ChapterCount => _disposed ? 0 : Math.Max(0, _player.ChapterCount);
+
+		public int Chapter
+		{
+			get => _disposed ? -1 : _player.Chapter;
+			set { if (!_disposed && value >= 0) _player.Chapter = value; }
+		}
+
+		public IReadOnlyList<MediaChapterInfo> GetChapters()
+		{
+			if (_disposed) return Array.Empty<MediaChapterInfo>();
+			var count = _player.ChapterCount;
+			if (count <= 0) return Array.Empty<MediaChapterInfo>();
+			var descs = _player.FullChapterDescriptions(-1);
+			if (descs == null || descs.Length == 0)
+			{
+				var fallback = new List<MediaChapterInfo>(count);
+				for (int i = 0; i < count; i++)
+				{
+					fallback.Add(new MediaChapterInfo(i, $"Chapter {i + 1}", 0, 0));
+				}
+				return fallback;
+			}
+			var list = new List<MediaChapterInfo>(descs.Length);
+			for (int i = 0; i < descs.Length; i++)
+			{
+				var d = descs[i];
+				var name = string.IsNullOrWhiteSpace(d.Name) ? $"Chapter {i + 1}" : d.Name.Trim();
+				list.Add(new MediaChapterInfo(i, name, Math.Max(0L, d.TimeOffset), Math.Max(0L, d.Duration)));
+			}
+			return list;
+		}
+
+		public bool NextChapter()
+		{
+			if (_disposed || _player.ChapterCount <= 0) return false;
+			_player.NextChapter();
+			return true;
+		}
+
+		public bool PreviousChapter()
+		{
+			if (_disposed || _player.ChapterCount <= 0) return false;
+			_player.PreviousChapter();
+			return true;
+		}
+
+		public void ApplyPictureAdjustments(PictureAdjustments adjustments)
+		{
+			if (_disposed) return;
+			_activePicture = (adjustments ?? new PictureAdjustments()).CloneSanitized();
+			ApplyActivePictureCore();
+		}
+
+		private void ApplyActivePictureCore()
+		{
+			if (_disposed) return;
+			try
+			{
+				bool enable = !_activePicture.IsDefault;
+				_player.SetAdjustInt(VideoAdjustOption.Enable, enable ? 1 : 0);
+				if (enable)
+				{
+					_player.SetAdjustFloat(VideoAdjustOption.Brightness, _activePicture.Brightness);
+					_player.SetAdjustFloat(VideoAdjustOption.Contrast, _activePicture.Contrast);
+					_player.SetAdjustFloat(VideoAdjustOption.Saturation, _activePicture.Saturation);
+					_player.SetAdjustFloat(VideoAdjustOption.Gamma, _activePicture.Gamma);
+				}
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Debug, $"Apply picture adjustments: {ex.Message}");
+			}
+		}
+
+		public void ApplyEqualizer(EqualizerSettings settings)
+		{
+			if (_disposed) return;
+			_activeEqualizerSettings = (settings ?? new EqualizerSettings()).CloneSanitized();
+			ApplyActiveEqualizerCore();
+		}
+
+		private void ApplyActiveEqualizerCore()
+		{
+			if (_disposed) return;
+			try
+			{
+				if (!_activeEqualizerSettings.Enabled)
+				{
+					_player.UnsetEqualizer();
+					_activeEqualizer?.Dispose();
+					_activeEqualizer = null;
+					return;
+				}
+
+				var eq = new Equalizer();
+				eq.SetPreamp(_activeEqualizerSettings.PreampDb);
+				int bandCount = (int)Math.Min(eq.BandCount, _activeEqualizerSettings.BandGainsDb.Length);
+				for (uint i = 0; i < bandCount; i++)
+				{
+					eq.SetAmp(_activeEqualizerSettings.BandGainsDb[i], i);
+				}
+
+				_player.SetEqualizer(eq);
+				var old = _activeEqualizer;
+				_activeEqualizer = eq;
+				old?.Dispose();
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Debug, $"Apply equalizer: {ex.Message}");
+			}
+		}
+
+		public IReadOnlyList<EqualizerPresetInfo> GetEqualizerPresets()
+		{
+			if (_cachedEqualizerPresets != null) return _cachedEqualizerPresets;
+			try
+			{
+				using var probe = new Equalizer();
+				uint presetCount = probe.PresetCount;
+				uint bandCount = Math.Min((uint)EqualizerSettings.BandCount, probe.BandCount);
+				var list = new List<EqualizerPresetInfo>((int)presetCount);
+				for (uint i = 0; i < presetCount; i++)
+				{
+					var name = probe.PresetName(i) ?? $"Preset {i + 1}";
+					using var presetEq = new Equalizer(i);
+					var bands = new float[EqualizerSettings.BandCount];
+					for (uint b = 0; b < bandCount; b++)
+					{
+						bands[b] = Math.Clamp(presetEq.Amp(b), EqualizerSettings.MinDb, EqualizerSettings.MaxDb);
+					}
+					list.Add(new EqualizerPresetInfo(
+						i,
+						name,
+						Math.Clamp(presetEq.Preamp, EqualizerSettings.MinDb, EqualizerSettings.MaxDb),
+						bands));
+				}
+				_cachedEqualizerPresets = list;
+				return list;
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Debug, $"Enumerate equalizer presets: {ex.Message}");
+				return Array.Empty<EqualizerPresetInfo>();
+			}
 		}
 
 		public IReadOnlyList<MediaTrackInfo> GetSubtitleTracks()
@@ -296,12 +463,15 @@ namespace MediaPlayer
 		public event EventHandler? Buffering;
 		public event EventHandler? LengthChanged;
 		public event EventHandler<long>? TimeChanged;
+		public event EventHandler<int>? ChapterChanged;
 
 		public void Dispose()
 		{
 			if (_disposed) return;
 			_disposed = true;
 			DetachAndDisposeMedia();
+			try { _activeEqualizer?.Dispose(); } catch { }
+			_activeEqualizer = null;
 			try { _player.Dispose(); } catch { }
 		}
 	}

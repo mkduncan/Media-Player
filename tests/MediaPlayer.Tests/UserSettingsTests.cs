@@ -234,7 +234,7 @@ namespace MediaPlayer.Tests
 				File.WriteAllText(path, v4Json);
 
 				var loaded = UserSettings.LoadFromPath(path);
-				Assert.Equal("5", loaded.SettingsVersion);
+				Assert.Equal("6", loaded.SettingsVersion);
 				Assert.Equal(UITheme.Cyberpunk, loaded.Theme);
 				Assert.Equal(64, loaded.VolumePercent);
 				Assert.True(loaded.ShowExtendedPlaylistColumns);
@@ -278,7 +278,7 @@ namespace MediaPlayer.Tests
 				File.WriteAllText(path, json);
 
 				var loaded = UserSettings.LoadFromPath(path);
-				Assert.Equal("5", loaded.SettingsVersion);
+				Assert.Equal("6", loaded.SettingsVersion);
 				Assert.Equal(4, loaded.PlaylistColumnWidths.Count);
 				Assert.Equal(320, loaded.PlaylistColumnWidths["displayName"]);
 				Assert.Equal(110, loaded.PlaylistColumnWidths["duration"]);

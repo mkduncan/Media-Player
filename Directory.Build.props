@@ -28,7 +28,7 @@
 
   <!-- Product identity. Bump Version here and record the change in CHANGELOG.md. -->
   <PropertyGroup>
-    <Version>1.4.0</Version>
+    <Version>1.5.0</Version>
     <Product>Media Player</Product>
     <Company>mkduncan</Company>
     <Authors>mkduncan</Authors>

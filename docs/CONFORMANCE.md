@@ -1,6 +1,6 @@
 # Media Player Conformance Ledger
 
-Tracks every defect (`D-1..D-21`, `D-6b`, legacy plaintext, `N-1..N-13`) and every requirement item from the conformance audit (Appendix 1: player, library, playlists, persistence, accessibility, security; Appendix 2: face analysis, evaluation, privacy, models, licences; Part A: CI, licensing, features, release hygiene) through **`v1.3.3`**.
+Tracks every defect (`D-1..D-21`, `D-6b`, legacy plaintext, `N-1..N-13`) and every requirement item from the conformance audit (Appendix 1: player, library, playlists, persistence, accessibility, security; Appendix 2: face analysis, evaluation, privacy, models, licences; Part A: CI, licensing, features, release hygiene) through **`v1.5.0`**.
 
 **Rule 16 Status Vocabulary** (no other statuses are permitted):
 - `open` — not yet fixed or unverified with no code change landed
@@ -39,7 +39,7 @@ Tracks every defect (`D-1..D-21`, `D-6b`, legacy plaintext, `N-1..N-13`) and eve
 | D-17 | Startup SQLite quarantine notice overwritten by `"Ready"` / missing post-open recovery in delete/clear | `verified` | `6194d5c` | `Step6HardeningTests.MainForm_PreservesStartupDatabaseQuarantineNoticeAfterReady_AndDeleteClearRecoverFromCorruption_D17` (Run 6; Rule 17 revert `step6-rule17-revert.trx`) |
 | D-18 | Concurrent folder add and probe scans cancelled each other | `verified` | `6194d5c`, `742d4d1` | `Step6HardeningTests.ScanDirectoryAndAddPaths_QueueBehindActiveMediaScanWithoutCancellingFirst_D18_App1A5` (Run 6; Rule 17 revert `step6-rule17-d18-b12.trx`) |
 | D-19 | JSON playlist export over 16 MB silently stripped all metadata | `verified` | `6194d5c` | `Step6HardeningTests.PlaylistFilesSave_Exceeding16Mb_ThrowsInsteadOfSilentlyStrippingMetadata_D19` (Run 6; Rule 17 revert `step6-rule17-revert.trx`) |
-| D-20 | `SettingsVersion` stayed `"3"`, rewriting newer settings files as `"3"` | `verified` | `ecd8736`, `ae5fa9e` | `PrivacyAndDataLossTests.D20_UserSettings_BumpsVersionTo5_AndPreservesNewerFileVersionWithoutDowngrade` (bumped to `"4"` in v1.3.1, `"5"` for column widths in v1.4.0, preserving newer versions) |
+| D-20 | `SettingsVersion` stayed `"3"`, rewriting newer settings files as `"3"` | `verified` | `ecd8736`, `ae5fa9e`, `073048e` | `PrivacyAndDataLossTests.D20_UserSettings_BumpsVersionTo6_AndPreservesNewerFileVersionWithoutDowngrade` (bumped `"4"` in v1.3.1, `"5"` in v1.4.0, `"6"` for picture & equalizer settings in v1.5.0; CI `48914728286`) |
 | D-21 | Custom `SeekTrackBar` `AccessibleObject` risked losing native `Slider` / `RangeValue` | `verified` | `6f632d0`, `6194d5c` | `PlaybackBackendAndConformanceTests.DragSeek_RespectsPlaybackSemaphore_AndProgrammaticSeekBarChangeSeeksWithTimeAccessibleValue` + keyboard `Scroll` check (`App1-A2`) |
 
 ### Round-2 New Defects (`N-1..N-13`)
@@ -93,12 +93,15 @@ Tracks every defect (`D-1..D-21`, `D-6b`, legacy plaintext, `N-1..N-13`) and eve
 | App1-A6 | F16 / RD-R55, SEC-R12 | Notify user on open-time/post-open DB quarantine and recover from codes 11 & 26 | `verified` | `110b7c0`, `6194d5c` | `PlaybackBackendAndConformanceTests.Databases_RecoverFromPostOpenCode11PageCorruption_AndNetworkCacheUsesTruncateJournal`, `Step6HardeningTests.MainForm_PreservesStartupDatabaseQuarantineNoticeAfterReady_AndDeleteClearRecoverFromCorruption_D17` (Run 6) |
 | App1-A7 | F19 | Save playlist column widths alongside order and visibility (`SettingsVersion = 5`) | `verified` | `ae5fa9e` | `ColumnWidthPersistenceTests`, `PrivacyAndDataLossTests.D20_UserSettings_BumpsVersionTo5_AndPreservesNewerFileVersionWithoutDowngrade` (CI `48736702297`) |
 | App1-A8 | A11Y | Windows High Contrast `SystemColors` adaptation, live `UserPreferenceChanged` switching, and forced high-contrast UIA session | `verified` | `484af4d`, `1aa00d9` | `HighContrastThemeTests` (incl. `MainForm_WithForcedHighContrastEnv_RendersGridSeekBarAndDialogInSystemColors`), `tools/Test-CleanProfileUia.ps1` forced high-contrast session (`FOCUS_VERIFIED=5`, CI `48893831483`) |
+| App1-A9 | 1.5.0 | Per-file playback resume (`playlist.db` `user_version = 5`, `Playback > Resume Playback`, skip first 5 s / last 5%, `Tools > Clean Cache...` clear) | `verified` | `073048e` | `PlaybackFeatures150Tests` + `ChapterAndResumeIntegrationTests` + Session 1 UIA (`USER_VER=5 RESUME=True`, CI `48914728286`) |
+| App1-A10 | 1.5.0 | Chapter navigation (`Playback > Chapters`, `Ctrl+Shift+N` / `Ctrl+Shift+P`, hidden when media has no chapters) | `verified` | `073048e` | `PlaybackFeatures150Tests` + `ChapterAndResumeIntegrationTests` + `tools/Test-CleanProfileUia.ps1` (CI `48914728286`) |
+| App1-A11 | 1.5.0 | Single accessible `Picture & Sound` dialog (`Ctrl+E`, LibVLC adjust filters + 10-band EQ + presets + Reset, `SettingsVersion = 6`) | `verified` | `073048e` | `PlaybackFeatures150Tests` + `ChapterAndResumeIntegrationTests` + `tools/Test-CleanProfileUia.ps1` (`PIC_SOUND_UIA=19 PIC_SOUND_FOCUS=5`, CI `48914728286`) |
 
 ### (C) Stubs & (D) Unreachable Code
 
 | ID | Finding / Req | Area | Status | Commit | Guarding Test / Notes |
 | --- | --- | --- | --- | --- | --- |
-| App1-C1 | F12 | Remove 4 unwired face-detection settings; bump/preserve `SettingsVersion = 5` cleanly | `verified` | `ccdd545`, `ecd8736`, `ae5fa9e` | `UiConformanceTests.BuildUserSettingsSnapshot_RoundTripsAllNonDefaultPersistedSettings`, `PrivacyAndDataLossTests.D20_UserSettings_BumpsVersionTo5_AndPreservesNewerFileVersionWithoutDowngrade` |
+| App1-C1 | F12 | Remove 4 unwired face-detection settings; bump/preserve `SettingsVersion = 6` cleanly | `verified` | `ccdd545`, `ecd8736`, `ae5fa9e`, `073048e` | `UiConformanceTests.BuildUserSettingsSnapshot_RoundTripsAllNonDefaultPersistedSettings`, `PrivacyAndDataLossTests.D20_UserSettings_BumpsVersionTo6_AndPreservesNewerFileVersionWithoutDowngrade` (CI `48914728286`) |
 | App1-C2 | F30 | Remove unreferenced string-args `RunAsync`, legacy `GetAudioNormalizationOptions`, unused `IsValidMediaPath`, unused `_disposeCts` | `verified` | `110b7c0` | Removed dead members; solution builds with 0 warnings under `TreatWarningsAsErrors` (Run 1) |
 | App1-D1 | F4 / F30 | Wire `PlaylistDatabase.DeleteFileAsync` and document `SearchFilesAsync` | `verified` | `f149e9a`, `ecd8736` | `DeleteFileAsync` / `ClearAllMediaFilesAsync` wired in `MainForm.Playlist.cs`; `SearchFilesAsync` remains an indexed query API on `PlaylistDatabase` exercised by `IntegrationTests` & `PlaylistFaceScannerTests` (UI playlist filter runs in-memory on `_playlist`) |
 | App1-D2 | F30 | Drop unused `-show_chapters` flag | `verified` | `efb8d9a` | Dropped unused `-show_chapters` in `FfmpegProcessRunner.AnalyseMediaAsync` (Run 1) |

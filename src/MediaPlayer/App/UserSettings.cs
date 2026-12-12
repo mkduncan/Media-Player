@@ -18,8 +18,8 @@ namespace MediaPlayer
 
 	public sealed class UserSettings
 	{
-		public const int CurrentSettingsVersion = 5;
-		public string SettingsVersion { get; set; } = "5";
+		public const int CurrentSettingsVersion = 6;
+		public string SettingsVersion { get; set; } = "6";
 		public UITheme Theme { get; set; } = UITheme.ModernDark;
 		public int VolumePercent { get; set; } = Constants.DefaultVolumePercent;
 		public bool IsMuted { get; set; }
@@ -47,6 +47,9 @@ namespace MediaPlayer
 		public string? LastScannedDirectory { get; set; }
 		public float PlaybackRate { get; set; } = 1.0f;
 		public bool PlayOnAdd { get; set; } = true;
+		public bool ResumePlayback { get; set; } = true;
+		public PictureAdjustments Picture { get; set; } = new();
+		public EqualizerSettings Equalizer { get; set; } = new();
 		public AudioNormalizationMode AudioNormalization { get; set; } = AudioNormalizationMode.None;
 		public VideoRotation VideoRotation { get; set; } = VideoRotation.Rotate0;
 		public bool ShowExtendedPlaylistColumns { get; set; }
@@ -114,6 +117,10 @@ namespace MediaPlayer
 				? Math.Clamp(PlaybackRate, 0.25f, 4.0f)
 				: 1.0f;
 			VolumePercent = Math.Clamp(VolumePercent, 0, 100);
+			Picture ??= new PictureAdjustments();
+			Picture.Sanitize();
+			Equalizer ??= new EqualizerSettings();
+			Equalizer.Sanitize();
 			PlaylistColumnOrderKeys ??= new();
 			HiddenPlaylistColumnKeys ??= new();
 			PlaylistColumnWidths = PlaylistColumnLayout.SanitizeColumnWidths(PlaylistColumnWidths);

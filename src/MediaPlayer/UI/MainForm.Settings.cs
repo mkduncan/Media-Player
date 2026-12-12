@@ -28,6 +28,12 @@ namespace MediaPlayer
 				: 1.0f;
 			_playOnAdd = settings.PlayOnAdd;
 			_playOnAddMenuItem.Checked = settings.PlayOnAdd;
+			_resumePlayback = settings.ResumePlayback;
+			_resumePlaybackMenuItem.Checked = settings.ResumePlayback;
+			_pictureAdjustments = (settings.Picture ?? new PictureAdjustments()).CloneSanitized();
+			_equalizerSettings = (settings.Equalizer ?? new EqualizerSettings()).CloneSanitized();
+			_playbackBackend?.ApplyPictureAdjustments(_pictureAdjustments);
+			_playbackBackend?.ApplyEqualizer(_equalizerSettings);
 			_lastScannedDirectory = settings.LastScannedDirectory;
 			_faceAnalysisShowBoxes = settings.FaceAnalysisShowBoxes;
 			_faceAnalysisShowBoxesMenuItem.Checked = settings.FaceAnalysisShowBoxes;
@@ -191,6 +197,9 @@ namespace MediaPlayer
 				LastScannedDirectory = _lastScannedDirectory,
 				PlaybackRate = _playbackRate,
 				PlayOnAdd = _playOnAdd,
+				ResumePlayback = _resumePlayback,
+				Picture = _pictureAdjustments.CloneSanitized(),
+				Equalizer = _equalizerSettings.CloneSanitized(),
 				AudioNormalization = _audioNormalization,
 				VideoRotation = _videoRotation,
 				ShowExtendedPlaylistColumns = _showExtendedPlaylistColumns,

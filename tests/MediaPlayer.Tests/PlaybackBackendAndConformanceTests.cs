@@ -42,6 +42,32 @@ namespace MediaPlayer.Tests
 		public string? AspectRatio { get; set; }
 		public int SubtitleTrackId { get; set; } = -1;
 		public int AudioTrackId { get; set; } = 1;
+		public List<MediaChapterInfo> Chapters { get; } = new();
+		public int ChapterCount => Chapters.Count;
+		private int _chapter = -1;
+		public int Chapter
+		{
+			get => Chapters.Count == 0 ? -1 : _chapter;
+			set
+			{
+				if (value >= 0 && value < Chapters.Count)
+				{
+					_chapter = value;
+					if (Chapters[value].TimeOffsetMs > 0 || Length > 0)
+					{
+						Time = Chapters[value].TimeOffsetMs;
+					}
+					ChapterChanged?.Invoke(this, value);
+				}
+			}
+		}
+		public PictureAdjustments? LastAppliedPicture { get; private set; }
+		public EqualizerSettings? LastAppliedEqualizer { get; private set; }
+		public List<EqualizerPresetInfo> EqualizerPresets { get; } = new()
+		{
+			new(0, "Flat", 0f, new float[EqualizerSettings.BandCount]),
+			new(1, "Rock", 2.5f, new[] { 4f, 3f, -1f, -2f, 0f, 1.5f, 3f, 4f, 4f, 4f })
+		};
 
 		public List<MediaTrackInfo> SubtitleTracks { get; } = new()
 		{
@@ -74,6 +100,24 @@ namespace MediaPlayer.Tests
 
 		public IReadOnlyList<MediaTrackInfo> GetSubtitleTracks() => SubtitleTracks;
 		public IReadOnlyList<MediaTrackInfo> GetAudioTracks() => AudioTracks;
+		public IReadOnlyList<MediaChapterInfo> GetChapters() => Chapters;
+		public bool NextChapter()
+		{
+			if (Chapters.Count == 0) return false;
+			int next = _chapter < 0 ? 0 : Math.Min(Chapters.Count - 1, _chapter + 1);
+			Chapter = next;
+			return true;
+		}
+		public bool PreviousChapter()
+		{
+			if (Chapters.Count == 0) return false;
+			int prev = _chapter <= 0 ? 0 : _chapter - 1;
+			Chapter = prev;
+			return true;
+		}
+		public void ApplyPictureAdjustments(PictureAdjustments adjustments) => LastAppliedPicture = adjustments.CloneSanitized();
+		public void ApplyEqualizer(EqualizerSettings settings) => LastAppliedEqualizer = settings.CloneSanitized();
+		public IReadOnlyList<EqualizerPresetInfo> GetEqualizerPresets() => EqualizerPresets;
 
 		public bool Play()
 		{
@@ -104,6 +148,9 @@ namespace MediaPlayer.Tests
 			PlayedFiles.Add(filePath);
 			RatesSet.Add(rate);
 			Volume = volume;
+			Time = 0;
+			_position = 0f;
+			_chapter = -1;
 			if (OpenShouldSucceed != null && !OpenShouldSucceed(filePath))
 			{
 				HasMedia = false;
@@ -119,6 +166,9 @@ namespace MediaPlayer.Tests
 		{
 			HasMedia = false;
 			IsPlaying = false;
+			Time = 0;
+			_position = 0f;
+			_chapter = -1;
 		}
 
 		public bool TryGetVideoSize(out uint width, out uint height)
@@ -161,6 +211,9 @@ namespace MediaPlayer.Tests
 		public event EventHandler? Buffering;
 		public event EventHandler? LengthChanged;
 		public event EventHandler<long>? TimeChanged;
+		public event EventHandler<int>? ChapterChanged;
+
+		public void RaiseChapterChanged(int chapterIndex) => ChapterChanged?.Invoke(this, chapterIndex);
 
 		public void Dispose() { }
 	}
