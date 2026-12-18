@@ -1087,13 +1087,100 @@ namespace MediaPlayer.Tests
 					}
 					Assert.Equal(0L, await errDb.GetPlaybackPositionAsync(@"C:\v\x.mp4"));
 
-					using (var dropMedia = new SqliteCommand("DROP TABLE MediaFiles;", GetInternalConnection(errDb)))
+					// Drop remaining tables to verify every RunLockedAsync operation logs its non-empty name & level.
+					using (var dropCmd = new SqliteCommand(@"
+						DROP TABLE MediaFiles;
+						DROP TABLE Bookmarks;
+						DROP TABLE VideoFaceSubjects;
+						DROP TABLE FaceSubjects;", GetInternalConnection(errDb)))
 					{
-						dropMedia.ExecuteNonQuery();
+						dropCmd.ExecuteNonQuery();
 					}
+					Assert.False(await errDb.UpsertFileAsync(new VideoFileInfo { FilePath = @"C:\v\z.mp4", Filename = "z.mp4" }));
+					Assert.Empty(await errDb.GetAllFilesAsync());
+					Assert.Null(await errDb.GetFileAsync(@"C:\v\z.mp4"));
+					Assert.Empty(await errDb.SearchFilesAsync("z"));
+					Assert.False(await errDb.DeleteFileAsync(@"C:\v\z.mp4"));
+					Assert.Equal(0, await errDb.ClearAllMediaFilesAsync());
+					await errDb.SavePlaybackPositionAsync(@"C:\v\z.mp4", 10_000, 60_000);
+					Assert.Equal(0, await errDb.ClearAllPlaybackPositionsAsync());
+					Assert.Empty(await errDb.GetBookmarksAsync(@"C:\v\z.mp4"));
+					Assert.Null(await errDb.AddBookmarkAsync(@"C:\v\z.mp4", "B", 1_000));
+					Assert.False(await errDb.RenameBookmarkAsync(1, "B2"));
+					Assert.False(await errDb.DeleteBookmarkAsync(1));
+					Assert.Equal(0, await errDb.ClearAllBookmarksAsync());
+					Assert.Single(await errDb.ResolveAndSaveVideoSubjectsAsync(@"C:\v\z.mp4", new[] { new ClassifiedFaceSubject { SubjectId = 1 } }, false));
+					Assert.Empty(await errDb.GetVideoFaceSubjectsAsync(@"C:\v\z.mp4"));
+					Assert.Empty(await errDb.GetAllFaceSubjectsAsync());
+					Assert.Empty(await errDb.RenameFaceSubjectAsync("k", "n"));
+					Assert.Empty(await errDb.MergeFaceSubjectsAsync("k", new[] { "k2" }));
+					errDb.SavePlaybackPositionSync(@"C:\v\z.mp4", 10_000, 60_000);
 					await Assert.ThrowsAsync<SqliteException>(() => errDb.ClearAllFaceDataAsync());
+					// Close the underlying connection without disposing PlaylistDatabase so BeginTransaction fails.
+					GetInternalConnection(errDb).Close();
+					Assert.Equal((0, 1), await errDb.UpsertFilesAsync(new[] { new VideoFileInfo { FilePath = @"C:\v\closed.mp4", Filename = "closed.mp4" } }));
 					errDb.Dispose();
 					await Assert.ThrowsAsync<ObjectDisposedException>(() => errDb.ClearAllFaceDataAsync());
+					// Verify bookmark Id == 0 guard even when a row with Id = 0 is inserted directly.
+					var bm0Path = Path.Combine(dir, "bm0.db");
+					using (var bm0Db = new PlaylistDatabase(bm0Path))
+					{
+						using var ins0 = new SqliteCommand("INSERT INTO Bookmarks (Id, FilePath, Name, PositionMs, CreatedUtc) VALUES (0, 'C:\\v\\0.mp4', 'Zero', 0, '2026-01-01T00:00:00Z');", GetInternalConnection(bm0Db));
+						ins0.ExecuteNonQuery();
+						Assert.False(await bm0Db.RenameBookmarkAsync(0, "Changed"));
+						Assert.False(await bm0Db.DeleteBookmarkAsync(0));
+						var bms0 = await bm0Db.GetBookmarksAsync(@"C:\v\0.mp4");
+						Assert.Single(bms0);
+						Assert.Equal("Zero", bms0[0].Name);
+						// Also verify DeleteFileAsync with 0 vfsDeleted leaves orphaned FaceSubjects untouched.
+						await bm0Db.UpsertFileAsync(new VideoFileInfo { FilePath = @"C:\v\novfs.mp4", Filename = "novfs.mp4" });
+						using (var insOrph = new SqliteCommand("INSERT INTO FaceSubjects (SubjectKey, DisplayName, EmbeddingBlob, EmbeddingDim, SampleCount, IsUserEdited, AttributesSummary, CreatedUtc, UpdatedUtc) VALUES ('orph_0', 'Orph', NULL, 0, 1, 1, '', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');", GetInternalConnection(bm0Db)))
+						{
+							insOrph.ExecuteNonQuery();
+						}
+						Assert.True(await bm0Db.DeleteFileAsync(@"C:\v\novfs.mp4"));
+						Assert.Contains(await bm0Db.GetAllFaceSubjectsAsync(), s => s.SubjectKey == "orph_0");
+						// Verify MergeFaceSubjectsAsync guard branches & SampleCount accumulation & SampleVideoName.
+						Assert.Empty(await bm0Db.MergeFaceSubjectsAsync("   ", new[] { "orph_0" }));
+						Assert.Empty(await bm0Db.MergeFaceSubjectsAsync("orph_0", null!));
+						Assert.Empty(await bm0Db.MergeFaceSubjectsAsync("missing_target", new[] { "orph_0" }));
+						using (var insM = new SqliteCommand(@"
+							INSERT INTO FaceSubjects (SubjectKey, DisplayName, MergedIntoKey, EmbeddingBlob, EmbeddingDim, SampleCount, IsUserEdited, AttributesSummary, CreatedUtc, UpdatedUtc)
+							VALUES ('m_t', 'KeepName', '', NULL, 0, 2, 1, '', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+							       ('m_s', 'SrcName', NULL, NULL, 0, 0, 0, '', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+							INSERT INTO VideoFaceSubjects (FilePath, LocalSubjectId, SubjectKey, DisplayName, EmbeddingBlob, AppearanceCount, ScreenTimeMs, FirstSeenMs, LastSeenMs, EstimatedAge, AgeMin, AgeMax, AgeBucket, AgeConfidence, AgeUncertain, Gender, GenderConfidence, GenderUncertain, Race, RaceConfidence, RaceUncertain)
+							VALUES ('C:\v\folder\clip_sample.mp4', 1, 'm_t', 'KeepName', NULL, 1, 100, 0, 100, NULL, NULL, NULL, '', 0.5, 0, '', 0, 0, '', 0, 0);", GetInternalConnection(bm0Db)))
+						{
+							insM.ExecuteNonQuery();
+						}
+						var preMerge = Assert.Single(await bm0Db.GetAllFaceSubjectsAsync(), s => s.SubjectKey == "m_t");
+						Assert.Equal(string.Empty, preMerge.MergedIntoKey);
+						Assert.Equal("clip_sample.mp4", preMerge.SampleVideoName);
+						await bm0Db.MergeFaceSubjectsAsync("m_t", new[] { "   ", "m_t", "m_s" });
+						var postMerge = Assert.Single(await bm0Db.GetAllFaceSubjectsAsync(), s => s.SubjectKey == "m_t");
+						Assert.Equal(3, postMerge.SampleCount);
+						Assert.Equal("KeepName", postMerge.DisplayName);
+						// Verify ResolveAndSaveVideoSubjectsAsync handles null optional fields.
+						var nullFieldsRes = await bm0Db.ResolveAndSaveVideoSubjectsAsync(@"C:\v\nf.mp4", new[]
+						{
+							new ClassifiedFaceSubject { SubjectId = 1, DisplayName = null, AgeBucket = null!, Gender = null!, Race = null!, AppearanceCount = 1 }
+						}, false);
+						Assert.Single(nullFieldsRes);
+						using (var qNf = new SqliteCommand("SELECT DisplayName, AgeBucket, Gender, Race FROM VideoFaceSubjects WHERE FilePath = 'C:\\v\\nf.mp4';", GetInternalConnection(bm0Db)))
+						using (var rNf = qNf.ExecuteReader())
+						{
+							Assert.True(rNf.Read());
+							Assert.Equal(string.Empty, rNf.GetString(0));
+							Assert.Equal(string.Empty, rNf.GetString(1));
+							Assert.Equal(string.Empty, rNf.GetString(2));
+							Assert.Equal(string.Empty, rNf.GetString(3));
+						}
+						Assert.Equal(0.5f, (await bm0Db.GetVideoFaceSubjectsAsync(@"C:\v\folder\clip_sample.mp4"))[0].AgeConfidence, 2);
+						// Verify ClearAllFaceDataAsync restores PRAGMA busy_timeout to original value.
+						await bm0Db.ClearAllFaceDataAsync();
+						using var qBusy = new SqliteCommand("PRAGMA busy_timeout;", GetInternalConnection(bm0Db));
+						Assert.Equal(Constants.DatabaseCommandTimeoutSeconds * 1000L, Convert.ToInt64(qBusy.ExecuteScalar()));
+					}
 				}
 				finally
 				{
@@ -1106,6 +1193,32 @@ namespace MediaPlayer.Tests
 				Assert.Contains("Playlist database corruption detected after open", logText, StringComparison.Ordinal);
 				Assert.Contains("GetPlaybackPosition failed:", logText, StringComparison.Ordinal);
 				Assert.Contains("ClearAllFaceData failed:", logText, StringComparison.Ordinal);
+				var missingOps = new[]
+				{
+					"UpsertFile failed for",
+					"UpsertFiles batch failed:",
+					"GetAllFiles failed:",
+					"GetFile failed:",
+					"SearchFiles failed:",
+					"DeleteFile failed:",
+					"ClearAllMediaFiles failed:",
+					"SavePlaybackPosition failed:",
+					"ClearAllPlaybackPositions failed:",
+					"GetBookmarks failed:",
+					"AddBookmark failed:",
+					"RenameBookmark failed:",
+					"DeleteBookmark failed:",
+					"ClearAllBookmarks failed:",
+					"ResolveAndSaveVideoSubjects failed:",
+					"GetVideoFaceSubjects failed:",
+					"GetAllFaceSubjects failed:",
+					"RenameFaceSubject failed:",
+					"MergeFaceSubjects failed:",
+					"SavePlaybackPositionSync failed"
+				}.Where(op => !logText.Contains(op, StringComparison.Ordinal)).ToList();
+				Assert.True(missingOps.Count == 0, $"Missing expected log entries: {string.Join(", ", missingOps)}");
+				Assert.Contains("[Error]", logText, StringComparison.Ordinal);
+				Assert.Contains("[Warning]", logText, StringComparison.Ordinal);
 
 				// 3. PlaybackPositions: whitespace saves insert 0 rows; dur > 0 near end returns 0; SavePlaybackPositionSync skips when lock held.
 				var dbPath = Path.Combine(dir, "edge.db");

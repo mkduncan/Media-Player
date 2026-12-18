@@ -34,7 +34,7 @@
 
 ### `PlaylistDatabase.cs`
 
-- `PlaylistDatabase.cs:1637` *(formerly line 1550 / 1734 / 1585)* — `GC.SuppressFinalize(this);` -> `;`: `PlaylistDatabase` is `sealed` and declares no finalizer (`~PlaylistDatabase`), so finalization suppression is a no-op for every instance.
+- `PlaylistDatabase.cs:1636` *(formerly line 1637 / 1550 / 1734 / 1585)* — `GC.SuppressFinalize(this);` -> `;`: `PlaylistDatabase` is `sealed` and declares no finalizer (`~PlaylistDatabase`), so finalization suppression is a no-op for every instance.
 - *(Removed: former `PlaylistDatabase.cs:1156` `txn.Commit()` -> `;` in `GetVideoFaceSubjectsAsync` — the unnecessary read-only transaction was dropped in `1.7.1`, calling `LoadVideoFaceSubjectsCore(filePath, txn: null)` directly.)*
 
 ## Removed Non-Equivalent Entries (`65` removed on 2026-12-18)
