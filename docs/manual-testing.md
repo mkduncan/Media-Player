@@ -4,6 +4,14 @@ This document records clean-profile UI-Automation-scripted and live-application 
 
 ---
 
+## Automated CI & Release Clean-Profile UI Automation Check (`windows-2025`, `v1.6.0` tag `07d39ac`) — 2026-12-18
+
+- **Script:** [`tools/Test-CleanProfileUia.ps1`](../tools/Test-CleanProfileUia.ps1) executed inside `Publish and smoke-test win-x64` (`windows-2025`) of `v1.6.0` tagged-commit `main` push CI https://github.com/mkduncan/Media-Player/actions/runs/50235267132 (Job `154939109329`).
+- **Session 1 (clean empty `MEDIAPLAYER_DATA_DIR`):** `S1_PASS=True EXIT=0 USER_VER=5 SETTINGS_VER=7 RESUME=True CONSENT=False FACE_ON=False MODELS_COUNT=0 UIA_CHECKED=22 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 PIC_SOUND_UIA=21 PIC_SOUND_FOCUS=21 SEEK_SLIDER=True SEEK_PATTERNS=ValuePatternIdentifiers.Pattern` (including the new `Crop preset` and `Zoom to fill` controls in `Picture & Sound`).
+- **Sessions 2–4:** All passed (`ALL_UIA_CHECKS_PASSED=True`), matching the 4-session structure below (`18/18` focus in every session, `CHAPTERS_COUNT=3` keyboard list/next/previous in Session 4).
+
+---
+
 ## Automated CI & Release Clean-Profile UI Automation Check (`windows-2025`, `v1.5.1` tag `98b4c8d`) — 2026-12-18
 
 - **Script:** [`tools/Test-CleanProfileUia.ps1`](../tools/Test-CleanProfileUia.ps1) executed inside `Publish and smoke-test win-x64` (`windows-2025`) of `v1.5.1` tagged-commit `main` push CI https://github.com/mkduncan/Media-Player/actions/runs/50225061218 (Job `154915850749`). Every session confirms focus on all `18/18` focusable main-window controls (`12` core HWND controls + `6` `MenuBar` items; the remaining `4` of `22` checked controls are non-focusable status/time labels).

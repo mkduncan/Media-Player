@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-18
+
+### Added
+- **Playback tools (`PlaybackTools`, `MainForm.PlaybackTools`, `SettingsVersion = 8`, zero new dependencies):**
+  - **Frame step (`Playback > Frame Step`, `E`):** pauses if playing and advances one frame via LibVLC `NextFrame()`, tracking a paused frame-step offset (`1000 / fps`) when LibVLC 3.0.24 leaves `libvlc_media_player_get_time()` frozen on the paused input clock (cleared on play, seek, raw time change, or file change).
+  - **Still frame PNG (`Playback > Save Still Frame`, `Shift+S`; `Playback > Set Still Frame Folder...`):** captures the current frame as a PNG (`--snapshot-format=png`) into a validated local folder stored in `settings.json` (defaulting to `%UserProfile%\Pictures\Media Player`), named from the sanitized media name and playback time (`<name>_HH-MM-SS-fff.png`), written to a sibling temp file and committed atomically with `overwrite: false` (appending `_1`, `_2`, ... rather than overwriting).
+  - **A–B repeat (`Playback > A-B Repeat > Mark A / Mark B / Clear A-B Repeat`, `Shift+A` / `Shift+B` / `Shift+C`):** loops playback back to `A` when crossing `B`, survives seeks inside the loop, displays active markers in the right-aligned status-bar indicator, and resets on file change or explicit stop.
+  - **External subtitles & automatic sidecar loading (`Playback > Subtitles > Load Subtitle File...`, `Ctrl+Shift+T`; `Auto-Load Sidecar Subtitles`, on by default):** validates local `.srt`, `.ass`, and `.vtt` paths through `PathValidator` (rejecting UNC, device, extended, `file://host`, and network paths) and passes `:no-sub-autodetect-file` per media item so same-named sidecars are loaded strictly through `SubtitleFileDiscovery` without duplicate loading.
+  - **Subtitle and audio delay (`Playback > Timing & Delay`, `G`/`H` subtitle `±50 ms`, `J`/`K` audio `±50 ms`, `Shift+D` reset):** adjusts LibVLC `SpuDelay` / `AudioDelay` in `50 ms` steps, shows non-zero delays in the status bar, and resets on file change or explicit stop.
+  - Updated `MainForm.KeyboardShortcuts` (`33` total shortcuts, matching the `F1` dialog and `README.md`) and `UserSettings` (`v7 -> v8` migration + `SnapshotDirectory` path validation).
+- **Hosted-runner `FaceEval` per-clip timing (`tools/FaceEval/EvalMetrics.cs`, `Program.cs`):** prints per-clip and edge-case wall times plus a grouping summary (mean, median, total with edge cases, FPS, CPU model, OS version) during CI evaluation, recorded in [docs/VERIFICATION.md](docs/VERIFICATION.md) as a single-run hosted-runner CPU-only measurement (not replacing the laptop figures or making a benchmark claim).
+- **Verification (`tests/MediaPlayer.Tests/PlaybackTools170Tests.cs`, `tools/Test-CleanProfileUia.ps1`):** added 5 tests including a live LibVLC integration test against an FFmpeg-generated clip verifying subtitle/audio delay readback, external `.srt` track count increment, A–B repeat looping back to `A`, atomic non-overwriting PNG still frame dimensions (`160×120`), and frame step advancing both rendered frame pixels and reported time by one frame (`+200 ms` at `5 fps`); extended Session 1 UI Automation to confirm all new `Playback` menu items are enabled and keyboard-focusable and `SettingsVersion = 8`.
+
 ## [1.6.0] - 2026-12-18
 
 ### Added
@@ -176,7 +189,8 @@ Initial public release of Media Player.
 - **Desktop integration, theming, and accessibility**: single-instance per-user named pipe forwarding, `MEDIAPLAYER_DATA_DIR` storage override, five WCAG-checked themes (Dark, Light, Cyberpunk, Retro, Frost) with matching Windows title bars, menus, scroll bars, headers, and DPI-aware vector icons, full session persistence, keyboard context menus (`Shift+F10` / `Apps`), and accessible control names.
 - **Help, security, and release automation**: keyboard shortcuts dialog (`F1`) with all 19 shortcuts, Open Log Folder, About dialog with version and license notices, `SECURITY.md`, bundled `LICENSE` and `THIRD-PARTY-NOTICES.txt` (including full LGPL-2.1 and Apache-2.0 texts), self-contained single-file `win-x64` publish profile, CI vulnerability gate, and automated tagged GitHub releases with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/mkduncan/Media-Player/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/mkduncan/Media-Player/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/mkduncan/Media-Player/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/mkduncan/Media-Player/compare/v1.4.0...v1.5.0
