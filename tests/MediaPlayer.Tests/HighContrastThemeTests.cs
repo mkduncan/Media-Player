@@ -343,9 +343,11 @@ namespace MediaPlayer.Tests
 							var clientOrigin = shortcutsDialog.PointToScreen(Point.Empty);
 							int clientX = clientOrigin.X - shortcutsDialog.Left;
 							int clientY = clientOrigin.Y - shortcutsDialog.Top;
-							int rowSampleX = Math.Clamp(clientX + dialogList.ClientSize.Width - 20, 0, dialogBmp.Width - 1);
 							var headerBounds = dialogList.Items[0].Bounds; // "Playback" group header -> SystemColors.Highlight
 							var rowBounds = dialogList.Items[1].Bounds;    // First shortcut row -> SystemColors.Window
+							int paintedRight = Math.Min(dialogList.ClientSize.Width, Math.Min(headerBounds.Right, rowBounds.Right));
+							Assert.True(paintedRight > 40, $"Unexpected painted shortcut row width {paintedRight}.");
+							int rowSampleX = Math.Clamp(clientX + paintedRight - 16, 0, dialogBmp.Width - 1);
 							int headerSampleY = Math.Clamp(clientY + headerBounds.Top + headerBounds.Height / 2, 0, dialogBmp.Height - 1);
 							int rowSampleY = Math.Clamp(clientY + rowBounds.Top + rowBounds.Height / 2, 0, dialogBmp.Height - 1);
 							AssertPixelMatchesSystemColor(dialogBmp, rowSampleX, headerSampleY, SystemColors.Highlight, "Keyboard Shortcuts dialog group header background");
