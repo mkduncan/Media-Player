@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Runs a four-session clean-profile Windows UI Automation verification against a built MediaPlayer.exe
     (normal clean first run, consent/SFace/DPAPI/clear, a forced high-contrast session, and a three-chapter clip session).
@@ -219,6 +219,22 @@ public static class UiaWin32Helper
         if (sent != inputs.Length)
         {
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "SendInput failed for Ctrl+Shift+" + vk);
+        }
+    }
+
+    public static void SendShiftKey(ushort vk)
+    {
+        var inputs = new[]
+        {
+            MakeKeyInput(VK_SHIFT, false),
+            MakeKeyInput(vk, false),
+            MakeKeyInput(vk, true),
+            MakeKeyInput(VK_SHIFT, true)
+        };
+        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        if (sent != inputs.Length)
+        {
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "SendInput failed for Shift+" + vk);
         }
     }
 
@@ -616,6 +632,8 @@ function Get-MainWindowAudit {
     $checked = 0
     $unnamed = New-Object System.Collections.Generic.List[string]
     $summary = New-Object System.Collections.Generic.List[string]
+    $excluded = New-Object System.Collections.Generic.List[string]
+    $countedElements = New-Object System.Collections.Generic.List[object]
     $byName = @{}
     $seekFound = $false
     $seekPatterns = ''
@@ -627,18 +645,46 @@ function Get-MainWindowAudit {
         if ($parent -and $parent.Current.ControlType -eq [System.Windows.Automation.ControlType]::ScrollBar) {
             continue
         }
-        $checked++
         $name = [string]$el.Current.Name
         if ([string]::IsNullOrWhiteSpace($name)) {
             $unnamed.Add("$($ct.ProgrammaticName) (AutomationId=$($el.Current.AutomationId), Class=$($el.Current.ClassName))")
+            continue
         }
-        else {
-            $summary.Add("$name [$($ct.ProgrammaticName), En=$($el.Current.IsEnabled), KF=$($el.Current.IsKeyboardFocusable)]")
-            if (-not $byName.ContainsKey($name)) {
-                $byName[$name] = New-Object System.Collections.Generic.List[System.Windows.Automation.AutomationElement]
+        # Exclude non-focusable structural/internal Win32 sub-controls from the focusable count,
+        # while still asserting above that each is named and confirming IsKeyboardFocusable=False.
+        # In particular, Win32 msctls_trackbar32 exposes 1 page-step Button at 0/max ("Large increase"
+        # or "Large decrease") and 2 mid-track, which otherwise shifts the count between 22 and 23.
+        $excludeReason = $null
+        if ($ct -eq [System.Windows.Automation.ControlType]::MenuBar) {
+            $excludeReason = 'MenuBar container cannot take focus; child MenuItems take focus'
+        }
+        elseif ($ct -eq [System.Windows.Automation.ControlType]::Button -and $parent -and $parent.Current.ControlType -eq [System.Windows.Automation.ControlType]::Slider) {
+            $excludeReason = 'internal Slider trackbar page-step button cannot take focus'
+        }
+        elseif ($ct -eq [System.Windows.Automation.ControlType]::Button -and $parent -and $parent.Current.ControlType -eq [System.Windows.Automation.ControlType]::ComboBox) {
+            $excludeReason = 'internal ComboBox dropdown trigger button cannot take focus'
+        }
+        if ($excludeReason) {
+            if ($el.Current.IsKeyboardFocusable) {
+                throw "[$SessionLabel] Excluded control '$name' [$($ct.ProgrammaticName)] reported IsKeyboardFocusable=True; remove from exclusion list."
             }
-            $byName[$name].Add($el)
+            $excluded.Add("$name [$($ct.ProgrammaticName)] ($excludeReason)")
+            continue
         }
+        $checked++
+        $isMenuStripItem = ($parent -and $parent.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuBar -and
+            ($ct -eq [System.Windows.Automation.ControlType]::MenuItem -or $ct -eq [System.Windows.Automation.ControlType]::Button))
+        $summary.Add("$name [$($ct.ProgrammaticName), En=$($el.Current.IsEnabled), KF=$($el.Current.IsKeyboardFocusable)]")
+        $countedElements.Add([pscustomobject]@{
+            Element         = $el
+            Name            = $name
+            ControlType     = $ct.ProgrammaticName
+            IsMenuStripItem = $isMenuStripItem
+        })
+        if (-not $byName.ContainsKey($name)) {
+            $byName[$name] = New-Object System.Collections.Generic.List[System.Windows.Automation.AutomationElement]
+        }
+        $byName[$name].Add($el)
         if ($name -eq 'Seek') {
             if ($ct -ne [System.Windows.Automation.ControlType]::Slider) {
                 throw "[$SessionLabel] Seek control has ControlType $($ct.ProgrammaticName), expected ControlType.Slider."
@@ -652,8 +698,12 @@ function Get-MainWindowAudit {
             $seekFound = $true
         }
     }
-    if ($checked -lt 15) {
-        throw "[$SessionLabel] Expected at least 15 UIA interactive controls on MainForm, found $checked."
+    $countedNames = @($countedElements | ForEach-Object { $_.Name })
+    Write-UiaLog "[$SessionLabel] Counted focusable controls ($checked): $($countedNames -join ', ')"
+    Write-UiaLog "[$SessionLabel] Excluded non-focusable controls ($($excluded.Count)): $($excluded -join '; ')"
+    $expectedCount = $script:RequiredMainCoreFocusableNames.Count + $script:RequiredMainMenuFocusableNames.Count
+    if ($checked -ne $expectedCount) {
+        throw "[$SessionLabel] Expected exact $expectedCount focusable UIA interactive controls on MainForm, found $checked. Discovered: $($summary -join '; ')"
     }
     if ($unnamed.Count -gt 0) {
         throw "[$SessionLabel] Found $($unnamed.Count) unnamed UIA interactive control(s): $($unnamed -join '; ')"
@@ -662,12 +712,14 @@ function Get-MainWindowAudit {
         throw "[$SessionLabel] Could not find UIA Seek Slider control."
     }
     return [pscustomobject]@{
-        Checked      = $checked
-        Unnamed      = $unnamed.Count
-        ByName       = $byName
-        Summary      = $summary
-        SeekFound    = $seekFound
-        SeekPatterns = $seekPatterns
+        Checked       = $checked
+        ExcludedCount = $excluded.Count
+        Unnamed       = $unnamed.Count
+        ByName        = $byName
+        Elements      = $countedElements
+        Summary       = $summary
+        SeekFound     = $seekFound
+        SeekPatterns  = $seekPatterns
     }
 }
 
@@ -678,33 +730,34 @@ function Assert-MainWindowFocusAll {
         [System.Windows.Automation.TreeWalker]$Walker,
         [hashtable]$ByName,
         [System.Collections.Generic.List[string]]$Summary,
+        [System.Collections.Generic.List[object]]$Elements,
         [string]$SessionLabel
     )
     $allTargets = @($script:RequiredMainCoreFocusableNames) + @($script:RequiredMainMenuFocusableNames)
-    $focusables = @{}
-    $effectiveNames = @{}
     foreach ($reqName in $allTargets) {
         $lookupNames = if ($reqName -eq 'Play') { @('Play', 'Pause') } elseif ($reqName -eq 'Mute') { @('Mute', 'Unmute') } else { @($reqName) }
-        $targetEl = $null
-        $matchedName = $reqName
+        $found = $false
         foreach ($cand in $lookupNames) {
             if ($ByName.ContainsKey($cand)) {
                 $targetEl = $ByName[$cand] | Where-Object { $_.Current.IsEnabled -and $_.Current.IsKeyboardFocusable } | Select-Object -First 1
-                if ($targetEl) { $matchedName = $cand; break }
+                if ($targetEl) { $found = $true; break }
             }
         }
-        if (-not $targetEl) {
+        if (-not $found) {
             throw "[$SessionLabel] Required UIA control '$reqName' missing, disabled, or not keyboard focusable. Discovered: $($Summary -join '; ')"
         }
-        $focusables[$reqName] = $targetEl
-        $effectiveNames[$reqName] = $matchedName
     }
 
+    # Test every single counted control (non-menu HWND controls first, then MenuBar strip items).
+    $ordered = @($Elements | Where-Object { -not $_.IsMenuStripItem }) + @($Elements | Where-Object { $_.IsMenuStripItem })
     $verified = 0
-    foreach ($name in $allTargets) {
-        $targetEl = $focusables[$name]
-        $effName = $effectiveNames[$name]
-        $isMenuStripItem = $script:RequiredMainMenuFocusableNames -contains $name
+    foreach ($entry in $ordered) {
+        $targetEl = $entry.Element
+        $effName = $entry.Name
+        $isMenuStripItem = [bool]$entry.IsMenuStripItem
+        if (-not $targetEl.Current.IsEnabled -or -not $targetEl.Current.IsKeyboardFocusable) {
+            throw "[$SessionLabel] Counted control '$effName' [$($entry.ControlType)] is disabled or not keyboard focusable."
+        }
         if ($isMenuStripItem -and $targetEl.Current.HasKeyboardFocus) {
             throw "[$SessionLabel] MenuBar item '$effName' already reported HasKeyboardFocus=True before SetFocus()."
         }
@@ -741,7 +794,7 @@ function Assert-MainWindowFocusAll {
                 if ($cur) { $actualDesc = "$($cur.Current.Name) [$($cur.Current.ControlType.ProgrammaticName)]" }
             }
             catch { }
-            throw "[$SessionLabel] Focus did not land on '$effName' (HasKeyboardFocus=$hasKf, FocusedElement=$actualDesc)."
+            throw "[$SessionLabel] Focus did not land on counted control '$effName' (HasKeyboardFocus=$hasKf, FocusedElement=$actualDesc)."
         }
         $verified++
     }
@@ -751,7 +804,7 @@ function Assert-MainWindowFocusAll {
     Start-Sleep -Milliseconds 50
     return [pscustomobject]@{
         Verified = $verified
-        Total    = $allTargets.Count
+        Total    = $ordered.Count
     }
 }
 
@@ -794,6 +847,176 @@ function Get-ElapsedSecondsFromUi {
         }
     }
     return [pscustomobject]@{ Elapsed = -1; Duration = -1; Raw = "el='$elText' dur='$durText'" }
+}
+
+function Get-StatusBarTexts {
+    param([System.Windows.Automation.AutomationElement]$MainEl)
+    $sbCond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::StatusBar)
+    $sb = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $sbCond)
+    if (-not $sb) { return @() }
+    $txtCond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Text)
+    $texts = New-Object System.Collections.Generic.List[string]
+    foreach ($ch in $sb.FindAll([System.Windows.Automation.TreeScope]::Descendants, $txtCond)) {
+        try {
+            $n = [string]$ch.Current.Name
+            if (-not [string]::IsNullOrWhiteSpace($n)) { $texts.Add($n.Trim()) }
+        }
+        catch { }
+    }
+    return @($texts)
+}
+
+function Wait-StatusBarContains {
+    param(
+        [System.Windows.Automation.AutomationElement]$MainEl,
+        [string]$Substring,
+        [int]$TimeoutMs = 5000,
+        [string]$Context = ''
+    )
+    $dl = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+    $last = ''
+    while ([DateTime]::UtcNow -lt $dl) {
+        $items = Get-StatusBarTexts -MainEl $MainEl
+        $last = $items -join ' || '
+        foreach ($it in $items) {
+            if ($it.IndexOf($Substring, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                return $it
+            }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "Timed out waiting for status bar to contain '$Substring' ($Context). Last status texts: [$last]"
+}
+
+function Assert-MenuItemFocused {
+    param(
+        [System.Windows.Automation.AutomationElement]$TargetEl,
+        [string]$ExpectedName,
+        [int]$ProcessId,
+        [string]$SessionLabel,
+        [string]$ActionLabel
+    )
+    $hasKf = $false
+    try { $hasKf = [bool]$TargetEl.Current.HasKeyboardFocus } catch { }
+    $focusedDesc = '<null>'
+    $focusedName = ''
+    $focusedIsMenuItem = $false
+    try {
+        $cur = [System.Windows.Automation.AutomationElement]::FocusedElement
+        if ($cur) {
+            $focusedDesc = "pid=$($cur.Current.ProcessId) name='$($cur.Current.Name)' type=$($cur.Current.ControlType.ProgrammaticName)"
+            if ($cur.Current.ProcessId -eq $ProcessId -and $cur.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem) {
+                $focusedIsMenuItem = $true
+                $focusedName = [string]$cur.Current.Name
+            }
+        }
+    }
+    catch { }
+    if (-not $hasKf) {
+        throw "[$SessionLabel] Expected menu item '$ExpectedName' to have HasKeyboardFocus=True before $ActionLabel, but HasKeyboardFocus=False (FocusedElement=$focusedDesc)."
+    }
+    if ($focusedIsMenuItem -and $focusedName -ne $ExpectedName) {
+        throw "[$SessionLabel] Focused menu item mismatch before ${ActionLabel}: expected '$ExpectedName', got '$focusedName' ($focusedDesc)."
+    }
+    Write-UiaLog "[$SessionLabel] Confirmed focused menu item '$ExpectedName' before $ActionLabel"
+}
+
+function Test-PlaybackSubmenuByKeyboard {
+    param(
+        [IntPtr]$Hwnd,
+        [int]$PidVal,
+        [System.Windows.Automation.AutomationElement]$MainEl,
+        [string]$SubmenuName,
+        [string[]]$ExpectedChildNames,
+        [string[]]$ExpectedDisabledChildNames = @(),
+        [string]$SessionLabel
+    )
+    [void][UiaWin32Helper]::SetForegroundWindow($Hwnd)
+    [UiaWin32Helper]::SendKey(0x1B)
+    Start-Sleep -Milliseconds 60
+    [UiaWin32Helper]::SendAltKey(0x50) # Alt+P -> Playback menu
+
+    $pbPopup = $null
+    $dl = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $dl) {
+        $popups = Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $null
+        $pbPopup = $popups | Where-Object { $_.Names -contains $SubmenuName } | Select-Object -First 1
+        if ($pbPopup) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $pbPopup) {
+        throw "[$SessionLabel] Alt+P did not open Playback dropdown containing '$SubmenuName'."
+    }
+
+    $targetIdx = -1
+    for ($i = 0; $i -lt $pbPopup.Names.Count; $i++) {
+        if ($pbPopup.Names[$i] -eq $SubmenuName) { $targetIdx = $i; break }
+    }
+    for ($k = 0; $k -lt 30; $k++) {
+        if ($pbPopup.Elements[$targetIdx].Current.HasKeyboardFocus) { break }
+        [UiaWin32Helper]::SendKey(0x28) # VK_DOWN
+        Start-Sleep -Milliseconds 45
+    }
+    Assert-MenuItemFocused -TargetEl $pbPopup.Elements[$targetIdx] -ExpectedName $SubmenuName -ProcessId $PidVal -SessionLabel $SessionLabel -ActionLabel 'Right arrow'
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendKey(0x27) # VK_RIGHT
+
+    $exclude = New-Object 'System.Collections.Generic.HashSet[IntPtr]'
+    [void]$exclude.Add($pbPopup.Hwnd)
+    $subPopup = $null
+    $subDl = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $subDl) {
+        $popups = @(Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $exclude)
+        $subPopup = $popups | Where-Object {
+            $nList = $_.Names
+            @($ExpectedChildNames | Where-Object { $nList -contains $_ }).Count -gt 0
+        } | Select-Object -First 1
+        if ($subPopup) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $subPopup) {
+        $allWins = @([UiaWin32Helper]::GetVisibleWindowsForProcess($PidVal) | ForEach-Object { "$($_.Hwnd):$($_.ClassName):'$($_.Title)'" })
+        $allPops = @(Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $null | ForEach-Object { "$($_.Hwnd):[$($_.Names -join ',')]" })
+        $fg = [UiaWin32Helper]::GetForegroundWindow()
+        throw "[$SessionLabel] Right arrow on 'Playback > $SubmenuName' did not open submenu (fg=$fg, main=$Hwnd, pb=$($pbPopup.Hwnd), wins=[$($allWins -join '; ')], popups=[$($allPops -join '; ')])."
+    }
+
+    foreach ($child in $ExpectedChildNames) {
+        $cIdx = -1
+        for ($i = 0; $i -lt $subPopup.Names.Count; $i++) {
+            if ($subPopup.Names[$i] -eq $child) { $cIdx = $i; break }
+        }
+        if ($cIdx -lt 0) {
+            throw "[$SessionLabel] Submenu item 'Playback > $SubmenuName > $child' missing (found: $($subPopup.Names -join ', '))."
+        }
+        $cEl = $subPopup.Elements[$cIdx]
+        if (-not $cEl.Current.IsEnabled -or -not $cEl.Current.IsKeyboardFocusable) {
+            throw "[$SessionLabel] Submenu item 'Playback > $SubmenuName > $child' is disabled or not keyboard focusable."
+        }
+    }
+    foreach ($child in $ExpectedDisabledChildNames) {
+        $cIdx = -1
+        for ($i = 0; $i -lt $subPopup.Names.Count; $i++) {
+            if ($subPopup.Names[$i] -eq $child) { $cIdx = $i; break }
+        }
+        if ($cIdx -lt 0) {
+            throw "[$SessionLabel] Expected disabled submenu item 'Playback > $SubmenuName > $child' missing (found: $($subPopup.Names -join ', '))."
+        }
+        if ($subPopup.Elements[$cIdx].Current.IsEnabled) {
+            throw "[$SessionLabel] Submenu item 'Playback > $SubmenuName > $child' should be disabled in this state."
+        }
+    }
+    Write-UiaLog "[$SessionLabel] Verified submenu 'Playback > $SubmenuName' via keyboard ($($ExpectedChildNames.Count) enabled: $($ExpectedChildNames -join ', '); $($ExpectedDisabledChildNames.Count) disabled: $($ExpectedDisabledChildNames -join ', '))"
+
+    [void][UiaWin32Helper]::SetForegroundWindow($Hwnd)
+    [UiaWin32Helper]::SendKey(0x1B)
+    Start-Sleep -Milliseconds 40
+    [UiaWin32Helper]::SendKey(0x1B)
+    Start-Sleep -Milliseconds 60
 }
 
 function Get-PopupMenuItems {
@@ -882,7 +1105,7 @@ try {
     $checked = $s1Audit.Checked
     $seekSliderFound = $s1Audit.SeekFound
     $seekPatterns = $s1Audit.SeekPatterns
-    $s1Focus = Assert-MainWindowFocusAll -WindowHwnd $hwnd1 -ProcessId $p1.Id -Walker $walker -ByName $s1Audit.ByName -Summary $s1Audit.Summary -SessionLabel 'S1'
+    $s1Focus = Assert-MainWindowFocusAll -WindowHwnd $hwnd1 -ProcessId $p1.Id -Walker $walker -ByName $s1Audit.ByName -Summary $s1Audit.Summary -Elements $s1Audit.Elements -SessionLabel 'S1'
     $playEl = $s1Audit.ByName['Play'] | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button } | Select-Object -First 1
 
     # Verify Playback menu items (Chapters hidden without chaptered media; Resume Playback & Picture & Sound named/focusable)
@@ -937,6 +1160,23 @@ try {
     if (-not $playEl) {
         throw "Could not find 'Play' button in Session 1 UIA tree to focus MainForm."
     }
+    $playEl.SetFocus()
+    $playFocusDeadline = (Get-Date).AddMilliseconds(1500)
+    $playFocused = $null
+    while ((Get-Date) -lt $playFocusDeadline) {
+        $playFocused = Test-FocusInSubtree -Target $playEl -ControlWalker $walker -ProcessId $p1.Id -ExpectedName 'Play'
+        if ($playFocused) { break }
+        Start-Sleep -Milliseconds 25
+    }
+    if (-not $playFocused) {
+        throw "Failed to focus 'Play' button inside MainForm before opening Playback submenus (fg=$([UiaWin32Helper]::GetForegroundWindow()), expected=$hwnd1)."
+    }
+
+    # Open all three 1.7.0 Playback submenus by keyboard and verify every sub-item is enabled and focusable.
+    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'A-B Repeat' -ExpectedChildNames @('Mark A', 'Mark B', 'Clear A-B Repeat') -SessionLabel 'S1'
+    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Timing & Delay' -ExpectedChildNames @('Subtitle Delay -50 ms', 'Subtitle Delay +50 ms', 'Audio Delay -50 ms', 'Audio Delay +50 ms', 'Reset Delays') -SessionLabel 'S1'
+    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Subtitles' -ExpectedChildNames @('Auto-Load Sidecar Subtitles') -ExpectedDisabledChildNames @('Load Subtitle File...') -SessionLabel 'S1'
+
     $playEl.SetFocus()
     $playFocusDeadline = (Get-Date).AddMilliseconds(1500)
     $playFocused = $null
@@ -1042,10 +1282,18 @@ try {
     [void][UiaWin32Helper]::SetForegroundWindow($picDlgWin.Hwnd)
     Start-Sleep -Milliseconds 100
     $picSoundFocusCount = 0
+    $tabReachedControls = @('Crop preset', 'Zoom to fill')
+    $tabReachedVerified = New-Object System.Collections.Generic.List[string]
     foreach ($fn in $requiredPicSoundControls) {
         $ft = $picSoundFocusables[$fn]
         [void][UiaWin32Helper]::SetForegroundWindow($picDlgWin.Hwnd)
-        $ft.SetFocus()
+        if ($tabReachedControls -contains $fn) {
+            # Reach the 1.6.0 controls strictly with Tab (never SetFocus).
+            [UiaWin32Helper]::SendKey(0x09) # VK_TAB
+        }
+        else {
+            $ft.SetFocus()
+        }
         $fDeadline = (Get-Date).AddMilliseconds(2000)
         $landed = $null
         while ((Get-Date) -lt $fDeadline) {
@@ -1054,7 +1302,18 @@ try {
             Start-Sleep -Milliseconds 25
         }
         if (-not $landed) {
-            throw "Focus did not land on Picture & Sound control '$fn'."
+            $method = if ($tabReachedControls -contains $fn) { 'Tab' } else { 'SetFocus' }
+            $actualDesc = '<null>'
+            try {
+                $cur = [System.Windows.Automation.AutomationElement]::FocusedElement
+                if ($cur) { $actualDesc = "$($cur.Current.Name) [$($cur.Current.ControlType.ProgrammaticName)]" }
+            }
+            catch { }
+            throw "Focus did not land on Picture & Sound control '$fn' via $method (FocusedElement=$actualDesc)."
+        }
+        if ($tabReachedControls -contains $fn) {
+            $tabReachedVerified.Add($fn)
+            Write-UiaLog "[S1] Reached Picture & Sound control '$fn' via Tab"
         }
         $picSoundFocusCount++
     }
@@ -1109,7 +1368,7 @@ try {
         throw "Expected 0 model downloads on first run without consent, found $modelsCount file(s)."
     }
 
-    Write-UiaLog "S1_PASS=True EXIT=0 USER_VER=$userVer SETTINGS_VER=$($s1Settings.SettingsVersion) RESUME=$($s1Settings.ResumePlayback) CONSENT=$($s1Settings.FaceAnalysisConsentAccepted) FACE_ON=$($s1Settings.FaceAnalysisEnabled) MODELS_COUNT=$modelsCount UIA_CHECKED=$checked UIA_UNNAMED=0 FOCUS_VERIFIED=$($s1Focus.Verified) FOCUS_TOTAL=$($s1Focus.Total) PIC_SOUND_UIA=$($requiredPicSoundControls.Count) PIC_SOUND_FOCUS=$picSoundFocusCount SEEK_SLIDER=$seekSliderFound SEEK_PATTERNS=$seekPatterns"
+    Write-UiaLog "S1_PASS=True EXIT=0 USER_VER=$userVer SETTINGS_VER=$($s1Settings.SettingsVersion) RESUME=$($s1Settings.ResumePlayback) CONSENT=$($s1Settings.FaceAnalysisConsentAccepted) FACE_ON=$($s1Settings.FaceAnalysisEnabled) MODELS_COUNT=$modelsCount UIA_CHECKED=$checked UIA_EXCLUDED=$($s1Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s1Focus.Verified) FOCUS_TOTAL=$($s1Focus.Total) PIC_SOUND_UIA=$($requiredPicSoundControls.Count) PIC_SOUND_FOCUS=$picSoundFocusCount PIC_SOUND_TAB_160=True PLAYBACK_SUBMENUS_OK=True SEEK_SLIDER=$seekSliderFound SEEK_PATTERNS=$seekPatterns"
 
     # ================================================================
     # Session 2: Consent decline/accept, SFace-only default scan, DPAPI, Clear Playlist & Clear Face Data
@@ -1122,7 +1381,7 @@ try {
     $hwnd2 = Wait-UntilReady -Proc $p2 -ProfileDir $s2Profile -TimeoutSeconds 60
     $main2 = Get-MainAutomationElement -Hwnd $hwnd2 -ProcessId $p2.Id
     $s2Audit = Get-MainWindowAudit -MainEl $main2 -Walker $walker -InteractiveTypes $interactiveTypes -SessionLabel 'S2'
-    $s2Focus = Assert-MainWindowFocusAll -WindowHwnd $hwnd2 -ProcessId $p2.Id -Walker $walker -ByName $s2Audit.ByName -Summary $s2Audit.Summary -SessionLabel 'S2'
+    $s2Focus = Assert-MainWindowFocusAll -WindowHwnd $hwnd2 -ProcessId $p2.Id -Walker $walker -ByName $s2Audit.ByName -Summary $s2Audit.Summary -Elements $s2Audit.Elements -SessionLabel 'S2'
     $s2DbPath = Join-Path $s2Profile 'playlist.db'
     $s2ModelsDir = Join-Path $s2Profile 'Models'
 
@@ -1279,7 +1538,7 @@ try {
 
     $main3 = Get-MainAutomationElement -Hwnd $hwnd3 -ProcessId $p3.Id
     $s3Audit = Get-MainWindowAudit -MainEl $main3 -Walker $walker -InteractiveTypes $interactiveTypes -SessionLabel 'S3'
-    $s3Focus = Assert-MainWindowFocusAll -WindowHwnd $hwnd3 -ProcessId $p3.Id -Walker $walker -ByName $s3Audit.ByName -Summary $s3Audit.Summary -SessionLabel 'S3'
+    $s3Focus = Assert-MainWindowFocusAll -WindowHwnd $hwnd3 -ProcessId $p3.Id -Walker $walker -ByName $s3Audit.ByName -Summary $s3Audit.Summary -Elements $s3Audit.Elements -SessionLabel 'S3'
 
     Close-Cleanly -Proc $p3 -Hwnd $hwnd3
     [Environment]::SetEnvironmentVariable('MEDIAPLAYER_FORCE_HIGH_CONTRAST', $null, 'Process')
@@ -1309,7 +1568,7 @@ try {
     }
 
     $s4Audit = Get-MainWindowAudit -MainEl $main4 -Walker $walker -InteractiveTypes $interactiveTypes -SessionLabel 'S4'
-    $s4Focus = Assert-MainWindowFocusAll -WindowHwnd $hwnd4 -ProcessId $p4.Id -Walker $walker -ByName $s4Audit.ByName -Summary $s4Audit.Summary -SessionLabel 'S4'
+    $s4Focus = Assert-MainWindowFocusAll -WindowHwnd $hwnd4 -ProcessId $p4.Id -Walker $walker -ByName $s4Audit.ByName -Summary $s4Audit.Summary -Elements $s4Audit.Elements -SessionLabel 'S4'
 
     function Open-ChaptersSubmenuByKeyboard {
         param([IntPtr]$Hwnd, [int]$PidVal, [System.Windows.Automation.AutomationElement]$MainEl)
@@ -1338,11 +1597,13 @@ try {
         for ($i = 0; $i -lt $pbPopup.Names.Count; $i++) {
             if ($pbPopup.Names[$i] -eq 'Chapters') { $chapIdx = $i; break }
         }
-        for ($k = 0; $k -lt 20; $k++) {
+        for ($k = 0; $k -lt 30; $k++) {
             if ($pbPopup.Elements[$chapIdx].Current.HasKeyboardFocus) { break }
             [UiaWin32Helper]::SendKey(0x28) # VK_DOWN
             Start-Sleep -Milliseconds 50
         }
+        Assert-MenuItemFocused -TargetEl $pbPopup.Elements[$chapIdx] -ExpectedName 'Chapters' -ProcessId $PidVal -SessionLabel 'S4' -ActionLabel 'Right arrow'
+        Start-Sleep -Milliseconds 120
         [UiaWin32Helper]::SendKey(0x27) # VK_RIGHT
 
         $exclude = New-Object 'System.Collections.Generic.HashSet[IntPtr]'
@@ -1350,13 +1611,14 @@ try {
         $subPopup = $null
         $subDl = [DateTime]::UtcNow.AddSeconds(5)
         while ([DateTime]::UtcNow -lt $subDl) {
-            $popups = Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $exclude
+            $popups = @(Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $exclude)
             $subPopup = $popups | Where-Object { $_.Names -contains 'Next Chapter' } | Select-Object -First 1
             if ($subPopup) { break }
             Start-Sleep -Milliseconds 100
         }
         if (-not $subPopup) {
-            throw "[S4] Right arrow on 'Chapters' did not open Chapters submenu."
+            $allPops = @(Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $null | ForEach-Object { "$($_.Hwnd):[$($_.Names -join ',')]" })
+            throw "[S4] Right arrow on 'Chapters' did not open Chapters submenu (pb=$($pbPopup.Hwnd), popups=[$($allPops -join '; ')])."
         }
         return $subPopup
     }
@@ -1373,11 +1635,13 @@ try {
         if (-not $SubPopup.Elements[$targetIdx].Current.IsEnabled) {
             throw "[S4] Chapters submenu item '$($SubPopup.Names[$targetIdx])' is disabled."
         }
-        for ($k = 0; $k -lt 15; $k++) {
+        for ($k = 0; $k -lt 20; $k++) {
             if ($SubPopup.Elements[$targetIdx].Current.HasKeyboardFocus) { break }
             [UiaWin32Helper]::SendKey(0x28) # VK_DOWN
             Start-Sleep -Milliseconds 50
         }
+        Assert-MenuItemFocused -TargetEl $SubPopup.Elements[$targetIdx] -ExpectedName $SubPopup.Names[$targetIdx] -ProcessId $p4.Id -SessionLabel 'S4' -ActionLabel 'Enter'
+        Start-Sleep -Milliseconds 60
         [UiaWin32Helper]::SendKey(0x0D) # VK_RETURN
     }
 
@@ -1434,8 +1698,64 @@ try {
     }
     Write-UiaLog "[S4] Previous Chapter keyboard selection -> Middle OK"
 
+    # 4) Exercise 1.7.0 Subtitles submenu (with media loaded) and playback shortcuts by keyboard (G/H, Shift+A/Shift+B, E).
+    $stopBtn4 = $main4.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Stop')))
+    if (-not $stopBtn4) { throw "[S4] Could not find 'Stop' button before sending 1.7.0 shortcuts." }
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4)
+    $stopBtn4.SetFocus()
+    Start-Sleep -Milliseconds 100
+    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd4 -PidVal $p4.Id -MainEl $main4 -SubmenuName 'Subtitles' -ExpectedChildNames @('Load Subtitle File...', 'Auto-Load Sidecar Subtitles') -SessionLabel 'S4'
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4)
+    $stopBtn4.SetFocus()
+    Start-Sleep -Milliseconds 100
+
+    [UiaWin32Helper]::SendKey(0x47) # G -> Subtitle delay -50 ms
+    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Sub -50 ms' -Context 'G key')
+    [UiaWin32Helper]::SendKey(0x48) # H -> Subtitle delay 0 ms
+    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Subtitle delay: 0 ms' -Context 'H key to 0 ms')
+    [UiaWin32Helper]::SendKey(0x48) # H -> Subtitle delay +50 ms
+    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Sub +50 ms' -Context 'H key to +50 ms')
+    [UiaWin32Helper]::SendShiftKey(0x44) # Shift+D -> Reset delays
+    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Subtitle and audio delays reset' -Context 'Shift+D reset delays')
+    Write-UiaLog "[S4] Delay keyboard shortcuts (G/H/Shift+D) verified via status bar"
+
+    $elBeforeAb = (Get-ElapsedSecondsFromUi -MainEl $main4).Elapsed
+    [UiaWin32Helper]::SendShiftKey(0x41) # Shift+A -> Mark A
+    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'A 00:' -Context 'Shift+A mark A')
+    $abWaitDl = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $abWaitDl) {
+        if ((Get-ElapsedSecondsFromUi -MainEl $main4).Elapsed -ge ($elBeforeAb + 2)) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    [UiaWin32Helper]::SendShiftKey(0x42) # Shift+B -> Mark B
+    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'A-B 00:' -Context 'Shift+B mark B')
+    [UiaWin32Helper]::SendShiftKey(0x43) # Shift+C -> Clear A-B
+    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'A-B repeat cleared' -Context 'Shift+C clear A-B')
+    Write-UiaLog "[S4] A-B repeat keyboard shortcuts (Shift+A/Shift+B/Shift+C) verified via status bar"
+
+    [UiaWin32Helper]::SendKey(0x45) # E -> pause and step forward one frame
+    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Stepped forward one frame' -Context 'E frame step')
+    Start-Sleep -Milliseconds 250
+    $elBeforeStep = (Get-ElapsedSecondsFromUi -MainEl $main4).Elapsed
+    if ($elBeforeStep -lt 0) { throw "[S4] Could not read elapsed time before repeated E frame steps." }
+    for ($s = 0; $s -lt 6; $s++) {
+        [UiaWin32Helper]::SendKey(0x45) # +200 ms per frame at 5 fps -> +1200 ms total
+        Start-Sleep -Milliseconds 120
+    }
+    $stepDl = [DateTime]::UtcNow.AddSeconds(4)
+    $elAfterStep = $elBeforeStep
+    while ([DateTime]::UtcNow -lt $stepDl) {
+        $elAfterStep = (Get-ElapsedSecondsFromUi -MainEl $main4).Elapsed
+        if ($elAfterStep -ge ($elBeforeStep + 1)) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($elAfterStep -lt ($elBeforeStep + 1)) {
+        throw "[S4] Expected elapsed time label to advance by >= 1s after 6 E frame steps at 5 fps (before=$elBeforeStep, after=$elAfterStep)."
+    }
+    Write-UiaLog "[S4] Frame step keyboard shortcut (E) verified via status bar and elapsed time ($elBeforeStep -> $elAfterStep s)"
+
     Close-Cleanly -Proc $p4 -Hwnd $hwnd4
-    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True"
+    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True"
     Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
 }
 finally {

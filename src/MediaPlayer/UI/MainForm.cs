@@ -839,6 +839,7 @@ namespace MediaPlayer
 		internal ToolStripStatusLabel StatusLabelForTests => _statusLabel;
 		internal StatusStrip StatusStripForTests => _statusStrip;
 		internal PlaylistListView PlaylistViewForTests => _playlistView;
+		internal System.Drawing.Size VideoViewSizeForTests => _videoView?.Size ?? System.Drawing.Size.Empty;
 		internal Control PlayPauseButtonForTests => _playPauseButton;
 		internal TrackBar VolumeBarForTests => _volumeBar;
 		internal bool IsFullscreenForTests => _isFullscreen;
@@ -1165,15 +1166,17 @@ namespace MediaPlayer
 			_faceAnalysisSummaryBar.Controls.Add(_faceAnalysisSummaryLabel);
 
 			_statusStrip = new StatusStrip { AccessibleName = "Status bar" };
+			// Leave AccessibleName unset on ToolStripStatusLabel so UIA Name exposes the live Text
+			// to screen readers (setting AccessibleName to a static string masks Text in WinForms).
 			_statusLabel = new ToolStripStatusLabel("Ready")
 			{
-				AccessibleName = "Status",
+				AccessibleDescription = "Status",
 				Spring = true,
 				TextAlign = ContentAlignment.MiddleLeft
 			};
 			_playbackToolsStatusLabel = new ToolStripStatusLabel(string.Empty)
 			{
-				AccessibleName = "Playback delay and repeat status",
+				AccessibleDescription = "Playback delay and repeat status",
 				Visible = false
 			};
 			_statusStrip.Items.Add(_statusLabel);

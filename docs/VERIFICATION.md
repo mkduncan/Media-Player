@@ -154,6 +154,10 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-18 | `e87b85a` | CodeQL (`v1.7.0` `main`, PR #30 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50250120963 | 1/1 | `0` open alerts |
 | 2026-12-18 | `e87b85a` | Mutation (`v1.7.0` `main`, `workflow_dispatch`) | https://github.com/mkduncan/Media-Player/actions/runs/50250125019 | 6/6 | **83.23%** (`1,797/2,159` detected across 12 files): Filter/CSV `93.60%` (`161/172`), Default Cols `96.55%` (`84/87`), Extended Cols `99.32%` (`147/148`), Playlist I/O `82.35%` (`210/255`), Settings/Models `91.73%` (`377/411`), Database `75.32%` (`818/1,086`, killed `763`, timeout `55`, `>= 75%`) |
 | 2026-12-18 | `e87b85a` | Release (`v1.7.0`) | https://github.com/mkduncan/Media-Player/actions/runs/50254125146 | 1/1 | `585/585` passed (`0` skipped); `79.33%` lines (`15,124/19,064`) / `66.89%` branches (`6,456/9,651`); `21/21` floors; `windows-2025` 4-session UIA `PASS` (`SETTINGS_VER=8`, `PIC_SOUND_FOCUS=21/21`, `CHAPTERS_COUNT=3`); ZIP (`204,502,802` bytes) `sha256:2b0736ecc8bcc30bb5deb79d89cbe7844c4c883b2d215b6c59e6952c2e8f7ad5` == `SHA256SUMS.txt` + SLSA attestation; published `2026-12-18T08:21:06Z` |
+| 2026-12-18 | `8920b0f` | CI (PR #31, `docs/record-v1.7.0`) | https://github.com/mkduncan/Media-Player/actions/runs/50256103414 | 2/2 | Docs-only `v1.7.0` ledger update (`Build and test` + `Face accuracy floor check` `PASS`; `Publish` skipped on `pull_request`) |
+| 2026-12-18 | `8920b0f` | CodeQL (PR #31) | https://github.com/mkduncan/Media-Player/actions/runs/50256103336 | 1/1 | `0` open alerts |
+| 2026-12-18 | `2a3ced8` | CI (`main`, PR #31 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50257750684 | 3/3 | `585/585` passed (`0` skipped); `79.31%` lines (`15,120/19,064`) / `66.87%` branches (`6,454/9,651`); `21/21` floors; `windows-2025` 4-session UIA `PASS` (`UIA_CHECKED=22` S1–S4, `0` unnamed, `18/18` focus, `PIC_SOUND_FOCUS=21/21`, `CHAPTERS_COUNT=3`); `0` advisories |
+| 2026-12-18 | `2a3ced8` | CodeQL (`main`, PR #31 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50257750751 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -177,6 +181,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `release/1.6.0` | `de362cb` | #28 | `v1.6.0` release (Item 5 crop presets & zoom-to-fill + release prep); merged to `main` (`07d39ac`); remote branch deleted |
 | `perf/faceeval-clip-timing-v2` | `ec20385` | #29 | Item 6 `FaceEval` per-clip wall time logging + `v1.6.0` ledger records; merged to `main` (`308f8bb`); remote branch deleted |
 | `release/1.7.0` | `0f5a10b` | #30 | `v1.7.0` release (Item 7 playback tools + hosted-runner timing records + release prep); merged to `main` (`e87b85a`); remote branch deleted |
+| `docs/record-v1.7.0` | `8920b0f` | #31 | Recorded `v1.7.0` CI, mutation, and release runs and promoted `App1-A13` to `verified`; merged to `main` (`2a3ced8`); remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 

@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- **Strengthened 1.6.0 and 1.7.0 verification & accessibility (`IPlaybackBackend.cs`, `MainForm.cs`, `PlaybackTools170Tests.cs`, `ChapterAndResumeIntegrationTests.cs`, `tools/Test-CleanProfileUia.ps1`, `tools/Get-ReleaseNotes.ps1`):**
+  - Removed the four pre-disable `SetAdjustFloat(..., Default*)` writes before `SetAdjustInt(VideoAdjustOption.Enable, 0)` (re-enabling writes all four floats explicitly; `Reset` is now verified against live LibVLC snapshot pixel luminance recovery from `Brightness = 0.20` and `CropGeometry == null`, plus clean re-enable of the unchanged channels).
+  - Renamed `TryReadEqualizerState` to `TryInspectActiveEqualizerHandle` and separated the equalizer test (`LibVlcPlayback_Equalizer_ChecksSetEqualizerReturnAndManagedHandleValues`) to state explicitly that LibVLC 3.0.x provides no getter for a player's attached equalizer (the test checks `SetEqualizer`/`UnsetEqualizer` return status and the backend's own active handle, not a player-side readback).
+  - Strengthened frame-step verification (`LibVlcPlayback_FrameStep_MatchesConsecutiveFfmpegExtractedFrames`) to compare snapshots after one and two steps against the matching FFmpeg-extracted frames (`idx0 + 1` and `idx0 + 2`) of a generated parity-coded clip rather than relying on the app's tracked paused time offset alone.
+  - Strengthened zoom-to-fill verification (`LibVlcPlayback_ZoomToFill_ReportsVideoPanelAspectRatio`) to parse LibVLC's `CropGeometry` ratio and assert it matches the video panel's aspect ratio (within `0.001`).
+  - Left `ToolStripStatusLabel.AccessibleName` unset (moving static labels to `AccessibleDescription`) so Windows UI Automation / screen readers receive live status-bar and playback-tool text instead of a static name masking `.Text`.
+  - Updated `tools/Test-CleanProfileUia.ps1` to log every counted focusable control and excluded non-focusable structural/internal control (`Main menu` `MenuBar`, Win32 `Slider` `Large increase`/`Large decrease` buttons, and `ComboBox` `Open` button) with explicit reasons—making all four sessions deterministically count and focus `18/18` controls (fixing Session 4's `22`/`23` drift caused by `Seek`'s dynamic `Large decrease` sub-button)—reach `Crop preset` and `Zoom to fill` strictly via `Tab`, open all three 1.7.0 `Playback` submenus by keyboard and check their sub-items, assert the focused menu item before every `Right`/`Enter` in the Chapters session, and exercise `G`/`H`/`Shift+D`, `Shift+A`/`Shift+B`/`Shift+C`, and `E` against the status bar and elapsed-time label.
+
 ## [1.7.0] - 2026-12-18
 
 ### Added
