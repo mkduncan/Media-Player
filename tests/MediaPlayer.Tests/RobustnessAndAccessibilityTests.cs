@@ -74,7 +74,7 @@ namespace MediaPlayer.Tests
 		public void KeyboardShortcuts_ListsAllDocumentedShortcutsWithoutDuplicates_AndMatchesReadmeTable()
 		{
 			var shortcuts = MainForm.KeyboardShortcuts;
-			Assert.Equal(24, shortcuts.Count);
+			Assert.Equal(33, shortcuts.Count);
 			Assert.All(shortcuts, s =>
 			{
 				Assert.False(string.IsNullOrWhiteSpace(s.Group));
@@ -197,6 +197,37 @@ namespace MediaPlayer.Tests
 					Assert.True(form.PictureAdjustmentsForTests.ZoomToFill);
 					AssertKeyHandled(Keys.Z);
 					Assert.False(form.PictureAdjustmentsForTests.ZoomToFill);
+
+					// 1.7.0 playback tool shortcuts: E, Shift+A/B/C, G/H, J/K, Shift+D
+					backend.IsPlaying = false;
+					backend.Time = 10_000;
+					AssertKeyHandled(Keys.E);
+					StaTestHelper.WaitPumping(Task.Delay(40));
+					Assert.Equal(1, backend.NextFrameCalls);
+					Assert.True(backend.Time > 10_000);
+
+					backend.Time = 12_000;
+					AssertKeyHandled(Keys.Shift | Keys.A);
+					Assert.Equal(12_000, form.AbRepeatLoopForTests.PointAMs);
+					backend.Time = 18_000;
+					AssertKeyHandled(Keys.Shift | Keys.B);
+					Assert.True(form.AbRepeatLoopForTests.IsActive);
+					AssertKeyHandled(Keys.Shift | Keys.C);
+					Assert.False(form.AbRepeatLoopForTests.IsActive);
+
+					AssertKeyHandled(Keys.H);
+					Assert.Equal(50, form.SubtitleDelayMsForTests);
+					AssertKeyHandled(Keys.G);
+					Assert.Equal(0, form.SubtitleDelayMsForTests);
+					AssertKeyHandled(Keys.K);
+					Assert.Equal(50, form.AudioDelayMsForTests);
+					AssertKeyHandled(Keys.J);
+					Assert.Equal(0, form.AudioDelayMsForTests);
+					AssertKeyHandled(Keys.H);
+					AssertKeyHandled(Keys.K);
+					AssertKeyHandled(Keys.Shift | Keys.D);
+					Assert.Equal(0, form.SubtitleDelayMsForTests);
+					Assert.Equal(0, form.AudioDelayMsForTests);
 
 					// Menu-bound ShortcutKeys (including Ctrl+F filter focus):
 					var menuKeys = EnumerateMenuItems(form).Select(m => m.ShortcutKeys).Where(k => k != Keys.None).ToHashSet();

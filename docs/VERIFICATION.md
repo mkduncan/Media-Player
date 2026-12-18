@@ -143,6 +143,10 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-18 | `07d39ac` | CodeQL (`v1.6.0` `main`, PR #28 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50235267120 | 1/1 | `0` open alerts |
 | 2026-12-18 | `07d39ac` | Mutation (`v1.6.0` `main`, `workflow_dispatch`) | https://github.com/mkduncan/Media-Player/actions/runs/50235269827 | 6/6 | **83.32%** (`1,793/2,152` detected across 12 files): Filter/CSV `93.60%` (`161/172`), Default Cols `96.55%` (`84/87`), Extended Cols `99.32%` (`147/148`), Playlist I/O `82.35%` (`210/255`), Settings/Models `92.33%` (`373/404`), Database `75.32%` (`818/1,086`, killed `766`, timeout `52`, `>= 75%`) |
 | 2026-12-18 | `07d39ac` | Release (`v1.6.0`) | https://github.com/mkduncan/Media-Player/actions/runs/50241383730 | 1/1 | `580/580` passed (`0` skipped); `79.25%` lines (`14,658/18,495`) / `67.02%` branches (`6,294/9,390`); `21/21` floors; `windows-2025` 4-session UIA `PASS` (`SETTINGS_VER=7`, `PIC_SOUND_FOCUS=21/21`); ZIP (`204,491,032` bytes) `sha256:2f9186ea26fc10904f7303001bff60c8a1a0b2febeb1aea9d5db5ddcbd86cb9b` == `SHA256SUMS.txt` + SLSA attestation; published `2026-12-18T06:49:33Z` |
+| 2026-12-18 | `ec20385` | CI (PR #29, `perf/faceeval-clip-timing-v2`) | https://github.com/mkduncan/Media-Player/actions/runs/50243255901 | 2/2 | `580/580` passed (`0` skipped); `79.14%` lines (`14,654/18,516`) / `66.97%` branches (`6,292/9,394`); `21/21` floors; `FaceEval` grouping clip mean `9.56s`, median `9.15s`, total w/ edge `43.32s` (`2.47 FPS`, `Xeon 6973P-C`, `Windows NT 10.0.26100.0`); `0` advisories (`Publish` skipped on `pull_request`) |
+| 2026-12-18 | `ec20385` | CodeQL (PR #29) | https://github.com/mkduncan/Media-Player/actions/runs/50243256071 | 1/1 | `0` open alerts |
+| 2026-12-18 | `308f8bb` | CI (`main`, PR #29 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50245238630 | 3/3 | `580/580` passed (`0` skipped); `79.16%` lines (`14,658/18,516`) / `66.98%` branches (`6,293/9,394`); `21/21` floors; `FaceEval` grouping clip mean `11.48s`, median `10.81s`, total w/ edge `51.70s` (`2.07 FPS`, `Xeon Platinum 8370C`, `Windows NT 10.0.26100.0`); `windows-2025` 4-session UIA `PASS`; `0` advisories |
+| 2026-12-18 | `308f8bb` | CodeQL (`main`, PR #29 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50245238466 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -164,8 +168,29 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `test/mutation-honest-1.5.1` | `93866b0` | #27 | Behavioral tests for removed non-equivalent mutants and `PlaylistDatabase` (mutation run `50212543268`); merged into `release/1.5.1` (`eec4615`) preserving commit ancestry; `git cherry origin/main` empty; remote branch deleted |
 | `release/1.5.1` | `bed32ef` | #27 | `v1.5.1` maintenance release (Items 2–3 + release prep); merged to `main` (`98b4c8d`); remote branch deleted |
 | `release/1.6.0` | `de362cb` | #28 | `v1.6.0` release (Item 5 crop presets & zoom-to-fill + release prep); merged to `main` (`07d39ac`); remote branch deleted |
+| `perf/faceeval-clip-timing-v2` | `ec20385` | #29 | Item 6 `FaceEval` per-clip wall time logging + `v1.6.0` ledger records; merged to `main` (`308f8bb`); remote branch deleted |
+
+### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
+
+Hosted-runner, **CPU-only** (`CPUExecutionProvider`) measurement from **one run** on `main` commit `308f8bb` ([CI 50245238630](https://github.com/mkduncan/Media-Player/actions/runs/50245238630), job `154968823234`, `windows-latest` / `Microsoft Windows NT 10.0.26100.0`, `Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz`, `--speed-reps 1`, `PlaylistFaceScanner` product path). **Scope:** this single-run measurement provides a second timing data point alongside the `i5-1135G7` laptop figures in `README.md`; it does **not** replace the laptop figures and is **not** a benchmark claim (hosted-runner hardware varies between runs — for example, PR #29 head run `50243255901` landed on an `Intel(R) Xeon(R) 6973P-C` and recorded `9.56s` mean / `43.32s` total).
+
+| Clip | Kind | Duration | Sampled Frames | Wall Time |
+| --- | --- | ---: | ---: | ---: |
+| `two_person_dialogue` | Grouping | `36.0s` | `23` | `9.45s` (`9,452 ms`) |
+| `panel_four_people` | Grouping | `32.0s` | `23` | `16.06s` (`16,062 ms`) |
+| `single_subject_reappearance` | Grouping | `32.0s` | `23` | `8.22s` (`8,223 ms`) |
+| `challenging_five_subjects` | Grouping | `34.0s` | `23` | `12.17s` (`12,167 ms`) |
+| `rotated_90` | Edge case | `2.0s` | `3` | `1.22s` (`1,218 ms`) |
+| `anamorphic_sar` | Edge case | `2.0s` | `3` | `1.12s` (`1,120 ms`) |
+| `letterboxed` | Edge case | `2.0s` | `3` | `1.15s` (`1,151 ms`) |
+| `hdr10_pq` | Edge case | `2.0s` | `3` | `1.20s` (`1,198 ms`) |
+| `fullrange_yuv` | Edge case | `2.0s` | `3` | `1.09s` (`1,088 ms`) |
+
+- **Summary (grouping clips `n = 4`):** mean **`11.48s`** (`11,476 ms`), median **`10.81s`** (`10,810 ms`), total including edge-case clips **`51.70s`** (**`2.07 FPS`**).
 
 ### Upstream LibVLC 3.0.24 Verification Notes
+
+- **`libvlc_media_player_next_frame()` (commit `6de05adcbaf2e8b85fe86aad4169393098628119`):** In LibVLC 3.0.24, `next_frame` (`lib/media_player.c`) advances the displayed video frame pixels while keeping `libvlc_media_player_get_time()` frozen on the paused input clock. `MainForm` (`MainForm.PlaybackTools.cs` / `GetPlaybackTimeMs()`) tracks `_pausedFrameStepOffsetMs` (`Math.Round(1000.0 / fps)` when raw `Time` stays unchanged while paused, cleared on `Playing`, seek, raw time change, or file change) so the elapsed-time readout, seek bar, and saved still-frame timestamps reflect the stepped frame; `PlaybackTools170Tests` verifies both `pixelsChanged` (PNG byte diff before/after `StepFrame`) and exact `+200 ms` reported time advance at `5 fps`.
 
 - **`libvlc_video_get_adjust_int(Enable)` ([`vlc/lib/video.c:1070`](https://code.videolan.org/videolan/vlc/-/blob/6de05adcbaf2e8b85fe86aad4169393098628119/lib/video.c#L1070), commit `6de05adcbaf2e8b85fe86aad4169393098628119`):** `get_int` queries `"sub-source"` via `find_sub_source_by_name` instead of `"video-filter"`, so reading `VideoAdjustOption.Enable` back returns `0` even when the `"adjust"` filter is enabled. `ChapterAndResumeIntegrationTests` therefore verifies all four `AdjustFloat` values (`Brightness`, `Contrast`, `Saturation`, `Gamma`, `lib/video.c:1085`, which read `var_GetFloat` directly) against live LibVLC and asserts `Reset` restores all four floats to `1.0f` before disabling the adjust filter (alongside `SetEqualizer`/`UnsetEqualizer` return status and native `Equalizer` preamp/band readback).
 

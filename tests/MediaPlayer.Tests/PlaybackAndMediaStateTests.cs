@@ -59,7 +59,7 @@ namespace MediaPlayer.Tests
 
 					form.PopulateSubtitleTrackMenuForTests();
 					form.PopulateAudioTrackMenuForTests();
-					Assert.Equal(2, form.SubtitleTrackMenuForTests.DropDownItems.Count);
+					Assert.Equal(5, form.SubtitleTrackMenuForTests.DropDownItems.Count);
 					Assert.Equal("Disable", form.SubtitleTrackMenuForTests.DropDownItems[0].Text);
 					Assert.True(((ToolStripMenuItem)form.SubtitleTrackMenuForTests.DropDownItems[1]).Checked);
 

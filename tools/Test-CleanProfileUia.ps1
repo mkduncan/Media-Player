@@ -917,6 +917,12 @@ try {
     if (-not $picSoundMenuItem -or -not $picSoundMenuItem.Current.IsEnabled -or -not $picSoundMenuItem.Current.IsKeyboardFocusable) {
         throw "Playback > 'Picture & Sound...' missing, disabled, or not keyboard focusable."
     }
+    foreach ($toolMenuName in @('Frame Step', 'Save Still Frame', 'Set Still Frame Folder...', 'A-B Repeat', 'Timing & Delay', 'Subtitles')) {
+        $tm = Find-MenuItemInProcess -MainEl $main1 -TopMenuItem $playbackTop -MainHwnd $hwnd1 -ProcessId $p1.Id -TargetName $toolMenuName
+        if (-not $tm -or -not $tm.Current.IsEnabled -or -not $tm.Current.IsKeyboardFocusable) {
+            throw "Playback > '$toolMenuName' missing, disabled, or not keyboard focusable."
+        }
+    }
     if ($chaptersMenuItem) {
         throw "Playback > 'Chapters' should remain hidden when no chaptered media is loaded."
     }
@@ -1088,8 +1094,8 @@ try {
     }
 
     $s1Settings = Get-Content -Path $s1SettingsPath -Encoding UTF8 | ConvertFrom-Json
-    if ([string]$s1Settings.SettingsVersion -ne '7') {
-        throw "Expected SettingsVersion == '7', got '$($s1Settings.SettingsVersion)'."
+    if ([string]$s1Settings.SettingsVersion -ne '8') {
+        throw "Expected SettingsVersion == '8', got '$($s1Settings.SettingsVersion)'."
     }
     if ($s1Settings.ResumePlayback -ne $true) {
         throw "Expected ResumePlayback=true on fresh first run."

@@ -36,6 +36,7 @@ namespace MediaPlayer
 			{
 				"--no-video-title-show",
 				"--no-snapshot-preview",
+				"--snapshot-format=png",
 				"--no-osd",
 				"--quiet"
 			};

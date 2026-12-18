@@ -17,11 +17,11 @@ A keyboard-friendly Windows (x64) desktop video player and media library browser
 
 ## Install
 
-1. Download `MediaPlayer-1.6.0-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/mkduncan/Media-Player/releases) (or substitute the latest published release version).
+1. Download `MediaPlayer-1.7.0-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/mkduncan/Media-Player/releases) (or substitute the latest published release version).
 2. Verify the archive checksum in PowerShell:
 
    ```powershell
-   $actual = (Get-FileHash .\MediaPlayer-1.6.0-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+   $actual = (Get-FileHash .\MediaPlayer-1.7.0-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
    $expected = (Get-Content .\SHA256SUMS.txt).Split()[0]
    if ($actual -eq $expected) { "Checksum OK" } else { throw "Checksum mismatch: $actual != $expected" }
    ```
@@ -38,7 +38,8 @@ A keyboard-friendly Windows (x64) desktop video player and media library browser
 - Automatic per-file playback-position resume (**Playback > Resume Playback**, enabled by default): saves playback positions in `playlist.db`, skips resume within the first 5 seconds or last 5% of a file, clears finished files on completion, and clears saved positions via **Tools > Clean Cache...**.
 - Embedded chapter navigation (**Playback > Chapters**) with next (`Ctrl+Shift+N`), previous (`Ctrl+Shift+P`), and a chapter list; hidden automatically when the current media has no chapters.
 - **Picture & Sound...** (`Ctrl+E` / **Playback > Picture & Sound...**): live video adjustments (**Brightness**, **Contrast**, **Saturation**, and **Gamma** via LibVLC's adjust filter), **crop presets** (`None`, `16:9`, `4:3`, `1.85:1`, `2.35:1`; cycle with `C`), **zoom-to-fill** mode (`Z`), and a **10-band equalizer** with LibVLC presets and **Reset**, persisted across restarts (`SettingsVersion = 7`).
-- Variable playback speed (`0.25×` to `4×`), volume control with mute, **Volume normalizer** (LibVLC dynamic `normvol`) or **ReplayGain** track-tag normalization, subtitle track selection (**Playback > Subtitles**), audio track selection (**Playback > Audio Track**), and video rotation in 90° steps.
+- Variable playback speed (`0.25×` to `4×`), volume control with mute, **Volume normalizer** (LibVLC dynamic `normvol`) or **ReplayGain** track-tag normalization, subtitle track selection & external `.srt`/`.ass`/`.vtt` loading (`Ctrl+Shift+T`, with optional automatic sidecar loading enabled by default in **Playback > Subtitles**), audio track selection (**Playback > Audio Track**), and video rotation in 90° steps.
+- **Playback tools:** single-frame stepping while paused (**Playback > Frame Step**, `E`), atomic non-overwriting PNG still-frame capture into a configurable folder (**Playback > Save Still Frame**, `Shift+S`, **Set Still Frame Folder...**), **A–B repeat** (**Playback > A-B Repeat**, `Shift+A` / `Shift+B` / `Shift+C`, survives seeks inside the loop and clears on file change), and subtitle/audio delay in 50 ms steps (**Playback > Timing & Delay**, `G`/`H`, `J`/`K`, `Shift+D`, shown in the status bar and reset on file change).
 - Fit-to-window, stretch-to-fill, original-size, and borderless full-screen display modes.
 - Shuffle all, random, repeat one, and repeat all modes with right-click and keyboard (`Shift+F10` / `Apps`) mode pickers.
 - Automatic failure recovery: unplayable files are skipped after a brief status notice, and playback stops after consecutive failures rather than looping indefinitely.
@@ -105,7 +106,7 @@ Press `Ctrl+F` to focus the filter input and choose a target column (or **All fi
 ![Media Player in Light theme showing themed title bar, crisp input borders, metadata columns, and live playback](docs/images/light-theme.png)
 
 ### Keyboard Shortcuts Reference (`F1`)
-![Keyboard Shortcuts dialog captured when 19 grouped keyboard bindings existed; the app dialog and table below list all 24](docs/images/keyboard-shortcuts.png)
+![Keyboard Shortcuts dialog captured when 19 grouped keyboard bindings existed; the app dialog and table below list all 33](docs/images/keyboard-shortcuts.png)
 
 ## Keyboard Shortcuts
 
@@ -127,6 +128,15 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playback | `Ctrl+E` | Picture & Sound |
 | Playback | `C` | Cycle crop preset |
 | Playback | `Z` | Toggle zoom to fill |
+| Playback | `E` | Step forward one frame (while paused) |
+| Playback | `Shift+S` | Save still frame (PNG) |
+| Playback | `Shift+A` | Mark A-B repeat start (A) |
+| Playback | `Shift+B` | Mark A-B repeat end (B) |
+| Playback | `Shift+C` | Clear A-B repeat |
+| Playback | `Ctrl+Shift+T` | Load subtitle file |
+| Playback | `G / H` | Subtitle delay -50 ms / +50 ms |
+| Playback | `J / K` | Audio delay -50 ms / +50 ms |
+| Playback | `Shift+D` | Reset subtitle and audio delays |
 | View | `F` or `F11` | Full screen |
 | View | `Esc` | Leave full screen |
 | Playlist | `Ctrl+F` | Focus playlist filter |
@@ -169,7 +179,7 @@ All user data is stored per Windows user under `%LocalAppData%\MediaPlayer\` (wh
 
 | Path | Contents |
 |---|---|
-| `settings.json` | Window layout, theme, column order/visibility/widths, sort stack, consent flag, and playback/picture/crop/equalizer preferences (`SettingsVersion = 7`) |
+| `settings.json` | Window layout, theme, column order/visibility/widths, sort stack, consent flag, and playback/picture/crop/equalizer/snapshot/subtitle preferences (`SettingsVersion = 8`) |
 | `playlist.db` | SQLite (`user_version = 5`) index of persistent playlist entries, `PlaybackPositions` resume timestamps, indexed face-scan hashes/summaries, and `FaceSubjects` / `VideoFaceSubjects` tables storing DPAPI-encrypted embeddings (legacy plaintext blobs automatically re-encrypted on upgrade; subject names/summaries stored as plaintext for local search), subject names, merges, and structured attribute columns |
 | `DiskCache\*_cache.db` | Per-volume media probe, directory scan, and face-scan metadata cache (SQLite; WAL locally, TRUNCATE on network paths) |
 | `thumbnails\` | Cached PNG thumbnails, LRU-capped at 2 GB |
@@ -229,6 +239,7 @@ Full confidence intervals, `v1.2.0` → `v1.3.0` → `v1.3.1` one-change-at-a-ti
 - **CPU-only face analysis:** ONNX Runtime runs strictly on CPU (`CPUExecutionProvider`); DirectML GPU acceleration is not bundled.
 - **Cache tools & folder scanning:** **Tools > Clean Cache...** and **Cache Statistics** inspect fixed local drives only; recursive folder discovery stops at depth 20 and skips reparse points (symlinks/junctions) and protected Windows OS folders.
 - **UI & accessibility limits:** The UI is English-only (not localized). See [docs/accessibility.md](docs/accessibility.md#known-limits).
+- **Subtitles, still frames & timing scope:** External subtitle loading and sidecar auto-load cover `.srt`, `.ass`, and `.vtt` local files only (same filename stem beside the video for auto-load); still-frame capture saves PNG images. See [docs/VERIFICATION.md](docs/VERIFICATION.md) for the single-run hosted-runner CPU-only `FaceEval` per-clip timing measurement alongside the laptop figures above.
 
 ## Security
 
@@ -236,7 +247,7 @@ See [SECURITY.md](SECURITY.md) for private vulnerability reporting ([GitHub Secu
 
 ## Development Approach
 
-The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Changes are validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`, `AnalysisLevel=latest`, `CheckForOverflowUnderflow`), xUnit test runs with 0 skipped tests (`411` test methods / `580` test cases, `0` skipped), `FaceEval` accuracy floor checks (`21/21` on `windows-2025`), live NuGet vulnerability auditing (`0` advisories), CodeQL static analysis (`0` open alerts), clean-profile Windows UI Automation verification (`windows-2025`, 4 sessions including a forced high-contrast session and a 3-chapter keyboard session with `ALL_UIA_CHECKS_PASSED=True`, [`tools/Test-CleanProfileUia.ps1`](tools/Test-CleanProfileUia.ps1)) recorded in [docs/manual-testing.md](docs/manual-testing.md), and 6-job Stryker.NET mutation testing across the 12 core non-UI source files ([`docs/mutation-equivalents.md`](docs/mutation-equivalents.md)). Every CI and local verification record (with per-commit coverage, mutation scores, and workflow run URLs) is logged in [docs/VERIFICATION.md](docs/VERIFICATION.md).
+The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Changes are validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`, `AnalysisLevel=latest`, `CheckForOverflowUnderflow`), xUnit test runs with 0 skipped tests (`416` test methods / `585` test cases, `0` skipped), `FaceEval` accuracy floor checks (`21/21` on `windows-2025`), live NuGet vulnerability auditing (`0` advisories), CodeQL static analysis (`0` open alerts), clean-profile Windows UI Automation verification (`windows-2025`, 4 sessions including a forced high-contrast session and a 3-chapter keyboard session with `ALL_UIA_CHECKS_PASSED=True`, [`tools/Test-CleanProfileUia.ps1`](tools/Test-CleanProfileUia.ps1)) recorded in [docs/manual-testing.md](docs/manual-testing.md), and 6-job Stryker.NET mutation testing across the 12 core non-UI source files ([`docs/mutation-equivalents.md`](docs/mutation-equivalents.md)). Every CI and local verification record (with per-commit coverage, mutation scores, and workflow run URLs) is logged in [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 ## License
 
