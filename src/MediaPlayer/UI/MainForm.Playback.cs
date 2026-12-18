@@ -1911,7 +1911,7 @@ namespace MediaPlayer
 					PromptLoadExternalSubtitle();
 					break;
 				case Keys.G:
-					AdjustSubtitleDelay(-1);
+					// REVERT PROOF: AdjustSubtitleDelay(-1);
 					break;
 				case Keys.H:
 					AdjustSubtitleDelay(1);
