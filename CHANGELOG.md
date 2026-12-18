@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-18
+
+Maintenance release containing record corrections, deterministic UI Automation, strengthened effect-checking tests (and the bugs they uncovered), and playlist I/O / database mutation-score improvements. No new features or dependencies.
+
 ### Fixed
 - **Deinterlace `Auto` mode & `Cyberpunk` selection contrast (`VlcMediaOptions.cs`, `IPlaybackBackend.cs`, `MainForm.Playback.cs`, `ThemeManager.cs`):**
   - In LibVLC 3.0.24, `libvlc_video_set_deinterlace` does not accept `"auto"` and per-media `:deinterlace=-1/0` options do not override a prior `SetDeinterlace(null)` call on the player, leaving `Auto` at the same combing level as `Off`. `BuildLibVlcStartupArguments` now passes `--deinterlace=-1 --deinterlace-mode=auto`, `LibVlcPlaybackBackend` defers `SetDeinterlace(null)` until playback opens and tracks `IsDeinterlacePinnedOnPlayer`, and `MainForm` reinitializes the player engine (debounced 300 ms during live `D` cycling) when returning to `Auto` after pinning.
@@ -235,7 +239,8 @@ Initial public release of Media Player.
 - **Desktop integration, theming, and accessibility**: single-instance per-user named pipe forwarding, `MEDIAPLAYER_DATA_DIR` storage override, five themes (Dark, Light, Cyberpunk, Retro, Frost) with matching Windows title bars, menus, scroll bars, headers, and DPI-aware vector icons, full session persistence, keyboard context menus (`Shift+F10` / `Apps`), and accessible control names.
 - **Help, security, and release automation**: keyboard shortcuts dialog (`F1`) with all 19 shortcuts, Open Log Folder, About dialog with version and license notices, `SECURITY.md`, bundled `LICENSE` and `THIRD-PARTY-NOTICES.txt` (including full LGPL-2.1 and Apache-2.0 texts), self-contained single-file `win-x64` publish profile, CI vulnerability gate, and automated tagged GitHub releases with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.8.1...HEAD
+[1.8.1]: https://github.com/mkduncan/Media-Player/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/mkduncan/Media-Player/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/mkduncan/Media-Player/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/mkduncan/Media-Player/compare/v1.6.0...v1.7.0
