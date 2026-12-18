@@ -25,8 +25,42 @@ jobs:
     name: Build and test
     runs-on: windows-latest
     timeout-minutes: 25
+    outputs:
+      touches_src_or_tools: ${{ steps.changed_files.outputs.touches_src_or_tools }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+
+      - name: Detect src/ or tools/ changes (PR)
+        id: changed_files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ('${{ github.event_name }}' -ne 'pull_request') {
+            "touches_src_or_tools=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Write-Host "Non-PR event (${{ github.event_name }}); publish and UIA job enabled."
+            exit 0
+          }
+          $baseRef = 'HEAD^1'
+          git rev-parse --verify -q HEAD^1 | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            $baseSha = '${{ github.event.pull_request.base.sha }}'
+            git fetch --no-tags --depth=1 origin $baseSha
+            if ($LASTEXITCODE -ne 0) { throw "Failed to fetch base commit $baseSha." }
+            $baseRef = $baseSha
+          }
+          $changed = @(git diff --name-only $baseRef HEAD)
+          if ($LASTEXITCODE -ne 0) { throw "git diff --name-only $baseRef HEAD failed with $LASTEXITCODE." }
+          $matched = @($changed | Where-Object { $_ -match '^(src|tools)/' })
+          Write-Host "Changed files ($($changed.Count)): $($changed -join ', ')"
+          if ($matched.Count -gt 0) {
+            Write-Host "Matched src/ or tools/ ($($matched.Count)): $($matched -join ', ')"
+            "touches_src_or_tools=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            Write-Host "No files under src/ or tools/ changed; publish and UIA job will be skipped."
+            "touches_src_or_tools=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -164,7 +198,7 @@ jobs:
   publish:
     name: Publish and smoke-test win-x64
     needs: [build-test, face-eval-floor]
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.build-test.outputs.touches_src_or_tools == 'true')
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
