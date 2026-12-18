@@ -10,6 +10,16 @@ on:
         required: false
         default: ''
         type: string
+      dry_run_inject_control_char:
+        description: 'Dry run only: inject a vertical-tab control character (U+000B) into sample release notes to prove the gate fails'
+        required: false
+        default: false
+        type: boolean
+      dry_run_cited_run_id:
+        description: 'Dry run only: cite this workflow run ID in sample release notes to test cited-run validation (never publishes)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   actions: read
@@ -35,6 +45,7 @@ jobs:
 
       - name: Verify every push workflow succeeded on target commit
         id: push_gate
+        if: github.event_name == 'push' || inputs.dry_run_sha != '' || (inputs.dry_run_inject_control_char != true && inputs.dry_run_cited_run_id == '')
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
@@ -60,6 +71,34 @@ jobs:
             throw "MAIN_CI_RUN_URL was empty."
           }
           "main_ci_run_url=$mainCiUrl" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Validate dry-run release notes text and cited runs
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sample = "Media Player dry-run release notes — clean UTF-8 check.`n"
+          if ('${{ inputs.dry_run_inject_control_char }}' -eq 'true') {
+            $sample += "Injected control character: " + [char]0x0B + "1.8.0`n"
+          }
+          $citedId = '${{ inputs.dry_run_cited_run_id }}'.Trim()
+          $checkRuns = $false
+          if (-not [string]::IsNullOrWhiteSpace($citedId)) {
+            $sample += "Cited run: https://github.com/${{ github.repository }}/actions/runs/$citedId`n"
+            $checkRuns = $true
+          }
+          $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
+          [System.IO.File]::WriteAllText((Join-Path $PWD 'dry-run-notes.md'), $sample, $utf8NoBom)
+          $argsList = @('tools/Test-ReleaseNotesText.ps1', '-Path', 'dry-run-notes.md')
+          if ($checkRuns) {
+            $argsList += @('-CheckCitedRuns', '-Repository', '${{ github.repository }}', '-CurrentRunId', '${{ github.run_id }}')
+          }
+          & pwsh @argsList
+          if ($LASTEXITCODE -ne 0) {
+            throw "Dry-run release notes validation failed with exit code $LASTEXITCODE."
+          }
 
       - name: Dry-run completion (no build or publish on workflow_dispatch)
         if: github.event_name == 'workflow_dispatch'
@@ -287,4 +326,6 @@ jobs:
           }
           pwsh tools/Get-ReleaseNotes.ps1 -Version $version -CiRunUrl $ciRunUrl -MainCiRunUrl $mainCiRunUrl -UiaVerifiedInRelease -UiaLogPath artifacts/uia-release.log -TestSummary $testSummary -CoverageSummary $coverageSummary -MutationSummary $mutationSummary -OutFile release-notes.md
           if ($LASTEXITCODE -ne 0) { throw "Get-ReleaseNotes.ps1 exited with $LASTEXITCODE." }
+          pwsh tools/Test-ReleaseNotesText.ps1 -Path release-notes.md -Repository '${{ github.repository }}' -CurrentRunId '${{ github.run_id }}' -CheckCitedRuns
+          if ($LASTEXITCODE -ne 0) { throw "Test-ReleaseNotesText.ps1 rejected release-notes.md (exit $LASTEXITCODE); refusing to publish." }
           gh release create '${{ github.ref_name }}' "MediaPlayer-$version-win-x64.zip" 'SHA256SUMS.txt' --title "Media Player $version" --notes-file release-notes.md

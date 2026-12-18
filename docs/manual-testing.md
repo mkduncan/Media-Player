@@ -4,6 +4,25 @@ This document records clean-profile UI-Automation-scripted and live-application 
 
 ---
 
+## Automated CI & Release Clean-Profile UI Automation Check (`windows-2025`, `v1.8.0` tag `a26a6ef`) — 2026-12-18
+
+- **Script:** [`tools/Test-CleanProfileUia.ps1`](../tools/Test-CleanProfileUia.ps1) executed inside `Publish and smoke-test win-x64` (`windows-2025`) of `v1.8.0` tagged-commit `main` push CI https://github.com/mkduncan/Media-Player/actions/runs/50320647818 (Job `155229603575`) and Release https://github.com/mkduncan/Media-Player/actions/runs/50327461706 (Job `155246029323`, against extracted `MediaPlayer-1.8.0-win-x64.zip`).
+- **Session 1 (clean empty `MEDIAPLAYER_DATA_DIR`):** `S1_PASS=True EXIT=0 USER_VER=6 SETTINGS_VER=9 RESUME=True CONSENT=False FACE_ON=False MODELS_COUNT=0 UIA_CHECKED=18 UIA_EXCLUDED=4 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 PIC_SOUND_UIA=22 PIC_SOUND_FOCUS=22 PIC_SOUND_TAB_160=True PLAYBACK_SUBMENUS_OK=True SEEK_SLIDER=True SEEK_PATTERNS=ValuePatternIdentifiers.Pattern` (reaches `Crop preset`, `Zoom to fill`, and `Deinterlace mode` strictly via `Tab`; opens `A-B Repeat`, `Timing & Delay`, `Subtitles`, `Deinterlace`, and `Bookmarks` submenus via keyboard; verifies `Bookmarks` table in `playlist.db`).
+- **Session 2:** `S2_PASS=True EXIT=0 UIA_CHECKED=18 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 MEDIA_ADD=1 SUBJ_DECLINE=0 SUBJ_SCAN=2 HAS_MPDP=True DPAPI_PREFIX=4D5044500100000001000000D08C9DDF MODELS=face_detection_yunet_2023mar.onnx,face_recognition_sface_2021dec.onnx MEDIA_AFTER_CLEAR_PL=0 SUBJ_AFTER_CLEAR_PL=2 SUBJ_AFTER_CLEAR_FACE=0 VFS_AFTER_CLEAR_FACE=0`.
+- **Session 3 (a forced high-contrast session via `MEDIAPLAYER_FORCE_HIGH_CONTRAST=1`):** `S3_HC_PASS=True EXIT=0 UIA_CHECKED=18 UIA_UNNAMED=0 SEEK_SLIDER=True FOCUS_VERIFIED=18 FOCUS_TOTAL=18`.
+- **Session 4 (three-chapter MKV clip, keyboard chapters, playback tools, deinterlace & bookmarks):** `S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=18 UIA_EXCLUDED=5 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 CHAPTERS_COUNT=3 CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True` (including `D`, `Ctrl+D`, and `Ctrl+Shift+B`; note `UIA_EXCLUDED` still read `5` here vs `4` on `v1.7.1` / PR `#41` depending on `Seek`'s thumb position).
+- **Result:** **`ALL_UIA_CHECKS_PASSED=True`**.
+
+---
+
+## Automated CI & Release Clean-Profile UI Automation Check (`windows-2025`, `v1.7.1` tag `787cf0d`) — 2026-12-18
+
+- **Script:** [`tools/Test-CleanProfileUia.ps1`](../tools/Test-CleanProfileUia.ps1) executed inside `Publish and smoke-test win-x64` (`windows-2025`) of `v1.7.1` tagged-commit `main` push CI https://github.com/mkduncan/Media-Player/actions/runs/50305817393 (Job `155185700811`).
+- **Session 1 (clean empty `MEDIAPLAYER_DATA_DIR`):** `S1_PASS=True EXIT=0 USER_VER=5 SETTINGS_VER=8 RESUME=True CONSENT=False FACE_ON=False MODELS_COUNT=0 UIA_CHECKED=18 UIA_EXCLUDED=4 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 PIC_SOUND_UIA=21 PIC_SOUND_FOCUS=21 PIC_SOUND_TAB_160=True PLAYBACK_SUBMENUS_OK=True SEEK_SLIDER=True SEEK_PATTERNS=ValuePatternIdentifiers.Pattern`.
+- **Sessions 2–4:** All passed (`ALL_UIA_CHECKS_PASSED=True`; `S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=18 UIA_EXCLUDED=4 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 CHAPTERS_COUNT=3 CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True`).
+
+---
+
 ## Automated CI & Release Clean-Profile UI Automation Check (`windows-2025`, `v1.7.0` tag `e87b85a`) — 2026-12-18
 
 - **Script:** [`tools/Test-CleanProfileUia.ps1`](../tools/Test-CleanProfileUia.ps1) executed inside `Publish and smoke-test win-x64` (`windows-2025`) of `v1.7.0` tagged-commit `main` push CI https://github.com/mkduncan/Media-Player/actions/runs/50250120883 (Job `154991950358`).

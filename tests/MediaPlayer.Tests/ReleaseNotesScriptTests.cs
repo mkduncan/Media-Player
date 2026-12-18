@@ -388,6 +388,105 @@ namespace MediaPlayer.Tests
 			}
 		}
 
+		[Fact]
+		public void ReleaseNotesTextGate_RejectsControlCharsMojibakeInvalidUtf8AndFailedCitedRuns()
+		{
+			var repoRoot = FindRepoRoot();
+			var scriptPath = Path.Combine(repoRoot, "tools", "Test-ReleaseNotesText.ps1");
+			Assert.True(File.Exists(scriptPath), $"Script not found at {scriptPath}");
+
+			var tempDir = Path.Combine(Path.GetTempPath(), $"ReleaseNotesGateTest_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				var statusMapPath = Path.Combine(tempDir, "runs.json");
+				File.WriteAllText(statusMapPath, """
+				{
+				  "50320647818": "completed/success",
+				  "50277545209": "completed/failure",
+				  "50327461706": "in_progress/"
+				}
+				""", new System.Text.UTF8Encoding(false));
+
+				(int ExitCode, string Output) RunGate(string filePath, bool checkRuns = false)
+				{
+					var psi = new ProcessStartInfo
+					{
+						FileName = "powershell",
+						UseShellExecute = false,
+						RedirectStandardOutput = true,
+						RedirectStandardError = true,
+						CreateNoWindow = true
+					};
+					psi.ArgumentList.Add("-NoProfile");
+					psi.ArgumentList.Add("-ExecutionPolicy");
+					psi.ArgumentList.Add("Bypass");
+					psi.ArgumentList.Add("-File");
+					psi.ArgumentList.Add(scriptPath);
+					psi.ArgumentList.Add("-Path");
+					psi.ArgumentList.Add(filePath);
+					if (checkRuns)
+					{
+						psi.ArgumentList.Add("-CheckCitedRuns");
+						psi.ArgumentList.Add("-RunStatusJsonPath");
+						psi.ArgumentList.Add(statusMapPath);
+						psi.ArgumentList.Add("-CurrentRunId");
+						psi.ArgumentList.Add("50327461706");
+					}
+					using var proc = Process.Start(psi)!;
+					var stdout = proc.StandardOutput.ReadToEnd();
+					var stderr = proc.StandardError.ReadToEnd();
+					Assert.True(proc.WaitForExit(30_000), "Test-ReleaseNotesText.ps1 timed out.");
+					return (proc.ExitCode, stdout + "\n" + stderr);
+				}
+
+				var utf8 = new System.Text.UTF8Encoding(false);
+				var cleanPath = Path.Combine(tempDir, "clean.md");
+				File.WriteAllText(cleanPath, "Release 1.8.1 \u2014 verified in CI 50320647818 and https://github.com/mkduncan/Media-Player/actions/runs/50327461706.\n", utf8);
+				var clean = RunGate(cleanPath, checkRuns: true);
+				Assert.True(clean.ExitCode == 0, $"Expected clean notes to pass: {clean.Output}");
+				Assert.Contains("RELEASE_NOTES_TEXT_OK=True", clean.Output, StringComparison.Ordinal);
+
+				foreach (var (name, content) in new[]
+				{
+					("vtab", "In \u000B1.7.0 notes.\n"),
+					("nul", "Commit \07d39ac.\n"),
+					("tab", "See \ttools/script.ps1.\n"),
+					("esc", "Ansi \u001B[31mred.\n"),
+					("caret-nul", "Commit ^@7d39ac.\n"),
+					("replacement", "Broken \uFFFD char.\n"),
+					("mojibake-emdash", "Bad \u00E2\u20AC\u2014 dash.\n"),
+					("empty", "   \n")
+				})
+				{
+					var badPath = Path.Combine(tempDir, $"bad-{name}.md");
+					File.WriteAllText(badPath, content, utf8);
+					var res = RunGate(badPath);
+					Assert.True(res.ExitCode != 0, $"Expected '{name}' to be rejected, got exit 0: {res.Output}");
+				}
+
+				var invalidUtf8 = Path.Combine(tempDir, "bad-utf8.md");
+				File.WriteAllBytes(invalidUtf8, new byte[] { 0x48, 0x69, 0xFF, 0xFE, 0x0A });
+				Assert.NotEqual(0, RunGate(invalidUtf8).ExitCode);
+
+				var badUrlRun = Path.Combine(tempDir, "bad-url-run.md");
+				File.WriteAllText(badUrlRun, "See https://github.com/mkduncan/Media-Player/actions/runs/50277545209\n", utf8);
+				Assert.NotEqual(0, RunGate(badUrlRun, checkRuns: true).ExitCode);
+
+				var badBareRun = Path.Combine(tempDir, "bad-bare-run.md");
+				File.WriteAllText(badBareRun, "Verified in run `50277545209`.\n", utf8);
+				Assert.NotEqual(0, RunGate(badBareRun, checkRuns: true).ExitCode);
+
+				var unknownRun = Path.Combine(tempDir, "unknown-run.md");
+				File.WriteAllText(unknownRun, "Verified in run 99999999999.\n", utf8);
+				Assert.NotEqual(0, RunGate(unknownRun, checkRuns: true).ExitCode);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
 		private static string FindRepoRoot()
 		{
 			var dir = new DirectoryInfo(AppContext.BaseDirectory);
