@@ -95,7 +95,7 @@ namespace MediaPlayer
 				Location = new Point(110, 166),
 				Size = new Size(160, 24),
 				AccessibleName = "Crop preset",
-				TabStop = true
+				TabStop = false
 			};
 			foreach (var cropPreset in VideoCropPresets.All)
 			{
