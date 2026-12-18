@@ -4,6 +4,17 @@ This document records clean-profile UI-Automation-scripted and live-application 
 
 ---
 
+## Automated CI & Release Clean-Profile UI Automation Check (`windows-2025`, `v1.5.1` tag `98b4c8d`) — 2026-12-18
+
+- **Script:** [`tools/Test-CleanProfileUia.ps1`](../tools/Test-CleanProfileUia.ps1) executed inside `Publish and smoke-test win-x64` (`windows-2025`) of `v1.5.1` tagged-commit `main` push CI https://github.com/mkduncan/Media-Player/actions/runs/50225061218 (Job `154915850749`). Every session confirms focus on all `18/18` focusable main-window controls (`12` core HWND controls + `6` `MenuBar` items; the remaining `4` of `22` checked controls are non-focusable status/time labels).
+- **Session 1 (clean empty `MEDIAPLAYER_DATA_DIR`):** Expanded `Playback` (`Resume Playback` and `Picture & Sound...` enabled/focusable; `Chapters` hidden without chaptered media), opened `Picture & Sound` via `Ctrl+E`, verified all `19` controls (`0` unnamed, enabled/focusable) with `AutomationElement.FocusedElement` landing on all `19/19`, closed via `Esc`, and recorded `S1_PASS=True EXIT=0 USER_VER=5 SETTINGS_VER=6 RESUME=True CONSENT=False FACE_ON=False MODELS_COUNT=0 UIA_CHECKED=22 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 PIC_SOUND_UIA=19 PIC_SOUND_FOCUS=19 SEEK_SLIDER=True SEEK_PATTERNS=ValuePatternIdentifiers.Pattern`.
+- **Session 2 (consent gating, SFace-only scan, `MPDP` DPAPI encryption, `Clear Playlist`, `Clear Face Data`):** `S2_PASS=True EXIT=0 UIA_CHECKED=22 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 MEDIA_ADD=1 SUBJ_DECLINE=0 SUBJ_SCAN=2 HAS_MPDP=True DPAPI_PREFIX=4D5044500100000001000000D08C9DDF MODELS=face_detection_yunet_2023mar.onnx,face_recognition_sface_2021dec.onnx MEDIA_AFTER_CLEAR_PL=0 SUBJ_AFTER_CLEAR_PL=2 SUBJ_AFTER_CLEAR_FACE=0 VFS_AFTER_CLEAR_FACE=0`.
+- **Session 3 (a forced high-contrast session via `MEDIAPLAYER_FORCE_HIGH_CONTRAST=1`):** `S3_HC_PASS=True EXIT=0 UIA_CHECKED=22 UIA_UNNAMED=0 SEEK_SLIDER=True FOCUS_VERIFIED=18 FOCUS_TOTAL=18`.
+- **Session 4 (three-chapter MKV clip, keyboard chapter navigation):** Opened the generated 24 s 3-chapter MKV clip and exercised **Playback > Chapters** via keyboard (list selection, Next Chapter, Previous Chapter) -> `S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=23 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 CHAPTERS_COUNT=3 CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True`.
+- **Result:** **`ALL_UIA_CHECKS_PASSED=True`**.
+
+---
+
 ## Automated CI & Release Clean-Profile UI Automation Check (`windows-2025`, `v1.5.0` tag `bb13e3c`) — 2026-12-12
 
 - **Script:** [`tools/Test-CleanProfileUia.ps1`](../tools/Test-CleanProfileUia.ps1) executed inside `Publish and smoke-test win-x64` (`windows-2025`) of `v1.5.0` tagged-commit `main` push CI https://github.com/mkduncan/Media-Player/actions/runs/48917883293 (Job `150452871638`).
