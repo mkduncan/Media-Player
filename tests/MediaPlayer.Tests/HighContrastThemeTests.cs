@@ -304,9 +304,24 @@ namespace MediaPlayer.Tests
 						using (var formBmp = new Bitmap(Math.Max(1, form.Width), Math.Max(1, form.Height)))
 							form.DrawToBitmap(formBmp, new Rectangle(0, 0, formBmp.Width, formBmp.Height));
 						using (var gridBmp = new Bitmap(Math.Max(1, grid.Width), Math.Max(1, grid.Height)))
+						{
 							grid.DrawToBitmap(gridBmp, new Rectangle(0, 0, gridBmp.Width, gridBmp.Height));
+							// Sample the empty lower playlist grid client area (excluding the header, single row, and horizontal scrollbar).
+							int gridClientW = grid.ClientSize.Width;
+							int gridClientH = grid.ClientSize.Height;
+							Assert.True(gridClientW >= 40 && gridClientH >= 100, $"Unexpected grid client size {gridClientW}x{gridClientH}.");
+							AssertPixelMatchesSystemColor(gridBmp, gridClientW / 2, gridClientH / 2, SystemColors.Window, "Playlist grid background (center)");
+							AssertPixelMatchesSystemColor(gridBmp, gridClientW / 4, gridClientH - 12, SystemColors.Window, "Playlist grid background (left-bottom client)");
+						}
 						using (var seekBmp = new Bitmap(Math.Max(1, seekBar.Width), Math.Max(1, seekBar.Height)))
+						{
 							seekBar.DrawToBitmap(seekBmp, new Rectangle(0, 0, seekBmp.Width, seekBmp.Height));
+							// Sample the seek bar background outside the centered track/thumb directly from the rendered bitmap.
+							Assert.True(seekBmp.Width >= 40 && seekBmp.Height >= 16, $"Unexpected seek bar bitmap size {seekBmp.Width}x{seekBmp.Height}.");
+							AssertPixelMatchesSystemColor(seekBmp, 2, 2, SystemColors.ButtonFace, "Seek bar background (top-left)");
+							AssertPixelMatchesSystemColor(seekBmp, seekBmp.Width - 3, 2, SystemColors.ButtonFace, "Seek bar background (top-right)");
+							AssertPixelMatchesSystemColor(seekBmp, seekBmp.Width / 2, seekBmp.Height - 2, SystemColors.ButtonFace, "Seek bar background (bottom-center)");
+						}
 
 						using var shortcutsDialog = MainForm.CreateKeyboardShortcutsDialog(form.ActiveThemeColorsForTests);
 						shortcutsDialog.Owner = form;
@@ -324,6 +339,19 @@ namespace MediaPlayer.Tests
 
 							using var dialogBmp = new Bitmap(Math.Max(1, shortcutsDialog.Width), Math.Max(1, shortcutsDialog.Height));
 							shortcutsDialog.DrawToBitmap(dialogBmp, new Rectangle(0, 0, dialogBmp.Width, dialogBmp.Height));
+							// Map named rows inside the dialog's client area into dialogBmp coordinates (avoiding non-client frame and scrollbar).
+							var clientOrigin = shortcutsDialog.PointToScreen(Point.Empty);
+							int clientX = clientOrigin.X - shortcutsDialog.Left;
+							int clientY = clientOrigin.Y - shortcutsDialog.Top;
+							var headerBounds = dialogList.Items[0].Bounds; // "Playback" group header -> SystemColors.Highlight
+							var rowBounds = dialogList.Items[1].Bounds;    // First shortcut row -> SystemColors.Window
+							int paintedRight = Math.Min(dialogList.ClientSize.Width, Math.Min(headerBounds.Right, rowBounds.Right));
+							Assert.True(paintedRight > 40, $"Unexpected painted shortcut row width {paintedRight}.");
+							int rowSampleX = Math.Clamp(clientX + paintedRight - 16, 0, dialogBmp.Width - 1);
+							int headerSampleY = Math.Clamp(clientY + headerBounds.Top + headerBounds.Height / 2, 0, dialogBmp.Height - 1);
+							int rowSampleY = Math.Clamp(clientY + rowBounds.Top + rowBounds.Height / 2, 0, dialogBmp.Height - 1);
+							AssertPixelMatchesSystemColor(dialogBmp, rowSampleX, headerSampleY, SystemColors.Highlight, "Keyboard Shortcuts dialog group header background");
+							AssertPixelMatchesSystemColor(dialogBmp, rowSampleX, rowSampleY, SystemColors.Window, "Keyboard Shortcuts dialog shortcut row background");
 						}
 						finally
 						{
@@ -345,6 +373,17 @@ namespace MediaPlayer.Tests
 				Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
 				try { Directory.Delete(tempDir, recursive: true); } catch { }
 			}
+		}
+
+		private static void AssertPixelMatchesSystemColor(Bitmap bitmap, int x, int y, Color expected, string label, int tolerance = 4)
+		{
+			var actual = bitmap.GetPixel(x, y);
+			int dr = Math.Abs(actual.R - expected.R);
+			int dg = Math.Abs(actual.G - expected.G);
+			int db = Math.Abs(actual.B - expected.B);
+			Assert.True(
+				dr <= tolerance && dg <= tolerance && db <= tolerance,
+				$"{label} pixel at ({x},{y}) was RGB({actual.R},{actual.G},{actual.B}), expected RGB({expected.R},{expected.G},{expected.B}) within tolerance {tolerance}.");
 		}
 	}
 }

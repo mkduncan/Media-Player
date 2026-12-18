@@ -93,8 +93,13 @@ namespace MediaPlayer
 		private PictureAdjustments _activePicture = new();
 		private EqualizerSettings _activeEqualizerSettings = new();
 		private Equalizer? _activeEqualizer;
+		private bool _lastEqualizerApplySucceeded;
 		private IReadOnlyList<EqualizerPresetInfo>? _cachedEqualizerPresets;
 		private bool _disposed;
+
+		internal bool IsPictureAdjustEnabledForTests => !_activePicture.IsDefault;
+		internal Equalizer? ActiveEqualizerForTests => _activeEqualizer;
+		internal bool LastEqualizerApplySucceededForTests => _lastEqualizerApplySucceeded;
 
 		public LibVlcPlaybackBackend(LibVLC libVlc, Func<IntPtr>? getVideoWindowHandle = null)
 		{
@@ -227,18 +232,52 @@ namespace MediaPlayer
 			try
 			{
 				bool enable = !_activePicture.IsDefault;
-				_player.SetAdjustInt(VideoAdjustOption.Enable, enable ? 1 : 0);
 				if (enable)
 				{
+					_player.SetAdjustInt(VideoAdjustOption.Enable, 1);
 					_player.SetAdjustFloat(VideoAdjustOption.Brightness, _activePicture.Brightness);
 					_player.SetAdjustFloat(VideoAdjustOption.Contrast, _activePicture.Contrast);
 					_player.SetAdjustFloat(VideoAdjustOption.Saturation, _activePicture.Saturation);
 					_player.SetAdjustFloat(VideoAdjustOption.Gamma, _activePicture.Gamma);
 				}
+				else
+				{
+					_player.SetAdjustFloat(VideoAdjustOption.Brightness, PictureAdjustments.DefaultBrightness);
+					_player.SetAdjustFloat(VideoAdjustOption.Contrast, PictureAdjustments.DefaultContrast);
+					_player.SetAdjustFloat(VideoAdjustOption.Saturation, PictureAdjustments.DefaultSaturation);
+					_player.SetAdjustFloat(VideoAdjustOption.Gamma, PictureAdjustments.DefaultGamma);
+					_player.SetAdjustInt(VideoAdjustOption.Enable, 0);
+				}
 			}
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Debug, $"Apply picture adjustments: {ex.Message}");
+			}
+		}
+
+		internal bool TryReadPictureAdjustments(out float brightness, out float contrast, out float saturation, out float gamma)
+		{
+			brightness = 0f;
+			contrast = 0f;
+			saturation = 0f;
+			gamma = 0f;
+			if (_disposed) return false;
+			try
+			{
+				// Note: in LibVLC 3.0.x (lib/video.c get_int), libvlc_video_get_adjust_int(Enable) queries
+				// the "sub-source" variable via find_sub_source_by_name instead of "video-filter", so it
+				// always returns 0 for the "adjust" video filter even when enabled. The four float options
+				// read directly from var_GetFloat on the media player.
+				brightness = _player.AdjustFloat(VideoAdjustOption.Brightness);
+				contrast = _player.AdjustFloat(VideoAdjustOption.Contrast);
+				saturation = _player.AdjustFloat(VideoAdjustOption.Saturation);
+				gamma = _player.AdjustFloat(VideoAdjustOption.Gamma);
+				return true;
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Debug, $"Read picture adjustments: {ex.Message}");
+				return false;
 			}
 		}
 
@@ -256,7 +295,7 @@ namespace MediaPlayer
 			{
 				if (!_activeEqualizerSettings.Enabled)
 				{
-					_player.UnsetEqualizer();
+					_lastEqualizerApplySucceeded = _player.UnsetEqualizer();
 					_activeEqualizer?.Dispose();
 					_activeEqualizer = null;
 					return;
@@ -270,14 +309,41 @@ namespace MediaPlayer
 					eq.SetAmp(_activeEqualizerSettings.BandGainsDb[i], i);
 				}
 
-				_player.SetEqualizer(eq);
+				_lastEqualizerApplySucceeded = _player.SetEqualizer(eq);
 				var old = _activeEqualizer;
 				_activeEqualizer = eq;
 				old?.Dispose();
 			}
 			catch (Exception ex)
 			{
+				_lastEqualizerApplySucceeded = false;
 				Logger.Log(Logger.Level.Debug, $"Apply equalizer: {ex.Message}");
+			}
+		}
+
+		internal bool TryReadEqualizerState(out bool enabled, out float preampDb, out float[] bandGainsDb)
+		{
+			enabled = false;
+			preampDb = 0f;
+			bandGainsDb = new float[EqualizerSettings.BandCount];
+			if (_disposed) return false;
+			var eq = _activeEqualizer;
+			if (eq == null) return true;
+			try
+			{
+				enabled = true;
+				preampDb = eq.Preamp;
+				int count = (int)Math.Min(eq.BandCount, (uint)bandGainsDb.Length);
+				for (uint i = 0; i < count; i++)
+				{
+					bandGainsDb[i] = eq.Amp(i);
+				}
+				return true;
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Debug, $"Read equalizer state: {ex.Message}");
+				return false;
 			}
 		}
 

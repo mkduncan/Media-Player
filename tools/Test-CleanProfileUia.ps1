@@ -1,8 +1,8 @@
-<#
+﻿<#
 .SYNOPSIS
-    Runs a three-session clean-profile Windows UI Automation verification against a built MediaPlayer.exe
-    (normal clean first run, consent/SFace/DPAPI/clear, and a forced high-contrast session).
-    Uses isolated temporary profile directories and a short synthetic clip generated from a repository portrait;
+    Runs a four-session clean-profile Windows UI Automation verification against a built MediaPlayer.exe
+    (normal clean first run, consent/SFace/DPAPI/clear, a forced high-contrast session, and a three-chapter clip session).
+    Uses isolated temporary profile directories and short synthetic clips generated with FFmpeg;
     never reads or modifies %LocalAppData%\MediaPlayer.
 #>
 [CmdletBinding()]
@@ -141,7 +141,9 @@ public static class UiaWin32Helper
 
     private const uint INPUT_KEYBOARD = 1;
     private const uint KEYEVENTF_KEYUP = 0x0002;
+    private const ushort VK_SHIFT = 0x10;
     private const ushort VK_CONTROL = 0x11;
+    private const ushort VK_MENU = 0x12;
 
     private static INPUT MakeKeyInput(ushort vk, bool keyUp)
     {
@@ -184,6 +186,53 @@ public static class UiaWin32Helper
         {
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "SendInput failed for Ctrl+" + vk);
         }
+    }
+
+    public static void SendAltKey(ushort vk)
+    {
+        var inputs = new[]
+        {
+            MakeKeyInput(VK_MENU, false),
+            MakeKeyInput(vk, false),
+            MakeKeyInput(vk, true),
+            MakeKeyInput(VK_MENU, true)
+        };
+        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        if (sent != inputs.Length)
+        {
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "SendInput failed for Alt+" + vk);
+        }
+    }
+
+    public static void SendCtrlShiftKey(ushort vk)
+    {
+        var inputs = new[]
+        {
+            MakeKeyInput(VK_CONTROL, false),
+            MakeKeyInput(VK_SHIFT, false),
+            MakeKeyInput(vk, false),
+            MakeKeyInput(vk, true),
+            MakeKeyInput(VK_SHIFT, true),
+            MakeKeyInput(VK_CONTROL, true)
+        };
+        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        if (sent != inputs.Length)
+        {
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "SendInput failed for Ctrl+Shift+" + vk);
+        }
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, StringBuilder lParam);
+
+    private const uint WM_GETTEXT = 0x000D;
+
+    public static string GetControlText(IntPtr hWnd)
+    {
+        if (hWnd == IntPtr.Zero) return string.Empty;
+        var sb = new StringBuilder(256);
+        SendMessage(hWnd, WM_GETTEXT, (IntPtr)sb.Capacity, sb);
+        return sb.ToString();
     }
 
     public const uint WM_CLOSE = 0x0010;
@@ -532,15 +581,261 @@ function Test-FocusInSubtree {
     return $null
 }
 
+$script:RequiredMainCoreFocusableNames = @(
+    'Playlist',
+    'Playlist metadata filter',
+    'Metadata filter field',
+    'Play',
+    'Stop',
+    'Next',
+    'Previous',
+    'Seek',
+    'Volume',
+    'Mute',
+    'Shuffle',
+    'Repeat'
+)
+
+$script:RequiredMainMenuFocusableNames = @(
+    'File',
+    'Playback',
+    'View',
+    'Tools',
+    'Help',
+    'Clear playlist filter'
+)
+
+function Get-MainWindowAudit {
+    param(
+        [System.Windows.Automation.AutomationElement]$MainEl,
+        [System.Windows.Automation.TreeWalker]$Walker,
+        [object[]]$InteractiveTypes,
+        [string]$SessionLabel
+    )
+    $all = $MainEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    $checked = 0
+    $unnamed = New-Object System.Collections.Generic.List[string]
+    $summary = New-Object System.Collections.Generic.List[string]
+    $byName = @{}
+    $seekFound = $false
+    $seekPatterns = ''
+    foreach ($el in $all) {
+        $ct = $el.Current.ControlType
+        if ($InteractiveTypes -notcontains $ct) { continue }
+        $parent = $null
+        try { $parent = $Walker.GetParent($el) } catch { }
+        if ($parent -and $parent.Current.ControlType -eq [System.Windows.Automation.ControlType]::ScrollBar) {
+            continue
+        }
+        $checked++
+        $name = [string]$el.Current.Name
+        if ([string]::IsNullOrWhiteSpace($name)) {
+            $unnamed.Add("$($ct.ProgrammaticName) (AutomationId=$($el.Current.AutomationId), Class=$($el.Current.ClassName))")
+        }
+        else {
+            $summary.Add("$name [$($ct.ProgrammaticName), En=$($el.Current.IsEnabled), KF=$($el.Current.IsKeyboardFocusable)]")
+            if (-not $byName.ContainsKey($name)) {
+                $byName[$name] = New-Object System.Collections.Generic.List[System.Windows.Automation.AutomationElement]
+            }
+            $byName[$name].Add($el)
+        }
+        if ($name -eq 'Seek') {
+            if ($ct -ne [System.Windows.Automation.ControlType]::Slider) {
+                throw "[$SessionLabel] Seek control has ControlType $($ct.ProgrammaticName), expected ControlType.Slider."
+            }
+            $pats = $el.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }
+            $seekPatterns = $pats -join ','
+            $hasVal = $el.GetSupportedPatterns() | Where-Object { $_.Id -eq [System.Windows.Automation.ValuePattern]::Pattern.Id }
+            if (-not $hasVal) {
+                throw "[$SessionLabel] Seek Slider does not expose ValuePattern (supported: $seekPatterns)."
+            }
+            $seekFound = $true
+        }
+    }
+    if ($checked -lt 15) {
+        throw "[$SessionLabel] Expected at least 15 UIA interactive controls on MainForm, found $checked."
+    }
+    if ($unnamed.Count -gt 0) {
+        throw "[$SessionLabel] Found $($unnamed.Count) unnamed UIA interactive control(s): $($unnamed -join '; ')"
+    }
+    if (-not $seekFound) {
+        throw "[$SessionLabel] Could not find UIA Seek Slider control."
+    }
+    return [pscustomobject]@{
+        Checked      = $checked
+        Unnamed      = $unnamed.Count
+        ByName       = $byName
+        Summary      = $summary
+        SeekFound    = $seekFound
+        SeekPatterns = $seekPatterns
+    }
+}
+
+function Assert-MainWindowFocusAll {
+    param(
+        [IntPtr]$WindowHwnd,
+        [int]$ProcessId,
+        [System.Windows.Automation.TreeWalker]$Walker,
+        [hashtable]$ByName,
+        [System.Collections.Generic.List[string]]$Summary,
+        [string]$SessionLabel
+    )
+    $allTargets = @($script:RequiredMainCoreFocusableNames) + @($script:RequiredMainMenuFocusableNames)
+    $focusables = @{}
+    $effectiveNames = @{}
+    foreach ($reqName in $allTargets) {
+        $lookupNames = if ($reqName -eq 'Play') { @('Play', 'Pause') } elseif ($reqName -eq 'Mute') { @('Mute', 'Unmute') } else { @($reqName) }
+        $targetEl = $null
+        $matchedName = $reqName
+        foreach ($cand in $lookupNames) {
+            if ($ByName.ContainsKey($cand)) {
+                $targetEl = $ByName[$cand] | Where-Object { $_.Current.IsEnabled -and $_.Current.IsKeyboardFocusable } | Select-Object -First 1
+                if ($targetEl) { $matchedName = $cand; break }
+            }
+        }
+        if (-not $targetEl) {
+            throw "[$SessionLabel] Required UIA control '$reqName' missing, disabled, or not keyboard focusable. Discovered: $($Summary -join '; ')"
+        }
+        $focusables[$reqName] = $targetEl
+        $effectiveNames[$reqName] = $matchedName
+    }
+
+    $verified = 0
+    foreach ($name in $allTargets) {
+        $targetEl = $focusables[$name]
+        $effName = $effectiveNames[$name]
+        $isMenuStripItem = $script:RequiredMainMenuFocusableNames -contains $name
+        if ($isMenuStripItem -and $targetEl.Current.HasKeyboardFocus) {
+            throw "[$SessionLabel] MenuBar item '$effName' already reported HasKeyboardFocus=True before SetFocus()."
+        }
+        [void][UiaWin32Helper]::SetForegroundWindow($WindowHwnd)
+        $targetEl.SetFocus()
+        $deadline = (Get-Date).AddMilliseconds(2000)
+        $landed = $false
+        while ((Get-Date) -lt $deadline) {
+            $sub = Test-FocusInSubtree -Target $targetEl -ControlWalker $Walker -ProcessId $ProcessId -ExpectedName $effName
+            if ($sub) {
+                $landed = $true
+                break
+            }
+            if ($isMenuStripItem) {
+                try {
+                    $cur = [System.Windows.Automation.AutomationElement]::FocusedElement
+                    if ($cur -and $cur.Current.ProcessId -eq $ProcessId -and
+                        $cur.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuBar -and
+                        $targetEl.Current.HasKeyboardFocus) {
+                        $landed = $true
+                        break
+                    }
+                }
+                catch { }
+            }
+            Start-Sleep -Milliseconds 25
+        }
+        if (-not $landed) {
+            $actualDesc = '<null>'
+            $hasKf = $false
+            try { $hasKf = $targetEl.Current.HasKeyboardFocus } catch { }
+            try {
+                $cur = [System.Windows.Automation.AutomationElement]::FocusedElement
+                if ($cur) { $actualDesc = "$($cur.Current.Name) [$($cur.Current.ControlType.ProgrammaticName)]" }
+            }
+            catch { }
+            throw "[$SessionLabel] Focus did not land on '$effName' (HasKeyboardFocus=$hasKf, FocusedElement=$actualDesc)."
+        }
+        $verified++
+    }
+    # Leave menu mode cleanly after testing MenuBar items.
+    [void][UiaWin32Helper]::SetForegroundWindow($WindowHwnd)
+    [UiaWin32Helper]::SendKey(0x1B)
+    Start-Sleep -Milliseconds 50
+    return [pscustomobject]@{
+        Verified = $verified
+        Total    = $allTargets.Count
+    }
+}
+
+function Convert-ClockToSeconds {
+    param([string]$Text)
+    if ($Text -match '^(\d+):(\d{2})(?::(\d{2}))?$') {
+        if ($Matches[3]) {
+            return [int]$Matches[1] * 3600 + [int]$Matches[2] * 60 + [int]$Matches[3]
+        }
+        return [int]$Matches[1] * 60 + [int]$Matches[2]
+    }
+    return -1
+}
+
+function Get-ElapsedSecondsFromUi {
+    param([System.Windows.Automation.AutomationElement]$MainEl)
+    $elapsedCond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::NameProperty, 'Elapsed time')
+    $durCond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::NameProperty, 'Total duration')
+    $elapsedEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $elapsedCond)
+    $durEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $durCond)
+    $elText = ''
+    $durText = ''
+    if ($elapsedEl) {
+        $hwnd = [IntPtr]$elapsedEl.Current.NativeWindowHandle
+        if ($hwnd -ne [IntPtr]::Zero) { $elText = [UiaWin32Helper]::GetControlText($hwnd).Trim() }
+    }
+    if ($durEl) {
+        $hwnd = [IntPtr]$durEl.Current.NativeWindowHandle
+        if ($hwnd -ne [IntPtr]::Zero) { $durText = [UiaWin32Helper]::GetControlText($hwnd).Trim() }
+    }
+    $elSec = Convert-ClockToSeconds $elText
+    $durSec = Convert-ClockToSeconds $durText
+    if ($elSec -ge 0 -and $durSec -ge 0) {
+        return [pscustomobject]@{
+            Elapsed  = $elSec
+            Duration = $durSec
+            Raw      = "$elText / $durText"
+        }
+    }
+    return [pscustomobject]@{ Elapsed = -1; Duration = -1; Raw = "el='$elText' dur='$durText'" }
+}
+
+function Get-PopupMenuItems {
+    param([IntPtr]$MainHwnd, [int]$ProcessId, [System.Collections.Generic.HashSet[IntPtr]]$ExcludeHwnds)
+    $cond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::MenuItem)
+    $list = New-Object System.Collections.Generic.List[object]
+    foreach ($win in [UiaWin32Helper]::GetVisibleWindowsForProcess($ProcessId)) {
+        if ($win.Hwnd -eq [IntPtr]::Zero -or $win.Hwnd -eq $MainHwnd -or $win.ClassName -eq '#32770') { continue }
+        if ($ExcludeHwnds -and $ExcludeHwnds.Contains($win.Hwnd)) { continue }
+        try {
+            $el = [System.Windows.Automation.AutomationElement]::FromHandle($win.Hwnd)
+            if (-not $el) { continue }
+            $items = $el.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)
+            if ($items.Count -gt 0) {
+                $names = New-Object System.Collections.Generic.List[string]
+                $elems = New-Object System.Collections.Generic.List[System.Windows.Automation.AutomationElement]
+                foreach ($it in $items) {
+                    $names.Add([string]$it.Current.Name)
+                    $elems.Add($it)
+                }
+                $list.Add([pscustomobject]@{ Hwnd = $win.Hwnd; Names = $names; Elements = $elems })
+            }
+        }
+        catch { }
+    }
+    return $list
+}
+
 $workRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("mp_uia_" + [Guid]::NewGuid().ToString('N'))
 $s1Profile = Join-Path $workRoot 's1_profile'
 $s2Profile = Join-Path $workRoot 's2_profile'
 $s3Profile = Join-Path $workRoot 's3_profile'
+$s4Profile = Join-Path $workRoot 's4_profile'
 $sampleDir = Join-Path $workRoot 'sample'
 $sampleVideo = Join-Path $sampleDir 'uia_studio_sample.mp4'
+$chapterMeta = Join-Path $sampleDir 'uia_chapters.meta'
+$chapterVideo = Join-Path $sampleDir 'uia_three_chapters.mkv'
 $spawnedProcs = New-Object System.Collections.Generic.List[System.Diagnostics.Process]
 
-New-Item -ItemType Directory -Force -Path $s1Profile, $s2Profile, $s3Profile, $sampleDir | Out-Null
+New-Item -ItemType Directory -Force -Path $s1Profile, $s2Profile, $s3Profile, $s4Profile, $sampleDir | Out-Null
 
 $prevDataDir = [Environment]::GetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', 'Process')
 $prevForceHc = [Environment]::GetEnvironmentVariable('MEDIAPLAYER_FORCE_HIGH_CONTRAST', 'Process')
@@ -549,6 +844,14 @@ try {
     & $ffmpegCmd.Source -y -hide_banner -loglevel error -loop 1 -i $PortraitSourcePath -vf $CropFilter -t 4 -r 10 -c:v libx264 -pix_fmt yuv420p $sampleVideo
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $sampleVideo)) {
         throw "ffmpeg failed to generate sample video at $sampleVideo."
+    }
+
+    Write-UiaLog "Generating 24s three-chapter MKV clip..."
+    $metaText = ";FFMETADATA1`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=0`nEND=8000`ntitle=Intro`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=8000`nEND=16000`ntitle=Middle`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=16000`nEND=24000`ntitle=Finale`n"
+    [System.IO.File]::WriteAllText($chapterMeta, $metaText, (New-Object System.Text.UTF8Encoding($false)))
+    & $ffmpegCmd.Source -y -hide_banner -loglevel error -f lavfi -i 'testsrc=size=160x120:rate=5:duration=24' -f lavfi -i 'anullsrc=r=44100:cl=mono' -f ffmetadata -i $chapterMeta -map 0:v -map 1:a -map_metadata 2 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 5 -keyint_min 5 -c:a aac -shortest $chapterVideo
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $chapterVideo)) {
+        throw "ffmpeg failed to generate 3-chapter clip at $chapterVideo."
     }
 
     # ================================================================
@@ -575,53 +878,12 @@ try {
     )
 
     $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-    $all1 = $main1.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-    $checked = 0
-    $unnamedList = New-Object System.Collections.Generic.List[string]
-    $seekSliderFound = $false
-    $seekPatterns = ''
-    $playEl = $null
-
-    foreach ($el in $all1) {
-        $ct = $el.Current.ControlType
-        if ($interactiveTypes -notcontains $ct) { continue }
-        # Skip internal scrollbar arrow/thumb buttons nested directly inside a ScrollBar.
-        $parent = $null
-        try { $parent = $walker.GetParent($el) } catch { }
-        if ($parent -and $parent.Current.ControlType -eq [System.Windows.Automation.ControlType]::ScrollBar) {
-            continue
-        }
-        $checked++
-        $name = [string]$el.Current.Name
-        if ([string]::IsNullOrWhiteSpace($name)) {
-            $unnamedList.Add("$($ct.ProgrammaticName) (AutomationId=$($el.Current.AutomationId), Class=$($el.Current.ClassName))")
-        }
-        if ($name -eq 'Play' -and $ct -eq [System.Windows.Automation.ControlType]::Button) {
-            $playEl = $el
-        }
-        if ($name -eq 'Seek') {
-            if ($ct -ne [System.Windows.Automation.ControlType]::Slider) {
-                throw "Seek control has ControlType $($ct.ProgrammaticName), expected ControlType.Slider."
-            }
-            $pats = $el.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }
-            $seekPatterns = $pats -join ','
-            $hasVal = $el.GetSupportedPatterns() | Where-Object { $_.Id -eq [System.Windows.Automation.ValuePattern]::Pattern.Id }
-            if (-not $hasVal) {
-                throw "Seek Slider does not expose ValuePattern (supported: $seekPatterns)."
-            }
-            $seekSliderFound = $true
-        }
-    }
-
-    if ($checked -lt 15) {
-        throw "Expected at least 15 UIA interactive controls on MainForm, found $checked."
-    }
-    if ($unnamedList.Count -gt 0) {
-        throw "Found $($unnamedList.Count) unnamed UIA interactive control(s): $($unnamedList -join '; ')"
-    }
-    if (-not $seekSliderFound) {
-        throw "Could not find UIA Seek Slider control."
-    }
+    $s1Audit = Get-MainWindowAudit -MainEl $main1 -Walker $walker -InteractiveTypes $interactiveTypes -SessionLabel 'S1'
+    $checked = $s1Audit.Checked
+    $seekSliderFound = $s1Audit.SeekFound
+    $seekPatterns = $s1Audit.SeekPatterns
+    $s1Focus = Assert-MainWindowFocusAll -WindowHwnd $hwnd1 -ProcessId $p1.Id -Walker $walker -ByName $s1Audit.ByName -Summary $s1Audit.Summary -SessionLabel 'S1'
+    $playEl = $s1Audit.ByName['Play'] | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button } | Select-Object -First 1
 
     # Verify Playback menu items (Chapters hidden without chaptered media; Resume Playback & Picture & Sound named/focusable)
     $playbackTop = Find-TopMenuItem -MainEl $main1 -TopMenuName 'Playback'
@@ -771,12 +1033,12 @@ try {
 
     [void][UiaWin32Helper]::SetForegroundWindow($picDlgWin.Hwnd)
     Start-Sleep -Milliseconds 100
-    $picSoundFocusTargets = @('Brightness', 'Enable Equalizer', 'Equalizer preset', 'Reset Picture and Sound', 'Close')
     $picSoundFocusCount = 0
-    foreach ($fn in $picSoundFocusTargets) {
+    foreach ($fn in $requiredPicSoundControls) {
         $ft = $picSoundFocusables[$fn]
+        [void][UiaWin32Helper]::SetForegroundWindow($picDlgWin.Hwnd)
         $ft.SetFocus()
-        $fDeadline = (Get-Date).AddMilliseconds(1500)
+        $fDeadline = (Get-Date).AddMilliseconds(2000)
         $landed = $null
         while ((Get-Date) -lt $fDeadline) {
             $landed = Test-FocusInSubtree -Target $ft -ControlWalker $walker -ProcessId $p1.Id -ExpectedName $fn
@@ -839,7 +1101,7 @@ try {
         throw "Expected 0 model downloads on first run without consent, found $modelsCount file(s)."
     }
 
-    Write-UiaLog "S1_PASS=True EXIT=0 USER_VER=$userVer SETTINGS_VER=$($s1Settings.SettingsVersion) RESUME=$($s1Settings.ResumePlayback) CONSENT=$($s1Settings.FaceAnalysisConsentAccepted) FACE_ON=$($s1Settings.FaceAnalysisEnabled) MODELS_COUNT=$modelsCount UIA_CHECKED=$checked UIA_UNNAMED=0 PIC_SOUND_UIA=$($requiredPicSoundControls.Count) PIC_SOUND_FOCUS=$picSoundFocusCount SEEK_SLIDER=$seekSliderFound SEEK_PATTERNS=$seekPatterns"
+    Write-UiaLog "S1_PASS=True EXIT=0 USER_VER=$userVer SETTINGS_VER=$($s1Settings.SettingsVersion) RESUME=$($s1Settings.ResumePlayback) CONSENT=$($s1Settings.FaceAnalysisConsentAccepted) FACE_ON=$($s1Settings.FaceAnalysisEnabled) MODELS_COUNT=$modelsCount UIA_CHECKED=$checked UIA_UNNAMED=0 FOCUS_VERIFIED=$($s1Focus.Verified) FOCUS_TOTAL=$($s1Focus.Total) PIC_SOUND_UIA=$($requiredPicSoundControls.Count) PIC_SOUND_FOCUS=$picSoundFocusCount SEEK_SLIDER=$seekSliderFound SEEK_PATTERNS=$seekPatterns"
 
     # ================================================================
     # Session 2: Consent decline/accept, SFace-only default scan, DPAPI, Clear Playlist & Clear Face Data
@@ -851,6 +1113,8 @@ try {
 
     $hwnd2 = Wait-UntilReady -Proc $p2 -ProfileDir $s2Profile -TimeoutSeconds 60
     $main2 = Get-MainAutomationElement -Hwnd $hwnd2 -ProcessId $p2.Id
+    $s2Audit = Get-MainWindowAudit -MainEl $main2 -Walker $walker -InteractiveTypes $interactiveTypes -SessionLabel 'S2'
+    $s2Focus = Assert-MainWindowFocusAll -WindowHwnd $hwnd2 -ProcessId $p2.Id -Walker $walker -ByName $s2Audit.ByName -Summary $s2Audit.Summary -SessionLabel 'S2'
     $s2DbPath = Join-Path $s2Profile 'playlist.db'
     $s2ModelsDir = Join-Path $s2Profile 'Models'
 
@@ -976,7 +1240,7 @@ try {
     }
 
     Close-Cleanly -Proc $p2 -Hwnd $hwnd2
-    Write-UiaLog "S2_PASS=True EXIT=0 MEDIA_ADD=$mediaCount SUBJ_DECLINE=$subjAfterDecline SUBJ_SCAN=$subjAfterScan HAS_MPDP=True DPAPI_PREFIX=$dpapiPrefix MODELS=$($downloadedModels -join ',') MEDIA_AFTER_CLEAR_PL=$mediaAfterClearPl SUBJ_AFTER_CLEAR_PL=$subjAfterClearPl SUBJ_AFTER_CLEAR_FACE=$subjAfterClearFace VFS_AFTER_CLEAR_FACE=$vfsAfterClearFace"
+    Write-UiaLog "S2_PASS=True EXIT=0 UIA_CHECKED=$($s2Audit.Checked) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s2Focus.Verified) FOCUS_TOTAL=$($s2Focus.Total) MEDIA_ADD=$mediaCount SUBJ_DECLINE=$subjAfterDecline SUBJ_SCAN=$subjAfterScan HAS_MPDP=True DPAPI_PREFIX=$dpapiPrefix MODELS=$($downloadedModels -join ',') MEDIA_AFTER_CLEAR_PL=$mediaAfterClearPl SUBJ_AFTER_CLEAR_PL=$subjAfterClearPl SUBJ_AFTER_CLEAR_FACE=$subjAfterClearFace VFS_AFTER_CLEAR_FACE=$vfsAfterClearFace"
 
     # ================================================================
     # Session 3: Forced high-contrast session (MEDIAPLAYER_FORCE_HIGH_CONTRAST=1)
@@ -1006,117 +1270,164 @@ try {
     }
 
     $main3 = Get-MainAutomationElement -Hwnd $hwnd3 -ProcessId $p3.Id
-    $all3 = $main3.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-    $hcChecked = 0
-    $hcUnnamedList = New-Object System.Collections.Generic.List[string]
-    $hcDiscoveredSummary = New-Object System.Collections.Generic.List[string]
-    $hcSeekSliderFound = $false
-    $hcElementsByName = @{}
-
-    foreach ($el in $all3) {
-        $ct = $el.Current.ControlType
-        if ($interactiveTypes -notcontains $ct) { continue }
-        $parent = $null
-        try { $parent = $walker.GetParent($el) } catch { }
-        if ($parent -and $parent.Current.ControlType -eq [System.Windows.Automation.ControlType]::ScrollBar) {
-            continue
-        }
-        $hcChecked++
-        $name = [string]$el.Current.Name
-        if ([string]::IsNullOrWhiteSpace($name)) {
-            $hcUnnamedList.Add("$($ct.ProgrammaticName) (AutomationId=$($el.Current.AutomationId), Class=$($el.Current.ClassName))")
-        }
-        else {
-            $hcDiscoveredSummary.Add("$name [$($ct.ProgrammaticName), En=$($el.Current.IsEnabled), KF=$($el.Current.IsKeyboardFocusable)]")
-            if (-not $hcElementsByName.ContainsKey($name)) {
-                $hcElementsByName[$name] = New-Object System.Collections.Generic.List[System.Windows.Automation.AutomationElement]
-            }
-            $hcElementsByName[$name].Add($el)
-        }
-        if ($name -eq 'Play' -and $ct -eq [System.Windows.Automation.ControlType]::Button) {
-            $playEl = $el
-        }
-        if ($name -eq 'Seek') {
-            if ($ct -ne [System.Windows.Automation.ControlType]::Slider) {
-                throw "Forced high-contrast session Seek control has ControlType $($ct.ProgrammaticName), expected ControlType.Slider."
-            }
-            $hasVal = $el.GetSupportedPatterns() | Where-Object { $_.Id -eq [System.Windows.Automation.ValuePattern]::Pattern.Id }
-            if (-not $hasVal) {
-                throw "Forced high-contrast session Seek Slider does not expose ValuePattern."
-            }
-            $hcSeekSliderFound = $true
-        }
-    }
-
-    if ($hcChecked -lt 15) {
-        throw "Expected at least 15 UIA interactive controls in forced high-contrast session, found $hcChecked."
-    }
-    if ($hcUnnamedList.Count -gt 0) {
-        throw "Found $($hcUnnamedList.Count) unnamed UIA interactive control(s) in forced high-contrast session: $($hcUnnamedList -join '; ')"
-    }
-    if (-not $hcSeekSliderFound) {
-        throw "Could not find UIA Seek Slider control in forced high-contrast session."
-    }
-
-    $requiredFocusableNames = @(
-        'Playlist',
-        'Playlist metadata filter',
-        'Metadata filter field',
-        'Play',
-        'Stop',
-        'Next',
-        'Previous',
-        'Seek',
-        'Volume',
-        'Mute',
-        'Shuffle',
-        'Repeat'
-    )
-    $hcFocusableByName = @{}
-    foreach ($reqName in $requiredFocusableNames) {
-        if (-not $hcElementsByName.ContainsKey($reqName)) {
-            throw "Required UIA control '$reqName' not found in forced high-contrast session. Discovered: $($hcDiscoveredSummary -join '; ')"
-        }
-        $targetEl = $hcElementsByName[$reqName] | Where-Object { $_.Current.IsEnabled -and $_.Current.IsKeyboardFocusable } | Select-Object -First 1
-        if (-not $targetEl) {
-            throw "Required UIA control '$reqName' has no enabled, keyboard-focusable element in forced high-contrast session. Discovered: $($hcDiscoveredSummary -join '; ')"
-        }
-        $hcFocusableByName[$reqName] = $targetEl
-    }
-
-    [void][UiaWin32Helper]::SetForegroundWindow($hwnd3)
-    Start-Sleep -Milliseconds 100
-
-    $focusTargets = @('Playlist metadata filter', 'Play', 'Seek', 'Volume', 'Playlist')
-    $focusVerifiedCount = 0
-    foreach ($focusName in $focusTargets) {
-        $targetEl = $hcFocusableByName[$focusName]
-        $targetEl.SetFocus()
-        $focusDeadline = (Get-Date).AddMilliseconds(1500)
-        $landed = $null
-        while ((Get-Date) -lt $focusDeadline) {
-            $landed = Test-FocusInSubtree -Target $targetEl -ControlWalker $walker -ProcessId $p3.Id -ExpectedName $focusName
-            if ($landed) { break }
-            Start-Sleep -Milliseconds 25
-        }
-        if (-not $landed) {
-            $actualFocusDesc = '<null>'
-            try {
-                $cur = [System.Windows.Automation.AutomationElement]::FocusedElement
-                if ($cur) {
-                    $actualFocusDesc = "$($cur.Current.Name) [$($cur.Current.ControlType.ProgrammaticName), Id=$($cur.Current.AutomationId)]"
-                }
-            }
-            catch { }
-            throw "Focus did not land on '$focusName' in forced high-contrast session; FocusedElement=$actualFocusDesc"
-        }
-        Write-UiaLog "[S3] Focus landed on '$focusName' -> '$($landed.Current.Name)' [$($landed.Current.ControlType.ProgrammaticName)]"
-        $focusVerifiedCount++
-    }
+    $s3Audit = Get-MainWindowAudit -MainEl $main3 -Walker $walker -InteractiveTypes $interactiveTypes -SessionLabel 'S3'
+    $s3Focus = Assert-MainWindowFocusAll -WindowHwnd $hwnd3 -ProcessId $p3.Id -Walker $walker -ByName $s3Audit.ByName -Summary $s3Audit.Summary -SessionLabel 'S3'
 
     Close-Cleanly -Proc $p3 -Hwnd $hwnd3
     [Environment]::SetEnvironmentVariable('MEDIAPLAYER_FORCE_HIGH_CONTRAST', $null, 'Process')
-    Write-UiaLog "S3_HC_PASS=True EXIT=0 UIA_CHECKED=$hcChecked UIA_UNNAMED=0 SEEK_SLIDER=$hcSeekSliderFound FOCUS_VERIFIED=$focusVerifiedCount"
+    Write-UiaLog "S3_HC_PASS=True EXIT=0 UIA_CHECKED=$($s3Audit.Checked) UIA_UNNAMED=0 SEEK_SLIDER=$($s3Audit.SeekFound) FOCUS_VERIFIED=$($s3Focus.Verified) FOCUS_TOTAL=$($s3Focus.Total)"
+
+    # ================================================================
+    # Session 4: Three-chapter clip — keyboard Chapters menu (list, next, previous)
+    # ================================================================
+    Write-UiaLog "Starting Session 4 (three-chapter clip) with MEDIAPLAYER_DATA_DIR=$s4Profile"
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4Profile, 'Process')
+    $p4 = Start-Process -FilePath $resolvedExe -ArgumentList "`"$chapterVideo`"" -PassThru
+    $spawnedProcs.Add($p4)
+
+    $hwnd4 = Wait-UntilReady -Proc $p4 -ProfileDir $s4Profile -TimeoutSeconds 60
+    $main4 = Get-MainAutomationElement -Hwnd $hwnd4 -ProcessId $p4.Id
+
+    # Wait for playback duration to report >= 20s and chapters to be indexed.
+    $s4ReadyDeadline = [DateTime]::UtcNow.AddSeconds(20)
+    $s4Time = $null
+    while ([DateTime]::UtcNow -lt $s4ReadyDeadline) {
+        $s4Time = Get-ElapsedSecondsFromUi -MainEl $main4
+        if ($s4Time.Duration -ge 20) { break }
+        Start-Sleep -Milliseconds 250
+    }
+    if (-not $s4Time -or $s4Time.Duration -lt 20) {
+        throw "[S4] Three-chapter clip did not report expected duration >= 20s (raw='$($s4Time.Raw)')."
+    }
+
+    $s4Audit = Get-MainWindowAudit -MainEl $main4 -Walker $walker -InteractiveTypes $interactiveTypes -SessionLabel 'S4'
+    $s4Focus = Assert-MainWindowFocusAll -WindowHwnd $hwnd4 -ProcessId $p4.Id -Walker $walker -ByName $s4Audit.ByName -Summary $s4Audit.Summary -SessionLabel 'S4'
+
+    function Open-ChaptersSubmenuByKeyboard {
+        param([IntPtr]$Hwnd, [int]$PidVal, [System.Windows.Automation.AutomationElement]$MainEl)
+        $playBtn = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Stop')))
+        if ($playBtn) {
+            [void][UiaWin32Helper]::SetForegroundWindow($Hwnd)
+            try { $playBtn.SetFocus() } catch { }
+            Start-Sleep -Milliseconds 60
+        }
+        [void][UiaWin32Helper]::SetForegroundWindow($Hwnd)
+        [UiaWin32Helper]::SendAltKey(0x50) # Alt+P -> Playback menu
+
+        $pbPopup = $null
+        $dl = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $dl) {
+            $popups = Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $null
+            $pbPopup = $popups | Where-Object { $_.Names -contains 'Chapters' } | Select-Object -First 1
+            if ($pbPopup) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $pbPopup) {
+            throw "[S4] Alt+P did not open Playback dropdown containing 'Chapters'."
+        }
+
+        $chapIdx = -1
+        for ($i = 0; $i -lt $pbPopup.Names.Count; $i++) {
+            if ($pbPopup.Names[$i] -eq 'Chapters') { $chapIdx = $i; break }
+        }
+        for ($k = 0; $k -lt 20; $k++) {
+            if ($pbPopup.Elements[$chapIdx].Current.HasKeyboardFocus) { break }
+            [UiaWin32Helper]::SendKey(0x28) # VK_DOWN
+            Start-Sleep -Milliseconds 50
+        }
+        [UiaWin32Helper]::SendKey(0x27) # VK_RIGHT
+
+        $exclude = New-Object 'System.Collections.Generic.HashSet[IntPtr]'
+        [void]$exclude.Add($pbPopup.Hwnd)
+        $subPopup = $null
+        $subDl = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $subDl) {
+            $popups = Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $exclude
+            $subPopup = $popups | Where-Object { $_.Names -contains 'Next Chapter' } | Select-Object -First 1
+            if ($subPopup) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $subPopup) {
+            throw "[S4] Right arrow on 'Chapters' did not open Chapters submenu."
+        }
+        return $subPopup
+    }
+
+    function Invoke-SubmenuItemByKeyboard {
+        param([object]$SubPopup, [string]$MatchPattern)
+        $targetIdx = -1
+        for ($i = 0; $i -lt $SubPopup.Names.Count; $i++) {
+            if ($SubPopup.Names[$i] -like $MatchPattern) { $targetIdx = $i; break }
+        }
+        if ($targetIdx -lt 0) {
+            throw "[S4] Chapters submenu item matching '$MatchPattern' not found (items: $($SubPopup.Names -join ', '))."
+        }
+        if (-not $SubPopup.Elements[$targetIdx].Current.IsEnabled) {
+            throw "[S4] Chapters submenu item '$($SubPopup.Names[$targetIdx])' is disabled."
+        }
+        for ($k = 0; $k -lt 15; $k++) {
+            if ($SubPopup.Elements[$targetIdx].Current.HasKeyboardFocus) { break }
+            [UiaWin32Helper]::SendKey(0x28) # VK_DOWN
+            Start-Sleep -Milliseconds 50
+        }
+        [UiaWin32Helper]::SendKey(0x0D) # VK_RETURN
+    }
+
+    # 1) Open Chapters submenu by keyboard, verify all 3 chapters are listed, and select "2. Middle*"
+    $chapSub = Open-ChaptersSubmenuByKeyboard -Hwnd $hwnd4 -PidVal $p4.Id -MainEl $main4
+    $chapListNames = @($chapSub.Names | Where-Object { $_ -match '^\d+\.\s+' })
+    if ($chapListNames.Count -ne 3) {
+        throw "[S4] Expected 3 chapters in Chapters submenu, found $($chapListNames.Count): $($chapSub.Names -join ', ')"
+    }
+    Invoke-SubmenuItemByKeyboard -SubPopup $chapSub -MatchPattern '2. Middle*'
+
+    $midDeadline = [DateTime]::UtcNow.AddSeconds(10)
+    $midOk = $false
+    while ([DateTime]::UtcNow -lt $midDeadline) {
+        $t = Get-ElapsedSecondsFromUi -MainEl $main4
+        if ($t.Elapsed -ge 7 -and $t.Elapsed -lt 16) { $midOk = $true; break }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $midOk) {
+        $t = Get-ElapsedSecondsFromUi -MainEl $main4
+        throw "[S4] Selecting '2. Middle' from Chapters menu did not seek to 7..15s (raw='$($t.Raw)')."
+    }
+    Write-UiaLog "[S4] Chapter list keyboard selection -> Middle OK"
+
+    # 2) Exercise Next Chapter via Chapters submenu by keyboard (Middle -> Finale, >= 15s)
+    $chapSubNext = Open-ChaptersSubmenuByKeyboard -Hwnd $hwnd4 -PidVal $p4.Id -MainEl $main4
+    Invoke-SubmenuItemByKeyboard -SubPopup $chapSubNext -MatchPattern 'Next Chapter'
+    $finDeadline = [DateTime]::UtcNow.AddSeconds(10)
+    $finOk = $false
+    while ([DateTime]::UtcNow -lt $finDeadline) {
+        $t = Get-ElapsedSecondsFromUi -MainEl $main4
+        if ($t.Elapsed -ge 15) { $finOk = $true; break }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $finOk) {
+        $t = Get-ElapsedSecondsFromUi -MainEl $main4
+        throw "[S4] Next Chapter via Chapters menu did not seek to >= 15s (raw='$($t.Raw)')."
+    }
+    Write-UiaLog "[S4] Next Chapter keyboard selection -> Finale OK"
+
+    # 3) Exercise Previous Chapter via Chapters submenu by keyboard (Finale -> Middle, 6..14s)
+    $chapSubPrev = Open-ChaptersSubmenuByKeyboard -Hwnd $hwnd4 -PidVal $p4.Id -MainEl $main4
+    Invoke-SubmenuItemByKeyboard -SubPopup $chapSubPrev -MatchPattern 'Previous Chapter'
+    $prevDeadline = [DateTime]::UtcNow.AddSeconds(10)
+    $prevOk = $false
+    while ([DateTime]::UtcNow -lt $prevDeadline) {
+        $t = Get-ElapsedSecondsFromUi -MainEl $main4
+        if ($t.Elapsed -ge 6 -and $t.Elapsed -lt 15) { $prevOk = $true; break }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $prevOk) {
+        $t = Get-ElapsedSecondsFromUi -MainEl $main4
+        throw "[S4] Previous Chapter via Chapters menu did not seek back to 6..14s (raw='$($t.Raw)')."
+    }
+    Write-UiaLog "[S4] Previous Chapter keyboard selection -> Middle OK"
+
+    Close-Cleanly -Proc $p4 -Hwnd $hwnd4
+    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True"
     Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
 }
 finally {

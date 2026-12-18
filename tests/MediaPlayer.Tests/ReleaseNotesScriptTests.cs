@@ -149,6 +149,7 @@ namespace MediaPlayer.Tests
 			try
 			{
 				var sampleChangelog = Path.Combine(tempDir, "CHANGELOG.md");
+				var sampleUiaLog = Path.Combine(tempDir, "uia.log");
 				var outFile = Path.Combine(tempDir, "notes.md");
 				const string relUrl = "https://github.com/mkduncan/Media-Player/actions/runs/11111111111";
 				const string mainUrl = "https://github.com/mkduncan/Media-Player/actions/runs/22222222222";
@@ -159,6 +160,12 @@ namespace MediaPlayer.Tests
 
 ### Added
 - Automated UIA and coverage report.
+");
+				File.WriteAllText(sampleUiaLog, @"2026-12-18 02:00:01.000 [UIA] S1_PASS=True EXIT=0 USER_VER=7 SETTINGS_VER=9 RESUME=True CONSENT=False FACE_ON=False MODELS_COUNT=0 UIA_CHECKED=27 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 PIC_SOUND_UIA=21 PIC_SOUND_FOCUS=21 SEEK_SLIDER=True SEEK_PATTERNS=ValuePatternIdentifiers.Pattern
+2026-12-18 02:00:02.000 [UIA] S2_PASS=True EXIT=0 UIA_CHECKED=27 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 MEDIA_ADD=1 SUBJ_DECLINE=0 SUBJ_SCAN=2 HAS_MPDP=True DPAPI_PREFIX=4D50445001000000 MODELS=a.onnx,b.onnx MEDIA_AFTER_CLEAR_PL=0 SUBJ_AFTER_CLEAR_PL=2 SUBJ_AFTER_CLEAR_FACE=0 VFS_AFTER_CLEAR_FACE=0
+2026-12-18 02:00:03.000 [UIA] S3_HC_PASS=True EXIT=0 UIA_CHECKED=27 UIA_UNNAMED=0 SEEK_SLIDER=True FOCUS_VERIFIED=18 FOCUS_TOTAL=18
+2026-12-18 02:00:04.000 [UIA] S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=27 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 CHAPTERS_COUNT=3 CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True
+2026-12-18 02:00:04.001 [UIA] ALL_UIA_CHECKS_PASSED=True
 ");
 
 				var psi = new ProcessStartInfo
@@ -183,10 +190,14 @@ namespace MediaPlayer.Tests
 				psi.ArgumentList.Add("-MainCiRunUrl");
 				psi.ArgumentList.Add(mainUrl);
 				psi.ArgumentList.Add("-UiaVerifiedInRelease");
+				psi.ArgumentList.Add("-UiaLogPath");
+				psi.ArgumentList.Add(sampleUiaLog);
 				psi.ArgumentList.Add("-TestSummary");
 				psi.ArgumentList.Add("555/555 passed (0 skipped)");
 				psi.ArgumentList.Add("-CoverageSummary");
 				psi.ArgumentList.Add("Coverage summary (solution): Lines 78.17% (13639/17447), Branches 66.24% (5938/8964)");
+				psi.ArgumentList.Add("-MutationSummary");
+				psi.ArgumentList.Add("Mutation testing (report-only, 12 files): 82.50% (1650/2000 detected; `PlaylistDatabase.cs` 78.00% (780/1000))");
 				psi.ArgumentList.Add("-OutFile");
 				psi.ArgumentList.Add(outFile);
 
@@ -200,16 +211,94 @@ namespace MediaPlayer.Tests
 				Assert.Contains(relUrl, notes);
 				Assert.Contains(mainUrl, notes);
 				Assert.Contains("Clean-profile Windows UI Automation check", notes);
-				Assert.Contains("3 sessions:", notes);
-				Assert.Contains("schema v5 / settings v6", notes);
-				Assert.Contains("Picture & Sound", notes);
-				Assert.Contains("a forced high-contrast session", notes);
-				Assert.Contains("focus landing on 5 interactive controls", notes);
+				Assert.Contains("4 sessions:", notes);
+				Assert.Contains("schema v7 / settings v9", notes);
+				Assert.Contains("27 named main-window controls", notes);
+				Assert.Contains("21 named focusable controls and focus confirmed on 21/21", notes);
+				Assert.Contains("a forced high-contrast session (27 controls, 0 unnamed, focus confirmed on 18/18 controls)", notes);
+				Assert.Contains("3 chapters exercised via keyboard list/next/previous", notes);
 				Assert.Contains("555/555 passed (0 skipped)", notes);
 				Assert.Contains("Coverage summary (solution): Lines 78.17%", notes);
+				Assert.Contains("Mutation testing (report-only, 12 files): 82.50%", notes);
 				Assert.Contains("Coverlet Cobertura coverage report", notes);
-				Assert.DoesNotContain("2 sessions: schema/settings v4", notes);
 				Assert.DoesNotContain("Windows High Contrast session", notes);
+				Assert.DoesNotContain("19 named focusable controls", notes);
+
+				// Verify -UiaVerifiedInRelease without -UiaLogPath fails loudly instead of inventing counts.
+				var missingLogPsi = new ProcessStartInfo
+				{
+					FileName = "powershell",
+					UseShellExecute = false,
+					RedirectStandardOutput = true,
+					RedirectStandardError = true,
+					CreateNoWindow = true
+				};
+				missingLogPsi.ArgumentList.Add("-NoProfile");
+				missingLogPsi.ArgumentList.Add("-ExecutionPolicy");
+				missingLogPsi.ArgumentList.Add("Bypass");
+				missingLogPsi.ArgumentList.Add("-File");
+				missingLogPsi.ArgumentList.Add(scriptPath);
+				missingLogPsi.ArgumentList.Add("-Version");
+				missingLogPsi.ArgumentList.Add("1.4.0");
+				missingLogPsi.ArgumentList.Add("-ChangelogPath");
+				missingLogPsi.ArgumentList.Add(sampleChangelog);
+				missingLogPsi.ArgumentList.Add("-CiRunUrl");
+				missingLogPsi.ArgumentList.Add(relUrl);
+				missingLogPsi.ArgumentList.Add("-UiaVerifiedInRelease");
+				using var missingLogProc = Process.Start(missingLogPsi)!;
+				missingLogProc.StandardOutput.ReadToEnd();
+				missingLogProc.StandardError.ReadToEnd();
+				Assert.True(missingLogProc.WaitForExit(30_000));
+				Assert.NotEqual(0, missingLogProc.ExitCode);
+
+				// Verify Format-MutationReleaseSummary.ps1 aggregates reports and highlights PlaylistDatabase.cs.
+				var mutRoot = Path.Combine(tempDir, "mut");
+				Directory.CreateDirectory(mutRoot);
+				File.WriteAllText(Path.Combine(mutRoot, "mutation-report.json"), """
+				{
+				  "files": {
+				    "src/PlaylistDatabase.cs": {
+				      "mutants": [
+				        { "status": "Killed" },
+				        { "status": "Killed" },
+				        { "status": "Timeout" },
+				        { "status": "Survived" }
+				      ]
+				    },
+				    "src/Other.cs": {
+				      "mutants": [
+				        { "status": "Killed" },
+				        { "status": "NoCoverage" },
+				        { "status": "Ignored" }
+				      ]
+				    }
+				  }
+				}
+				""");
+				var fmtScript = Path.Combine(repoRoot, "tools", "Format-MutationReleaseSummary.ps1");
+				var fmtPsi = new ProcessStartInfo
+				{
+					FileName = "powershell",
+					UseShellExecute = false,
+					RedirectStandardOutput = true,
+					RedirectStandardError = true,
+					CreateNoWindow = true
+				};
+				fmtPsi.ArgumentList.Add("-NoProfile");
+				fmtPsi.ArgumentList.Add("-ExecutionPolicy");
+				fmtPsi.ArgumentList.Add("Bypass");
+				fmtPsi.ArgumentList.Add("-File");
+				fmtPsi.ArgumentList.Add(fmtScript);
+				fmtPsi.ArgumentList.Add("-ArtifactsRoot");
+				fmtPsi.ArgumentList.Add(mutRoot);
+				fmtPsi.ArgumentList.Add("-RunUrl");
+				fmtPsi.ArgumentList.Add("https://example.invalid/mut/9");
+				using var fmtProc = Process.Start(fmtPsi)!;
+				var fmtOut = fmtProc.StandardOutput.ReadToEnd();
+				var fmtErr = fmtProc.StandardError.ReadToEnd();
+				Assert.True(fmtProc.WaitForExit(30_000));
+				Assert.True(fmtProc.ExitCode == 0, $"Format-MutationReleaseSummary failed: {fmtErr}");
+				Assert.Contains("2 files): 66.67% (4/6 detected; `PlaylistDatabase.cs` 75.00% (3/4)) (https://example.invalid/mut/9)", fmtOut);
 			}
 			finally
 			{

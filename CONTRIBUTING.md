@@ -4,7 +4,7 @@ Thanks for helping improve Media Player. This guide covers building, testing, an
 
 ## Setup
 
-1. Install the [.NET 10 SDK](https://dotnet.microsoft.com/download) on Windows 10 or 11.
+1. Install the [.NET 10 SDK](https://dotnet.microsoft.com/download) on Windows 10 (1809+, x64; Windows 11 x64 is expected to work but untested).
 2. Optionally install `ffmpeg` and `ffprobe` on `PATH` (for example, `winget install Gyan.FFmpeg`). Without them, metadata and thumbnail columns stay empty while everything else works.
 3. Build and run the tests:
 

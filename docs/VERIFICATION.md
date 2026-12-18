@@ -116,6 +116,19 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-18 | `a6017bf` | CodeQL (`main`, PR #23 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50209845142 | 1/1 | `0` open alerts |
 | 2026-12-18 | `0f5e0c4` | CI (PR #24, `codeql-action/*` 4.39.6) | https://github.com/mkduncan/Media-Player/actions/runs/50209872234 | 2/2 | `Build and test` + `Face accuracy floor check` `PASS` (`Publish` skipped on `pull_request`) |
 | 2026-12-18 | `0f5e0c4` | CodeQL (PR #24) | https://github.com/mkduncan/Media-Player/actions/runs/50209872238 | 1/1 | `0` open alerts (both `init` and `analyze` on `4.39.6`) |
+| 2026-12-18 | `72e9902` | CI (`main`, PR #24 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50212382814 | 3/3 | `570/570` passed (`0` skipped); `78.87%` lines (`14,462/18,336`) / `66.61%` branches (`6,218/9,334`); `21/21` floors; `windows-2025` 3-session UIA `PASS`; `0` advisories |
+| 2026-12-18 | `72e9902` | CodeQL (`main`, PR #24 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50212382914 | 1/1 | `0` open alerts |
+| 2026-12-18 | `93866b0` | Mutation (`test/mutation-honest-1.5.1`, `workflow_dispatch`) | https://github.com/mkduncan/Media-Player/actions/runs/50212543268 | 6/6 | **83.83%** (`1,804/2,152` detected across 12 files, `+156` vs `49427624646`): Filter/CSV `93.60%` (`161/172`), Default Cols `96.55%` (`84/87`), Extended Cols `100.00%` (`148/148`), Playlist I/O `82.35%` (`210/255`), Settings/Models `92.33%` (`373/404`), Database `76.24%` (`828/1,086`, up from `64.46%` `700/1,086`) |
+| 2026-12-18 | `58f0c06` | CodeQL (PR #25, initial head) | https://github.com/mkduncan/Media-Player/actions/runs/50212501917 | 1/1 | `0` open alerts (superseded by `76c3b8d` after PR #26 merged) |
+| 2026-12-18 | `58f0c06` | CI (PR #25, initial head) | https://github.com/mkduncan/Media-Player/actions/runs/50212501959 | 1/2 | `Build and test` `PASS`; cancelled during `Face accuracy floor check` when PR #25 updated to `76c3b8d` via `gh pr update-branch` |
+| 2026-12-18 | `c142e07` | CI (PR #26, grouped `codeql-action` 4.39.7) | https://github.com/mkduncan/Media-Player/actions/runs/50213821576 | 2/2 | `570/570` passed (`0` skipped); `78.86%` lines (`14,460/18,336`) / `66.61%` branches (`6,218/9,334`); `21/21` floors; `0` advisories (`Publish` skipped on `pull_request`) |
+| 2026-12-18 | `c142e07` | CodeQL (PR #26) | https://github.com/mkduncan/Media-Player/actions/runs/50213821516 | 1/1 | `0` open alerts (both `init` and `analyze` on `4.39.7`) |
+| 2026-12-18 | `90ffb18` | CI (`main`, PR #26 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50217870764 | 3/3 | `570/570` passed (`0` skipped); `78.86%` lines (`14,460/18,336`) / `66.62%` branches (`6,219/9,334`); `21/21` floors; `windows-2025` 3-session UIA `PASS`; `0` advisories |
+| 2026-12-18 | `90ffb18` | CodeQL (`main`, PR #26 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50217870826 | 1/1 | `0` open alerts |
+| 2026-12-18 | `76c3b8d` | CI (PR #25, updated head) | https://github.com/mkduncan/Media-Player/actions/runs/50217886969 | 2/2 | `570/570` passed (`0` skipped); `78.86%` lines (`14,460/18,336`) / `66.61%` branches (`6,218/9,334`); `21/21` floors; `0` advisories (`Publish` skipped on `pull_request`) |
+| 2026-12-18 | `76c3b8d` | CodeQL (PR #25, updated head) | https://github.com/mkduncan/Media-Player/actions/runs/50217886915 | 1/1 | `0` open alerts |
+| 2026-12-18 | `afe0828` | CI (`main`, PR #25 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50220637893 | 3/3 | `570/570` passed (`0` skipped); `78.83%` lines (`14,456/18,336`) / `66.59%` branches (`6,216/9,334`); `21/21` floors; `windows-2025` 3-session UIA `PASS`; `0` advisories |
+| 2026-12-18 | `afe0828` | CodeQL (`main`, PR #25 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50220638009 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -132,6 +145,13 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `dependabot/github_actions/github/codeql-action/init-4.39.6` | `dc98e25` | #20 | Closed unmerged (failed CodeQL `49108982615` due to split `4.39.5`/`4.39.6` version mismatch); replaced by PR #24; remote branch deleted |
 | `dependabot/github_actions/github/codeql-action/analyze-4.39.6` | `9c2f541` | #21 | Closed unmerged (failed CodeQL `49108990180` due to split `4.39.5`/`4.39.6` version mismatch); replaced by PR #24; remote branch deleted |
 | `ci/codeql-4.39.6-grouped` | `0f5e0c4` | #24 | Combined bump of both `github/codeql-action/*` steps to `4.39.6` + Dependabot group; merged to `main` (`72e9902`); remote branch deleted |
+| `dependabot/github_actions/codeql-action-e3816ebe21` | `c142e07` | #26 | Grouped Dependabot bump of both `github/codeql-action/*` steps (`4.39.6 -> 4.39.7`); merged to `main` (`90ffb18`); remote branch deleted |
+| `docs/correct-records-1.5.1` | `76c3b8d` | #25 | Docs-only record corrections (Item 1); merged to `main` (`afe0828`); remote branch deleted |
+| `test/mutation-honest-1.5.1` | `93866b0` | (via `release/1.5.1`) | Behavioral tests for removed non-equivalent mutants and `PlaylistDatabase` (mutation run `50212543268`); merged into `release/1.5.1` (`eec4615`) preserving commit ancestry; remote branch deleted after merge |
+
+### Upstream LibVLC 3.0.24 Verification Notes
+
+- **`libvlc_video_get_adjust_int(Enable)` ([`vlc/lib/video.c:1070`](https://code.videolan.org/videolan/vlc/-/blob/6de05adcbaf2e8b85fe86aad4169393098628119/lib/video.c#L1070), commit `6de05adcbaf2e8b85fe86aad4169393098628119`):** `get_int` queries `"sub-source"` via `find_sub_source_by_name` instead of `"video-filter"`, so reading `VideoAdjustOption.Enable` back returns `0` even when the `"adjust"` filter is enabled. `ChapterAndResumeIntegrationTests` therefore verifies all four `AdjustFloat` values (`Brightness`, `Contrast`, `Saturation`, `Gamma`, `lib/video.c:1085`, which read `var_GetFloat` directly) against live LibVLC and asserts `Reset` restores all four floats to `1.0f` before disabling the adjust filter (alongside `SetEqualizer`/`UnsetEqualizer` return status and native `Equalizer` preamp/band readback).
 
 ### Windows 11 on ARM (`windows-11-arm`) Evaluation (2026-12-12)
 
