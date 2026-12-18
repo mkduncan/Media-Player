@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Changed
-- **Release-notes validation gate (`tools/Test-ReleaseNotesText.ps1`, `.github/workflows/release.yml`):** validates generated release notes before `gh release create` for strict UTF-8, absence of control characters (including tabs, NUL, vertical tab, and ESC), Unicode replacement characters, common mojibake sequences, literal caret-escaped control artifacts (`^@`, `^[`), and successful status on every cited GitHub Actions run (both full URLs and bare run IDs); exposes non-publishing `workflow_dispatch` dry-run inputs (`dry_run_inject_control_char`, `dry_run_cited_run_id`).
+- **Release-notes validation gate (`tools/Test-ReleaseNotesText.ps1`, `.github/workflows/release.yml`):** validates generated release notes before `gh release create` for strict UTF-8, absence of control characters (including tabs, NUL, vertical tab, and ESC), Unicode replacement characters, common mojibake sequences, literal caret-escaped NUL/ESC artifacts, and successful status on every cited GitHub Actions run (both full URLs and bare run IDs); exposes non-publishing `workflow_dispatch` dry-run inputs (`dry_run_inject_control_char`, `dry_run_cited_run_id`).
 
 ## [1.8.0] - 2026-12-18
 
