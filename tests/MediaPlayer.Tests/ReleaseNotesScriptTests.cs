@@ -196,6 +196,8 @@ namespace MediaPlayer.Tests
 				psi.ArgumentList.Add("555/555 passed (0 skipped)");
 				psi.ArgumentList.Add("-CoverageSummary");
 				psi.ArgumentList.Add("Coverage summary (solution): Lines 78.17% (13639/17447), Branches 66.24% (5938/8964)");
+				psi.ArgumentList.Add("-MutationSummary");
+				psi.ArgumentList.Add("Mutation testing (report-only, 12 files): 82.50% (1650/2000 detected; `PlaylistDatabase.cs` 78.00% (780/1000))");
 				psi.ArgumentList.Add("-OutFile");
 				psi.ArgumentList.Add(outFile);
 
@@ -217,6 +219,7 @@ namespace MediaPlayer.Tests
 				Assert.Contains("3 chapters exercised via keyboard list/next/previous", notes);
 				Assert.Contains("555/555 passed (0 skipped)", notes);
 				Assert.Contains("Coverage summary (solution): Lines 78.17%", notes);
+				Assert.Contains("Mutation testing (report-only, 12 files): 82.50%", notes);
 				Assert.Contains("Coverlet Cobertura coverage report", notes);
 				Assert.DoesNotContain("Windows High Contrast session", notes);
 				Assert.DoesNotContain("19 named focusable controls", notes);
@@ -247,6 +250,55 @@ namespace MediaPlayer.Tests
 				missingLogProc.StandardError.ReadToEnd();
 				Assert.True(missingLogProc.WaitForExit(30_000));
 				Assert.NotEqual(0, missingLogProc.ExitCode);
+
+				// Verify Format-MutationReleaseSummary.ps1 aggregates reports and highlights PlaylistDatabase.cs.
+				var mutRoot = Path.Combine(tempDir, "mut");
+				Directory.CreateDirectory(mutRoot);
+				File.WriteAllText(Path.Combine(mutRoot, "mutation-report.json"), """
+				{
+				  "files": {
+				    "src/PlaylistDatabase.cs": {
+				      "mutants": [
+				        { "status": "Killed" },
+				        { "status": "Killed" },
+				        { "status": "Timeout" },
+				        { "status": "Survived" }
+				      ]
+				    },
+				    "src/Other.cs": {
+				      "mutants": [
+				        { "status": "Killed" },
+				        { "status": "NoCoverage" },
+				        { "status": "Ignored" }
+				      ]
+				    }
+				  }
+				}
+				""");
+				var fmtScript = Path.Combine(repoRoot, "tools", "Format-MutationReleaseSummary.ps1");
+				var fmtPsi = new ProcessStartInfo
+				{
+					FileName = "powershell",
+					UseShellExecute = false,
+					RedirectStandardOutput = true,
+					RedirectStandardError = true,
+					CreateNoWindow = true
+				};
+				fmtPsi.ArgumentList.Add("-NoProfile");
+				fmtPsi.ArgumentList.Add("-ExecutionPolicy");
+				fmtPsi.ArgumentList.Add("Bypass");
+				fmtPsi.ArgumentList.Add("-File");
+				fmtPsi.ArgumentList.Add(fmtScript);
+				fmtPsi.ArgumentList.Add("-ArtifactsRoot");
+				fmtPsi.ArgumentList.Add(mutRoot);
+				fmtPsi.ArgumentList.Add("-RunUrl");
+				fmtPsi.ArgumentList.Add("https://example.invalid/mut/9");
+				using var fmtProc = Process.Start(fmtPsi)!;
+				var fmtOut = fmtProc.StandardOutput.ReadToEnd();
+				var fmtErr = fmtProc.StandardError.ReadToEnd();
+				Assert.True(fmtProc.WaitForExit(30_000));
+				Assert.True(fmtProc.ExitCode == 0, $"Format-MutationReleaseSummary failed: {fmtErr}");
+				Assert.Contains("2 files): 66.67% (4/6 detected; `PlaylistDatabase.cs` 75.00% (3/4)) (https://example.invalid/mut/9)", fmtOut);
 			}
 			finally
 			{

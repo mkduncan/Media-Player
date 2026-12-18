@@ -25,6 +25,8 @@ param(
 
     [string]$CoverageSummary = '',
 
+    [string]$MutationSummary = '',
+
     [string]$OutFile
 )
 
@@ -171,6 +173,11 @@ if (-not [string]::IsNullOrWhiteSpace($CiRunUrl)) {
     } else {
         ''
     }
+    $mutationBullet = if (-not [string]::IsNullOrWhiteSpace($MutationSummary)) {
+        "`n  - $MutationSummary"
+    } else {
+        ''
+    }
     $buildProvenanceSection = @"
 
 
@@ -181,7 +188,7 @@ if (-not [string]::IsNullOrWhiteSpace($CiRunUrl)) {
   - Git tag vs ``Directory.Build.props`` version match check
   - Live-network NuGet vulnerability audit (``0`` advisories)
   - Warnings-as-errors Release build (``0`` warnings)
-  - $xunitBullet$coverageBullet
+  - $xunitBullet$coverageBullet$mutationBullet
   - ``FaceEval`` accuracy floor gate (21/21 thresholds on pinned FairFace validation splits)
   - Extracted ``$zipName`` SHA-256 verification and single-file executable smoke test
   - $uiaCheckLine

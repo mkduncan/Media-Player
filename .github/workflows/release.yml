@@ -206,7 +206,24 @@ jobs:
           catch {
             Write-Warning "Could not query push CI run URL: $($_.Exception.Message)"
           }
+          $mutationSummary = ''
+          try {
+            $allRuns = gh api "repos/${{ github.repository }}/actions/runs?head_sha=${{ github.sha }}&per_page=100" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw "gh api actions/runs exited with $LASTEXITCODE." }
+            $mutRun = $allRuns.workflow_runs | Where-Object { $_.name -eq 'Mutation testing' -and $_.conclusion -eq 'success' } | Select-Object -First 1
+            if ($mutRun) {
+              $mutDir = 'artifacts/mutation-release'
+              if (Test-Path $mutDir) { Remove-Item $mutDir -Recurse -Force }
+              gh run download $mutRun.id --dir $mutDir
+              if ($LASTEXITCODE -ne 0) { throw "gh run download exited with $LASTEXITCODE." }
+              $mutationSummary = (pwsh tools/Format-MutationReleaseSummary.ps1 -ArtifactsRoot $mutDir -RunUrl ([string]$mutRun.html_url) | Select-Object -Last 1).Trim()
+              if ($LASTEXITCODE -ne 0) { throw "Format-MutationReleaseSummary.ps1 exited with $LASTEXITCODE." }
+            }
+          }
+          catch {
+            Write-Warning "Could not load report-only mutation summary: $($_.Exception.Message)"
+          }
           $testSummary = '${{ steps.trx_summary.outputs.test_summary }}'
           $coverageSummary = '${{ steps.coverage_summary.outputs.coverage_summary }}'
-          pwsh tools/Get-ReleaseNotes.ps1 -Version $version -CiRunUrl $ciRunUrl -MainCiRunUrl $mainCiRunUrl -UiaVerifiedInRelease -UiaLogPath artifacts/uia-release.log -TestSummary $testSummary -CoverageSummary $coverageSummary -OutFile release-notes.md
+          pwsh tools/Get-ReleaseNotes.ps1 -Version $version -CiRunUrl $ciRunUrl -MainCiRunUrl $mainCiRunUrl -UiaVerifiedInRelease -UiaLogPath artifacts/uia-release.log -TestSummary $testSummary -CoverageSummary $coverageSummary -MutationSummary $mutationSummary -OutFile release-notes.md
           gh release create '${{ github.ref_name }}' "MediaPlayer-$version-win-x64.zip" 'SHA256SUMS.txt' --title "Media Player $version" --notes-file release-notes.md
