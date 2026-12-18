@@ -5,13 +5,13 @@
 ![Platform: Windows 10 | Server 2025](https://img.shields.io/badge/Platform-Windows%2010%20%7C%20Server%202025-0078D6.svg)
 ![.NET 10](https://img.shields.io/badge/.NET-10-512BD4.svg)
 
-A keyboard-friendly Windows (x64) desktop video player and media library browser built with C#, WinForms, LibVLC, and .NET 10. Tested on Windows 10 and GitHub-hosted Windows Server 2025 runners; Windows 11 (x64) is expected to work but untested.
+A keyboard-friendly Windows (x64) desktop video player and media library browser built with C#, WinForms, LibVLC, and .NET 10. Verified on GitHub-hosted Windows Server 2025 runners; tested on Windows 10 (last manual/local clean-profile run was on `v1.3.1`); Windows 11 (x64) is expected to work but untested.
 
 ![Media Player in Dark theme playing a video alongside the playlist metadata columns](docs/images/main-window.png)
 
 ## Requirements
 
-- **OS:** Windows 10 (1809 / build 17763+, x64). Tested on Windows 10 and GitHub-hosted Windows Server 2025 runners; Windows 11 (x64) is expected to work but untested.
+- **OS:** Windows 10 (1809 / build 17763+, x64). Verified on GitHub-hosted Windows Server 2025 runners; tested on Windows 10 (last manual/local clean-profile run was on `v1.3.1`); Windows 11 (x64) is expected to work but untested.
 - **Runtime:** None required for release binaries (the self-contained build bundles .NET 10 and LibVLC). Building from source requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 - **Optional — FFmpeg on `PATH`:** Stream metadata (duration, resolution, codecs, frame rate, embedded tags), video thumbnails, and playlist face-scan frame extraction use `ffprobe.exe` and `ffmpeg.exe` resolved explicitly from absolute local directories on `PATH` once at startup (the current working directory, relative/UNC `PATH` segments, and `ffmpeg.config.json` are ignored). **If FFmpeg is not installed**, playback, playlist management, filename/extension filtering, themes, and keyboard controls continue to work normally while metadata columns and thumbnail previews remain empty; Media Player shows a single dismissible banner explaining how to install FFmpeg (for example, `winget install Gyan.FFmpeg`).
 
@@ -37,7 +37,7 @@ A keyboard-friendly Windows (x64) desktop video player and media library browser
 - Play/pause, stop, next/previous, live seek scrubbing with time preview tooltips, keyboard/UIA-operable `Seek` slider (native `Slider` role with formatted `"mm:ss / mm:ss"` accessible descriptions), and 5 s / 30 s keyboard jumps.
 - Automatic per-file playback-position resume (**Playback > Resume Playback**, enabled by default): saves playback positions in `playlist.db`, skips resume within the first 5 seconds or last 5% of a file, clears finished files on completion, and clears saved positions via **Tools > Clean Cache...**.
 - Embedded chapter navigation (**Playback > Chapters**) with next (`Ctrl+Shift+N`), previous (`Ctrl+Shift+P`), and a chapter list; hidden automatically when the current media has no chapters.
-- **Picture & Sound...** (`Ctrl+E` / **Playback > Picture & Sound...**): live video adjustments (**Brightness**, **Contrast**, **Saturation**, and **Gamma** via LibVLC's adjust filter), **crop presets** (`None`, `16:9`, `4:3`, `1.85:1`, `2.35:1`; cycle with `C`), **zoom-to-fill** mode (`Z`), and a **10-band equalizer** with LibVLC presets and **Reset**, persisted across restarts (`SettingsVersion = 7`).
+- **Picture & Sound...** (`Ctrl+E` / **Playback > Picture & Sound...**): live video adjustments (**Brightness**, **Contrast**, **Saturation**, and **Gamma** via LibVLC's adjust filter), **crop presets** (`None`, `16:9`, `4:3`, `1.85:1`, `2.35:1`; cycle with `C`), **zoom-to-fill** mode (`Z`), and a **10-band equalizer** with LibVLC presets and **Reset**, persisted across restarts (`SettingsVersion = 8`).
 - Variable playback speed (`0.25×` to `4×`), volume control with mute, **Volume normalizer** (LibVLC dynamic `normvol`) or **ReplayGain** track-tag normalization, subtitle track selection & external `.srt`/`.ass`/`.vtt` loading (`Ctrl+Shift+T`, with optional automatic sidecar loading enabled by default in **Playback > Subtitles**), audio track selection (**Playback > Audio Track**), and video rotation in 90° steps.
 - **Playback tools:** single-frame stepping while paused (**Playback > Frame Step**, `E`), atomic non-overwriting PNG still-frame capture into a configurable folder (**Playback > Save Still Frame**, `Shift+S`, **Set Still Frame Folder...**), **A–B repeat** (**Playback > A-B Repeat**, `Shift+A` / `Shift+B` / `Shift+C`, survives seeks inside the loop and clears on file change), and subtitle/audio delay in 50 ms steps (**Playback > Timing & Delay**, `G`/`H`, `J`/`K`, `Shift+D`, shown in the status bar and reset on file change).
 - Fit-to-window, stretch-to-fill, original-size, and borderless full-screen display modes.
@@ -158,7 +158,7 @@ Requires Windows 10 (1809+, x64; Windows 11 x64 is expected to work but untested
 # Build (warnings are errors)
 dotnet build MediaPlayer.sln
 
-# Run the full test suite (401 test methods / 570 test cases, 0 skipped)
+# Run the full test suite (419 test methods / 588 test cases, 0 skipped)
 dotnet test MediaPlayer.sln
 
 # Run unit/UI/database tests without cached ONNX models, 25k UI scale, or exe smoke launches
@@ -247,7 +247,7 @@ See [SECURITY.md](SECURITY.md) for private vulnerability reporting ([GitHub Secu
 
 ## Development Approach
 
-The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Changes are validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`, `AnalysisLevel=latest`, `CheckForOverflowUnderflow`), xUnit test runs with 0 skipped tests (`416` test methods / `585` test cases, `0` skipped), `FaceEval` accuracy floor checks (`21/21` on `windows-2025`), live NuGet vulnerability auditing (`0` advisories), CodeQL static analysis (`0` open alerts), clean-profile Windows UI Automation verification (`windows-2025`, 4 sessions including a forced high-contrast session and a 3-chapter keyboard session with `ALL_UIA_CHECKS_PASSED=True`, [`tools/Test-CleanProfileUia.ps1`](tools/Test-CleanProfileUia.ps1)) recorded in [docs/manual-testing.md](docs/manual-testing.md), and 6-job Stryker.NET mutation testing across the 12 core non-UI source files ([`docs/mutation-equivalents.md`](docs/mutation-equivalents.md)). Every CI and local verification record (with per-commit coverage, mutation scores, and workflow run URLs) is logged in [docs/VERIFICATION.md](docs/VERIFICATION.md).
+The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Changes are validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`, `AnalysisLevel=latest`, `CheckForOverflowUnderflow`), xUnit test runs with 0 skipped tests (`419` test methods / `588` test cases, `0` skipped), `FaceEval` accuracy floor checks (`21/21` on `windows-2025`), live NuGet vulnerability auditing (`0` advisories), CodeQL static analysis (`0` open alerts), clean-profile Windows UI Automation verification (`windows-2025`, 4 sessions including a forced high-contrast session and a 3-chapter keyboard session with `ALL_UIA_CHECKS_PASSED=True`, [`tools/Test-CleanProfileUia.ps1`](tools/Test-CleanProfileUia.ps1)) recorded in [docs/manual-testing.md](docs/manual-testing.md), and 6-job Stryker.NET mutation testing across the 12 core non-UI source files ([`docs/mutation-equivalents.md`](docs/mutation-equivalents.md)). Every CI and local verification record (with per-commit coverage, mutation scores, and workflow run URLs) is logged in [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 ## License
 
