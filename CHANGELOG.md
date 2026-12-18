@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-18
+
+### Added
+- **Crop presets and zoom-to-fill (`VideoCropPreset`, `VideoCropPresets`, `PictureAndSoundForm`, `SettingsVersion = 7`)**: adds aspect-ratio crop presets (`None`, `16:9`, `4:3`, `1.85:1`, `2.35:1`; mapped to LibVLC integer-ratio `CropGeometry` strings `"16:9"`, `"4:3"`, `"185:100"`, `"235:100"`, or `null`) and a **Zoom to fill** mode (dynamic `W:H` viewport crop re-applied on window resize and playback start) inside **Picture & Sound...** (`Ctrl+E`), persisted in `settings.json` with a tested `v6 -> v7` migration and invalid-enum sanitization. Adds keyboard shortcuts `C` (cycle crop preset) and `Z` (toggle zoom to fill) to `MainForm.KeyboardShortcuts` (`24` total) and `README.md`. No new dependencies.
+- **Verification (`PlaybackFeatures150Tests`, `ChapterAndResumeIntegrationTests`, `tools/Test-CleanProfileUia.ps1`)**: unit tests for crop/zoom settings round-trip and `v6 -> v7` migration; live LibVLC integration assertions verifying `CropGeometry` for every preset, zoom-to-fill `W:H`, and `Reset` clearing back to `null`; and extended Session 1 UI Automation checks confirming all `21/21` named focusable controls in `Picture & Sound` (including `Crop preset` and `Zoom to fill`) receive focus and `SettingsVersion = 7`.
+
 ## [1.5.1] - 2026-12-18
 
 Maintenance, verification, and documentation release (no feature changes).
@@ -170,7 +176,8 @@ Initial public release of Media Player.
 - **Desktop integration, theming, and accessibility**: single-instance per-user named pipe forwarding, `MEDIAPLAYER_DATA_DIR` storage override, five WCAG-checked themes (Dark, Light, Cyberpunk, Retro, Frost) with matching Windows title bars, menus, scroll bars, headers, and DPI-aware vector icons, full session persistence, keyboard context menus (`Shift+F10` / `Apps`), and accessible control names.
 - **Help, security, and release automation**: keyboard shortcuts dialog (`F1`) with all 19 shortcuts, Open Log Folder, About dialog with version and license notices, `SECURITY.md`, bundled `LICENSE` and `THIRD-PARTY-NOTICES.txt` (including full LGPL-2.1 and Apache-2.0 texts), self-contained single-file `win-x64` publish profile, CI vulnerability gate, and automated tagged GitHub releases with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/mkduncan/Media-Player/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/mkduncan/Media-Player/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/mkduncan/Media-Player/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/mkduncan/Media-Player/compare/v1.3.3...v1.4.0

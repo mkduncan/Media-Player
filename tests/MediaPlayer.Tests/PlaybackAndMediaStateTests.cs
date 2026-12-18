@@ -199,7 +199,7 @@ namespace MediaPlayer.Tests
 					form.InvokeKeyDownForTests(altF);
 					Assert.False(altF.Handled);
 
-					var randomKey = new KeyEventArgs(Keys.Z);
+					var randomKey = new KeyEventArgs(Keys.Q);
 					form.InvokeKeyDownForTests(randomKey);
 					Assert.False(randomKey.Handled);
 				}

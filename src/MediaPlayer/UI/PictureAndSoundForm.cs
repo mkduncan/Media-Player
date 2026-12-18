@@ -25,6 +25,8 @@ namespace MediaPlayer
 		private readonly Label _contrastValueLabel;
 		private readonly Label _saturationValueLabel;
 		private readonly Label _gammaValueLabel;
+		private readonly ComboBox _cropComboBox;
+		private readonly CheckBox _zoomToFillCheckBox;
 
 		private readonly GroupBox _equalizerGroup;
 		private readonly CheckBox _eqEnabledCheckBox;
@@ -61,14 +63,14 @@ namespace MediaPlayer
 			MinimizeBox = false;
 			ShowInTaskbar = false;
 			StartPosition = FormStartPosition.CenterParent;
-			ClientSize = new Size(760, 520);
+			ClientSize = new Size(760, 560);
 			KeyPreview = true;
 
 			_pictureGroup = new GroupBox
 			{
 				Text = "Picture",
 				Location = new Point(14, 12),
-				Size = new Size(732, 168),
+				Size = new Size(732, 208),
 				AccessibleName = "Picture"
 			};
 
@@ -77,10 +79,46 @@ namespace MediaPlayer
 			(_saturationBar, _saturationValueLabel) = CreatePictureRow(_pictureGroup, "&Saturation:", "Saturation", 94, 0, 300, 100);
 			(_gammaBar, _gammaValueLabel) = CreatePictureRow(_pictureGroup, "&Gamma:", "Gamma", 128, 10, 300, 100);
 
+			var cropLabel = new Label
+			{
+				Text = "Cr&op:",
+				Location = new Point(14, 169),
+				Size = new Size(92, 22),
+				TextAlign = ContentAlignment.MiddleLeft
+			};
+			_staticLabels.Add(cropLabel);
+			_pictureGroup.Controls.Add(cropLabel);
+
+			_cropComboBox = new ComboBox
+			{
+				DropDownStyle = ComboBoxStyle.DropDownList,
+				Location = new Point(110, 166),
+				Size = new Size(160, 24),
+				AccessibleName = "Crop preset",
+				TabStop = true
+			};
+			foreach (var cropPreset in VideoCropPresets.All)
+			{
+				_cropComboBox.Items.Add(VideoCropPresets.ToLabel(cropPreset));
+			}
+			_cropComboBox.SelectedIndexChanged += (_, __) => OnPictureBarChanged();
+			_pictureGroup.Controls.Add(_cropComboBox);
+
+			_zoomToFillCheckBox = new CheckBox
+			{
+				Text = "&Zoom to fill",
+				AccessibleName = "Zoom to fill",
+				Location = new Point(296, 168),
+				AutoSize = true,
+				TabStop = true
+			};
+			_zoomToFillCheckBox.CheckedChanged += (_, __) => OnPictureBarChanged();
+			_pictureGroup.Controls.Add(_zoomToFillCheckBox);
+
 			_equalizerGroup = new GroupBox
 			{
 				Text = "10-Band Equalizer",
-				Location = new Point(14, 188),
+				Location = new Point(14, 228),
 				Size = new Size(732, 276),
 				AccessibleName = "10-Band Equalizer"
 			};
@@ -206,7 +244,7 @@ namespace MediaPlayer
 			{
 				Text = "&Reset",
 				AccessibleName = "Reset Picture and Sound",
-				Location = new Point(544, 476),
+				Location = new Point(544, 516),
 				Size = new Size(96, 30),
 				FlatStyle = FlatStyle.Flat,
 				TabStop = true
@@ -217,7 +255,7 @@ namespace MediaPlayer
 			{
 				Text = "&Close",
 				AccessibleName = "Close",
-				Location = new Point(650, 476),
+				Location = new Point(650, 516),
 				Size = new Size(96, 30),
 				FlatStyle = FlatStyle.Flat,
 				DialogResult = DialogResult.OK,
@@ -249,6 +287,8 @@ namespace MediaPlayer
 		internal TrackBar ContrastBarForTests => _contrastBar;
 		internal TrackBar SaturationBarForTests => _saturationBar;
 		internal TrackBar GammaBarForTests => _gammaBar;
+		internal ComboBox CropPresetComboForTests => _cropComboBox;
+		internal CheckBox ZoomToFillCheckBoxForTests => _zoomToFillCheckBox;
 		internal CheckBox EqualizerEnableCheckBoxForTests => _eqEnabledCheckBox;
 		internal ComboBox EqualizerPresetComboForTests => _presetComboBox;
 		internal TrackBar PreampBarForTests => _preampBar;
@@ -315,6 +355,17 @@ namespace MediaPlayer
 				_contrastBar.Value = Math.Clamp((int)MathF.Round(_picture.Contrast * 100f), _contrastBar.Minimum, _contrastBar.Maximum);
 				_saturationBar.Value = Math.Clamp((int)MathF.Round(_picture.Saturation * 100f), _saturationBar.Minimum, _saturationBar.Maximum);
 				_gammaBar.Value = Math.Clamp((int)MathF.Round(_picture.Gamma * 100f), _gammaBar.Minimum, _gammaBar.Maximum);
+				int cropIndex = 0;
+				for (int i = 0; i < VideoCropPresets.All.Count; i++)
+				{
+					if (VideoCropPresets.All[i] == _picture.CropPreset)
+					{
+						cropIndex = i;
+						break;
+					}
+				}
+				_cropComboBox.SelectedIndex = cropIndex;
+				_zoomToFillCheckBox.Checked = _picture.ZoomToFill;
 				UpdatePictureLabels();
 
 				_eqEnabledCheckBox.Checked = _equalizer.Enabled;
@@ -352,6 +403,11 @@ namespace MediaPlayer
 			_picture.Contrast = _contrastBar.Value / 100f;
 			_picture.Saturation = _saturationBar.Value / 100f;
 			_picture.Gamma = _gammaBar.Value / 100f;
+			int cropIdx = _cropComboBox.SelectedIndex;
+			_picture.CropPreset = cropIdx >= 0 && cropIdx < VideoCropPresets.All.Count
+				? VideoCropPresets.All[cropIdx]
+				: VideoCropPreset.None;
+			_picture.ZoomToFill = _zoomToFillCheckBox.Checked;
 			_picture.Sanitize();
 			UpdatePictureLabels();
 			_onPictureChanged(_picture.CloneSanitized());
@@ -469,19 +525,27 @@ namespace MediaPlayer
 				lbl.ForeColor = theme.Foreground;
 			}
 
+			_zoomToFillCheckBox.BackColor = theme.Background;
+			_zoomToFillCheckBox.ForeColor = theme.Foreground;
 			_eqEnabledCheckBox.BackColor = theme.Background;
 			_eqEnabledCheckBox.ForeColor = theme.Foreground;
 
+			_cropComboBox.BackColor = theme.InputBackground;
+			_cropComboBox.ForeColor = theme.Foreground;
 			_presetComboBox.BackColor = theme.InputBackground;
 			_presetComboBox.ForeColor = theme.Foreground;
 			var borderColor = WindowTheming.GetInputBorderColor(theme);
 			if (_comboBorders.Count == 0)
 			{
+				_comboBorders.Add(new WindowTheming.ThemedComboBoxBorder(_cropComboBox, borderColor));
 				_comboBorders.Add(new WindowTheming.ThemedComboBoxBorder(_presetComboBox, borderColor));
 			}
 			else
 			{
-				_comboBorders[0].SetBorderColor(borderColor);
+				foreach (var border in _comboBorders)
+				{
+					border.SetBorderColor(borderColor);
+				}
 			}
 
 			foreach (var bar in new[] { _brightnessBar, _contrastBar, _saturationBar, _gammaBar, _preampBar }.Concat(_bandBars))

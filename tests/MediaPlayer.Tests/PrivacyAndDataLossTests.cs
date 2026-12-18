@@ -65,11 +65,11 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void D20_UserSettings_BumpsVersionTo6_AndPreservesNewerFileVersionWithoutDowngrade()
+		public void D20_UserSettings_BumpsVersionTo7_AndPreservesNewerFileVersionWithoutDowngrade()
 		{
-			Assert.Equal(6, UserSettings.CurrentSettingsVersion);
+			Assert.Equal(7, UserSettings.CurrentSettingsVersion);
 			var defaults = new UserSettings();
-			Assert.Equal("6", defaults.SettingsVersion);
+			Assert.Equal("7", defaults.SettingsVersion);
 
 			var fromV4 = new UserSettings
 			{
@@ -77,8 +77,18 @@ namespace MediaPlayer.Tests
 				VolumePercent = 65
 			};
 			fromV4.MigrateLegacySettings();
-			Assert.Equal("6", fromV4.SettingsVersion);
+			Assert.Equal("7", fromV4.SettingsVersion);
 			Assert.Equal(65, fromV4.VolumePercent);
+
+			var fromV6 = new UserSettings
+			{
+				SettingsVersion = "6",
+				Picture = new PictureAdjustments { Brightness = 1.2f }
+			};
+			fromV6.MigrateLegacySettings();
+			Assert.Equal("7", fromV6.SettingsVersion);
+			Assert.Equal(VideoCropPreset.None, fromV6.Picture.CropPreset);
+			Assert.False(fromV6.Picture.ZoomToFill);
 
 			var newer = new UserSettings
 			{

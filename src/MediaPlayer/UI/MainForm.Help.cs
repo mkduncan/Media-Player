@@ -29,6 +29,8 @@ namespace MediaPlayer
 			new("Playback", "Ctrl+Shift+N", "Next chapter"),
 			new("Playback", "Ctrl+Shift+P", "Previous chapter"),
 			new("Playback", "Ctrl+E", "Picture & Sound"),
+			new("Playback", "C", "Cycle crop preset"),
+			new("Playback", "Z", "Toggle zoom to fill"),
 			new("View", "F  or  F11", "Full screen"),
 			new("View", "Esc", "Leave full screen"),
 			new("Playlist", "Ctrl+F", "Focus playlist filter"),
@@ -164,7 +166,7 @@ namespace MediaPlayer
 				ForeColor = theme.Foreground,
 				KeyPreview = true
 			};
-			dialog.ClientSize = new Size(dialog.LogicalToDeviceUnits(540), dialog.LogicalToDeviceUnits(590));
+			dialog.ClientSize = new Size(dialog.LogicalToDeviceUnits(540), dialog.LogicalToDeviceUnits(640));
 
 			list.Columns.Add("Shortcut", dialog.LogicalToDeviceUnits(200));
 			list.Columns.Add("Action", dialog.LogicalToDeviceUnits(320));

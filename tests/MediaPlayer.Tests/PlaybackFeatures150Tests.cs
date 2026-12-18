@@ -165,9 +165,11 @@ namespace MediaPlayer.Tests
 				""";
 				File.WriteAllText(path, v5Json);
 				var migrated = UserSettings.LoadFromPath(path);
-				Assert.Equal("6", migrated.SettingsVersion);
+				Assert.Equal("7", migrated.SettingsVersion);
 				Assert.True(migrated.ResumePlayback);
 				Assert.True(migrated.Picture.IsDefault);
+				Assert.Equal(VideoCropPreset.None, migrated.Picture.CropPreset);
+				Assert.False(migrated.Picture.ZoomToFill);
 				Assert.False(migrated.Equalizer.Enabled);
 				Assert.Equal(10, migrated.Equalizer.BandGainsDb.Length);
 
@@ -179,7 +181,8 @@ namespace MediaPlayer.Tests
 						Brightness = float.NaN,
 						Contrast = 9.0f,
 						Saturation = -1.0f,
-						Gamma = 0.0f
+						Gamma = 0.0f,
+						CropPreset = (VideoCropPreset)999
 					},
 					Equalizer = new EqualizerSettings
 					{
@@ -204,7 +207,7 @@ namespace MediaPlayer.Tests
 				var valid = new UserSettings
 				{
 					ResumePlayback = false,
-					Picture = new PictureAdjustments { Brightness = 1.25f, Contrast = 0.90f, Saturation = 1.40f, Gamma = 1.15f },
+					Picture = new PictureAdjustments { Brightness = 1.25f, Contrast = 0.90f, Saturation = 1.40f, Gamma = 1.15f, CropPreset = VideoCropPreset.Ratio235x100, ZoomToFill = true },
 					Equalizer = new EqualizerSettings
 					{
 						Enabled = true,
@@ -218,6 +221,9 @@ namespace MediaPlayer.Tests
 				Assert.False(loaded.ResumePlayback);
 				Assert.Equal(1.25f, loaded.Picture.Brightness, precision: 2);
 				Assert.Equal(1.40f, loaded.Picture.Saturation, precision: 2);
+				Assert.Equal(VideoCropPreset.Ratio235x100, loaded.Picture.CropPreset);
+				Assert.True(loaded.Picture.ZoomToFill);
+				Assert.Equal(VideoCropPreset.None, custom.Picture.CropPreset);
 				Assert.True(loaded.Equalizer.Enabled);
 				Assert.Equal(3.0f, loaded.Equalizer.PreampDb, precision: 2);
 				Assert.Equal(5f, loaded.Equalizer.BandGainsDb[9], precision: 2);
@@ -383,6 +389,8 @@ namespace MediaPlayer.Tests
 						dlg.ContrastBarForTests,
 						dlg.SaturationBarForTests,
 						dlg.GammaBarForTests,
+						dlg.CropPresetComboForTests,
+						dlg.ZoomToFillCheckBoxForTests,
 						dlg.EqualizerEnableCheckBoxForTests,
 						dlg.EqualizerPresetComboForTests,
 						dlg.PreampBarForTests,
@@ -390,7 +398,7 @@ namespace MediaPlayer.Tests
 						dlg.CloseButtonForTests
 					}.Concat(dlg.EqualizerBandBarsForTests).ToList();
 
-					Assert.Equal(19, interactive.Count);
+					Assert.Equal(21, interactive.Count);
 					foreach (var ctrl in interactive)
 					{
 						Assert.False(string.IsNullOrWhiteSpace(ctrl.AccessibleName));
@@ -423,9 +431,18 @@ namespace MediaPlayer.Tests
 							Assert.NotNull(latestPic);
 							Assert.Equal(1.35f, latestPic!.Brightness, precision: 2);
 
-							// Reset restores default picture (1.00) and disabled flat equalizer
+							// Crop preset & zoom to fill propagate immediately and reset cleanly
+							Assert.Equal(5, dlg.CropPresetComboForTests.Items.Count);
+							dlg.CropPresetComboForTests.SelectedIndex = 3; // 1.85:1
+							Assert.Equal(VideoCropPreset.Ratio185x100, latestPic!.CropPreset);
+							dlg.ZoomToFillCheckBoxForTests.Checked = true;
+							Assert.True(latestPic.ZoomToFill);
+
+							// Reset restores default picture (1.00, no crop, zoom off) and disabled flat equalizer
 							dlg.ResetButtonForTests.PerformClick();
 							Assert.True(latestPic!.IsDefault);
+							Assert.Equal(VideoCropPreset.None, latestPic.CropPreset);
+							Assert.False(latestPic.ZoomToFill);
 							Assert.False(latestEq!.Enabled);
 							Assert.Equal(0.0f, latestEq.PreampDb, precision: 2);
 							Assert.All(latestEq.BandGainsDb, g => Assert.Equal(0.0f, g, precision: 2));

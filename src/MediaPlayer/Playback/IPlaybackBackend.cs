@@ -29,6 +29,7 @@ namespace MediaPlayer
 		int Volume { get; set; }
 		float Scale { get; set; }
 		string? AspectRatio { get; set; }
+		string? CropGeometry { get; set; }
 		int SubtitleTrackId { get; set; }
 		int AudioTrackId { get; set; }
 		int ChapterCount { get; }
@@ -160,6 +161,12 @@ namespace MediaPlayer
 			set { if (!_disposed) _player.AspectRatio = value; }
 		}
 
+		public string? CropGeometry
+		{
+			get => _disposed ? null : _player.CropGeometry;
+			set { if (!_disposed) _player.CropGeometry = value; }
+		}
+
 		public int SubtitleTrackId
 		{
 			get => _disposed ? -1 : _player.Spu;
@@ -231,7 +238,7 @@ namespace MediaPlayer
 			if (_disposed) return;
 			try
 			{
-				bool enable = !_activePicture.IsDefault;
+				bool enable = _activePicture.HasColorAdjustments;
 				if (enable)
 				{
 					_player.SetAdjustInt(VideoAdjustOption.Enable, 1);

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace MediaPlayer
 {
@@ -29,7 +30,48 @@ namespace MediaPlayer
 			ShouldResume(positionMs, durationMs) ? positionMs : 0L;
 	}
 
-	/// <summary>Persisted LibVLC video picture filter settings.</summary>
+	/// <summary>Supported aspect-ratio crop presets applied through LibVLC's <c>CropGeometry</c>.</summary>
+	public enum VideoCropPreset
+	{
+		None = 0,
+		Ratio16x9 = 1,
+		Ratio4x3 = 2,
+		Ratio185x100 = 3,
+		Ratio235x100 = 4
+	}
+
+	public static class VideoCropPresets
+	{
+		public static readonly IReadOnlyList<VideoCropPreset> All = new[]
+		{
+			VideoCropPreset.None,
+			VideoCropPreset.Ratio16x9,
+			VideoCropPreset.Ratio4x3,
+			VideoCropPreset.Ratio185x100,
+			VideoCropPreset.Ratio235x100
+		};
+
+		public static string ToLabel(VideoCropPreset preset) => preset switch
+		{
+			VideoCropPreset.Ratio16x9 => "16:9",
+			VideoCropPreset.Ratio4x3 => "4:3",
+			VideoCropPreset.Ratio185x100 => "1.85:1",
+			VideoCropPreset.Ratio235x100 => "2.35:1",
+			_ => "None"
+		};
+
+		/// <summary>Returns the integer-ratio geometry string accepted by LibVLC <c>libvlc_video_set_crop_geometry</c>, or <c>null</c> for <see cref="VideoCropPreset.None"/>.</summary>
+		public static string? ToVlcGeometry(VideoCropPreset preset) => preset switch
+		{
+			VideoCropPreset.Ratio16x9 => "16:9",
+			VideoCropPreset.Ratio4x3 => "4:3",
+			VideoCropPreset.Ratio185x100 => "185:100",
+			VideoCropPreset.Ratio235x100 => "235:100",
+			_ => null
+		};
+	}
+
+	/// <summary>Persisted LibVLC video picture filter, crop preset, and zoom-to-fill settings.</summary>
 	public sealed class PictureAdjustments
 	{
 		public const float DefaultBrightness = 1.0f;
@@ -41,12 +83,19 @@ namespace MediaPlayer
 		public float Contrast { get; set; } = DefaultContrast;
 		public float Saturation { get; set; } = DefaultSaturation;
 		public float Gamma { get; set; } = DefaultGamma;
+		public VideoCropPreset CropPreset { get; set; } = VideoCropPreset.None;
+		public bool ZoomToFill { get; set; }
+
+		public bool HasColorAdjustments =>
+			MathF.Abs(Brightness - DefaultBrightness) >= 0.005f ||
+			MathF.Abs(Contrast - DefaultContrast) >= 0.005f ||
+			MathF.Abs(Saturation - DefaultSaturation) >= 0.005f ||
+			MathF.Abs(Gamma - DefaultGamma) >= 0.005f;
 
 		public bool IsDefault =>
-			MathF.Abs(Brightness - DefaultBrightness) < 0.005f &&
-			MathF.Abs(Contrast - DefaultContrast) < 0.005f &&
-			MathF.Abs(Saturation - DefaultSaturation) < 0.005f &&
-			MathF.Abs(Gamma - DefaultGamma) < 0.005f;
+			!HasColorAdjustments &&
+			CropPreset == VideoCropPreset.None &&
+			!ZoomToFill;
 
 		public void Sanitize()
 		{
@@ -54,6 +103,10 @@ namespace MediaPlayer
 			Contrast = SanitizeComponent(Contrast, 0.0f, 2.0f, DefaultContrast);
 			Saturation = SanitizeComponent(Saturation, 0.0f, 3.0f, DefaultSaturation);
 			Gamma = SanitizeComponent(Gamma, 0.1f, 3.0f, DefaultGamma);
+			if (!Enum.IsDefined(CropPreset))
+			{
+				CropPreset = VideoCropPreset.None;
+			}
 		}
 
 		public PictureAdjustments CloneSanitized()
@@ -63,7 +116,9 @@ namespace MediaPlayer
 				Brightness = Brightness,
 				Contrast = Contrast,
 				Saturation = Saturation,
-				Gamma = Gamma
+				Gamma = Gamma,
+				CropPreset = CropPreset,
+				ZoomToFill = ZoomToFill
 			};
 			copy.Sanitize();
 			return copy;
@@ -75,6 +130,8 @@ namespace MediaPlayer
 			Contrast = DefaultContrast;
 			Saturation = DefaultSaturation;
 			Gamma = DefaultGamma;
+			CropPreset = VideoCropPreset.None;
+			ZoomToFill = false;
 		}
 
 		private static float SanitizeComponent(float value, float min, float max, float fallback) =>

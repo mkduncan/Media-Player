@@ -1003,6 +1003,8 @@ try {
         'Contrast',
         'Saturation',
         'Gamma',
+        'Crop preset',
+        'Zoom to fill',
         'Enable Equalizer',
         'Equalizer preset',
         'Equalizer preamp',
@@ -1086,8 +1088,8 @@ try {
     }
 
     $s1Settings = Get-Content -Path $s1SettingsPath -Encoding UTF8 | ConvertFrom-Json
-    if ([string]$s1Settings.SettingsVersion -ne '6') {
-        throw "Expected SettingsVersion == '6', got '$($s1Settings.SettingsVersion)'."
+    if ([string]$s1Settings.SettingsVersion -ne '7') {
+        throw "Expected SettingsVersion == '7', got '$($s1Settings.SettingsVersion)'."
     }
     if ($s1Settings.ResumePlayback -ne $true) {
         throw "Expected ResumePlayback=true on fresh first run."

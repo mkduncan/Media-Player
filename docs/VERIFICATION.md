@@ -129,6 +129,13 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-18 | `76c3b8d` | CodeQL (PR #25, updated head) | https://github.com/mkduncan/Media-Player/actions/runs/50217886915 | 1/1 | `0` open alerts |
 | 2026-12-18 | `afe0828` | CI (`main`, PR #25 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50220637893 | 3/3 | `570/570` passed (`0` skipped); `78.83%` lines (`14,456/18,336`) / `66.59%` branches (`6,216/9,334`); `21/21` floors; `windows-2025` 3-session UIA `PASS`; `0` advisories |
 | 2026-12-18 | `afe0828` | CodeQL (`main`, PR #25 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50220638009 | 1/1 | `0` open alerts |
+| 2026-12-18 | `bed32ef` | CI (PR #27 dispatch, `release/1.5.1`) | https://github.com/mkduncan/Media-Player/actions/runs/50222700454 | 3/3 | `580/580` passed (`0` skipped); `79.11%` lines (`14,537/18,375`) / `66.94%` branches (`6,254/9,342`); `21/21` floors; `windows-2025` 4-session UIA `PASS` (`S1/S2/S3` `22` checked, `S4` `23` checked, `0` unnamed, `18/18` focus in all 4 sessions, `PIC_SOUND_FOCUS=19/19`, `CHAPTERS_COUNT=3` list/next/prev OK); `0` advisories |
+| 2026-12-18 | `bed32ef` | CI (PR #27 `pull_request`) | https://github.com/mkduncan/Media-Player/actions/runs/50222703136 | 2/2 | `580/580` passed (`0` skipped); `79.10%` lines (`14,535/18,375`) / `66.94%` branches (`6,254/9,342`); `21/21` floors; `0` advisories (`Publish` skipped on `pull_request`) |
+| 2026-12-18 | `bed32ef` | CodeQL (PR #27) | https://github.com/mkduncan/Media-Player/actions/runs/50222703135 | 1/1 | `0` open alerts |
+| 2026-12-18 | `98b4c8d` | CI (`v1.5.1` `main`, PR #27 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50225061218 | 3/3 | `580/580` passed (`0` skipped); `79.12%` lines (`14,539/18,375`) / `66.96%` branches (`6,256/9,342`); `21/21` floors; `windows-2025` 4-session UIA `PASS` (`S1/S2/S3` `22` checked, `S4` `23` checked, `0` unnamed, `18/18` focus in all 4 sessions, `PIC_SOUND_FOCUS=19/19`, `CHAPTERS_COUNT=3` list/next/prev OK); `0` advisories |
+| 2026-12-18 | `98b4c8d` | CodeQL (`v1.5.1` `main`, PR #27 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50225061182 | 1/1 | `0` open alerts |
+| 2026-12-18 | `98b4c8d` | Mutation (`v1.5.1` `main`, `workflow_dispatch`) | https://github.com/mkduncan/Media-Player/actions/runs/50225074109 | 6/6 | **83.32%** (`1,793/2,152` detected across 12 files): Filter/CSV `93.60%` (`161/172`), Default Cols `97.70%` (`85/87`), Extended Cols `100.00%` (`148/148`), Playlist I/O `82.35%` (`210/255`), Settings/Models `92.33%` (`373/404`), Database `75.14%` (`816/1,086`, killed `771`, timeout `45`, `>= 75%`) |
+| 2026-12-18 | `98b4c8d` | Release (`v1.5.1`) | https://github.com/mkduncan/Media-Player/actions/runs/50231871636 | 1/1 | `580/580` passed (`0` skipped); `79.12%` lines (`14,539/18,375`) / `66.96%` branches (`6,256/9,342`); `21/21` floors; `windows-2025` 4-session UIA `PASS`; ZIP (`204,489,285` bytes) `sha256:25ac2de21ded0a2eed937e2e8f0b4d7e2ea3c5e14f256398a996f3bf11003b21` == `SHA256SUMS.txt` + SLSA attestation; published `2026-12-18T05:30:40Z` |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -147,7 +154,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `ci/codeql-4.39.6-grouped` | `0f5e0c4` | #24 | Combined bump of both `github/codeql-action/*` steps to `4.39.6` + Dependabot group; merged to `main` (`72e9902`); remote branch deleted |
 | `dependabot/github_actions/codeql-action-e3816ebe21` | `c142e07` | #26 | Grouped Dependabot bump of both `github/codeql-action/*` steps (`4.39.6 -> 4.39.7`); merged to `main` (`90ffb18`); remote branch deleted |
 | `docs/correct-records-1.5.1` | `76c3b8d` | #25 | Docs-only record corrections (Item 1); merged to `main` (`afe0828`); remote branch deleted |
-| `test/mutation-honest-1.5.1` | `93866b0` | (via `release/1.5.1`) | Behavioral tests for removed non-equivalent mutants and `PlaylistDatabase` (mutation run `50212543268`); merged into `release/1.5.1` (`eec4615`) preserving commit ancestry; remote branch deleted after merge |
+| `test/mutation-honest-1.5.1` | `93866b0` | #27 | Behavioral tests for removed non-equivalent mutants and `PlaylistDatabase` (mutation run `50212543268`); merged into `release/1.5.1` (`eec4615`) preserving commit ancestry; `git cherry origin/main` empty; remote branch deleted |
+| `release/1.5.1` | `bed32ef` | #27 | `v1.5.1` maintenance release (Items 2–3 + release prep); merged to `main` (`98b4c8d`); remote branch deleted |
 
 ### Upstream LibVLC 3.0.24 Verification Notes
 
