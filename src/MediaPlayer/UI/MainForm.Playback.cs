@@ -17,6 +17,7 @@ namespace MediaPlayer
 		private int _lastVolumeDragClientX;
 		private long _lastSeekApplyTick;
 		private volatile bool _isStoppingMedia;
+		private string? _activeMediaFingerprint;
 
 		/// <summary>Initializes the form's UI with an injected <see cref="IPlaybackBackend"/> for deterministic STA tests.</summary>
 		internal void InitializeForTestsWithBackend(IPlaybackBackend backend)
@@ -382,6 +383,7 @@ namespace MediaPlayer
 			{
 				_lastPlayedToolsFilePath = null;
 				_activeFileBookmarks.Clear();
+				_seekBar?.SetBookmarkMarkers(null, 0);
 				ResetPerFilePlaybackTools();
 				await StopAndDisposeCurrentMediaAsync();
 				SetStatus("Stopped");
@@ -620,6 +622,16 @@ namespace MediaPlayer
 			await StopAndDisposeCurrentMediaAsync().ConfigureAwait(true);
 			try
 			{
+				string? contentFingerprint = null;
+				if (!SkipFileExistenceCheckForTests || System.IO.File.Exists(file.FilePath))
+				{
+					contentFingerprint = await ContentFingerprintHelper.ComputeForFileAsync(file.FilePath).ConfigureAwait(true);
+				}
+				if (_playlistDatabase != null && !string.IsNullOrEmpty(contentFingerprint))
+				{
+					await _playlistDatabase.ReattachByFingerprintAsync(file.FilePath, contentFingerprint).ConfigureAwait(true);
+				}
+
 				long resumeMs = 0;
 				if (allowResume && _resumePlayback && _playlistDatabase != null)
 				{
@@ -666,6 +678,7 @@ namespace MediaPlayer
 				}
 
 				_activeMediaFilePath = file.FilePath;
+				_activeMediaFingerprint = contentFingerprint;
 				_attachedSidecarSubtitlePaths.Clear();
 				_pendingSidecarSubtitlePaths = _autoLoadSidecarSubtitles
 					? SubtitleFileDiscovery.FindMatchingSidecars(file.FilePath).ToList()
@@ -729,6 +742,7 @@ namespace MediaPlayer
 			if (_isStoppingMedia) return;
 			TryApplyPendingResumePosition();
 			SyncChaptersMenuVisibility();
+			SyncSeekBarBookmarkMarkers();
 		}
 
 		private void TryApplyPendingResumePosition()
@@ -762,13 +776,13 @@ namespace MediaPlayer
 			long pos = backendTime > 0 ? backendTime : _lastKnownPositionMs;
 			long backendLength = backend != null && backend.HasMedia ? GetPlaybackLengthMs() : 0;
 			long dur = backendLength > 0 ? backendLength : _lastKnownDurationMs;
-			_playlistDatabase.SavePlaybackPositionSync(path, pos, dur);
+			_playlistDatabase.SavePlaybackPositionSync(path, pos, dur, _activeMediaFingerprint);
 		}
 
-		private async Task SavePlaybackPositionAsync(string filePath, long positionMs, long durationMs)
+		private async Task SavePlaybackPositionAsync(string filePath, long positionMs, long durationMs, string? contentFingerprint = null)
 		{
 			if (_playlistDatabase == null || string.IsNullOrWhiteSpace(filePath)) return;
-			await _playlistDatabase.SavePlaybackPositionAsync(filePath, positionMs, durationMs).ConfigureAwait(true);
+			await _playlistDatabase.SavePlaybackPositionAsync(filePath, positionMs, durationMs, contentFingerprint ?? _activeMediaFingerprint).ConfigureAwait(true);
 		}
 
 		[System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -780,11 +794,13 @@ namespace MediaPlayer
 			if (backend == null) return;
 			bool hadMedia = backend.HasMedia;
 			var outgoingPath = _activeMediaFilePath;
+			var outgoingFingerprint = _activeMediaFingerprint;
 			long backendTime = hadMedia ? backend.Time : -1;
 			long outgoingPos = backendTime > 0 ? backendTime : _lastKnownPositionMs;
 			long backendLength = hadMedia ? GetPlaybackLengthMs() : 0;
 			long outgoingDur = backendLength > 0 ? backendLength : _lastKnownDurationMs;
 			_activeMediaFilePath = null;
+			_activeMediaFingerprint = null;
 			_lastKnownPositionMs = 0;
 			_lastKnownDurationMs = 0;
 			Interlocked.Exchange(ref _pendingResumePositionMs, 0);
@@ -797,7 +813,7 @@ namespace MediaPlayer
 			}
 			if (!string.IsNullOrWhiteSpace(outgoingPath) && hadMedia)
 			{
-				await SavePlaybackPositionAsync(outgoingPath, clearSavedPosition ? 0 : outgoingPos, outgoingDur).ConfigureAwait(true);
+				await SavePlaybackPositionAsync(outgoingPath, clearSavedPosition ? 0 : outgoingPos, outgoingDur, outgoingFingerprint).ConfigureAwait(true);
 			}
 			if (!hadMedia)
 			{
@@ -1020,6 +1036,10 @@ namespace MediaPlayer
 				SetElapsedTimeLabel(time);
 				SetDurationLabel(length);
 				UpdateSeekBarAccessibleValue(time, length);
+				if (_activeFileBookmarks.Count > 0 && length > 0 && _seekBar.BookmarkDurationMsForTests != length)
+				{
+					_seekBar.SetBookmarkMarkers(_activeFileBookmarks, length);
+				}
 				if (_playbackBackend.HasMedia && !string.IsNullOrWhiteSpace(_activeMediaFilePath))
 				{
 					_lastKnownPositionMs = time;
@@ -1692,6 +1712,8 @@ namespace MediaPlayer
 		internal void SetDeinterlaceModeForTests(VideoDeinterlaceMode mode) => SetDeinterlaceMode(mode);
 		internal Task<VideoBookmark?> AddBookmarkForTestsAsync(string? name, long positionMs) => AddBookmarkCoreAsync(name, positionMs);
 		internal Task JumpToBookmarkForTestsAsync(VideoBookmark bookmark) => JumpToBookmarkAsync(bookmark);
+		internal Task NextBookmarkForTestsAsync() => JumpToAdjacentBookmarkAsync(forward: true);
+		internal Task PreviousBookmarkForTestsAsync() => JumpToAdjacentBookmarkAsync(forward: false);
 		internal Task RefreshActiveBookmarksForTestsAsync(string? filePath) => RefreshActiveBookmarksAsync(filePath);
 
 		private int _deinterlaceAutoResetVersion;
@@ -1792,17 +1814,27 @@ namespace MediaPlayer
 			}
 		}
 
+		private void SyncSeekBarBookmarkMarkers()
+		{
+			if (_seekBar == null) return;
+			long dur = GetPlaybackLengthMs();
+			if (dur <= 0) dur = _lastKnownDurationMs;
+			_seekBar.SetBookmarkMarkers(_activeFileBookmarks, dur);
+		}
+
 		private async Task RefreshActiveBookmarksAsync(string? filePath)
 		{
 			if (_playlistDatabase == null || string.IsNullOrWhiteSpace(filePath))
 			{
 				_activeFileBookmarks = new List<VideoBookmark>();
+				SyncSeekBarBookmarkMarkers();
 				return;
 			}
 			var loaded = await _playlistDatabase.GetBookmarksAsync(filePath).ConfigureAwait(true);
 			if (string.Equals(_activeMediaFilePath, filePath, StringComparison.OrdinalIgnoreCase))
 			{
 				_activeFileBookmarks = loaded;
+				SyncSeekBarBookmarkMarkers();
 			}
 		}
 
@@ -1810,6 +1842,7 @@ namespace MediaPlayer
 		{
 			_bookmarksMenu.DropDownItems.Clear();
 			bool hasMedia = _playbackBackend != null && _playbackBackend.HasMedia && !string.IsNullOrWhiteSpace(_activeMediaFilePath);
+			bool hasBookmarks = hasMedia && _activeFileBookmarks.Count > 0;
 			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem("Add Bookmark...", null, async (_, __) => await PromptAddBookmarkAsync())
 			{
 				Enabled = hasMedia,
@@ -1821,6 +1854,18 @@ namespace MediaPlayer
 				Enabled = hasMedia,
 				ShortcutKeyDisplayString = "Ctrl+Shift+B",
 				AccessibleName = "Manage Bookmarks..."
+			});
+			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem("Next Bookmark", null, async (_, __) => await JumpToAdjacentBookmarkAsync(forward: true))
+			{
+				Enabled = hasBookmarks,
+				ShortcutKeyDisplayString = "F2",
+				AccessibleName = "Next Bookmark"
+			});
+			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem("Previous Bookmark", null, async (_, __) => await JumpToAdjacentBookmarkAsync(forward: false))
+			{
+				Enabled = hasBookmarks,
+				ShortcutKeyDisplayString = "Shift+F2",
+				AccessibleName = "Previous Bookmark"
 			});
 			_bookmarksMenu.DropDownItems.Add(new ToolStripSeparator());
 			if (!hasMedia)
@@ -1864,7 +1909,7 @@ namespace MediaPlayer
 		{
 			var filePath = _activeMediaFilePath;
 			if (string.IsNullOrWhiteSpace(filePath) || _playlistDatabase == null) return null;
-			var added = await _playlistDatabase.AddBookmarkAsync(filePath, name, positionMs).ConfigureAwait(true);
+			var added = await _playlistDatabase.AddBookmarkAsync(filePath, name, positionMs, _activeMediaFingerprint).ConfigureAwait(true);
 			if (added != null)
 			{
 				await RefreshActiveBookmarksAsync(filePath).ConfigureAwait(true);
@@ -1907,6 +1952,28 @@ namespace MediaPlayer
 				SetStatus($"Jumped to bookmark: {bookmark.Name} ({VideoFileInfo.FormatTime(targetMs)})");
 				await Task.CompletedTask;
 			});
+
+		private async Task JumpToAdjacentBookmarkAsync(bool forward)
+		{
+			if (_playbackBackend == null || !_playbackBackend.HasMedia || string.IsNullOrWhiteSpace(_activeMediaFilePath))
+			{
+				SetStatus("Open a video before jumping to a bookmark");
+				return;
+			}
+			if (_activeFileBookmarks.Count == 0)
+			{
+				SetStatus("No bookmarks for this video");
+				return;
+			}
+			long currentMs = Math.Max(0L, ReportedPlaybackTimeMsForTests);
+			var target = BookmarkHelper.FindAdjacent(_activeFileBookmarks, currentMs, forward);
+			if (target == null)
+			{
+				SetStatus(forward ? "No next bookmark" : "No previous bookmark");
+				return;
+			}
+			await JumpToBookmarkAsync(target).ConfigureAwait(true);
+		}
 
 		internal static string DescribeDisplayMode(VideoDisplayMode mode) => mode switch
 		{
@@ -2186,6 +2253,12 @@ namespace MediaPlayer
 					break;
 				case Keys.Control | Keys.Shift | Keys.B:
 					ShowManageBookmarksDialog();
+					break;
+				case Keys.F2:
+					_ = JumpToAdjacentBookmarkAsync(forward: true);
+					break;
+				case Keys.Shift | Keys.F2:
+					_ = JumpToAdjacentBookmarkAsync(forward: false);
 					break;
 				default:
 					handled = false;

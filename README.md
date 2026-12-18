@@ -141,6 +141,8 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playback | `Shift+D` | Reset subtitle and audio delays |
 | Playback | `Ctrl+D` | Add bookmark |
 | Playback | `Ctrl+Shift+B` | Manage bookmarks |
+| Playback | `F2` | Next bookmark |
+| Playback | `Shift+F2` | Previous bookmark |
 | View | `F` or `F11` | Full screen |
 | View | `Esc` | Leave full screen |
 | Playlist | `Ctrl+F` | Focus playlist filter |

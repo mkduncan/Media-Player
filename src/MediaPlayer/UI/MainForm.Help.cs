@@ -43,6 +43,8 @@ namespace MediaPlayer
 			new("Playback", "Shift+D", "Reset subtitle and audio delays"),
 			new("Playback", "Ctrl+D", "Add bookmark"),
 			new("Playback", "Ctrl+Shift+B", "Manage bookmarks"),
+			new("Playback", "F2", "Next bookmark"),
+			new("Playback", "Shift+F2", "Previous bookmark"),
 			new("View", "F  or  F11", "Full screen"),
 			new("View", "Esc", "Leave full screen"),
 			new("Playlist", "Ctrl+F", "Focus playlist filter"),
