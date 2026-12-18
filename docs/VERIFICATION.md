@@ -147,6 +147,13 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-18 | `ec20385` | CodeQL (PR #29) | https://github.com/mkduncan/Media-Player/actions/runs/50243256071 | 1/1 | `0` open alerts |
 | 2026-12-18 | `308f8bb` | CI (`main`, PR #29 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50245238630 | 3/3 | `580/580` passed (`0` skipped); `79.16%` lines (`14,658/18,516`) / `66.98%` branches (`6,293/9,394`); `21/21` floors; `FaceEval` grouping clip mean `11.48s`, median `10.81s`, total w/ edge `51.70s` (`2.07 FPS`, `Xeon Platinum 8370C`, `Windows NT 10.0.26100.0`); `windows-2025` 4-session UIA `PASS`; `0` advisories |
 | 2026-12-18 | `308f8bb` | CodeQL (`main`, PR #29 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50245238466 | 1/1 | `0` open alerts |
+| 2026-12-18 | `0f5a10b` | CI (PR #30 dispatch, `release/1.7.0`) | https://github.com/mkduncan/Media-Player/actions/runs/50247806706 | 3/3 | `585/585` passed (`0` skipped); `79.31%` lines (`15,120/19,064`) / `66.87%` branches (`6,454/9,651`); `21/21` floors; `windows-2025` 4-session UIA `PASS` (`SETTINGS_VER=8`, `PIC_SOUND_FOCUS=21/21`, `18/18` focus in all 4 sessions, `CHAPTERS_COUNT=3`, all 6 new `Playback` menu items verified); `0` advisories |
+| 2026-12-18 | `0f5a10b` | CI (PR #30 `pull_request`) | https://github.com/mkduncan/Media-Player/actions/runs/50247809952 | 2/2 | `585/585` passed (`0` skipped); `79.33%` lines (`15,124/19,064`) / `66.89%` branches (`6,456/9,651`); `21/21` floors; `0` advisories (`Publish` skipped on `pull_request`) |
+| 2026-12-18 | `0f5a10b` | CodeQL (PR #30) | https://github.com/mkduncan/Media-Player/actions/runs/50247809954 | 1/1 | `0` open alerts |
+| 2026-12-18 | `e87b85a` | CI (`v1.7.0` `main`, PR #30 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50250120883 | 3/3 | `585/585` passed (`0` skipped); `79.33%` lines (`15,124/19,064`) / `66.89%` branches (`6,456/9,651`); `21/21` floors; `windows-2025` 4-session UIA `PASS` (`SETTINGS_VER=8`, `PIC_SOUND_FOCUS=21/21`, `18/18` focus in all 4 sessions, `CHAPTERS_COUNT=3`); `0` advisories |
+| 2026-12-18 | `e87b85a` | CodeQL (`v1.7.0` `main`, PR #30 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50250120963 | 1/1 | `0` open alerts |
+| 2026-12-18 | `e87b85a` | Mutation (`v1.7.0` `main`, `workflow_dispatch`) | https://github.com/mkduncan/Media-Player/actions/runs/50250125019 | 6/6 | **83.23%** (`1,797/2,159` detected across 12 files): Filter/CSV `93.60%` (`161/172`), Default Cols `96.55%` (`84/87`), Extended Cols `99.32%` (`147/148`), Playlist I/O `82.35%` (`210/255`), Settings/Models `91.73%` (`377/411`), Database `75.32%` (`818/1,086`, killed `763`, timeout `55`, `>= 75%`) |
+| 2026-12-18 | `e87b85a` | Release (`v1.7.0`) | https://github.com/mkduncan/Media-Player/actions/runs/50254125146 | 1/1 | `585/585` passed (`0` skipped); `79.33%` lines (`15,124/19,064`) / `66.89%` branches (`6,456/9,651`); `21/21` floors; `windows-2025` 4-session UIA `PASS` (`SETTINGS_VER=8`, `PIC_SOUND_FOCUS=21/21`, `CHAPTERS_COUNT=3`); ZIP (`204,502,802` bytes) `sha256:2b0736ecc8bcc30bb5deb79d89cbe7844c4c883b2d215b6c59e6952c2e8f7ad5` == `SHA256SUMS.txt` + SLSA attestation; published `2026-12-18T08:21:06Z` |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -169,6 +176,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `release/1.5.1` | `bed32ef` | #27 | `v1.5.1` maintenance release (Items 2–3 + release prep); merged to `main` (`98b4c8d`); remote branch deleted |
 | `release/1.6.0` | `de362cb` | #28 | `v1.6.0` release (Item 5 crop presets & zoom-to-fill + release prep); merged to `main` (`07d39ac`); remote branch deleted |
 | `perf/faceeval-clip-timing-v2` | `ec20385` | #29 | Item 6 `FaceEval` per-clip wall time logging + `v1.6.0` ledger records; merged to `main` (`308f8bb`); remote branch deleted |
+| `release/1.7.0` | `0f5a10b` | #30 | `v1.7.0` release (Item 7 playback tools + hosted-runner timing records + release prep); merged to `main` (`e87b85a`); remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 
