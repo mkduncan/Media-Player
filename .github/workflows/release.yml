@@ -178,7 +178,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $extractedExe = (Resolve-Path 'artifacts/extracted-release/MediaPlayer.exe').Path
           try {
-            powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $extractedExe
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $extractedExe -LogFile artifacts/uia-release.log
           }
           finally {
             if (Test-Path 'artifacts/extracted-release') { Remove-Item 'artifacts/extracted-release' -Recurse -Force -ErrorAction SilentlyContinue }
@@ -208,5 +208,5 @@ jobs:
           }
           $testSummary = '${{ steps.trx_summary.outputs.test_summary }}'
           $coverageSummary = '${{ steps.coverage_summary.outputs.coverage_summary }}'
-          pwsh tools/Get-ReleaseNotes.ps1 -Version $version -CiRunUrl $ciRunUrl -MainCiRunUrl $mainCiRunUrl -UiaVerifiedInRelease -TestSummary $testSummary -CoverageSummary $coverageSummary -OutFile release-notes.md
+          pwsh tools/Get-ReleaseNotes.ps1 -Version $version -CiRunUrl $ciRunUrl -MainCiRunUrl $mainCiRunUrl -UiaVerifiedInRelease -UiaLogPath artifacts/uia-release.log -TestSummary $testSummary -CoverageSummary $coverageSummary -OutFile release-notes.md
           gh release create '${{ github.ref_name }}' "MediaPlayer-$version-win-x64.zip" 'SHA256SUMS.txt' --title "Media Player $version" --notes-file release-notes.md

@@ -19,6 +19,8 @@ param(
 
     [switch]$UiaVerifiedInRelease,
 
+    [string]$UiaLogPath = '',
+
     [string]$TestSummary = '',
 
     [string]$CoverageSummary = '',
@@ -83,11 +85,74 @@ $sectionBody = $linkRegex.Replace($sectionBody, {
     return "$prefix$tagBlobBase$cleanTarget$suffix"
 })
 
+function Parse-UiaKvTokens([string]$Line) {
+    $map = @{}
+    foreach ($m in [regex]::Matches($Line, '\b([A-Z0-9_]+)=([^\s]+)')) {
+        $map[$m.Groups[1].Value] = $m.Groups[2].Value
+    }
+    return $map
+}
+
+function Get-UiaReleaseCheckLine([string]$LogPath) {
+    if ([string]::IsNullOrWhiteSpace($LogPath) -or -not (Test-Path $LogPath)) {
+        throw "UIA log file is required when -UiaVerifiedInRelease is specified (got '$LogPath')."
+    }
+    $logLines = Get-Content -Path $LogPath -Encoding UTF8
+    if (-not ($logLines | Where-Object { $_ -match '\bALL_UIA_CHECKS_PASSED=True\b' })) {
+        throw "UIA log '$LogPath' does not contain ALL_UIA_CHECKS_PASSED=True."
+    }
+    $sessionLines = @($logLines | Where-Object { $_ -match '\bS\d+(?:_[A-Z0-9]+)*_PASS=True\b' })
+    if ($sessionLines.Count -eq 0) {
+        throw "UIA log '$LogPath' contains no passing session summary lines."
+    }
+
+    $s1Line = $sessionLines | Where-Object { $_ -match '\bS1_PASS=True\b' } | Select-Object -First 1
+    $s2Line = $sessionLines | Where-Object { $_ -match '\bS2_PASS=True\b' } | Select-Object -First 1
+    $s3Line = $sessionLines | Where-Object { $_ -match '\bS3_HC_PASS=True\b' } | Select-Object -First 1
+    $s4Line = $sessionLines | Where-Object { $_ -match '\bS4_CHAP_PASS=True\b' } | Select-Object -First 1
+
+    $parts = New-Object System.Collections.Generic.List[string]
+    if ($s1Line) {
+        $s1 = Parse-UiaKvTokens $s1Line
+        $userVer = $s1['USER_VER']
+        $settingsVer = $s1['SETTINGS_VER']
+        $checked = $s1['UIA_CHECKED']
+        $unnamed = $s1['UIA_UNNAMED']
+        $focusVer = $s1['FOCUS_VERIFIED']
+        $focusTot = $s1['FOCUS_TOTAL']
+        $picUia = $s1['PIC_SOUND_UIA']
+        $picFocus = $s1['PIC_SOUND_FOCUS']
+        $s1Text = "clean first run (schema v$userVer / settings v$settingsVer, $checked named main-window controls, $unnamed unnamed, focus confirmed on $focusVer/$focusTot controls, ``Seek`` UIA ``Slider``/``ValuePattern``, ``Playback`` menu & ``Ctrl+E`` ``Picture & Sound`` dialog with $picUia named focusable controls and focus confirmed on $picFocus/$picUia, ``Esc`` close)"
+        $parts.Add($s1Text)
+    }
+    if ($s2Line) {
+        $s2 = Parse-UiaKvTokens $s2Line
+        $s2Focus = if ($s2.ContainsKey('FOCUS_VERIFIED') -and $s2.ContainsKey('FOCUS_TOTAL')) {
+            ", focus confirmed on $($s2['FOCUS_VERIFIED'])/$($s2['FOCUS_TOTAL']) controls"
+        } else { '' }
+        $s2Text = "consent decline/accept, permissive YuNet + SFace scan, DPAPI ``MPDP`` encryption, ``Clear Playlist``, and ``Clear Face Data`` ($($s2['UIA_CHECKED']) controls, $($s2['UIA_UNNAMED']) unnamed$s2Focus)"
+        $parts.Add($s2Text)
+    }
+    if ($s3Line) {
+        $s3 = Parse-UiaKvTokens $s3Line
+        $s3Text = "a forced high-contrast session ($($s3['UIA_CHECKED']) controls, $($s3['UIA_UNNAMED']) unnamed, focus confirmed on $($s3['FOCUS_VERIFIED'])/$($s3['FOCUS_TOTAL']) controls)"
+        $parts.Add($s3Text)
+    }
+    if ($s4Line) {
+        $s4 = Parse-UiaKvTokens $s4Line
+        $s4Text = "chaptered clip session ($($s4['CHAPTERS_COUNT']) chapters exercised via keyboard list/next/previous, $($s4['UIA_CHECKED']) controls, $($s4['UIA_UNNAMED']) unnamed, focus confirmed on $($s4['FOCUS_VERIFIED'])/$($s4['FOCUS_TOTAL']) controls)"
+        $parts.Add($s4Text)
+    }
+
+    $sessionWord = if ($sessionLines.Count -eq 1) { 'session' } else { 'sessions' }
+    return "Clean-profile Windows UI Automation check ($($sessionLines.Count) ${sessionWord}: $($parts -join '; ')) against the extracted release zip on ``windows-2025``"
+}
+
 $zipName = "MediaPlayer-$Version-win-x64.zip"
 $buildProvenanceSection = ''
 if (-not [string]::IsNullOrWhiteSpace($CiRunUrl)) {
     $uiaCheckLine = if ($UiaVerifiedInRelease) {
-        'Clean-profile Windows UI Automation check (3 sessions: clean first run with schema v5 / settings v6, `Seek` UIA `Slider`/`ValuePattern`, `Playback` menu & `Ctrl+E` `Picture & Sound` dialog with 19 named focusable controls, focus landing on 5 dialog controls, `Esc` close, and 0 unnamed controls; consent decline/accept, permissive YuNet + SFace scan, DPAPI `MPDP` encryption, `Clear Playlist`, and `Clear Face Data`; plus a forced high-contrast session verifying 12 enabled/focusable controls and focus landing on 5 interactive controls) against the extracted release zip on `windows-2025`'
+        Get-UiaReleaseCheckLine -LogPath $UiaLogPath
     } else {
         'Clean-profile Windows UI Automation check: **not run on hosted CI runners** (see `docs/manual-testing.md` / `docs/VERIFICATION.md`)'
     }
