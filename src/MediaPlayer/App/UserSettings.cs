@@ -18,8 +18,8 @@ namespace MediaPlayer
 
 	public sealed class UserSettings
 	{
-		public const int CurrentSettingsVersion = 7;
-		public string SettingsVersion { get; set; } = "7";
+		public const int CurrentSettingsVersion = 8;
+		public string SettingsVersion { get; set; } = "8";
 		public UITheme Theme { get; set; } = UITheme.ModernDark;
 		public int VolumePercent { get; set; } = Constants.DefaultVolumePercent;
 		public bool IsMuted { get; set; }
@@ -48,6 +48,8 @@ namespace MediaPlayer
 		public float PlaybackRate { get; set; } = 1.0f;
 		public bool PlayOnAdd { get; set; } = true;
 		public bool ResumePlayback { get; set; } = true;
+		public bool AutoLoadSidecarSubtitles { get; set; } = true;
+		public string? SnapshotDirectory { get; set; }
 		public PictureAdjustments Picture { get; set; } = new();
 		public EqualizerSettings Equalizer { get; set; } = new();
 		public AudioNormalizationMode AudioNormalization { get; set; } = AudioNormalizationMode.None;
@@ -125,6 +127,16 @@ namespace MediaPlayer
 			HiddenPlaylistColumnKeys ??= new();
 			PlaylistColumnWidths = PlaylistColumnLayout.SanitizeColumnWidths(PlaylistColumnWidths);
 			PlaylistSortStack ??= new();
+			if (!string.IsNullOrWhiteSpace(SnapshotDirectory))
+			{
+				SnapshotDirectory = PathValidator.TryGetLocalFilePath(SnapshotDirectory, out var validSnapDir)
+					? validSnapDir
+					: null;
+			}
+			else
+			{
+				SnapshotDirectory = null;
+			}
 
 			if (!hasNewerVersion)
 			{

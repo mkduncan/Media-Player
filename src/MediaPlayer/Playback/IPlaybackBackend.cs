@@ -32,6 +32,9 @@ namespace MediaPlayer
 		string? CropGeometry { get; set; }
 		int SubtitleTrackId { get; set; }
 		int AudioTrackId { get; set; }
+		long SubtitleDelayUs { get; set; }
+		long AudioDelayUs { get; set; }
+		float Fps { get; }
 		int ChapterCount { get; }
 		int Chapter { get; set; }
 
@@ -47,6 +50,8 @@ namespace MediaPlayer
 		bool Play();
 		void Pause();
 		void Stop();
+		void NextFrame();
+		bool AddSubtitleFile(string filePath, bool select = true);
 		int SetRate(float rate);
 		bool OpenAndPlay(string filePath, IEnumerable<string> mediaOptions, float rate, int volume);
 		void DetachAndDisposeMedia();
@@ -178,6 +183,20 @@ namespace MediaPlayer
 			get => _disposed ? -1 : _player.AudioTrack;
 			set { if (!_disposed) _player.SetAudioTrack(value); }
 		}
+
+		public long SubtitleDelayUs
+		{
+			get => _disposed ? 0L : _player.SpuDelay;
+			set { if (!_disposed) _player.SetSpuDelay(value); }
+		}
+
+		public long AudioDelayUs
+		{
+			get => _disposed ? 0L : _player.AudioDelay;
+			set { if (!_disposed) _player.SetAudioDelay(value); }
+		}
+
+		public float Fps => _disposed ? 0f : _player.Fps;
 
 		public int ChapterCount => _disposed ? 0 : Math.Max(0, _player.ChapterCount);
 
@@ -417,6 +436,16 @@ namespace MediaPlayer
 		public bool Play() => !_disposed && _player.Play();
 		public void Pause() { if (!_disposed) _player.Pause(); }
 		public void Stop() { if (!_disposed) _player.Stop(); }
+		public void NextFrame() { if (!_disposed) _player.NextFrame(); }
+
+		public bool AddSubtitleFile(string filePath, bool select = true)
+		{
+			if (_disposed) return false;
+			if (!SubtitleFileDiscovery.TryValidateLocalSubtitlePath(filePath, out var normalized)) return false;
+			if (!System.IO.File.Exists(normalized)) return false;
+			if (!PathValidator.TryCreateFileUri(normalized, out var uri) || uri == null) return false;
+			return _player.AddSlave(MediaSlaveType.Subtitle, uri.AbsoluteUri, select);
+		}
 		public int SetRate(float rate) => _disposed ? -1 : _player.SetRate(rate);
 
 		public bool OpenAndPlay(string filePath, IEnumerable<string> mediaOptions, float rate, int volume)

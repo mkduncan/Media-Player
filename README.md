@@ -38,7 +38,8 @@ A keyboard-friendly Windows (x64) desktop video player and media library browser
 - Automatic per-file playback-position resume (**Playback > Resume Playback**, enabled by default): saves playback positions in `playlist.db`, skips resume within the first 5 seconds or last 5% of a file, clears finished files on completion, and clears saved positions via **Tools > Clean Cache...**.
 - Embedded chapter navigation (**Playback > Chapters**) with next (`Ctrl+Shift+N`), previous (`Ctrl+Shift+P`), and a chapter list; hidden automatically when the current media has no chapters.
 - **Picture & Sound...** (`Ctrl+E` / **Playback > Picture & Sound...**): live video adjustments (**Brightness**, **Contrast**, **Saturation**, and **Gamma** via LibVLC's adjust filter), **crop presets** (`None`, `16:9`, `4:3`, `1.85:1`, `2.35:1`; cycle with `C`), **zoom-to-fill** mode (`Z`), and a **10-band equalizer** with LibVLC presets and **Reset**, persisted across restarts (`SettingsVersion = 7`).
-- Variable playback speed (`0.25×` to `4×`), volume control with mute, **Volume normalizer** (LibVLC dynamic `normvol`) or **ReplayGain** track-tag normalization, subtitle track selection (**Playback > Subtitles**), audio track selection (**Playback > Audio Track**), and video rotation in 90° steps.
+- Variable playback speed (`0.25×` to `4×`), volume control with mute, **Volume normalizer** (LibVLC dynamic `normvol`) or **ReplayGain** track-tag normalization, subtitle track selection & external `.srt`/`.ass`/`.vtt` loading (`Ctrl+Shift+T`, with optional automatic sidecar loading enabled by default in **Playback > Subtitles**), audio track selection (**Playback > Audio Track**), and video rotation in 90° steps.
+- **Playback tools:** single-frame stepping while paused (**Playback > Frame Step**, `E`), atomic non-overwriting PNG still-frame capture into a configurable folder (**Playback > Save Still Frame**, `Shift+S`, **Set Still Frame Folder...**), **A–B repeat** (**Playback > A-B Repeat**, `Shift+A` / `Shift+B` / `Shift+C`, survives seeks inside the loop and clears on file change), and subtitle/audio delay in 50 ms steps (**Playback > Timing & Delay**, `G`/`H`, `J`/`K`, `Shift+D`, shown in the status bar and reset on file change).
 - Fit-to-window, stretch-to-fill, original-size, and borderless full-screen display modes.
 - Shuffle all, random, repeat one, and repeat all modes with right-click and keyboard (`Shift+F10` / `Apps`) mode pickers.
 - Automatic failure recovery: unplayable files are skipped after a brief status notice, and playback stops after consecutive failures rather than looping indefinitely.
@@ -127,6 +128,15 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playback | `Ctrl+E` | Picture & Sound |
 | Playback | `C` | Cycle crop preset |
 | Playback | `Z` | Toggle zoom to fill |
+| Playback | `E` | Step forward one frame (while paused) |
+| Playback | `Shift+S` | Save still frame (PNG) |
+| Playback | `Shift+A` | Mark A-B repeat start (A) |
+| Playback | `Shift+B` | Mark A-B repeat end (B) |
+| Playback | `Shift+C` | Clear A-B repeat |
+| Playback | `Ctrl+Shift+T` | Load subtitle file |
+| Playback | `G / H` | Subtitle delay -50 ms / +50 ms |
+| Playback | `J / K` | Audio delay -50 ms / +50 ms |
+| Playback | `Shift+D` | Reset subtitle and audio delays |
 | View | `F` or `F11` | Full screen |
 | View | `Esc` | Leave full screen |
 | Playlist | `Ctrl+F` | Focus playlist filter |
@@ -169,7 +179,7 @@ All user data is stored per Windows user under `%LocalAppData%\MediaPlayer\` (wh
 
 | Path | Contents |
 |---|---|
-| `settings.json` | Window layout, theme, column order/visibility/widths, sort stack, consent flag, and playback/picture/crop/equalizer preferences (`SettingsVersion = 7`) |
+| `settings.json` | Window layout, theme, column order/visibility/widths, sort stack, consent flag, and playback/picture/crop/equalizer/snapshot/subtitle preferences (`SettingsVersion = 8`) |
 | `playlist.db` | SQLite (`user_version = 5`) index of persistent playlist entries, `PlaybackPositions` resume timestamps, indexed face-scan hashes/summaries, and `FaceSubjects` / `VideoFaceSubjects` tables storing DPAPI-encrypted embeddings (legacy plaintext blobs automatically re-encrypted on upgrade; subject names/summaries stored as plaintext for local search), subject names, merges, and structured attribute columns |
 | `DiskCache\*_cache.db` | Per-volume media probe, directory scan, and face-scan metadata cache (SQLite; WAL locally, TRUNCATE on network paths) |
 | `thumbnails\` | Cached PNG thumbnails, LRU-capped at 2 GB |

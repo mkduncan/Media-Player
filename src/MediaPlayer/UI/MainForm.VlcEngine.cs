@@ -38,6 +38,11 @@ namespace MediaPlayer
 			{
 				// Real progress ends a run of decode failures.
 				if (timeMs > 2000) Volatile.Write(ref _consecutivePlaybackErrors, 0);
+				if (_abRepeatLoop.IsActive)
+				{
+					long t = timeMs;
+					UiHelpers.SafeInvoke(this, () => OnBackendTimeChangedUi(t), "AbRepeatCheck");
+				}
 				UpdatePlaybackUi();
 			};
 			_playbackBackend.ChapterChanged += (_, __) => UiHelpers.SafeInvoke(this, SyncChaptersMenuVisibility, "ChapterChanged");

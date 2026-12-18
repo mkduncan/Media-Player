@@ -126,38 +126,61 @@ namespace MediaPlayer
 		{
 			_subtitleTrackMenu.DropDownItems.Clear();
 			var backend = _playbackBackend;
-			if (backend == null || !backend.HasMedia)
+			bool hasMedia = backend != null && backend.HasMedia;
+			if (!hasMedia)
 			{
 				_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem("(No active media)") { Enabled = false });
-				return;
 			}
-
-			var tracks = backend.GetSubtitleTracks();
-			var currentId = backend.SubtitleTrackId;
-			if (tracks.Count == 0)
+			else
 			{
-				_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem("(No subtitle tracks)") { Enabled = false });
-				return;
-			}
-
-			bool hasDisableEntry = tracks.Any(t => t.Id < 0);
-			if (!hasDisableEntry)
-			{
-				_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem("Disable", null, (_, __) => SelectSubtitleTrack(-1))
+				var tracks = backend!.GetSubtitleTracks();
+				var currentId = backend.SubtitleTrackId;
+				if (tracks.Count == 0)
 				{
-					Checked = currentId < 0
-				});
+					_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem("(No subtitle tracks)") { Enabled = false });
+				}
+				else
+				{
+					bool hasDisableEntry = tracks.Any(t => t.Id < 0);
+					if (!hasDisableEntry)
+					{
+						_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem("Disable", null, (_, __) => SelectSubtitleTrack(-1))
+						{
+							Checked = currentId < 0
+						});
+					}
+
+					foreach (var track in tracks)
+					{
+						int id = track.Id;
+						string name = track.Name;
+						_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, __) => SelectSubtitleTrack(id))
+						{
+							Checked = id == currentId
+						});
+					}
+				}
 			}
 
-			foreach (var track in tracks)
+			_subtitleTrackMenu.DropDownItems.Add(new ToolStripSeparator());
+			_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem("Load Subtitle File...", null, (_, __) => PromptLoadExternalSubtitle())
 			{
-				int id = track.Id;
-				string name = track.Name;
-				_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, __) => SelectSubtitleTrack(id))
-				{
-					Checked = id == currentId
-				});
-			}
+				Enabled = hasMedia,
+				ShortcutKeyDisplayString = "Ctrl+Shift+T",
+				AccessibleName = "Load Subtitle File..."
+			});
+			var autoLoadItem = new ToolStripMenuItem("Auto-Load Sidecar Subtitles")
+			{
+				CheckOnClick = true,
+				Checked = _autoLoadSidecarSubtitles,
+				AccessibleName = "Auto-Load Sidecar Subtitles"
+			};
+			autoLoadItem.Click += (_, __) =>
+			{
+				_autoLoadSidecarSubtitles = autoLoadItem.Checked;
+				RequestSaveUserSettings();
+			};
+			_subtitleTrackMenu.DropDownItems.Add(autoLoadItem);
 		}
 
 		internal void SelectSubtitleTrack(int trackId)
@@ -355,6 +378,8 @@ namespace MediaPlayer
 		{
 			await RunPlaybackActionAsync(async () =>
 			{
+				_lastPlayedToolsFilePath = null;
+				ResetPerFilePlaybackTools();
 				await StopAndDisposeCurrentMediaAsync();
 				SetStatus("Stopped");
 			});
@@ -601,7 +626,16 @@ namespace MediaPlayer
 						: (stored >= PlaybackResumePolicy.MinResumeMs ? stored : 0);
 				}
 
+				if (!string.Equals(_lastPlayedToolsFilePath, file.FilePath, StringComparison.OrdinalIgnoreCase))
+				{
+					_lastPlayedToolsFilePath = file.FilePath;
+					ResetPerFilePlaybackTools();
+				}
+
 				var options = VlcMediaOptions.GetVideoRotationOptions(_videoRotation).ToList();
+				// Always disable LibVLC's automatic sidecar scanner so only PathValidator-checked .srt/.ass/.vtt
+				// sidecars are loaded when AutoLoadSidecarSubtitles is enabled.
+				options.Add(":no-sub-autodetect-file");
 				if (resumeMs > 0)
 				{
 					options.Add($":start-time={(resumeMs / 1000.0).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}");
@@ -620,6 +654,12 @@ namespace MediaPlayer
 				}
 
 				_activeMediaFilePath = file.FilePath;
+				_pendingSidecarSubtitlePath = _autoLoadSidecarSubtitles
+					? SubtitleFileDiscovery.FindMatchingSidecar(file.FilePath)
+					: null;
+				backend.SubtitleDelayUs = _subtitleDelayMs * 1000L;
+				backend.AudioDelayUs = _audioDelayMs * 1000L;
+				TryAttachPendingSidecarSubtitle();
 				_lastKnownPositionMs = resumeMs;
 				_lastKnownDurationMs = file.DurationMs;
 				Interlocked.Exchange(ref _pendingResumePositionMs, resumeMs);
@@ -653,11 +693,18 @@ namespace MediaPlayer
 
 		private void OnBackendPlayingStarted()
 		{
+			ClearPausedFrameStepOffset();
 			if (_pictureAdjustments.HasColorAdjustments)
 			{
 				_playbackBackend?.ApplyPictureAdjustments(_pictureAdjustments);
 			}
 			ApplyVideoScaling();
+			TryAttachPendingSidecarSubtitle();
+			if (_playbackBackend != null)
+			{
+				_playbackBackend.SubtitleDelayUs = _subtitleDelayMs * 1000L;
+				_playbackBackend.AudioDelayUs = _audioDelayMs * 1000L;
+			}
 			TryApplyPendingResumePosition();
 			SyncChaptersMenuVisibility();
 		}
@@ -851,7 +898,20 @@ namespace MediaPlayer
 			var backend = _playbackBackend;
 			if (backend == null) return 0;
 			var time = backend.Time;
-			return time > 0 ? time : 0;
+			var clamped = time > 0 ? time : 0;
+			if (_pausedFrameStepOffsetMs > 0)
+			{
+				if (backend.IsPlaying || clamped != _pausedFrameStepAnchorBackendMs)
+				{
+					ClearPausedFrameStepOffset();
+				}
+				else
+				{
+					var len = GetPlaybackLengthMs();
+					return len > 0 ? Math.Min(len, clamped + _pausedFrameStepOffsetMs) : clamped + _pausedFrameStepOffsetMs;
+				}
+			}
+			return clamped;
 		}
 
 		private void SetElapsedTimeLabel(long timeMs)
@@ -891,6 +951,10 @@ namespace MediaPlayer
 				if (_playbackBackend == null) return;
 				var length = GetPlaybackLengthMs();
 				var time = GetPlaybackTimeMs();
+				if (_abRepeatLoop.IsActive && _playbackBackend.IsPlaying)
+				{
+					OnBackendTimeChangedUi(time);
+				}
 				if (!_isSeekBarDragging && length > 0)
 				{
 					var percent = Math.Min(1.0, Math.Max(0.0, (double)time / length));
@@ -1827,6 +1891,39 @@ namespace MediaPlayer
 					break;
 				case Keys.Z:
 					ToggleZoomToFill();
+					break;
+				case Keys.E:
+					_ = StepFrameAsync();
+					break;
+				case Keys.Shift | Keys.S:
+					_ = SaveStillFrameAsync();
+					break;
+				case Keys.Shift | Keys.A:
+					MarkAbRepeatA();
+					break;
+				case Keys.Shift | Keys.B:
+					MarkAbRepeatB();
+					break;
+				case Keys.Shift | Keys.C:
+					ClearAbRepeat();
+					break;
+				case Keys.Control | Keys.Shift | Keys.T:
+					PromptLoadExternalSubtitle();
+					break;
+				case Keys.G:
+					AdjustSubtitleDelay(-1);
+					break;
+				case Keys.H:
+					AdjustSubtitleDelay(1);
+					break;
+				case Keys.J:
+					AdjustAudioDelay(-1);
+					break;
+				case Keys.K:
+					AdjustAudioDelay(1);
+					break;
+				case Keys.Shift | Keys.D:
+					ResetDelays();
 					break;
 				default:
 					handled = false;

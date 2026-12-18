@@ -43,6 +43,9 @@ namespace MediaPlayer.Tests
 		public string? CropGeometry { get; set; }
 		public int SubtitleTrackId { get; set; } = -1;
 		public int AudioTrackId { get; set; } = 1;
+		public long SubtitleDelayUs { get; set; }
+		public long AudioDelayUs { get; set; }
+		public float Fps { get; set; } = 30f;
 		public List<MediaChapterInfo> Chapters { get; } = new();
 		public int ChapterCount => Chapters.Count;
 		private int _chapter = -1;
@@ -136,6 +139,23 @@ namespace MediaPlayer.Tests
 		{
 			StopCalls++;
 			IsPlaying = false;
+		}
+
+		public int NextFrameCalls { get; private set; }
+		public List<string> AddedSubtitleFiles { get; } = new();
+		public void NextFrame()
+		{
+			NextFrameCalls++;
+			if (Fps > 0f) Time += (long)Math.Round(1000.0 / Fps);
+		}
+		public bool AddSubtitleFile(string filePath, bool select = true)
+		{
+			if (!SubtitleFileDiscovery.TryValidateLocalSubtitlePath(filePath, out var norm)) return false;
+			AddedSubtitleFiles.Add(norm);
+			int nextId = SubtitleTracks.Count == 0 ? 2 : SubtitleTracks.Max(t => t.Id) + 1;
+			SubtitleTracks.Add(new MediaTrackInfo(nextId, Path.GetFileName(norm)));
+			if (select) SubtitleTrackId = nextId;
+			return true;
 		}
 
 		public int SetRate(float rate)

@@ -68,6 +68,16 @@ namespace MediaPlayer
 		private bool _isMuted;
 		private bool _playOnAdd = true;
 		private bool _resumePlayback = true;
+		private bool _autoLoadSidecarSubtitles = true;
+		private string? _snapshotDirectory;
+		private readonly AbRepeatLoop _abRepeatLoop = new();
+		private int _subtitleDelayMs;
+		private int _audioDelayMs;
+		private long _lastAbLoopSeekTick;
+		private string? _pendingSidecarSubtitlePath;
+		private string? _lastPlayedToolsFilePath;
+		private long _pausedFrameStepAnchorBackendMs = -1;
+		private long _pausedFrameStepOffsetMs;
 		private PictureAdjustments _pictureAdjustments = new();
 		private EqualizerSettings _equalizerSettings = new();
 		private string? _activeMediaFilePath;
@@ -91,6 +101,12 @@ namespace MediaPlayer
 		private MenuStrip _menuStrip = null!;
 		private StatusStrip _statusStrip = null!;
 		private ToolStripStatusLabel _statusLabel = null!;
+		private ToolStripStatusLabel _playbackToolsStatusLabel = null!;
+		private ToolStripMenuItem _frameStepMenuItem = null!;
+		private ToolStripMenuItem _saveStillFrameMenuItem = null!;
+		private ToolStripMenuItem _setSnapshotFolderMenuItem = null!;
+		private ToolStripMenuItem _abRepeatMenu = null!;
+		private ToolStripMenuItem _delayMenu = null!;
 		private ToolStripMenuItem _openFileMenuItem = null!;
 		private ToolStripMenuItem _openDirMenuItem = null!;
 		private ToolStripMenuItem _loadPlaylistMenuItem = null!;
@@ -478,6 +494,71 @@ namespace MediaPlayer
 			{
 				ShortcutKeys = Keys.Control | Keys.B,
 			}, IconType.Previous));
+			_frameStepMenuItem = new ToolStripMenuItem("Frame Step", null, async (_, __) => await StepFrameAsync())
+			{
+				ShortcutKeyDisplayString = "E",
+				AccessibleName = "Frame Step"
+			};
+			_saveStillFrameMenuItem = new ToolStripMenuItem("Save Still Frame", null, async (_, __) => await SaveStillFrameAsync())
+			{
+				ShortcutKeyDisplayString = "Shift+S",
+				AccessibleName = "Save Still Frame"
+			};
+			_setSnapshotFolderMenuItem = new ToolStripMenuItem("Set Still Frame Folder...", null, (_, __) => ChooseSnapshotDirectory())
+			{
+				AccessibleName = "Set Still Frame Folder..."
+			};
+			_abRepeatMenu = new ToolStripMenuItem("A-B Repeat")
+			{
+				AccessibleName = "A-B Repeat"
+			};
+			_abRepeatMenu.DropDownItems.Add(new ToolStripMenuItem("Mark A", null, (_, __) => MarkAbRepeatA())
+			{
+				ShortcutKeyDisplayString = "Shift+A",
+				AccessibleName = "Mark A"
+			});
+			_abRepeatMenu.DropDownItems.Add(new ToolStripMenuItem("Mark B", null, (_, __) => MarkAbRepeatB())
+			{
+				ShortcutKeyDisplayString = "Shift+B",
+				AccessibleName = "Mark B"
+			});
+			_abRepeatMenu.DropDownItems.Add(new ToolStripSeparator());
+			_abRepeatMenu.DropDownItems.Add(new ToolStripMenuItem("Clear A-B Repeat", null, (_, __) => ClearAbRepeat())
+			{
+				ShortcutKeyDisplayString = "Shift+C",
+				AccessibleName = "Clear A-B Repeat"
+			});
+			_delayMenu = new ToolStripMenuItem("Timing && Delay")
+			{
+				AccessibleName = "Timing & Delay"
+			};
+			_delayMenu.DropDownItems.Add(new ToolStripMenuItem("Subtitle Delay -50 ms", null, (_, __) => AdjustSubtitleDelay(-1))
+			{
+				ShortcutKeyDisplayString = "G",
+				AccessibleName = "Subtitle Delay -50 ms"
+			});
+			_delayMenu.DropDownItems.Add(new ToolStripMenuItem("Subtitle Delay +50 ms", null, (_, __) => AdjustSubtitleDelay(1))
+			{
+				ShortcutKeyDisplayString = "H",
+				AccessibleName = "Subtitle Delay +50 ms"
+			});
+			_delayMenu.DropDownItems.Add(new ToolStripSeparator());
+			_delayMenu.DropDownItems.Add(new ToolStripMenuItem("Audio Delay -50 ms", null, (_, __) => AdjustAudioDelay(-1))
+			{
+				ShortcutKeyDisplayString = "J",
+				AccessibleName = "Audio Delay -50 ms"
+			});
+			_delayMenu.DropDownItems.Add(new ToolStripMenuItem("Audio Delay +50 ms", null, (_, __) => AdjustAudioDelay(1))
+			{
+				ShortcutKeyDisplayString = "K",
+				AccessibleName = "Audio Delay +50 ms"
+			});
+			_delayMenu.DropDownItems.Add(new ToolStripSeparator());
+			_delayMenu.DropDownItems.Add(new ToolStripMenuItem("Reset Delays", null, (_, __) => ResetDelays())
+			{
+				ShortcutKeyDisplayString = "Shift+D",
+				AccessibleName = "Reset Delays"
+			});
 			_chaptersMenu = new ToolStripMenuItem("Chapters")
 			{
 				Visible = false,
@@ -502,6 +583,12 @@ namespace MediaPlayer
 			_rotation180Item = new ToolStripMenuItem("180°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate180));
 			_rotation270Item = new ToolStripMenuItem("270°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate270));
 			rotationMenu.DropDownItems.AddRange(new ToolStripItem[] { _rotation0Item, _rotation90Item, _rotation180Item, _rotation270Item });
+			playbackMenu.DropDownItems.Add(new ToolStripSeparator());
+			playbackMenu.DropDownItems.Add(_frameStepMenuItem);
+			playbackMenu.DropDownItems.Add(_saveStillFrameMenuItem);
+			playbackMenu.DropDownItems.Add(_setSnapshotFolderMenuItem);
+			playbackMenu.DropDownItems.Add(_abRepeatMenu);
+			playbackMenu.DropDownItems.Add(_delayMenu);
 			playbackMenu.DropDownItems.Add(new ToolStripSeparator());
 			playbackMenu.DropDownItems.Add(_chaptersMenu);
 			playbackMenu.DropDownItems.Add(_subtitleTrackMenu);
@@ -1078,8 +1165,19 @@ namespace MediaPlayer
 			_faceAnalysisSummaryBar.Controls.Add(_faceAnalysisSummaryLabel);
 
 			_statusStrip = new StatusStrip { AccessibleName = "Status bar" };
-			_statusLabel = new ToolStripStatusLabel("Ready") { AccessibleName = "Status" };
+			_statusLabel = new ToolStripStatusLabel("Ready")
+			{
+				AccessibleName = "Status",
+				Spring = true,
+				TextAlign = ContentAlignment.MiddleLeft
+			};
+			_playbackToolsStatusLabel = new ToolStripStatusLabel(string.Empty)
+			{
+				AccessibleName = "Playback delay and repeat status",
+				Visible = false
+			};
 			_statusStrip.Items.Add(_statusLabel);
+			_statusStrip.Items.Add(_playbackToolsStatusLabel);
 		}
 
 		private void OnFfmpegMissing() =>
@@ -1410,6 +1508,7 @@ namespace MediaPlayer
 			}
 			_statusStrip.BackColor = _themeColors.MenuBackground;
 			_statusLabel.ForeColor = _themeColors.Foreground;
+			_playbackToolsStatusLabel.ForeColor = _themeColors.Foreground;
 			_progressBar.ForeColor = _themeColors.ProgressBar;
 			_seekBar.ApplyTheme(_themeColors);
 			WindowTheming.ApplyTrackBar(_volumeBar, _themeColors);
