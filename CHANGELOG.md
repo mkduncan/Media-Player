@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-18
+
+Verification, release-gate, documentation, and sidecar-subtitle bugfix release (no feature changes beyond restoring `v1.6.0` sidecar subtitle discovery).
+
 ### Fixed
 - **Sidecar subtitle auto-load regression (`SubtitleFileDiscovery`, `MainForm.Playback`, `MainForm.PlaybackTools`):** `v1.7.0` added `:no-sub-autodetect-file` and restricted sidecar loading to a single exact-stem `.srt`/`.ass`/`.vtt` file in the video's folder, loading only `1` of `4` sidecars (`clip.srt`) where `v1.6.0`'s LibVLC autodetection loaded all `4` (`clip.srt`, `clip.en.srt`, `Subs/clip.srt`, `clip.ssa`). `SubtitleFileDiscovery.FindMatchingSidecars` now discovers all matching local sidecars across 25 LibVLC-supported subtitle extensions (keeping `.txt` excluded so plain-text notes are not auto-loaded), exact stems plus `.`/`_`/`-`/space-separated language/variant suffixes, and `Subs/` and `Subtitles/` subfolders, while keeping `PathValidator` local-path validation, skipping reparse points, and tracking attached paths so each sidecar loads once without duplicates (selecting only the first) and `Auto-Load Sidecar Subtitles` off loads none. The **Load Subtitle File...** dialog filter matches the same supported extensions.
 
@@ -203,7 +207,8 @@ Initial public release of Media Player.
 - **Desktop integration, theming, and accessibility**: single-instance per-user named pipe forwarding, `MEDIAPLAYER_DATA_DIR` storage override, five WCAG-checked themes (Dark, Light, Cyberpunk, Retro, Frost) with matching Windows title bars, menus, scroll bars, headers, and DPI-aware vector icons, full session persistence, keyboard context menus (`Shift+F10` / `Apps`), and accessible control names.
 - **Help, security, and release automation**: keyboard shortcuts dialog (`F1`) with all 19 shortcuts, Open Log Folder, About dialog with version and license notices, `SECURITY.md`, bundled `LICENSE` and `THIRD-PARTY-NOTICES.txt` (including full LGPL-2.1 and Apache-2.0 texts), self-contained single-file `win-x64` publish profile, CI vulnerability gate, and automated tagged GitHub releases with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.7.1...HEAD
+[1.7.1]: https://github.com/mkduncan/Media-Player/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/mkduncan/Media-Player/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/mkduncan/Media-Player/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/mkduncan/Media-Player/compare/v1.5.0...v1.5.1
