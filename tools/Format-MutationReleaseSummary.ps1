@@ -23,8 +23,12 @@ if ($reports.Count -eq 0) {
 }
 
 $totalDetected = 0
+$totalKilled = 0
+$totalTimeout = 0
 $totalValid = 0
 $dbDetected = 0
+$dbKilled = 0
+$dbTimeout = 0
 $dbValid = 0
 $mutatedFiles = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
 
@@ -34,11 +38,19 @@ foreach ($rf in $reports) {
     foreach ($prop in $json.files.PSObject.Properties) {
         $fileName = [System.IO.Path]::GetFileName([string]$prop.Name)
         $det = 0
+        $kill = 0
+        $to = 0
         $val = 0
         foreach ($m in @($prop.Value.mutants)) {
             if (-not $m) { continue }
             $st = [string]$m.status
-            if ($st -eq 'Killed' -or $st -eq 'Timeout') {
+            if ($st -eq 'Killed') {
+                $kill++
+                $det++
+                $val++
+            }
+            elseif ($st -eq 'Timeout') {
+                $to++
                 $det++
                 $val++
             }
@@ -49,9 +61,13 @@ foreach ($rf in $reports) {
         if ($val -eq 0) { continue }
         [void]$mutatedFiles.Add($fileName)
         $totalDetected += $det
+        $totalKilled += $kill
+        $totalTimeout += $to
         $totalValid += $val
         if ($fileName -eq 'PlaylistDatabase.cs') {
             $dbDetected += $det
+            $dbKilled += $kill
+            $dbTimeout += $to
             $dbValid += $val
         }
     }
@@ -61,13 +77,16 @@ if ($totalValid -eq 0) {
     throw "No valid mutants found across mutation reports under $ArtifactsRoot"
 }
 
-$overallPct = ($totalDetected * 100.0) / $totalValid
+$inv = [System.Globalization.CultureInfo]::InvariantCulture
+$overallDetPct = ($totalDetected * 100.0) / $totalValid
+$overallKillPct = ($totalKilled * 100.0) / $totalValid
 $dbPart = if ($dbValid -gt 0) {
-    $dbPct = ($dbDetected * 100.0) / $dbValid
-    [string]::Format([System.Globalization.CultureInfo]::InvariantCulture, '; `PlaylistDatabase.cs` {0:F2}% ({1}/{2})', $dbPct, $dbDetected, $dbValid)
+    $dbDetPct = ($dbDetected * 100.0) / $dbValid
+    $dbKillPct = ($dbKilled * 100.0) / $dbValid
+    [string]::Format($inv, '; `PlaylistDatabase.cs` {0:F2}% killed ({1}/{2}, {3} timeouts; {4:F2}% detected, {5}/{2})', $dbKillPct, $dbKilled, $dbValid, $dbTimeout, $dbDetPct, $dbDetected)
 } else { '' }
 $urlPart = if (-not [string]::IsNullOrWhiteSpace($RunUrl)) { " ($RunUrl)" } else { '' }
 
-Write-Output ([string]::Format([System.Globalization.CultureInfo]::InvariantCulture,
-    'Mutation testing (report-only, {0} files): {1:F2}% ({2}/{3} detected{4}){5}',
-    $mutatedFiles.Count, $overallPct, $totalDetected, $totalValid, $dbPart, $urlPart))
+Write-Output ([string]::Format($inv,
+    'Mutation testing (report-only, {0} files): {1:F2}% killed ({2}/{3}, {4} timeouts; {5:F2}% detected, {6}/{3}{7}){8}',
+    $mutatedFiles.Count, $overallKillPct, $totalKilled, $totalValid, $totalTimeout, $overallDetPct, $totalDetected, $dbPart, $urlPart))

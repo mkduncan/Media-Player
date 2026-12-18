@@ -298,7 +298,7 @@ namespace MediaPlayer.Tests
 				var fmtErr = fmtProc.StandardError.ReadToEnd();
 				Assert.True(fmtProc.WaitForExit(30_000));
 				Assert.True(fmtProc.ExitCode == 0, $"Format-MutationReleaseSummary failed: {fmtErr}");
-				Assert.Contains("2 files): 66.67% (4/6 detected; `PlaylistDatabase.cs` 75.00% (3/4)) (https://example.invalid/mut/9)", fmtOut);
+				Assert.Contains("2 files): 50.00% killed (3/6, 1 timeouts; 66.67% detected, 4/6; `PlaylistDatabase.cs` 50.00% killed (2/4, 1 timeouts; 75.00% detected, 3/4)) (https://example.invalid/mut/9)", fmtOut);
 			}
 			finally
 			{
