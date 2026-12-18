@@ -124,7 +124,7 @@ function Get-UiaReleaseCheckLine([string]$LogPath) {
         $focusTot = $s1['FOCUS_TOTAL']
         $picUia = $s1['PIC_SOUND_UIA']
         $picFocus = $s1['PIC_SOUND_FOCUS']
-        $s1Text = "clean first run (schema v$userVer / settings v$settingsVer, $checked named main-window controls, $unnamed unnamed, focus confirmed on $focusVer/$focusTot controls, ``Seek`` UIA ``Slider``/``ValuePattern``, ``Playback`` menu & ``Ctrl+E`` ``Picture & Sound`` dialog with $picUia named focusable controls and focus confirmed on $picFocus/$picUia, ``Esc`` close)"
+        $s1Text = "clean first run (schema v$userVer / settings v$settingsVer, $checked named focusable main-window controls, $unnamed unnamed, focus confirmed on $focusVer/$focusTot counted controls, ``Seek`` UIA ``Slider``/``ValuePattern``, ``Playback`` menu & submenus, ``Ctrl+E`` ``Picture & Sound`` dialog with $picUia named focusable controls and focus confirmed on $picFocus/$picUia, ``Esc`` close)"
         $parts.Add($s1Text)
     }
     if ($s2Line) {
@@ -132,17 +132,17 @@ function Get-UiaReleaseCheckLine([string]$LogPath) {
         $s2Focus = if ($s2.ContainsKey('FOCUS_VERIFIED') -and $s2.ContainsKey('FOCUS_TOTAL')) {
             ", focus confirmed on $($s2['FOCUS_VERIFIED'])/$($s2['FOCUS_TOTAL']) controls"
         } else { '' }
-        $s2Text = "consent decline/accept, permissive YuNet + SFace scan, DPAPI ``MPDP`` encryption, ``Clear Playlist``, and ``Clear Face Data`` ($($s2['UIA_CHECKED']) controls, $($s2['UIA_UNNAMED']) unnamed$s2Focus)"
+        $s2Text = "consent decline/accept, permissive YuNet + SFace scan, DPAPI ``MPDP`` encryption, ``Clear Playlist``, and ``Clear Face Data`` ($($s2['UIA_CHECKED']) focusable controls, $($s2['UIA_UNNAMED']) unnamed$s2Focus)"
         $parts.Add($s2Text)
     }
     if ($s3Line) {
         $s3 = Parse-UiaKvTokens $s3Line
-        $s3Text = "a forced high-contrast session ($($s3['UIA_CHECKED']) controls, $($s3['UIA_UNNAMED']) unnamed, focus confirmed on $($s3['FOCUS_VERIFIED'])/$($s3['FOCUS_TOTAL']) controls)"
+        $s3Text = "a forced high-contrast session ($($s3['UIA_CHECKED']) focusable controls, $($s3['UIA_UNNAMED']) unnamed, focus confirmed on $($s3['FOCUS_VERIFIED'])/$($s3['FOCUS_TOTAL']) controls)"
         $parts.Add($s3Text)
     }
     if ($s4Line) {
         $s4 = Parse-UiaKvTokens $s4Line
-        $s4Text = "chaptered clip session ($($s4['CHAPTERS_COUNT']) chapters exercised via keyboard list/next/previous, $($s4['UIA_CHECKED']) controls, $($s4['UIA_UNNAMED']) unnamed, focus confirmed on $($s4['FOCUS_VERIFIED'])/$($s4['FOCUS_TOTAL']) controls)"
+        $s4Text = "chaptered clip session ($($s4['CHAPTERS_COUNT']) chapters exercised via keyboard list/next/previous with focused-item assertions, 1.7.0 shortcuts verified, $($s4['UIA_CHECKED']) focusable controls, $($s4['UIA_UNNAMED']) unnamed, focus confirmed on $($s4['FOCUS_VERIFIED'])/$($s4['FOCUS_TOTAL']) controls)"
         $parts.Add($s4Text)
     }
 

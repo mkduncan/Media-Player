@@ -213,9 +213,9 @@ namespace MediaPlayer.Tests
 				Assert.Contains("Clean-profile Windows UI Automation check", notes);
 				Assert.Contains("4 sessions:", notes);
 				Assert.Contains("schema v7 / settings v9", notes);
-				Assert.Contains("27 named main-window controls", notes);
+				Assert.Contains("27 named focusable main-window controls", notes);
 				Assert.Contains("21 named focusable controls and focus confirmed on 21/21", notes);
-				Assert.Contains("a forced high-contrast session (27 controls, 0 unnamed, focus confirmed on 18/18 controls)", notes);
+				Assert.Contains("a forced high-contrast session (27 focusable controls, 0 unnamed, focus confirmed on 18/18 controls)", notes);
 				Assert.Contains("3 chapters exercised via keyboard list/next/previous", notes);
 				Assert.Contains("555/555 passed (0 skipped)", notes);
 				Assert.Contains("Coverage summary (solution): Lines 78.17%", notes);

@@ -210,7 +210,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void LibVlcPlayback_GeneratedClip_VerifiesFrameStepStillFrameAbRepeatSubtitlesAndDelays()
+		public void LibVlcPlayback_GeneratedClip_VerifiesStillFrameAbRepeatSubtitlesAndDelays()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();
 			Assert.False(string.IsNullOrWhiteSpace(ffmpegExe), "ffmpeg.exe must be available on PATH.");
@@ -333,20 +333,270 @@ namespace MediaPlayer.Tests
 						Assert.NotEqual(png1, png2);
 						Assert.True(File.Exists(png1));
 						Assert.True(File.Exists(png2!));
+					}
+					finally
+					{
+						if (!form.IsDisposed) form.Close();
+						Application.DoEvents();
+					}
+				});
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, true); } catch { }
+			}
+		}
 
-						// 5. Frame step while paused advances the rendered video frame and reported time by one frame (200 ms at 5 fps).
-						long beforeStep = form.ReportedPlaybackTimeMsForTests;
-						float fps = backend.Fps;
-						Assert.InRange(fps, 4.9f, 5.1f);
-						StaTestHelper.WaitPumping(form.StepFrameForTestsAsync());
-						long afterStep = form.ReportedPlaybackTimeMsForTests;
-						long expectedFrameMs = (long)Math.Round(1000.0 / fps);
-						Assert.Equal(beforeStep + expectedFrameMs, afterStep);
+		private static void GenerateFrameIndexedClip(string ffmpegExe, string clipPath, int width, int height, int fps, int frameCount)
+		{
+			var psi = new ProcessStartInfo
+			{
+				FileName = ffmpegExe,
+				UseShellExecute = false,
+				RedirectStandardInput = true,
+				RedirectStandardError = true,
+				CreateNoWindow = true
+			};
+			foreach (var arg in new[]
+			{
+				"-y", "-hide_banner", "-loglevel", "error",
+				"-f", "rawvideo", "-pix_fmt", "rgb24", "-s", $"{width}x{height}", "-r", fps.ToString(System.Globalization.CultureInfo.InvariantCulture), "-i", "pipe:0",
+				"-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+				"-c:v", "libx264", "-preset", "ultrafast", "-crf", "10", "-pix_fmt", "yuv420p",
+				"-bf", "0", "-g", fps.ToString(System.Globalization.CultureInfo.InvariantCulture), "-keyint_min", fps.ToString(System.Globalization.CultureInfo.InvariantCulture),
+				"-c:a", "aac", "-shortest",
+				clipPath
+			})
+			{
+				psi.ArgumentList.Add(arg);
+			}
+
+			using var proc = Process.Start(psi)!;
+			var errTask = proc.StandardError.ReadToEndAsync();
+			int barWidth = width / 8;
+			var frameBuf = new byte[width * height * 3];
+			for (int f = 0; f < frameCount; f++)
+			{
+				int parity = System.Numerics.BitOperations.PopCount((uint)f) & 1;
+				for (int y = 0; y < height; y++)
+				{
+					int row = y * width * 3;
+					for (int x = 0; x < width; x++)
+					{
+						int bar = Math.Min(7, x / barWidth);
+						bool high = bar switch
+						{
+							< 6 => ((f >> bar) & 1) != 0,
+							6 => parity != 0,
+							_ => true
+						};
+						byte v = high ? (byte)235 : (byte)20;
+						int idx = row + x * 3;
+						frameBuf[idx] = v;
+						frameBuf[idx + 1] = v;
+						frameBuf[idx + 2] = v;
+					}
+				}
+				proc.StandardInput.BaseStream.Write(frameBuf, 0, frameBuf.Length);
+			}
+			proc.StandardInput.BaseStream.Flush();
+			proc.StandardInput.Close();
+			Assert.True(proc.WaitForExit(30_000), "ffmpeg frame-indexed clip generation timed out.");
+			var err = errTask.GetAwaiter().GetResult();
+			Assert.True(proc.ExitCode == 0 && File.Exists(clipPath), $"ffmpeg failed ({proc.ExitCode}): {err}");
+		}
+
+		private static List<byte[]> ExtractReferenceFrameLuma(string ffmpegExe, string clipPath, string refDir, int expectedWidth, int expectedHeight)
+		{
+			Directory.CreateDirectory(refDir);
+			var pattern = Path.Combine(refDir, "ref_%04d.png");
+			var psi = new ProcessStartInfo
+			{
+				FileName = ffmpegExe,
+				UseShellExecute = false,
+				RedirectStandardError = true,
+				CreateNoWindow = true
+			};
+			foreach (var arg in new[] { "-y", "-hide_banner", "-loglevel", "error", "-i", clipPath, "-fps_mode", "passthrough", pattern })
+			{
+				psi.ArgumentList.Add(arg);
+			}
+			using var proc = Process.Start(psi)!;
+			var err = proc.StandardError.ReadToEnd();
+			Assert.True(proc.WaitForExit(30_000), "ffmpeg frame extraction timed out.");
+			Assert.True(proc.ExitCode == 0, $"ffmpeg extract failed ({proc.ExitCode}): {err}");
+
+			var files = Directory.GetFiles(refDir, "ref_*.png").OrderBy(p => p, StringComparer.Ordinal).ToArray();
+			var frames = new List<byte[]>(files.Length);
+			foreach (var file in files)
+			{
+				frames.Add(ReadPngLuma(file, expectedWidth, expectedHeight));
+			}
+			return frames;
+		}
+
+		private static byte[] ReadPngLuma(string pngPath, int expectedWidth, int expectedHeight)
+		{
+			using var fs = new FileStream(pngPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+			using var raw = new Bitmap(fs);
+			Assert.Equal(expectedWidth, raw.Width);
+			Assert.Equal(expectedHeight, raw.Height);
+			using var bmp = raw.PixelFormat == PixelFormat.Format24bppRgb
+				? (Bitmap)raw.Clone()
+				: raw.Clone(new Rectangle(0, 0, raw.Width, raw.Height), PixelFormat.Format24bppRgb);
+			var data = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+			try
+			{
+				var bytes = new byte[Math.Abs(data.Stride) * bmp.Height];
+				System.Runtime.InteropServices.Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+				var luma = new byte[expectedWidth * expectedHeight];
+				for (int y = 0; y < expectedHeight; y++)
+				{
+					int srcRow = y * Math.Abs(data.Stride);
+					int dstRow = y * expectedWidth;
+					for (int x = 0; x < expectedWidth; x++)
+					{
+						int p = srcRow + x * 3;
+						luma[dstRow + x] = (byte)((bytes[p] + bytes[p + 1] + bytes[p + 2]) / 3);
+					}
+				}
+				return luma;
+			}
+			finally
+			{
+				bmp.UnlockBits(data);
+			}
+		}
+
+		private static (int Index, double BestMad, double SecondBestMad) FindBestMatchingFrame(byte[] snapshotLuma, IReadOnlyList<byte[]> refFrames)
+		{
+			int bestIdx = -1;
+			double bestMad = double.MaxValue;
+			double secondBest = double.MaxValue;
+			for (int i = 0; i < refFrames.Count; i++)
+			{
+				var rf = refFrames[i];
+				long sum = 0;
+				for (int j = 0; j < snapshotLuma.Length; j++)
+				{
+					sum += Math.Abs(snapshotLuma[j] - rf[j]);
+				}
+				double mad = (double)sum / snapshotLuma.Length;
+				if (mad < bestMad)
+				{
+					secondBest = bestMad;
+					bestMad = mad;
+					bestIdx = i;
+				}
+				else if (mad < secondBest)
+				{
+					secondBest = mad;
+				}
+			}
+			return (bestIdx, bestMad, secondBest);
+		}
+
+		[Fact]
+		public void LibVlcPlayback_FrameStep_MatchesConsecutiveFfmpegExtractedFrames()
+		{
+			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();
+			Assert.False(string.IsNullOrWhiteSpace(ffmpegExe), "ffmpeg.exe must be available on PATH.");
+
+			const int width = 160;
+			const int height = 120;
+			const int fps = 5;
+			const int frameCount = 60;
+
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_fstep_{Guid.NewGuid():N}");
+			var dataDir = Path.Combine(tempDir, "data");
+			var snapDir = Path.Combine(tempDir, "snaps");
+			var refDir = Path.Combine(tempDir, "refs");
+			var clipPath = Path.Combine(tempDir, "barcode_5fps.mkv");
+			Directory.CreateDirectory(dataDir);
+			Directory.CreateDirectory(snapDir);
+
+			try
+			{
+				GenerateFrameIndexedClip(ffmpegExe!, clipPath, width, height, fps, frameCount);
+				var refFrames = ExtractReferenceFrameLuma(ffmpegExe!, clipPath, refDir, width, height);
+				Assert.Equal(frameCount, refFrames.Count);
+
+				using var scope = AppPaths.OverrideDataDirectoryForTests(dataDir);
+				StaTestHelper.Run(() =>
+				{
+					using var form = new MainForm();
+					form.Show();
+					try
+					{
+						Assert.True(WaitUntil(() => !form.IsDisposed && form.IsReady, 60_000));
+						form.SnapshotDirectoryForTests = snapDir;
+						form.SetPlaylistForTests(new[]
+						{
+							new VideoFileInfo
+							{
+								FilePath = clipPath,
+								Filename = Path.GetFileName(clipPath),
+								Directory = tempDir,
+								DurationMs = (frameCount * 1000L) / fps
+							}
+						});
+
+						StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+						var backend = form.PlaybackBackendForTests!;
+						backend.Volume = 0;
+						Assert.True(WaitUntil(() => backend.IsPlaying && backend.TryGetVideoSize(out uint vw, out uint vh) && vw == width && vh == height, 15_000));
+						// Seek to 1s (frame 5) and wait briefly for playback to advance a post-seek frame before pausing.
+						backend.Time = 1_000;
+						Assert.True(WaitUntil(() => backend.Time >= 1_200, 5_000));
+						backend.Pause();
+						Assert.True(WaitUntil(() => !backend.IsPlaying, 5_000));
+						Thread.Sleep(350);
+						Application.DoEvents();
+
+						float reportedFps = backend.Fps;
+						Assert.InRange(reportedFps, 4.9f, 5.1f);
+						long expectedFrameMs = (long)Math.Round(1000.0 / reportedFps);
+
+						string? snap0Path = null;
 						Assert.True(WaitUntil(() =>
 						{
-							var pngAfterStep = StaTestHelper.WaitPumping(form.SaveStillFrameForTestsAsync());
-							return pngAfterStep != null && !File.ReadAllBytes(png1).SequenceEqual(File.ReadAllBytes(pngAfterStep));
-						}, 3_000), "Expected NextFrame() to advance the rendered video frame pixels.");
+							snap0Path = StaTestHelper.WaitPumping(form.SaveStillFrameForTestsAsync());
+							return !string.IsNullOrWhiteSpace(snap0Path) && File.Exists(snap0Path);
+						}, 5_000), $"SaveStillFrame returned null before first step (status='{form.StatusLabelForTests.Text}').");
+						var match0 = FindBestMatchingFrame(ReadPngLuma(snap0Path!, width, height), refFrames);
+						Assert.True(match0.BestMad < 15.0 && match0.SecondBestMad - match0.BestMad > 15.0,
+							$"Initial paused snapshot did not unambiguously match an FFmpeg frame: idx={match0.Index}, bestMAD={match0.BestMad:F2}, secondMAD={match0.SecondBestMad:F2}.");
+						Assert.InRange(match0.Index, 0, frameCount - 4);
+
+						// Step 1: must match FFmpeg-extracted frame match0.Index + 1 (not just the app's tracked offset).
+						long timeBefore1 = form.ReportedPlaybackTimeMsForTests;
+						StaTestHelper.WaitPumping(form.StepFrameForTestsAsync());
+						Assert.Equal(timeBefore1 + expectedFrameMs, form.ReportedPlaybackTimeMsForTests);
+
+						(int Index, double BestMad, double SecondBestMad) match1 = (-1, double.MaxValue, double.MaxValue);
+						Assert.True(WaitUntil(() =>
+						{
+							var p = StaTestHelper.WaitPumping(form.SaveStillFrameForTestsAsync());
+							if (string.IsNullOrWhiteSpace(p)) return false;
+							match1 = FindBestMatchingFrame(ReadPngLuma(p, width, height), refFrames);
+							return match1.Index == match0.Index + 1 && match1.BestMad < 15.0 && match1.SecondBestMad - match1.BestMad > 15.0;
+						}, 4_000),
+							$"After 1st frame step from frame {match0.Index}, expected FFmpeg frame {match0.Index + 1}, got idx={match1.Index} (bestMAD={match1.BestMad:F2}, secondMAD={match1.SecondBestMad:F2}).");
+
+						// Step 2: must match FFmpeg-extracted frame match0.Index + 2.
+						long timeBefore2 = form.ReportedPlaybackTimeMsForTests;
+						StaTestHelper.WaitPumping(form.StepFrameForTestsAsync());
+						Assert.Equal(timeBefore2 + expectedFrameMs, form.ReportedPlaybackTimeMsForTests);
+
+						(int Index, double BestMad, double SecondBestMad) match2 = (-1, double.MaxValue, double.MaxValue);
+						Assert.True(WaitUntil(() =>
+						{
+							var p = StaTestHelper.WaitPumping(form.SaveStillFrameForTestsAsync());
+							if (string.IsNullOrWhiteSpace(p)) return false;
+							match2 = FindBestMatchingFrame(ReadPngLuma(p, width, height), refFrames);
+							return match2.Index == match0.Index + 2 && match2.BestMad < 15.0 && match2.SecondBestMad - match2.BestMad > 15.0;
+						}, 4_000),
+							$"After 2nd frame step from frame {match1.Index}, expected FFmpeg frame {match0.Index + 2}, got idx={match2.Index} (bestMAD={match2.BestMad:F2}, secondMAD={match2.SecondBestMad:F2}).");
 					}
 					finally
 					{

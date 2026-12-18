@@ -268,10 +268,8 @@ namespace MediaPlayer
 				}
 				else
 				{
-					_player.SetAdjustFloat(VideoAdjustOption.Brightness, PictureAdjustments.DefaultBrightness);
-					_player.SetAdjustFloat(VideoAdjustOption.Contrast, PictureAdjustments.DefaultContrast);
-					_player.SetAdjustFloat(VideoAdjustOption.Saturation, PictureAdjustments.DefaultSaturation);
-					_player.SetAdjustFloat(VideoAdjustOption.Gamma, PictureAdjustments.DefaultGamma);
+					// Re-enabling always writes all four floats explicitly; do not write 1.0f defaults
+					// solely before disabling because they have no visible effect once disabled.
 					_player.SetAdjustInt(VideoAdjustOption.Enable, 0);
 				}
 			}
@@ -347,7 +345,13 @@ namespace MediaPlayer
 			}
 		}
 
-		internal bool TryReadEqualizerState(out bool enabled, out float preampDb, out float[] bandGainsDb)
+		/// <summary>
+		/// Inspects the backend's own active <see cref="Equalizer"/> handle last passed to
+		/// <see cref="VlcMediaPlayer.SetEqualizer"/> (or returns <c>enabled = false</c> after
+		/// <see cref="VlcMediaPlayer.UnsetEqualizer"/>). LibVLC 3.0.x exposes no getter for the
+		/// equalizer attached to a media player, so this is not a readback from the player itself.
+		/// </summary>
+		internal bool TryInspectActiveEqualizerHandle(out bool enabled, out float preampDb, out float[] bandGainsDb)
 		{
 			enabled = false;
 			preampDb = 0f;
