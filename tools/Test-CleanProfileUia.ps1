@@ -1412,11 +1412,13 @@ function Set-SeekAtZeroStoppedForAudit {
         if ($stopBtn) {
             try {
                 $inv = $stopBtn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-                $inv.Invoke()
+                $tStop = [UiaWin32Helper]::InvokeElementAsync([System.Windows.Automation.InvokePattern]$inv)
+                [void]$tStop.Wait(2000)
             } catch { }
         }
     }
 
+    Write-UiaLog "[$SessionLabel] Stabilizing Seek at 0 (stopping playback)..."
     & $invokeStop
     $seekEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $seekCond)
     if (-not $seekEl) {
@@ -1425,6 +1427,9 @@ function Set-SeekAtZeroStoppedForAudit {
 
     $dl = [DateTime]::UtcNow.AddSeconds(10)
     $lastStop = [DateTime]::UtcNow
+    $lastValNum = -1.0
+    $lastHasLargeDec = $false
+    $lastHasPause = $false
     while ([DateTime]::UtcNow -lt $dl) {
         $valNum = -1.0
         try {
@@ -1433,6 +1438,9 @@ function Set-SeekAtZeroStoppedForAudit {
         } catch { }
         $largeDec = $seekEl.FindFirst([System.Windows.Automation.TreeScope]::Children, $decCond)
         $pauseBtn = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $pauseCond)
+        $lastValNum = $valNum
+        $lastHasLargeDec = [bool]$largeDec
+        $lastHasPause = [bool]$pauseBtn
         if ($valNum -le 0.0 -and -not $largeDec -and -not $pauseBtn) {
             Start-Sleep -Milliseconds 180
             $largeDec2 = $seekEl.FindFirst([System.Windows.Automation.TreeScope]::Children, $decCond)
@@ -1447,13 +1455,13 @@ function Set-SeekAtZeroStoppedForAudit {
                 return
             }
         }
-        if (([DateTime]::UtcNow - $lastStop).TotalMilliseconds -ge 600) {
+        if (([DateTime]::UtcNow - $lastStop).TotalMilliseconds -ge 2000) {
             & $invokeStop
             $lastStop = [DateTime]::UtcNow
         }
-        Start-Sleep -Milliseconds 100
+        Start-Sleep -Milliseconds 120
     }
-    throw "[$SessionLabel] Timed out waiting for Seek to settle at 0 without 'Large decrease' child."
+    throw "[$SessionLabel] Timed out waiting for Seek to settle at 0 without 'Large decrease' child (seek=$lastValNum, hasLargeDec=$lastHasLargeDec, hasPause=$lastHasPause)."
 }
 
     # Wait for MediaFiles == 1 in playlist.db.
@@ -1651,7 +1659,8 @@ function Set-SeekAtZeroStoppedForAudit {
     # Restart playback of the 3-chapter clip and confirm duration >= 20s before chapter checks.
     $playBtn4 = $main4.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Play')))
     if (-not $playBtn4) { throw "[S4] Could not find 'Play' button to resume chapter clip after audit." }
-    $playBtn4.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $tPlay4 = [UiaWin32Helper]::InvokeElementAsync([System.Windows.Automation.InvokePattern]$playBtn4.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern))
+    [void]$tPlay4.Wait(3000)
     $s4ResumeDeadline = [DateTime]::UtcNow.AddSeconds(20)
     $s4Time = $null
     while ([DateTime]::UtcNow -lt $s4ResumeDeadline) {
@@ -1902,6 +1911,22 @@ function Set-SeekAtZeroStoppedForAudit {
     Close-Cleanly -Proc $p4 -Hwnd $hwnd4
     Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True"
     Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
+}
+catch {
+    Write-UiaLog "ERROR: $($_.Exception.Message)"
+    if ($_.ScriptStackTrace) {
+        Write-UiaLog "STACK:`n$($_.ScriptStackTrace)"
+    }
+    try {
+        if ($workRoot -and (Test-Path $workRoot)) {
+            Get-ChildItem -Path $workRoot -Filter 'app.log' -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+                Write-UiaLog "--- tail of $($_.FullName) ---"
+                $tail = Get-Content -Path $_.FullName -Tail 30 -ErrorAction SilentlyContinue
+                foreach ($line in $tail) { Write-UiaLog "  $line" }
+            }
+        }
+    } catch { }
+    throw
 }
 finally {
     [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $prevDataDir, 'Process')

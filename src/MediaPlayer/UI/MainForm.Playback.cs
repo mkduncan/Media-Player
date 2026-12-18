@@ -16,6 +16,7 @@ namespace MediaPlayer
 		private int _lastSeekDragClientX;
 		private int _lastVolumeDragClientX;
 		private long _lastSeekApplyTick;
+		private volatile bool _isStoppingMedia;
 
 		/// <summary>Initializes the form's UI with an injected <see cref="IPlaybackBackend"/> for deterministic STA tests.</summary>
 		internal void InitializeForTestsWithBackend(IPlaybackBackend backend)
@@ -228,7 +229,7 @@ namespace MediaPlayer
 
 		internal void SyncChaptersMenuVisibility()
 		{
-			if (_chaptersMenu == null) return;
+			if (_chaptersMenu == null || _isStoppingMedia) return;
 			var backend = _playbackBackend;
 			_chaptersMenu.Visible = backend != null && backend.HasMedia && backend.ChapterCount > 0;
 		}
@@ -698,6 +699,7 @@ namespace MediaPlayer
 
 		private void OnBackendPlayingStarted()
 		{
+			if (_isStoppingMedia) return;
 			ClearPausedFrameStepOffset();
 			if (_pictureAdjustments.HasColorAdjustments)
 			{
@@ -716,6 +718,7 @@ namespace MediaPlayer
 
 		private void OnBackendLengthResolved()
 		{
+			if (_isStoppingMedia) return;
 			TryApplyPendingResumePosition();
 			SyncChaptersMenuVisibility();
 		}
@@ -804,25 +807,36 @@ namespace MediaPlayer
 
 			OnPlaybackStoppedForFaceAnalysis();
 
+			// Prevent UI-thread timers and posted LibVLC callbacks from calling back into LibVLC
+			// while Stop() tears down the native video output window on a worker thread (avoids AB-BA deadlock).
+			_isStoppingMedia = true;
+			UiHelpers.SafeInvoke(this, () => _uiTimer?.Stop(), "PauseUiTimerForStop");
 			try
 			{
-				if (shouldStop)
+				try
 				{
-					await Task.Run(() =>
+					if (shouldStop)
 					{
-						try { backend.Stop(); } catch (Exception ex) { Logger.Log(Logger.Level.Debug, $"Media stop: {ex.Message}"); }
-					}).ConfigureAwait(false);
+						await Task.Run(() =>
+						{
+							try { backend.Stop(); } catch (Exception ex) { Logger.Log(Logger.Level.Debug, $"Media stop: {ex.Message}"); }
+						}).ConfigureAwait(false);
+					}
 				}
-			}
-			catch (Exception ex)
-			{
-				Logger.Log(Logger.Level.Warning, $"Stop media failed: {ex.Message}");
-			}
+				catch (Exception ex)
+				{
+					Logger.Log(Logger.Level.Warning, $"Stop media failed: {ex.Message}");
+				}
 
-			await Task.Run(() =>
+				await Task.Run(() =>
+				{
+					try { backend.DetachAndDisposeMedia(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose media: {ex.Message}"); }
+				}).ConfigureAwait(false);
+			}
+			finally
 			{
-				try { backend.DetachAndDisposeMedia(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose media: {ex.Message}"); }
-			}).ConfigureAwait(false);
+				_isStoppingMedia = false;
+			}
 
 			UiHelpers.SafeInvoke(this, () =>
 			{
@@ -849,7 +863,7 @@ namespace MediaPlayer
 		private bool IsTransportPlaying()
 		{
 			var backend = _playbackBackend;
-			if (backend == null) return false;
+			if (backend == null || _isStoppingMedia) return false;
 			PlayerState state;
 			lock (_stateLock) state = _playerState;
 			return TransportButtonState.ShouldShowPauseIcon(backend.IsPlaying, state);
@@ -857,8 +871,10 @@ namespace MediaPlayer
 
 		private void SyncPlayPauseButtonIcon()
 		{
+			if (_isStoppingMedia) return;
 			UiHelpers.SafeInvoke(this, () =>
 			{
+				if (_isStoppingMedia) return;
 				var desiredPlayIcon = IsTransportPlaying() ? IconType.Pause : IconType.Play;
 				if (_currentPlayIcon == desiredPlayIcon) return;
 				ApplyPlayPauseIcon(desiredPlayIcon);
@@ -951,9 +967,10 @@ namespace MediaPlayer
 
 		private void UpdatePlaybackUi()
 		{
+			if (_isStoppingMedia) return;
 			UiHelpers.SafeInvoke(this, () =>
 			{
-				if (_playbackBackend == null) return;
+				if (_playbackBackend == null || _isStoppingMedia) return;
 				var length = GetPlaybackLengthMs();
 				var time = GetPlaybackTimeMs();
 				if (_abRepeatLoop.IsActive && _playbackBackend.IsPlaying)
@@ -1599,7 +1616,7 @@ namespace MediaPlayer
 		private void ApplyVideoScaling()
 		{
 			var backend = _playbackBackend;
-			if (backend == null) return;
+			if (backend == null || _isStoppingMedia) return;
 			bool hasViewSize = _videoView != null && _videoView.Width > 0 && _videoView.Height > 0;
 			var cropPreset = _pictureAdjustments.CropPreset;
 			var zoomToFill = _pictureAdjustments.ZoomToFill;
