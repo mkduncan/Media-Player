@@ -182,9 +182,30 @@ namespace MediaPlayer.Tests
 									Assert.InRange(eqBands[0], 5.9f, 6.1f);
 									Assert.InRange(eqBands[9], -4.1f, -3.9f);
 
-									// Reset restores default picture adjust values (disabled, 1.0) and unsets the LibVLC equalizer
+									// Exercise every crop preset and confirm live LibVLC reports the set CropGeometry
+									for (int ci = 0; ci < VideoCropPresets.All.Count; ci++)
+									{
+										var preset = VideoCropPresets.All[ci];
+										var expectedGeom = VideoCropPresets.ToVlcGeometry(preset);
+										dlg.CropPresetComboForTests.SelectedIndex = ci;
+										Application.DoEvents();
+										Assert.True(WaitUntil(() => string.Equals(nativePlayer!.CropGeometry, expectedGeom, StringComparison.Ordinal), 5_000),
+											$"Expected LibVLC CropGeometry '{expectedGeom ?? "<null>"}' for preset {preset}, got '{nativePlayer!.CropGeometry ?? "<null>"}'.");
+									}
+
+									// Enable zoom-to-fill with CropPreset=None and confirm LibVLC receives a W:H crop geometry
+									dlg.CropPresetComboForTests.SelectedIndex = 0;
+									dlg.ZoomToFillCheckBoxForTests.Checked = true;
+									Application.DoEvents();
+									Assert.True(WaitUntil(() => !string.IsNullOrEmpty(nativePlayer!.CropGeometry) && nativePlayer.CropGeometry.Contains(':'), 5_000),
+										$"Expected LibVLC CropGeometry 'W:H' for zoom-to-fill, got '{nativePlayer!.CropGeometry ?? "<null>"}'.");
+
+									// Reset restores default picture adjust values (disabled, 1.0, crop cleared, zoom off) and unsets the LibVLC equalizer
 									dlg.ResetButtonForTests.PerformClick();
 									Application.DoEvents();
+
+									Assert.True(WaitUntil(() => nativePlayer!.CropGeometry == null, 5_000),
+										$"Expected Reset to clear LibVLC CropGeometry, got '{nativePlayer!.CropGeometry ?? "<null>"}'.");
 
 									Assert.False(libVlcBackend.IsPictureAdjustEnabledForTests);
 									Assert.True(WaitUntil(() =>

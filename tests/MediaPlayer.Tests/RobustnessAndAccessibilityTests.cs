@@ -74,7 +74,7 @@ namespace MediaPlayer.Tests
 		public void KeyboardShortcuts_ListsAllDocumentedShortcutsWithoutDuplicates_AndMatchesReadmeTable()
 		{
 			var shortcuts = MainForm.KeyboardShortcuts;
-			Assert.Equal(22, shortcuts.Count);
+			Assert.Equal(24, shortcuts.Count);
 			Assert.All(shortcuts, s =>
 			{
 				Assert.False(string.IsNullOrWhiteSpace(s.Group));
@@ -183,6 +183,20 @@ namespace MediaPlayer.Tests
 					AssertKeyHandled(Keys.F11);
 					Assert.True(form.IsFullscreenForTests);
 					AssertKeyHandled(Keys.Escape);
+
+					Assert.Equal(VideoCropPreset.None, form.PictureAdjustmentsForTests.CropPreset);
+					AssertKeyHandled(Keys.C);
+					Assert.Equal(VideoCropPreset.Ratio16x9, form.PictureAdjustmentsForTests.CropPreset);
+					Assert.Equal("16:9", backend.CropGeometry);
+					for (int i = 0; i < 4; i++) AssertKeyHandled(Keys.C);
+					Assert.Equal(VideoCropPreset.None, form.PictureAdjustmentsForTests.CropPreset);
+					Assert.Null(backend.CropGeometry);
+
+					Assert.False(form.PictureAdjustmentsForTests.ZoomToFill);
+					AssertKeyHandled(Keys.Z);
+					Assert.True(form.PictureAdjustmentsForTests.ZoomToFill);
+					AssertKeyHandled(Keys.Z);
+					Assert.False(form.PictureAdjustmentsForTests.ZoomToFill);
 
 					// Menu-bound ShortcutKeys (including Ctrl+F filter focus):
 					var menuKeys = EnumerateMenuItems(form).Select(m => m.ShortcutKeys).Where(k => k != Keys.None).ToHashSet();

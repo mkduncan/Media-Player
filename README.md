@@ -37,7 +37,7 @@ A keyboard-friendly Windows (x64) desktop video player and media library browser
 - Play/pause, stop, next/previous, live seek scrubbing with time preview tooltips, keyboard/UIA-operable `Seek` slider (native `Slider` role with formatted `"mm:ss / mm:ss"` accessible descriptions), and 5 s / 30 s keyboard jumps.
 - Automatic per-file playback-position resume (**Playback > Resume Playback**, enabled by default): saves playback positions in `playlist.db`, skips resume within the first 5 seconds or last 5% of a file, clears finished files on completion, and clears saved positions via **Tools > Clean Cache...**.
 - Embedded chapter navigation (**Playback > Chapters**) with next (`Ctrl+Shift+N`), previous (`Ctrl+Shift+P`), and a chapter list; hidden automatically when the current media has no chapters.
-- **Picture & Sound...** (`Ctrl+E` / **Playback > Picture & Sound...**): live video adjustments (**Brightness**, **Contrast**, **Saturation**, and **Gamma** via LibVLC's adjust filter) and a **10-band equalizer** with LibVLC presets and **Reset**, persisted across restarts (`SettingsVersion = 6`).
+- **Picture & Sound...** (`Ctrl+E` / **Playback > Picture & Sound...**): live video adjustments (**Brightness**, **Contrast**, **Saturation**, and **Gamma** via LibVLC's adjust filter), **crop presets** (`None`, `16:9`, `4:3`, `1.85:1`, `2.35:1`; cycle with `C`), **zoom-to-fill** mode (`Z`), and a **10-band equalizer** with LibVLC presets and **Reset**, persisted across restarts (`SettingsVersion = 7`).
 - Variable playback speed (`0.25×` to `4×`), volume control with mute, **Volume normalizer** (LibVLC dynamic `normvol`) or **ReplayGain** track-tag normalization, subtitle track selection (**Playback > Subtitles**), audio track selection (**Playback > Audio Track**), and video rotation in 90° steps.
 - Fit-to-window, stretch-to-fill, original-size, and borderless full-screen display modes.
 - Shuffle all, random, repeat one, and repeat all modes with right-click and keyboard (`Shift+F10` / `Apps`) mode pickers.
@@ -125,6 +125,8 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playback | `Ctrl+Shift+N` | Next chapter |
 | Playback | `Ctrl+Shift+P` | Previous chapter |
 | Playback | `Ctrl+E` | Picture & Sound |
+| Playback | `C` | Cycle crop preset |
+| Playback | `Z` | Toggle zoom to fill |
 | View | `F` or `F11` | Full screen |
 | View | `Esc` | Leave full screen |
 | Playlist | `Ctrl+F` | Focus playlist filter |
@@ -167,7 +169,7 @@ All user data is stored per Windows user under `%LocalAppData%\MediaPlayer\` (wh
 
 | Path | Contents |
 |---|---|
-| `settings.json` | Window layout, theme, column order/visibility/widths, sort stack, consent flag, and playback/picture/equalizer preferences (`SettingsVersion = 6`) |
+| `settings.json` | Window layout, theme, column order/visibility/widths, sort stack, consent flag, and playback/picture/crop/equalizer preferences (`SettingsVersion = 7`) |
 | `playlist.db` | SQLite (`user_version = 5`) index of persistent playlist entries, `PlaybackPositions` resume timestamps, indexed face-scan hashes/summaries, and `FaceSubjects` / `VideoFaceSubjects` tables storing DPAPI-encrypted embeddings (legacy plaintext blobs automatically re-encrypted on upgrade; subject names/summaries stored as plaintext for local search), subject names, merges, and structured attribute columns |
 | `DiskCache\*_cache.db` | Per-volume media probe, directory scan, and face-scan metadata cache (SQLite; WAL locally, TRUNCATE on network paths) |
 | `thumbnails\` | Cached PNG thumbnails, LRU-capped at 2 GB |

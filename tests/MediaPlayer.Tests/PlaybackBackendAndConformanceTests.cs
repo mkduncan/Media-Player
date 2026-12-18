@@ -40,6 +40,7 @@ namespace MediaPlayer.Tests
 		public int Volume { get; set; } = 80;
 		public float Scale { get; set; }
 		public string? AspectRatio { get; set; }
+		public string? CropGeometry { get; set; }
 		public int SubtitleTrackId { get; set; } = -1;
 		public int AudioTrackId { get; set; } = 1;
 		public List<MediaChapterInfo> Chapters { get; } = new();

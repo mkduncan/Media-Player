@@ -301,6 +301,7 @@ namespace MediaPlayer
 				{
 					_pictureAdjustments = picture.CloneSanitized();
 					_playbackBackend?.ApplyPictureAdjustments(_pictureAdjustments);
+					ApplyVideoScaling();
 					RequestSaveUserSettings();
 				},
 				equalizer =>
@@ -652,10 +653,11 @@ namespace MediaPlayer
 
 		private void OnBackendPlayingStarted()
 		{
-			if (!_pictureAdjustments.IsDefault)
+			if (_pictureAdjustments.HasColorAdjustments)
 			{
 				_playbackBackend?.ApplyPictureAdjustments(_pictureAdjustments);
 			}
+			ApplyVideoScaling();
 			TryApplyPendingResumePosition();
 			SyncChaptersMenuVisibility();
 		}
@@ -1523,16 +1525,33 @@ namespace MediaPlayer
 			RequestSaveUserSettings();
 		}
 
-		/// <summary>Applies the current display mode to VLC. Stretch depends on the view size, so it is
-		/// re-applied whenever the video view is resized.</summary>
+		/// <summary>Applies the current display mode, crop preset, and zoom-to-fill state to VLC.
+		/// Stretch and zoom-to-fill depend on the view size, so this is re-applied on resize.</summary>
 		private void ApplyVideoScaling()
 		{
 			var backend = _playbackBackend;
 			if (backend == null) return;
+			bool hasViewSize = _videoView != null && _videoView.Width > 0 && _videoView.Height > 0;
+			var cropPreset = _pictureAdjustments.CropPreset;
+			var zoomToFill = _pictureAdjustments.ZoomToFill;
+
+			if (cropPreset != VideoCropPreset.None)
+			{
+				backend.CropGeometry = VideoCropPresets.ToVlcGeometry(cropPreset);
+			}
+			else if (zoomToFill && hasViewSize)
+			{
+				backend.CropGeometry = $"{_videoView!.Width}:{_videoView.Height}";
+			}
+			else
+			{
+				backend.CropGeometry = null;
+			}
+
 			switch (_displayMode)
 			{
-				case VideoDisplayMode.Stretch when _videoView.Width > 0 && _videoView.Height > 0:
-					backend.AspectRatio = $"{_videoView.Width}:{_videoView.Height}";
+				case VideoDisplayMode.Stretch when hasViewSize:
+					backend.AspectRatio = $"{_videoView!.Width}:{_videoView.Height}";
 					backend.Scale = 0;
 					break;
 				case VideoDisplayMode.Native:
@@ -1544,6 +1563,32 @@ namespace MediaPlayer
 					backend.Scale = 0;
 					break;
 			}
+		}
+
+		private void CycleCropPreset()
+		{
+			var all = VideoCropPresets.All;
+			int idx = 0;
+			for (int i = 0; i < all.Count; i++)
+			{
+				if (all[i] == _pictureAdjustments.CropPreset)
+				{
+					idx = (i + 1) % all.Count;
+					break;
+				}
+			}
+			_pictureAdjustments.CropPreset = all[idx];
+			ApplyVideoScaling();
+			SetStatus($"Crop: {VideoCropPresets.ToLabel(_pictureAdjustments.CropPreset)}");
+			RequestSaveUserSettings();
+		}
+
+		private void ToggleZoomToFill()
+		{
+			_pictureAdjustments.ZoomToFill = !_pictureAdjustments.ZoomToFill;
+			ApplyVideoScaling();
+			SetStatus(_pictureAdjustments.ZoomToFill ? "Zoom to fill: On" : "Zoom to fill: Off");
+			RequestSaveUserSettings();
 		}
 
 		internal static string DescribeDisplayMode(VideoDisplayMode mode) => mode switch
@@ -1776,6 +1821,12 @@ namespace MediaPlayer
 					break;
 				case Keys.OemCloseBrackets:
 					StepPlaybackRate(increase: true);
+					break;
+				case Keys.C:
+					CycleCropPreset();
+					break;
+				case Keys.Z:
+					ToggleZoomToFill();
 					break;
 				default:
 					handled = false;

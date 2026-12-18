@@ -845,7 +845,7 @@ namespace MediaPlayer
 			_videoView.HandleDestroyed += (_, __) => Volatile.Write(ref _videoViewHandle, IntPtr.Zero);
 			_videoView.SizeChanged += (_, __) =>
 			{
-				if (_displayMode == VideoDisplayMode.Stretch) ApplyVideoScaling();
+				if (_displayMode == VideoDisplayMode.Stretch || _pictureAdjustments.ZoomToFill) ApplyVideoScaling();
 			};
 			_videoHostPanel.Controls.Add(_videoView);
 			_videoHostPanel.Resize += (_, __) => SyncFaceOverlayLayout();
