@@ -5,6 +5,41 @@ namespace MediaPlayer
 {
 	public readonly record struct MediaChapterInfo(int Index, string Name, long TimeOffsetMs, long DurationMs);
 
+	public sealed record VideoBookmark(long Id, string FilePath, string Name, long PositionMs, string CreatedUtc);
+
+	public static class BookmarkHelper
+	{
+		public const int MaxNameLength = 120;
+
+		public static string FormatDefaultName(long positionMs) =>
+			$"Bookmark at {VideoFileInfo.FormatTime(Math.Max(0L, positionMs))}";
+
+		public static string SanitizeName(string? name, long fallbackPositionMs)
+		{
+			var cleaned = SanitizeOptionalName(name);
+			return string.IsNullOrEmpty(cleaned) ? FormatDefaultName(fallbackPositionMs) : cleaned;
+		}
+
+		public static string SanitizeOptionalName(string? name)
+		{
+			if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+			var chars = new char[Math.Min(name.Length, MaxNameLength * 2)];
+			int len = 0;
+			foreach (var ch in name.Trim())
+			{
+				if (char.IsControl(ch)) continue;
+				if (len < MaxNameLength)
+				{
+					chars[len++] = ch;
+				}
+			}
+			return new string(chars, 0, len).Trim();
+		}
+
+		public static string FormatMenuLabel(VideoBookmark bookmark) =>
+			$"{VideoFileInfo.FormatTime(Math.Max(0L, bookmark.PositionMs))} — {bookmark.Name}";
+	}
+
 	public sealed record EqualizerPresetInfo(uint Index, string Name, float PreampDb, float[] BandGainsDb);
 
 	/// <summary>
@@ -71,7 +106,52 @@ namespace MediaPlayer
 		};
 	}
 
-	/// <summary>Persisted LibVLC video picture filter, crop preset, and zoom-to-fill settings.</summary>
+	/// <summary>Supported LibVLC deinterlace modes.</summary>
+	public enum VideoDeinterlaceMode
+	{
+		Off = 0,
+		Auto = 1,
+		Blend = 2,
+		Bob = 3,
+		Yadif = 4,
+		Yadif2x = 5
+	}
+
+	public static class VideoDeinterlaceModes
+	{
+		public static readonly IReadOnlyList<VideoDeinterlaceMode> All = new[]
+		{
+			VideoDeinterlaceMode.Off,
+			VideoDeinterlaceMode.Auto,
+			VideoDeinterlaceMode.Blend,
+			VideoDeinterlaceMode.Bob,
+			VideoDeinterlaceMode.Yadif,
+			VideoDeinterlaceMode.Yadif2x
+		};
+
+		public static string ToLabel(VideoDeinterlaceMode mode) => mode switch
+		{
+			VideoDeinterlaceMode.Auto => "Auto",
+			VideoDeinterlaceMode.Blend => "Blend",
+			VideoDeinterlaceMode.Bob => "Bob",
+			VideoDeinterlaceMode.Yadif => "Yadif",
+			VideoDeinterlaceMode.Yadif2x => "Yadif 2x",
+			_ => "Off"
+		};
+
+		/// <summary>Returns the mode string accepted by LibVLC <c>libvlc_video_set_deinterlace</c>, or <c>null</c> for <see cref="VideoDeinterlaceMode.Off"/>.</summary>
+		public static string? ToVlcMode(VideoDeinterlaceMode mode) => mode switch
+		{
+			VideoDeinterlaceMode.Auto => "auto",
+			VideoDeinterlaceMode.Blend => "blend",
+			VideoDeinterlaceMode.Bob => "bob",
+			VideoDeinterlaceMode.Yadif => "yadif",
+			VideoDeinterlaceMode.Yadif2x => "yadif2x",
+			_ => null
+		};
+	}
+
+	/// <summary>Persisted LibVLC video picture filter, crop preset, zoom-to-fill, and deinterlace settings.</summary>
 	public sealed class PictureAdjustments
 	{
 		public const float DefaultBrightness = 1.0f;
@@ -85,6 +165,7 @@ namespace MediaPlayer
 		public float Gamma { get; set; } = DefaultGamma;
 		public VideoCropPreset CropPreset { get; set; } = VideoCropPreset.None;
 		public bool ZoomToFill { get; set; }
+		public VideoDeinterlaceMode DeinterlaceMode { get; set; } = VideoDeinterlaceMode.Off;
 
 		public bool HasColorAdjustments =>
 			MathF.Abs(Brightness - DefaultBrightness) >= 0.005f ||
@@ -95,7 +176,8 @@ namespace MediaPlayer
 		public bool IsDefault =>
 			!HasColorAdjustments &&
 			CropPreset == VideoCropPreset.None &&
-			!ZoomToFill;
+			!ZoomToFill &&
+			DeinterlaceMode == VideoDeinterlaceMode.Off;
 
 		public void Sanitize()
 		{
@@ -106,6 +188,10 @@ namespace MediaPlayer
 			if (!Enum.IsDefined(CropPreset))
 			{
 				CropPreset = VideoCropPreset.None;
+			}
+			if (!Enum.IsDefined(DeinterlaceMode))
+			{
+				DeinterlaceMode = VideoDeinterlaceMode.Off;
 			}
 		}
 
@@ -118,7 +204,8 @@ namespace MediaPlayer
 				Saturation = Saturation,
 				Gamma = Gamma,
 				CropPreset = CropPreset,
-				ZoomToFill = ZoomToFill
+				ZoomToFill = ZoomToFill,
+				DeinterlaceMode = DeinterlaceMode
 			};
 			copy.Sanitize();
 			return copy;
@@ -132,6 +219,7 @@ namespace MediaPlayer
 			Gamma = DefaultGamma;
 			CropPreset = VideoCropPreset.None;
 			ZoomToFill = false;
+			DeinterlaceMode = VideoDeinterlaceMode.Off;
 		}
 
 		private static float SanitizeComponent(float value, float min, float max, float fallback) =>

@@ -185,6 +185,9 @@ namespace MediaPlayer
 		private ToolStripMenuItem _subtitleTrackMenu = null!;
 		private ToolStripMenuItem _audioTrackMenu = null!;
 		private ToolStripMenuItem _chaptersMenu = null!;
+		private ToolStripMenuItem _bookmarksMenu = null!;
+		private ToolStripMenuItem _deinterlaceMenu = null!;
+		private List<VideoBookmark> _activeFileBookmarks = new();
 		private ToolStripMenuItem _pictureAndSoundMenuItem = null!;
 		private ToolStripMenuItem _resumePlaybackMenuItem = null!;
 		private ToolStripMenuItem _rotation0Item = null!;
@@ -567,6 +570,18 @@ namespace MediaPlayer
 			};
 			_chaptersMenu.DropDownItems.Add(new ToolStripMenuItem("(No chapters)") { Enabled = false });
 			_chaptersMenu.DropDownOpening += (_, __) => PopulateChaptersMenu();
+			_bookmarksMenu = new ToolStripMenuItem("Bookmarks")
+			{
+				AccessibleName = "Bookmarks"
+			};
+			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem("(No bookmarks)") { Enabled = false });
+			_bookmarksMenu.DropDownOpening += (_, __) => PopulateBookmarksMenu();
+			_deinterlaceMenu = new ToolStripMenuItem("Deinterlace")
+			{
+				AccessibleName = "Deinterlace"
+			};
+			_deinterlaceMenu.DropDownItems.Add(new ToolStripMenuItem("Off"));
+			_deinterlaceMenu.DropDownOpening += (_, __) => PopulateDeinterlaceMenu();
 			var audioMenu = WithIcon(new ToolStripMenuItem("Audio Normalization"), IconType.AudioLevels);
 			_audioNormNoneItem = new ToolStripMenuItem("None", null, async (_, __) => await ApplyAudioNormalizationAsync(AudioNormalizationMode.None));
 			_audioNormPeakItem = new ToolStripMenuItem("Volume normalizer", null, async (_, __) => await ApplyAudioNormalizationAsync(AudioNormalizationMode.Peak));
@@ -592,10 +607,12 @@ namespace MediaPlayer
 			playbackMenu.DropDownItems.Add(_delayMenu);
 			playbackMenu.DropDownItems.Add(new ToolStripSeparator());
 			playbackMenu.DropDownItems.Add(_chaptersMenu);
+			playbackMenu.DropDownItems.Add(_bookmarksMenu);
 			playbackMenu.DropDownItems.Add(_subtitleTrackMenu);
 			playbackMenu.DropDownItems.Add(_audioTrackMenu);
 			playbackMenu.DropDownItems.Add(audioMenu);
 			playbackMenu.DropDownItems.Add(rotationMenu);
+			playbackMenu.DropDownItems.Add(_deinterlaceMenu);
 			playbackMenu.DropDownItems.Add(new ToolStripSeparator());
 			var speedMenu = WithIcon(new ToolStripMenuItem("Speed"), IconType.Speed);
 			foreach (var (label, rate) in new (string, float)[]

@@ -155,8 +155,11 @@ namespace MediaPlayer
 		private async Task<int> ClearStoredPlaybackPositionsCoreAsync()
 		{
 			_lastKnownPositionMs = 0;
+			_activeFileBookmarks.Clear();
 			if (_playlistDatabase == null) return 0;
-			return await _playlistDatabase.ClearAllPlaybackPositionsAsync().ConfigureAwait(true);
+			int cleared = await _playlistDatabase.ClearAllPlaybackPositionsAsync().ConfigureAwait(true);
+			await _playlistDatabase.ClearAllBookmarksAsync().ConfigureAwait(true);
+			return cleared;
 		}
 
 		/// <summary>Tools > Clean Cache: remove missing entries, clear saved playback positions, or wipe all
@@ -170,11 +173,11 @@ namespace MediaPlayer
 					"Remove invalid entries",
 					"Forget files that no longer exist and trim thumbnails to the size cap. Everything still valid is kept.");
 				var clearPositions = new TaskDialogCommandLinkButton(
-					"Clear saved playback positions",
-					"Forget saved resume positions for all videos so playback starts from the beginning.");
+					"Clear saved playback positions and bookmarks",
+					"Forget saved resume positions and bookmarks for all videos.");
 				var deleteAll = new TaskDialogCommandLinkButton(
 					"Delete all cache data",
-					"Erase every cached scan result, thumbnail, and saved resume position. Your playlist and settings are kept.");
+					"Erase every cached scan result, thumbnail, saved resume position, and bookmark. Your playlist and settings are kept.");
 				var choice = TaskDialog.ShowDialog(this, new TaskDialogPage
 				{
 					Caption = "Clean Cache",
@@ -194,8 +197,8 @@ namespace MediaPlayer
 				{
 					int cleared = await ClearStoredPlaybackPositionsCoreAsync();
 					var summary = cleared == 1
-						? "Cleared 1 saved playback position."
-						: $"Cleared {cleared:N0} saved playback positions.";
+						? "Cleared 1 saved playback position and all bookmarks."
+						: $"Cleared {cleared:N0} saved playback positions and all bookmarks.";
 					SetStatus(summary);
 					MessageBox.Show(this, summary, "Clean Cache", MessageBoxButtons.OK, MessageBoxIcon.Information);
 				}
@@ -227,7 +230,7 @@ namespace MediaPlayer
 				Text = $"This permanently deletes {VideoFileInfo.FormatFileSize(usage.TotalBytes)} of cached scan results and " +
 					"thumbnails for every drive. Folders will be fully rescanned and thumbnails rebuilt the next time " +
 					$"they are needed.{Environment.NewLine}{Environment.NewLine}" +
-					"Saved playback resume positions are also cleared; your playlist, settings and face-analysis models are kept.",
+					"Saved playback resume positions and bookmarks are also cleared; your playlist, settings and face-analysis models are kept.",
 				Icon = TaskDialogIcon.Warning,
 				Buttons = { delete, cancel },
 				DefaultButton = cancel,
@@ -284,6 +287,7 @@ namespace MediaPlayer
 				if (_playlistDatabase != null)
 				{
 					await _playlistDatabase.ClearAllPlaybackPositionsAsync().ConfigureAwait(false);
+					await _playlistDatabase.ClearAllBookmarksAsync().ConfigureAwait(false);
 				}
 
 				var after = await GetCacheUsageAsync(ct).ConfigureAwait(false);

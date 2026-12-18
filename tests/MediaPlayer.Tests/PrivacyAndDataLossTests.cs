@@ -65,13 +65,14 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void D20_UserSettings_BumpsVersionTo8_AndPreservesNewerFileVersionWithoutDowngrade()
+		public void D20_UserSettings_BumpsVersionTo9_AndPreservesNewerFileVersionWithoutDowngrade()
 		{
-			Assert.Equal(8, UserSettings.CurrentSettingsVersion);
+			Assert.Equal(9, UserSettings.CurrentSettingsVersion);
 			var defaults = new UserSettings();
-			Assert.Equal("8", defaults.SettingsVersion);
+			Assert.Equal("9", defaults.SettingsVersion);
 			Assert.True(defaults.AutoLoadSidecarSubtitles);
 			Assert.Null(defaults.SnapshotDirectory);
+			Assert.Equal(VideoDeinterlaceMode.Off, defaults.Picture.DeinterlaceMode);
 
 			var fromV4 = new UserSettings
 			{
@@ -79,7 +80,7 @@ namespace MediaPlayer.Tests
 				VolumePercent = 65
 			};
 			fromV4.MigrateLegacySettings();
-			Assert.Equal("8", fromV4.SettingsVersion);
+			Assert.Equal("9", fromV4.SettingsVersion);
 			Assert.Equal(65, fromV4.VolumePercent);
 
 			var fromV6 = new UserSettings
@@ -88,7 +89,7 @@ namespace MediaPlayer.Tests
 				Picture = new PictureAdjustments { Brightness = 1.2f }
 			};
 			fromV6.MigrateLegacySettings();
-			Assert.Equal("8", fromV6.SettingsVersion);
+			Assert.Equal("9", fromV6.SettingsVersion);
 			Assert.Equal(VideoCropPreset.None, fromV6.Picture.CropPreset);
 			Assert.False(fromV6.Picture.ZoomToFill);
 
@@ -98,9 +99,19 @@ namespace MediaPlayer.Tests
 				SnapshotDirectory = @"\\server\share\snaps"
 			};
 			fromV7.MigrateLegacySettings();
-			Assert.Equal("8", fromV7.SettingsVersion);
+			Assert.Equal("9", fromV7.SettingsVersion);
 			Assert.True(fromV7.AutoLoadSidecarSubtitles);
 			Assert.Null(fromV7.SnapshotDirectory);
+
+			var fromV8 = new UserSettings
+			{
+				SettingsVersion = "8",
+				Picture = new PictureAdjustments { CropPreset = VideoCropPreset.Ratio16x9, DeinterlaceMode = (VideoDeinterlaceMode)99 }
+			};
+			fromV8.MigrateLegacySettings();
+			Assert.Equal("9", fromV8.SettingsVersion);
+			Assert.Equal(VideoCropPreset.Ratio16x9, fromV8.Picture.CropPreset);
+			Assert.Equal(VideoDeinterlaceMode.Off, fromV8.Picture.DeinterlaceMode);
 
 			var newer = new UserSettings
 			{

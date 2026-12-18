@@ -27,6 +27,7 @@ namespace MediaPlayer
 		private readonly Label _gammaValueLabel;
 		private readonly ComboBox _cropComboBox;
 		private readonly CheckBox _zoomToFillCheckBox;
+		private readonly ComboBox _deinterlaceComboBox;
 
 		private readonly GroupBox _equalizerGroup;
 		private readonly CheckBox _eqEnabledCheckBox;
@@ -114,6 +115,31 @@ namespace MediaPlayer
 			};
 			_zoomToFillCheckBox.CheckedChanged += (_, __) => OnPictureBarChanged();
 			_pictureGroup.Controls.Add(_zoomToFillCheckBox);
+
+			var deinterlaceLabel = new Label
+			{
+				Text = "De&interlace:",
+				Location = new Point(414, 169),
+				Size = new Size(84, 22),
+				TextAlign = ContentAlignment.MiddleRight
+			};
+			_staticLabels.Add(deinterlaceLabel);
+			_pictureGroup.Controls.Add(deinterlaceLabel);
+
+			_deinterlaceComboBox = new ComboBox
+			{
+				DropDownStyle = ComboBoxStyle.DropDownList,
+				Location = new Point(502, 166),
+				Size = new Size(148, 24),
+				AccessibleName = "Deinterlace mode",
+				TabStop = true
+			};
+			foreach (var mode in VideoDeinterlaceModes.All)
+			{
+				_deinterlaceComboBox.Items.Add(VideoDeinterlaceModes.ToLabel(mode));
+			}
+			_deinterlaceComboBox.SelectedIndexChanged += (_, __) => OnPictureBarChanged();
+			_pictureGroup.Controls.Add(_deinterlaceComboBox);
 
 			_equalizerGroup = new GroupBox
 			{
@@ -289,6 +315,7 @@ namespace MediaPlayer
 		internal TrackBar GammaBarForTests => _gammaBar;
 		internal ComboBox CropPresetComboForTests => _cropComboBox;
 		internal CheckBox ZoomToFillCheckBoxForTests => _zoomToFillCheckBox;
+		internal ComboBox DeinterlaceComboForTests => _deinterlaceComboBox;
 		internal CheckBox EqualizerEnableCheckBoxForTests => _eqEnabledCheckBox;
 		internal ComboBox EqualizerPresetComboForTests => _presetComboBox;
 		internal TrackBar PreampBarForTests => _preampBar;
@@ -366,6 +393,16 @@ namespace MediaPlayer
 				}
 				_cropComboBox.SelectedIndex = cropIndex;
 				_zoomToFillCheckBox.Checked = _picture.ZoomToFill;
+				int deintIndex = 0;
+				for (int i = 0; i < VideoDeinterlaceModes.All.Count; i++)
+				{
+					if (VideoDeinterlaceModes.All[i] == _picture.DeinterlaceMode)
+					{
+						deintIndex = i;
+						break;
+					}
+				}
+				_deinterlaceComboBox.SelectedIndex = deintIndex;
 				UpdatePictureLabels();
 
 				_eqEnabledCheckBox.Checked = _equalizer.Enabled;
@@ -408,6 +445,10 @@ namespace MediaPlayer
 				? VideoCropPresets.All[cropIdx]
 				: VideoCropPreset.None;
 			_picture.ZoomToFill = _zoomToFillCheckBox.Checked;
+			int deintIdx = _deinterlaceComboBox.SelectedIndex;
+			_picture.DeinterlaceMode = deintIdx >= 0 && deintIdx < VideoDeinterlaceModes.All.Count
+				? VideoDeinterlaceModes.All[deintIdx]
+				: VideoDeinterlaceMode.Off;
 			_picture.Sanitize();
 			UpdatePictureLabels();
 			_onPictureChanged(_picture.CloneSanitized());
@@ -532,12 +573,15 @@ namespace MediaPlayer
 
 			_cropComboBox.BackColor = theme.InputBackground;
 			_cropComboBox.ForeColor = theme.Foreground;
+			_deinterlaceComboBox.BackColor = theme.InputBackground;
+			_deinterlaceComboBox.ForeColor = theme.Foreground;
 			_presetComboBox.BackColor = theme.InputBackground;
 			_presetComboBox.ForeColor = theme.Foreground;
 			var borderColor = WindowTheming.GetInputBorderColor(theme);
 			if (_comboBorders.Count == 0)
 			{
 				_comboBorders.Add(new WindowTheming.ThemedComboBoxBorder(_cropComboBox, borderColor));
+				_comboBorders.Add(new WindowTheming.ThemedComboBoxBorder(_deinterlaceComboBox, borderColor));
 				_comboBorders.Add(new WindowTheming.ThemedComboBoxBorder(_presetComboBox, borderColor));
 			}
 			else

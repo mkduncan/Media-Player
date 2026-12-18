@@ -74,7 +74,7 @@ namespace MediaPlayer.Tests
 		public void KeyboardShortcuts_ListsAllDocumentedShortcutsWithoutDuplicates_AndMatchesReadmeTable()
 		{
 			var shortcuts = MainForm.KeyboardShortcuts;
-			Assert.Equal(33, shortcuts.Count);
+			Assert.Equal(36, shortcuts.Count);
 			Assert.All(shortcuts, s =>
 			{
 				Assert.False(string.IsNullOrWhiteSpace(s.Group));

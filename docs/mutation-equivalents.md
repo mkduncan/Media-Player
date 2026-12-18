@@ -1,5 +1,6 @@
 # Mutation Equivalents (Re-reviewed 2026-12-18)
 
+- **Official `v1.7.1` tagged-commit run (manual `workflow_dispatch`):** commit `787cf0d` ([run 50305819814](https://github.com/mkduncan/Media-Player/actions/runs/50305819814), `2026-12-18`, 6/6 jobs) — **`85.87%` killed** (`1,683 / 1,960`, `35` timeouts; `87.65%` detected `1,718 / 1,960`): Filter/CSV `93.60%` (`161/172`, `148` killed, `13` timeout), Default Cols `96.55%` (`84/87`, `82` killed, `2` timeout), Extended Cols `99.32%` (`147/148`, `147` killed, `0` timeout), Playlist I/O `82.35%` (`210/255`, `208` killed, `2` timeout), Settings/Models `91.48%` (`376/411`, `372` killed, `4` timeout), **`PlaylistDatabase.cs` `81.85%` killed** (`726/887`, `14` timeouts, `126` survived, `21` no-coverage; `83.43%` detected `740/887`).
 - **Pre-release `1.7.1` acceptance runs (two manual `workflow_dispatch` runs on PR #39 head `5b8b3b8`, `2026-12-18`, 6/6 jobs each):**
   - [run 50283885518](https://github.com/mkduncan/Media-Player/actions/runs/50283885518) — **`85.87%` killed** (`1,683 / 1,960`, `33` timeouts; `87.55%` detected `1,716 / 1,960`): Filter/CSV `93.60%` (`161/172`, `148` killed, `13` timeout), Default Cols `96.55%` (`84/87`, `84` killed, `0` timeout), Extended Cols `100.00%` (`148/148`, `147` killed, `1` timeout), Playlist I/O `82.35%` (`210/255`, `208` killed, `2` timeout), Settings/Models `91.48%` (`376/411`, `372` killed, `4` timeout), **`PlaylistDatabase.cs` `81.62%` killed** (`724/887`, `13` timeouts, `129` survived, `21` no-coverage; `83.09%` detected `737/887`).
   - [run 50290956569](https://github.com/mkduncan/Media-Player/actions/runs/50290956569) — **`85.97%` killed** (`1,685 / 1,960`, `31` timeouts; `87.55%` detected `1,716 / 1,960`): Filter/CSV `93.60%` (`161/172`, `148` killed, `13` timeout), Default Cols `96.55%` (`84/87`, `84` killed, `0` timeout), Extended Cols `99.32%` (`147/148`, `147` killed, `0` timeout), Playlist I/O `82.35%` (`210/255`, `209` killed, `1` timeout), Settings/Models `91.73%` (`377/411`, `370` killed, `7` timeout), **`PlaylistDatabase.cs` `81.96%` killed** (`727/887`, `10` timeouts, `129` survived, `21` no-coverage; `83.09%` detected `737/887`).
@@ -32,7 +33,7 @@
 
 ### `PlaylistDatabase.cs`
 
-- `PlaylistDatabase.cs:1550` *(formerly line 1734 / 1585)* — `GC.SuppressFinalize(this);` -> `;`: `PlaylistDatabase` is `sealed` and declares no finalizer (`~PlaylistDatabase`), so finalization suppression is a no-op for every instance.
+- `PlaylistDatabase.cs:1637` *(formerly line 1550 / 1734 / 1585)* — `GC.SuppressFinalize(this);` -> `;`: `PlaylistDatabase` is `sealed` and declares no finalizer (`~PlaylistDatabase`), so finalization suppression is a no-op for every instance.
 - *(Removed: former `PlaylistDatabase.cs:1156` `txn.Commit()` -> `;` in `GetVideoFaceSubjectsAsync` — the unnecessary read-only transaction was dropped in `1.7.1`, calling `LoadVideoFaceSubjectsCore(filePath, txn: null)` directly.)*
 
 ## Removed Non-Equivalent Entries (`65` removed on 2026-12-18)
