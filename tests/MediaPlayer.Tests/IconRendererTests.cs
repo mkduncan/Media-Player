@@ -1,10 +1,15 @@
 using System;
 using System.Drawing;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows.Forms;
 using MediaPlayer;
+using Microsoft.Data.Sqlite;
 using Xunit;
 
 namespace MediaPlayer.Tests
 {
+	[Collection("DiskDatabase")]
 	public sealed class IconRendererTests
 	{
 		public static TheoryData<IconType> AllIcons()
@@ -81,39 +86,95 @@ namespace MediaPlayer.Tests
 			Assert.True(ThemeManager.ContrastRatio(accent, colors.ControlBackground) >= 3.0);
 		}
 
+		/// <summary>Independent WCAG 2.2 relative-luminance contrast ratio (sRGB threshold 0.04045).</summary>
+		internal static double IndependentWcag22ContrastRatio(Color a, Color b)
+		{
+			static double Linearize(byte channel)
+			{
+				double s = channel / 255.0;
+				return s <= 0.04045 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+			}
+			static double Luminance(Color c) =>
+				0.2126 * Linearize(c.R) + 0.7152 * Linearize(c.G) + 0.0722 * Linearize(c.B);
+			double l1 = Luminance(a);
+			double l2 = Luminance(b);
+			return (Math.Max(l1, l2) + 0.05) / (Math.Min(l1, l2) + 0.05);
+		}
+
+		private static void AssertWcag22(UITheme theme, string label, Color fg, Color bg, double minRatio)
+		{
+			double actual = IndependentWcag22ContrastRatio(fg, bg);
+			Assert.True(Math.Abs(actual - ThemeManager.ContrastRatio(fg, bg)) < 1e-9,
+				$"ThemeManager.ContrastRatio diverged from independent WCAG 2.2 formula for {theme} {label}.");
+			Assert.True(actual >= minRatio,
+				$"Theme {theme} ({ThemeManager.DisplayName(theme)}) {label} contrast {actual:F2}:1 < {minRatio:F1}:1 (fg=#{fg.R:X2}{fg.G:X2}{fg.B:X2}, bg=#{bg.R:X2}{bg.G:X2}{bg.B:X2}).");
+		}
+
 		[Theory]
 		[MemberData(nameof(AllThemes))]
 		public void ThemePalette_MeetsWcagContrastTargetsInEveryTheme(UITheme theme)
 		{
 			var t = ThemeManager.GetThemeColors(theme);
 
-			// Normal text surfaces: WCAG AA 4.5:1
-			Assert.True(ThemeManager.ContrastRatio(t.Foreground, t.Background) >= 4.5);
-			Assert.True(ThemeManager.ContrastRatio(t.Foreground, t.MenuBackground) >= 4.5);
-			Assert.True(ThemeManager.ContrastRatio(t.Foreground, t.ControlBackground) >= 4.5);
-			Assert.True(ThemeManager.ContrastRatio(t.Foreground, t.ListBackground) >= 4.5);
-			Assert.True(ThemeManager.ContrastRatio(t.Foreground, t.InputBackground) >= 4.5);
-			Assert.True(ThemeManager.ContrastRatio(t.ButtonForeground, t.ControlBackground) >= 4.5);
-			Assert.True(ThemeManager.ContrastRatio(t.Foreground, ThemeManager.Blend(t.ListBackground, t.Accent, 0.28f)) >= 4.5);
-			Assert.True(ThemeManager.ContrastRatio(t.Foreground, ThemeManager.Blend(t.MenuBackground, t.Accent, 0.28f)) >= 4.5);
-			Assert.True(ThemeManager.ContrastRatio(t.Foreground, ThemeManager.Blend(t.MenuBackground, t.Accent, 0.35f)) >= 4.5);
-			Assert.True(ThemeManager.ContrastRatio(t.Foreground, ThemeManager.Blend(t.ControlBackground, t.Accent, 0.32f)) >= 4.5);
+			// Normal text surfaces: WCAG 2.2 AA >= 4.5:1 (inactive/disabled text is exempt under SC 1.4.3).
+			AssertWcag22(theme, "Foreground/Background", t.Foreground, t.Background, 4.5);
+			AssertWcag22(theme, "Foreground/MenuBackground", t.Foreground, t.MenuBackground, 4.5);
+			AssertWcag22(theme, "Foreground/ToolbarBackground", t.Foreground, t.ToolbarBackground, 4.5);
+			AssertWcag22(theme, "Foreground/ControlBackground", t.Foreground, t.ControlBackground, 4.5);
+			AssertWcag22(theme, "Foreground/ListBackground", t.Foreground, t.ListBackground, 4.5);
+			AssertWcag22(theme, "Foreground/InputBackground", t.Foreground, t.InputBackground, 4.5);
+			AssertWcag22(theme, "ButtonForeground/ControlBackground", t.ButtonForeground, t.ControlBackground, 4.5);
+			AssertWcag22(theme, "HighlightText/Highlight", t.HighlightText, t.Highlight, 4.5);
+			AssertWcag22(theme, "Foreground/ListHover28", t.Foreground, ThemeManager.Blend(t.ListBackground, t.Accent, 0.28f), 4.5);
+			AssertWcag22(theme, "Foreground/MenuHover28", t.Foreground, ThemeManager.Blend(t.MenuBackground, t.Accent, 0.28f), 4.5);
+			AssertWcag22(theme, "Foreground/MenuHover35", t.Foreground, ThemeManager.Blend(t.MenuBackground, t.Accent, 0.35f), 4.5);
+			AssertWcag22(theme, "Foreground/ControlHover32", t.Foreground, ThemeManager.Blend(t.ControlBackground, t.Accent, 0.32f), 4.5);
 
 			var emptyHint = ThemeManager.EnsureContrast(ThemeManager.Blend(t.Foreground, t.ListBackground, 0.35f), t.ListBackground, 4.5);
-			Assert.True(ThemeManager.ContrastRatio(emptyHint, t.ListBackground) >= 4.5);
+			AssertWcag22(theme, "EmptyHint/ListBackground", emptyHint, t.ListBackground, 4.5);
 
-			// Keyboard Shortcuts dialog group headers & FFmpeg missing notice banner: WCAG AA 4.5:1
+			// Keyboard Shortcuts dialog group headers & FFmpeg missing notice banner: WCAG 2.2 AA >= 4.5:1.
 			var (groupFore, groupBack) = MainForm.GetShortcutGroupHeaderColors(t);
-			Assert.True(ThemeManager.ContrastRatio(groupFore, groupBack) >= 4.5,
-				$"Theme {theme} shortcut group header contrast too low: {ThemeManager.ContrastRatio(groupFore, groupBack):F2}:1");
+			AssertWcag22(theme, "ShortcutGroupHeader", groupFore, groupBack, 4.5);
 
 			var noticeBack = ThemeManager.Blend(t.ControlBackground, t.Accent, 0.14f);
 			var noticeFore = ThemeManager.EnsureContrast(t.Foreground, noticeBack, 4.5);
-			Assert.True(ThemeManager.ContrastRatio(noticeFore, noticeBack) >= 4.5);
+			AssertWcag22(theme, "FfmpegNotice", noticeFore, noticeBack, 4.5);
 
-			// Primary transport accent circle and icon glyph: WCAG 1.4.11 asks >= 3.0:1 for non-text icons/UI controls.
-			Assert.True(ThemeManager.ContrastRatio(t.Accent, t.ControlBackground) >= 3.0);
-			Assert.True(ThemeManager.ContrastRatio(ThemeManager.ReadableOn(t.Accent), t.Accent) >= 3.0);
+			// Large text & non-text UI components: WCAG 2.2 >= 3.0:1.
+			AssertWcag22(theme, "Accent/ControlBackground", t.Accent, t.ControlBackground, 3.0);
+			AssertWcag22(theme, "Accent/Background", t.Accent, t.Background, 3.0);
+			AssertWcag22(theme, "Accent/ToolbarBackground", t.Accent, t.ToolbarBackground, 3.0);
+			AssertWcag22(theme, "Accent/ListBackground", t.Accent, t.ListBackground, 3.0);
+			AssertWcag22(theme, "ProgressBar/ControlBackground", t.ProgressBar, t.ControlBackground, 3.0);
+			AssertWcag22(theme, "ProgressBar/ToolbarBackground", t.ProgressBar, t.ToolbarBackground, 3.0);
+			AssertWcag22(theme, "ReadableOn(Accent)/Accent", ThemeManager.ReadableOn(t.Accent), t.Accent, 3.0);
+			AssertWcag22(theme, "ReadableOn(Highlight)/Highlight", ThemeManager.ReadableOn(t.Highlight), t.Highlight, 3.0);
+			AssertWcag22(theme, "InputBorder/InputBackground", WindowTheming.GetInputBorderColor(t), t.InputBackground, 3.0);
+
+			// Live ManageBookmarksForm controls meet WCAG 2.2 AA >= 4.5:1 in every theme.
+			var dir = Path.Combine(Path.GetTempPath(), $"mp_wcag_bm_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(dir);
+			try
+			{
+				using var db = new PlaylistDatabase(Path.Combine(dir, "playlist.db"));
+				StaTestHelper.Run(() =>
+				{
+					using var dlg = new ManageBookmarksForm(db, @"C:\v\a.mkv", t, _ => Task.CompletedTask);
+					dlg.ApplyTheme(t);
+					AssertWcag22(theme, "ManageBookmarks.List", dlg.BookmarksListViewForTests.ForeColor, dlg.BookmarksListViewForTests.BackColor, 4.5);
+					AssertWcag22(theme, "ManageBookmarks.RenameBox", dlg.RenameTextBoxForTests.ForeColor, dlg.RenameTextBoxForTests.BackColor, 4.5);
+					foreach (Button btn in new[] { dlg.JumpButtonForTests, dlg.RenameButtonForTests, dlg.DeleteButtonForTests, dlg.CloseButtonForTests })
+					{
+						AssertWcag22(theme, $"ManageBookmarks.{btn.AccessibleName}", btn.ForeColor, btn.BackColor, 4.5);
+					}
+				});
+			}
+			finally
+			{
+				SqliteConnection.ClearAllPools();
+				try { Directory.Delete(dir, true); } catch { }
+			}
 		}
 
 		public static TheoryData<UITheme> AllThemes()

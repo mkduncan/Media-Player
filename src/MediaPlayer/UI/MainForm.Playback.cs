@@ -325,6 +325,7 @@ namespace MediaPlayer
 				{
 					_pictureAdjustments = picture.CloneSanitized();
 					_playbackBackend?.ApplyPictureAdjustments(_pictureAdjustments);
+					ScheduleDeinterlaceAutoResetIfNeeded();
 					ApplyVideoScaling();
 					RequestSaveUserSettings();
 				},
@@ -646,7 +647,14 @@ namespace MediaPlayer
 				options.AddRange(VlcMediaOptions.GetDeinterlaceOptions(_pictureAdjustments.DeinterlaceMode));
 				var volume = _isMuted ? 0 : _volumeBar.Value;
 				var rate = _playbackRate;
+				if (_pictureAdjustments.DeinterlaceMode == VideoDeinterlaceMode.Auto
+					&& _playbackBackend is LibVlcPlaybackBackend pinnedVlc
+					&& pinnedVlc.IsDeinterlacePinnedOnPlayer)
+				{
+					await ReinitializeLibVlcEngineAsync().ConfigureAwait(true);
+				}
 				var backend = _playbackBackend;
+				if (backend == null) return false;
 				backend.ApplyPictureAdjustments(_pictureAdjustments);
 				backend.ApplyEqualizer(_equalizerSettings);
 
@@ -1686,12 +1694,72 @@ namespace MediaPlayer
 		internal Task JumpToBookmarkForTestsAsync(VideoBookmark bookmark) => JumpToBookmarkAsync(bookmark);
 		internal Task RefreshActiveBookmarksForTestsAsync(string? filePath) => RefreshActiveBookmarksAsync(filePath);
 
+		private int _deinterlaceAutoResetVersion;
+
 		private void SetDeinterlaceMode(VideoDeinterlaceMode mode)
 		{
 			_pictureAdjustments.DeinterlaceMode = Enum.IsDefined(mode) ? mode : VideoDeinterlaceMode.Off;
 			_playbackBackend?.ApplyPictureAdjustments(_pictureAdjustments);
+			ScheduleDeinterlaceAutoResetIfNeeded();
 			SetStatus($"Deinterlace: {VideoDeinterlaceModes.ToLabel(_pictureAdjustments.DeinterlaceMode)}");
 			RequestSaveUserSettings();
+		}
+
+		private void ScheduleDeinterlaceAutoResetIfNeeded()
+		{
+			int version = Interlocked.Increment(ref _deinterlaceAutoResetVersion);
+			if (_pictureAdjustments.DeinterlaceMode != VideoDeinterlaceMode.Auto
+				|| _playbackBackend is not LibVlcPlaybackBackend vlc
+				|| !vlc.IsDeinterlacePinnedOnPlayer
+				|| !vlc.HasMedia)
+			{
+				return;
+			}
+			_ = ResetDeinterlaceToAutoAfterDebounceAsync(version);
+		}
+
+		private async Task ResetDeinterlaceToAutoAfterDebounceAsync(int version)
+		{
+			try
+			{
+				await Task.Delay(300, _formCts.Token).ConfigureAwait(true);
+			}
+			catch (OperationCanceledException)
+			{
+				return;
+			}
+			if (Volatile.Read(ref _deinterlaceAutoResetVersion) != version
+				|| _isClosing
+				|| _pictureAdjustments.DeinterlaceMode != VideoDeinterlaceMode.Auto)
+			{
+				return;
+			}
+			await RunPlaybackActionAsync(async () =>
+			{
+				if (_isClosing
+					|| _pictureAdjustments.DeinterlaceMode != VideoDeinterlaceMode.Auto
+					|| _playbackBackend is not LibVlcPlaybackBackend vlc
+					|| !vlc.IsDeinterlacePinnedOnPlayer)
+				{
+					return;
+				}
+				var wasPlaying = vlc.IsPlaying;
+				var position = vlc.Position;
+				var hadMedia = vlc.HasMedia;
+				int index;
+				lock (_stateLock) index = _currentIndex;
+
+				await ReinitializeLibVlcEngineAsync().ConfigureAwait(true);
+				if (index >= 0 && hadMedia)
+				{
+					await PlayCurrentInternalAsync(index, allowResume: false).ConfigureAwait(true);
+					if (_playbackBackend != null)
+					{
+						_playbackBackend.Position = position;
+						if (!wasPlaying) _playbackBackend.Pause();
+					}
+				}
+			}).ConfigureAwait(true);
 		}
 
 		private void CycleDeinterlaceMode()

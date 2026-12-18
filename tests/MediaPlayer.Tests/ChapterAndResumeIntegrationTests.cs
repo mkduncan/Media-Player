@@ -3,12 +3,15 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using LibVLCSharp.Shared;
 using MediaPlayer;
 using Microsoft.Data.Sqlite;
 using Xunit;
+using VlcMediaPlayer = LibVLCSharp.Shared.MediaPlayer;
 
 namespace MediaPlayer.Tests
 {
@@ -435,61 +438,200 @@ namespace MediaPlayer.Tests
 			}
 		}
 
+		private static void GenerateTwoToneAudioClip(string ffmpegExe, string outputPath, int durationSeconds, int sampleRate)
+		{
+			// Uncompressed 16-bit PCM mono mixing equal-amplitude 60 Hz and 6 kHz sine waves
+			// at 0.20 each (-14 dBFS) so a +12 dB (4x) EQ boost on 60 Hz never clips.
+			var psi = new ProcessStartInfo
+			{
+				FileName = ffmpegExe,
+				UseShellExecute = false,
+				RedirectStandardError = true,
+				CreateNoWindow = true
+			};
+			var dur = durationSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+			var sr = sampleRate.ToString(System.Globalization.CultureInfo.InvariantCulture);
+			foreach (var arg in new[]
+			{
+				"-y", "-hide_banner", "-loglevel", "error",
+				"-f", "lavfi", "-i", $"color=c=black:s=64x64:r=5:d={dur}",
+				"-f", "lavfi", "-i", $"aevalsrc=0.2*sin(2*PI*60*t)+0.2*sin(2*PI*6000*t):s={sr}:c=mono:d={dur}",
+				"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+				"-c:a", "pcm_s16le", "-shortest",
+				outputPath
+			})
+			{
+				psi.ArgumentList.Add(arg);
+			}
+			using var proc = Process.Start(psi)!;
+			var stderr = proc.StandardError.ReadToEnd();
+			Assert.True(proc.WaitForExit(30_000), "ffmpeg two-tone clip generation timed out.");
+			Assert.True(proc.ExitCode == 0 && File.Exists(outputPath), $"ffmpeg two-tone clip failed ({proc.ExitCode}): {stderr}");
+		}
+
+		private static double ComputeGoertzelDb(short[] samples, int sampleRate, double targetHz)
+		{
+			int n = samples.Length;
+			Assert.True(n > 0);
+			double omega = 2.0 * Math.PI * targetHz / sampleRate;
+			double coeff = 2.0 * Math.Cos(omega);
+			double sPrev = 0.0;
+			double sPrev2 = 0.0;
+			for (int i = 0; i < n; i++)
+			{
+				// Hann window minimizes spectral leakage between tones.
+				double window = 0.5 * (1.0 - Math.Cos(2.0 * Math.PI * i / (n - 1)));
+				double x = (samples[i] / 32768.0) * window;
+				double s = x + coeff * sPrev - sPrev2;
+				sPrev2 = sPrev;
+				sPrev = s;
+			}
+			double power = sPrev2 * sPrev2 + sPrev * sPrev - coeff * sPrev * sPrev2;
+			double normalized = Math.Max(1e-18, power / ((double)n * n));
+			return 10.0 * Math.Log10(normalized);
+		}
+
 		/// <summary>
-		/// LibVLC 3.0.x provides no getter for the equalizer attached to a media player. This test verifies
-		/// that <c>SetEqualizer</c> and <c>UnsetEqualizer</c> report success and inspects the values on the
-		/// backend's own active <c>Equalizer</c> handle via <see cref="LibVlcPlaybackBackend.TryInspectActiveEqualizerHandle"/>
-		/// (it is not a player-side equalizer readback).
+		/// Captures decoded mono S16N PCM from LibVLC via <c>SetAudioCallbacks</c> (test-only path) while
+		/// playing a 60 Hz + 6 kHz two-tone clip, verifying that raising the 60 Hz band by +12 dB through
+		/// <see cref="PictureAndSoundForm"/> increases the 60 Hz level relative to 6 kHz by at least 6 dB
+		/// (and that Reset restores the baseline balance alongside <c>SetEqualizer</c>/<c>UnsetEqualizer</c> checks).
 		/// </summary>
 		[Fact]
-		public void LibVlcPlayback_Equalizer_ChecksSetEqualizerReturnAndManagedHandleValues()
+		public void LibVlcPlayback_Equalizer_Boosts60HzRelativeTo6kHzInDecodedAudio()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();
 			Assert.False(string.IsNullOrWhiteSpace(ffmpegExe), "ffmpeg.exe must be available on PATH.");
 
+			const int sampleRate = 44_100;
+			const int skipSamples = 13_230;    // 0.30 s startup / filter settle
+			const int collectSamples = 44_100; // 1.00 s analysis window
+
 			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_eq_int_{Guid.NewGuid():N}");
-			var clipPath = Path.Combine(tempDir, "eq_clip.mkv");
+			var clipPath = Path.Combine(tempDir, "eq_twotone.mkv");
 			Directory.CreateDirectory(tempDir);
 			try
 			{
-				GenerateShortClip(ffmpegExe!, clipPath, 6);
+				GenerateTwoToneAudioClip(ffmpegExe!, clipPath, durationSeconds: 12, sampleRate: sampleRate);
 				using var dataScope = AppPaths.OverrideDataDirectoryForTests(tempDir);
 				StaTestHelper.Run(() =>
 				{
+					var pcmLock = new object();
+					var pcm = new List<short>(collectSamples + 4096);
+					int toSkip = skipSamples;
+					bool capturing = false;
+
+					VlcMediaPlayer.LibVLCAudioPlayCb playCb = (_, samplesPtr, count, _) =>
+					{
+						if (samplesPtr == IntPtr.Zero || count == 0) return;
+						int n = (int)Math.Min(count, 65_536u);
+						var chunk = new short[n];
+						Marshal.Copy(samplesPtr, chunk, 0, n);
+						lock (pcmLock)
+						{
+							if (!capturing) return;
+							int offset = 0;
+							if (toSkip > 0)
+							{
+								int drop = Math.Min(toSkip, n);
+								toSkip -= drop;
+								offset = drop;
+							}
+							if (offset < n && pcm.Count < collectSamples)
+							{
+								int take = Math.Min(n - offset, collectSamples - pcm.Count);
+								for (int i = 0; i < take; i++)
+								{
+									pcm.Add(chunk[offset + i]);
+								}
+							}
+						}
+					};
+
+					short[] CaptureWindow(string phase)
+					{
+						lock (pcmLock)
+						{
+							pcm.Clear();
+							toSkip = skipSamples;
+							capturing = true;
+						}
+						int got = 0;
+						bool ok = WaitUntil(() =>
+						{
+							lock (pcmLock) { got = pcm.Count; return got >= collectSamples; }
+						}, 8_000);
+						short[] result;
+						lock (pcmLock)
+						{
+							capturing = false;
+							result = pcm.ToArray();
+						}
+						Assert.True(ok, $"Timed out capturing {collectSamples} PCM samples during '{phase}' (got {got}).");
+						return result;
+					}
+
 					using var form = new MainForm();
 					form.Show();
 					try
 					{
 						Assert.True(WaitUntil(() => !form.IsDisposed && form.IsReady, 60_000));
-						form.SetPlaylistForTests(new[]
-						{
-							new VideoFileInfo { FilePath = clipPath, Filename = Path.GetFileName(clipPath), Directory = tempDir, DurationMs = 6_000 }
-						});
-						StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
 						var backend = Assert.IsType<LibVlcPlaybackBackend>(form.PlaybackBackendForTests!);
-						backend.Volume = 0;
-						Assert.True(WaitUntil(() => backend.IsPlaying, 15_000));
+						var nativePlayer = backend.NativePlayer;
+						Assert.NotNull(nativePlayer);
+						nativePlayer!.SetAudioFormat("S16N", sampleRate, 1);
+						nativePlayer.SetAudioCallbacks(playCb, null, null, null, null);
+						backend.Volume = 100;
+
+						// Confirm LibVLC exposes 10 EQ bands (note: libvlc_audio_equalizer_get_band_frequency
+						// returns the static ISO 10-band table, while the equalizer filter DSP uses
+						// --equalizer-vlcfreqs: 60 Hz .. 16 kHz, verified below on actual decoded PCM).
+						using (var probe = new Equalizer())
+						{
+							Assert.Equal(10u, probe.BandCount);
+						}
 
 						var presets = backend.GetEqualizerPresets();
 						Assert.True(presets.Count >= 10, $"Expected >=10 LibVLC EQ presets, got {presets.Count}.");
+
+						form.SetPlaylistForTests(new[]
+						{
+							new VideoFileInfo { FilePath = clipPath, Filename = Path.GetFileName(clipPath), Directory = tempDir, DurationMs = 12_000 }
+						});
+						StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+						Assert.True(WaitUntil(() => backend.IsPlaying, 15_000));
+
+						var flatPcm = CaptureWindow("flat");
+						double flat60 = ComputeGoertzelDb(flatPcm, sampleRate, 60.0);
+						double flat6k = ComputeGoertzelDb(flatPcm, sampleRate, 6000.0);
+						double flatRatio = flat60 - flat6k;
+						Assert.True(flat60 > -40.0 && flat6k > -40.0,
+							$"Expected audible 60 Hz and 6 kHz tones in flat capture, got 60Hz={flat60:F2} dB, 6kHz={flat6k:F2} dB.");
 
 						using var dlg = form.CreatePictureAndSoundDialogForTests();
 						dlg.Show();
 						try
 						{
 							dlg.EqualizerEnableCheckBoxForTests.Checked = true;
-							dlg.PreampBarForTests.Value = 35;             // +3.5 dB
-							dlg.EqualizerBandBarsForTests[0].Value = 60;  // +6.0 dB
-							dlg.EqualizerBandBarsForTests[9].Value = -40; // -4.0 dB
+							dlg.PreampBarForTests.Value = 0;
+							dlg.EqualizerBandBarsForTests[0].Value = 120; // +12.0 dB at 60 Hz
+							dlg.EqualizerBandBarsForTests[6].Value = 0;   // 0.0 dB at 6 kHz
 							Application.DoEvents();
 
 							Assert.True(backend.LastEqualizerApplySucceededForTests, "LibVLC SetEqualizer returned false.");
 							Assert.NotNull(backend.ActiveEqualizerForTests);
 							Assert.True(backend.TryInspectActiveEqualizerHandle(out bool eqEnabled, out float eqPreamp, out float[] eqBands));
 							Assert.True(eqEnabled);
-							Assert.InRange(eqPreamp, 3.4f, 3.6f);
-							Assert.InRange(eqBands[0], 5.9f, 6.1f);
-							Assert.InRange(eqBands[9], -4.1f, -3.9f);
+							Assert.InRange(eqPreamp, -0.1f, 0.1f);
+							Assert.InRange(eqBands[0], 11.9f, 12.1f);
+
+							var boostPcm = CaptureWindow("boost+12dB@60Hz");
+							double boost60 = ComputeGoertzelDb(boostPcm, sampleRate, 60.0);
+							double boost6k = ComputeGoertzelDb(boostPcm, sampleRate, 6000.0);
+							double boostRatio = boost60 - boost6k;
+							double deltaDb = boostRatio - flatRatio;
+							Assert.True(deltaDb >= 6.0,
+								$"Expected +12 dB at 60 Hz to raise (60Hz - 6kHz) by >= 6.0 dB, got {deltaDb:F2} dB (flat: 60Hz={flat60:F2}, 6kHz={flat6k:F2}; boost: 60Hz={boost60:F2}, 6kHz={boost6k:F2}).");
 
 							dlg.ResetButtonForTests.PerformClick();
 							Application.DoEvents();
@@ -500,6 +642,13 @@ namespace MediaPlayer.Tests
 							Assert.False(resetEqEnabled);
 							Assert.Equal(0f, resetPreamp);
 							Assert.All(resetBands, b => Assert.Equal(0f, b));
+
+							var resetPcm = CaptureWindow("reset");
+							double reset60 = ComputeGoertzelDb(resetPcm, sampleRate, 60.0);
+							double reset6k = ComputeGoertzelDb(resetPcm, sampleRate, 6000.0);
+							double resetRatio = reset60 - reset6k;
+							Assert.True(Math.Abs(resetRatio - flatRatio) <= 3.0,
+								$"Expected Reset to restore (60Hz - 6kHz) within 3.0 dB of flat ({flatRatio:F2} dB), got {resetRatio:F2} dB (60Hz={reset60:F2}, 6kHz={reset6k:F2}).");
 						}
 						finally
 						{
@@ -510,6 +659,7 @@ namespace MediaPlayer.Tests
 					{
 						if (!form.IsDisposed) form.Close();
 						Application.DoEvents();
+						GC.KeepAlive(playCb);
 					}
 				});
 			}

@@ -292,7 +292,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void LibVlcPlayback_Deinterlace_ReducesCombingOnInterlacedClip()
+		public void LibVlcPlayback_Deinterlace_ReducesCombingForEveryMode()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();
 			Assert.False(string.IsNullOrWhiteSpace(ffmpegExe), "ffmpeg.exe must be available on PATH.");
@@ -355,10 +355,25 @@ namespace MediaPlayer.Tests
 					}
 
 					double combingOff = MeasureMode(VideoDeinterlaceMode.Off);
-					double combingBlend = MeasureMode(VideoDeinterlaceMode.Blend);
 					Assert.True(combingOff > 10.0, $"Expected visible combing when deinterlace is Off, got {combingOff:F2}.");
-					Assert.True(combingBlend < combingOff * 0.5,
-						$"Expected Blend deinterlacing to reduce combing below 50% of Off ({combingOff:F2}), got {combingBlend:F2}.");
+
+					var report = new List<string> { $"Off={combingOff:F2}" };
+					var failures = new List<string>();
+					foreach (var mode in VideoDeinterlaceModes.All)
+					{
+						if (mode == VideoDeinterlaceMode.Off) continue;
+						double combingMode = MeasureMode(mode);
+						report.Add($"{mode}={combingMode:F2}");
+						if (!(combingMode < combingOff))
+						{
+							failures.Add($"{mode}={combingMode:F2} >= Off={combingOff:F2}");
+						}
+						if (mode == VideoDeinterlaceMode.Blend && !(combingMode < combingOff * 0.5))
+						{
+							failures.Add($"Blend={combingMode:F2} >= 50% of Off={combingOff:F2}");
+						}
+					}
+					Assert.True(failures.Count == 0, $"Deinterlace failures: {string.Join("; ", failures)}. All modes: {string.Join(", ", report)}");
 				});
 			}
 			finally
@@ -369,30 +384,32 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void LibVlcPlayback_Bookmarks_PersistAcrossRestart_AndJumpWithinOneFrame()
+		public void LibVlcPlayback_Bookmarks_PersistAcrossRestart_AndMatchFfmpegFrames()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();
 			Assert.False(string.IsNullOrWhiteSpace(ffmpegExe), "ffmpeg.exe must be available on PATH.");
 
+			const int width = 160;
+			const int height = 120;
 			const int fps = 5;
+			const int frameCount = 50; // 10 seconds
 			const long frameMs = 1000 / fps; // 200 ms
-			const long mark1Ms = 2_000;
-			const long mark2Ms = 6_000;
+			const long mark1Ms = 2_000; // frame 10
+			const long mark2Ms = 6_000; // frame 30
 
 			var dir = CreateTempDir("bm_live");
 			var clipPath = Path.Combine(dir, "bm_clip.mkv");
 			var dataDir = Path.Combine(dir, "data");
+			var refDir = Path.Combine(dir, "refs");
+			var snapDir = Path.Combine(dir, "snaps");
 			Directory.CreateDirectory(dataDir);
+			Directory.CreateDirectory(snapDir);
 			try
 			{
-				// All-intra (-g 1) 5 fps clip so every timestamp is a keyframe and LibVLC seeks frame-accurately.
-				RunFfmpeg(ffmpegExe!,
-					"-y", "-hide_banner", "-loglevel", "error",
-					"-f", "lavfi", "-i", $"testsrc=size=160x120:rate={fps}:duration=10",
-					"-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
-					"-c:v", "libx264", "-preset", "ultrafast", "-g", "1", "-pix_fmt", "yuv420p",
-					"-c:a", "aac", "-shortest",
-					clipPath);
+				// All-intra (-g 1) parity-coded 5 fps clip so every frame is uniquely identifiable and a keyframe.
+				PlaybackTools170Tests.GenerateFrameIndexedClip(ffmpegExe!, clipPath, width, height, fps, frameCount, gop: 1);
+				var refFrames = PlaybackTools170Tests.ExtractReferenceFrameLuma(ffmpegExe!, clipPath, refDir, width, height);
+				Assert.Equal(frameCount, refFrames.Count);
 
 				using var scope = AppPaths.OverrideDataDirectoryForTests(dataDir);
 
@@ -434,6 +451,7 @@ namespace MediaPlayer.Tests
 					try
 					{
 						Assert.True(WaitUntil(() => !form.IsDisposed && form.IsReady, 60_000));
+						form.SnapshotDirectoryForTests = snapDir;
 						form.SetPlaylistForTests(new[]
 						{
 							new VideoFileInfo { FilePath = clipPath, Filename = "bm_clip.mkv", Directory = dir, DurationMs = 10_000 }
@@ -451,9 +469,11 @@ namespace MediaPlayer.Tests
 						Assert.True(WaitUntil(() => !backend.IsPlaying, 5_000));
 						Thread.Sleep(200);
 
-						// Jump to bookmark 2 (6000 ms), then bookmark 1 (2000 ms).
+						// Jump to bookmark 2 (6000 ms -> frame 30), then bookmark 1 (2000 ms -> frame 10).
+						// Verify both LibVLC's reported time AND that the rendered snapshot matches FFmpeg's extracted frame.
 						foreach (var target in new[] { bookmarks[1], bookmarks[0] })
 						{
+							int expectedFrame = (int)(target.PositionMs / frameMs);
 							StaTestHelper.WaitPumping(form.JumpToBookmarkForTestsAsync(target));
 							long observed = -1;
 							bool withinOneFrame = WaitUntil(() =>
@@ -463,6 +483,20 @@ namespace MediaPlayer.Tests
 							}, 4_000);
 							Assert.True(withinOneFrame,
 								$"After jumping to bookmark '{target.Name}' ({target.PositionMs} ms), expected LibVLC time within {frameMs} ms, got {observed} ms.");
+
+							(int Index, double BestMad, double SecondBestMad) match = (-1, double.MaxValue, double.MaxValue);
+							bool matchedFrame = WaitUntil(() =>
+							{
+								var snap = StaTestHelper.WaitPumping(form.SaveStillFrameForTestsAsync());
+								if (string.IsNullOrWhiteSpace(snap) || !File.Exists(snap)) return false;
+								match = PlaybackTools170Tests.FindBestMatchingFrame(
+									PlaybackTools170Tests.ReadPngLuma(snap, width, height), refFrames);
+								return Math.Abs(match.Index - expectedFrame) <= 1
+									&& match.BestMad < 15.0
+									&& match.SecondBestMad - match.BestMad > 15.0;
+							}, 6_000, pollMs: 120);
+							Assert.True(matchedFrame,
+								$"After jumping to bookmark '{target.Name}' ({target.PositionMs} ms), expected snapshot matching FFmpeg frame {expectedFrame} (within 1 frame), got idx={match.Index} (bestMAD={match.BestMad:F2}, secondMAD={match.SecondBestMad:F2}, backend.Time={observed} ms).");
 						}
 					}
 					finally
