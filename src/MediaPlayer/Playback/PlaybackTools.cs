@@ -130,7 +130,24 @@ namespace MediaPlayer
 	/// <summary>Validates local external subtitle paths and discovers matching sidecar subtitle files.</summary>
 	public static class SubtitleFileDiscovery
 	{
-		public static readonly IReadOnlyList<string> SupportedExtensions = new[] { ".srt", ".ass", ".vtt" };
+		/// <summary>
+		/// Subtitle file extensions supported by LibVLC (ordered by sidecar selection preference).
+		/// Excludes <c>.txt</c> so plain text notes beside a video are not auto-loaded as subtitles.
+		/// </summary>
+		public static readonly IReadOnlyList<string> SupportedExtensions = new[]
+		{
+			".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx", ".smi", ".sami",
+			".mks", ".ttml", ".dfxp", ".usf", ".stl", ".scc", ".jss", ".rt",
+			".aqt", ".dks", ".pjs", ".mpl2", ".psb", ".smil", ".utf", ".cdg", ".tt"
+		};
+
+		public static readonly IReadOnlyList<string> SidecarSubdirectories = new[] { "Subs", "Subtitles" };
+
+		public static string BuildOpenFileDialogFilter()
+		{
+			var patterns = string.Join(";", SupportedExtensions.Select(e => "*" + e));
+			return $"Subtitle Files ({patterns})|{patterns}";
+		}
 
 		public static bool IsSupportedSubtitleExtension(string? path)
 		{
@@ -149,23 +166,100 @@ namespace MediaPlayer
 			return true;
 		}
 
-		public static string? FindMatchingSidecar(string? videoFilePath)
+		internal static bool MatchesVideoStem(string subtitleStem, string videoStem)
 		{
-			if (string.IsNullOrWhiteSpace(videoFilePath)) return null;
-			if (!PathValidator.TryGetLocalFilePath(videoFilePath, out var normalizedVideo)) return null;
-			var dir = Path.GetDirectoryName(normalizedVideo);
-			var stem = Path.GetFileNameWithoutExtension(normalizedVideo);
-			if (string.IsNullOrWhiteSpace(dir) || string.IsNullOrWhiteSpace(stem)) return null;
+			if (string.IsNullOrEmpty(subtitleStem) || string.IsNullOrEmpty(videoStem)) return false;
+			if (string.Equals(subtitleStem, videoStem, StringComparison.OrdinalIgnoreCase)) return true;
+			if (subtitleStem.Length <= videoStem.Length) return false;
+			if (!subtitleStem.StartsWith(videoStem, StringComparison.OrdinalIgnoreCase)) return false;
+			return subtitleStem[videoStem.Length] is '.' or '_' or '-' or ' ';
+		}
 
-			foreach (var ext in SupportedExtensions)
+		private static int GetExtensionPriority(string path)
+		{
+			var ext = Path.GetExtension(path);
+			for (int i = 0; i < SupportedExtensions.Count; i++)
 			{
-				var candidate = Path.Combine(dir, stem + ext);
-				if (TryValidateLocalSubtitlePath(candidate, out var valid) && File.Exists(valid))
+				if (string.Equals(SupportedExtensions[i], ext, StringComparison.OrdinalIgnoreCase))
 				{
-					return valid;
+					return i;
 				}
 			}
-			return null;
+			return SupportedExtensions.Count;
+		}
+
+		private static bool IsReparsePoint(string path)
+		{
+			try
+			{
+				return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				return true;
+			}
+		}
+
+		/// <summary>
+		/// Discovers all matching local sidecar subtitle files for <paramref name="videoFilePath"/>
+		/// in the video's folder as well as <c>Subs/</c> and <c>Subtitles/</c> subfolders, matching
+		/// exact stems and language/variant suffixes (e.g. <c>clip.en.srt</c>, <c>clip_forced.ass</c>).
+		/// Skips reparse points, rejects non-local paths, and deduplicates by canonical path.
+		/// </summary>
+		public static IReadOnlyList<string> FindMatchingSidecars(string? videoFilePath)
+		{
+			if (string.IsNullOrWhiteSpace(videoFilePath)) return Array.Empty<string>();
+			if (!PathValidator.TryGetLocalFilePath(videoFilePath, out var normalizedVideo)) return Array.Empty<string>();
+			var dir = Path.GetDirectoryName(normalizedVideo);
+			var stem = Path.GetFileNameWithoutExtension(normalizedVideo);
+			if (string.IsNullOrWhiteSpace(dir) || string.IsNullOrWhiteSpace(stem)) return Array.Empty<string>();
+
+			var searchDirs = new List<(string Dir, int Rank)> { (dir, 0) };
+			for (int i = 0; i < SidecarSubdirectories.Count; i++)
+			{
+				searchDirs.Add((Path.Combine(dir, SidecarSubdirectories[i]), i + 1));
+			}
+
+			var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			var matches = new List<(string Path, int FolderRank, int StemRank, int ExtRank)>();
+			foreach (var (searchDir, folderRank) in searchDirs)
+			{
+				if (!Directory.Exists(searchDir) || IsReparsePoint(searchDir)) continue;
+				IEnumerable<string> entries;
+				try
+				{
+					entries = Directory.EnumerateFiles(searchDir);
+				}
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				{
+					Logger.Log(Logger.Level.Debug, $"Skipped sidecar subtitle scan of '{searchDir}': {ex.Message}");
+					continue;
+				}
+				foreach (var entry in entries)
+				{
+					if (!TryValidateLocalSubtitlePath(entry, out var valid)) continue;
+					var fileStem = Path.GetFileNameWithoutExtension(valid);
+					if (!MatchesVideoStem(fileStem, stem)) continue;
+					if (IsReparsePoint(valid)) continue;
+					if (!seen.Add(valid)) continue;
+					int stemRank = string.Equals(fileStem, stem, StringComparison.OrdinalIgnoreCase) ? 0 : 1;
+					matches.Add((valid, folderRank, stemRank, GetExtensionPriority(valid)));
+				}
+			}
+
+			return matches
+				.OrderBy(m => m.FolderRank)
+				.ThenBy(m => m.StemRank)
+				.ThenBy(m => m.ExtRank)
+				.ThenBy(m => m.Path, StringComparer.OrdinalIgnoreCase)
+				.Select(m => m.Path)
+				.ToList();
+		}
+
+		public static string? FindMatchingSidecar(string? videoFilePath)
+		{
+			var all = FindMatchingSidecars(videoFilePath);
+			return all.Count > 0 ? all[0] : null;
 		}
 	}
 

@@ -171,6 +171,14 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-18 | `1d061bb` | CodeQL (`main`, PR #32 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50269109398 | 1/1 | `0` open alerts |
 | 2026-12-18 | `c694397` | CI (PR #36, `docs/correct-records-1.7.1`) | https://github.com/mkduncan/Media-Player/actions/runs/50269507148 | 2/2 | Docs-only record corrections (`Build and test` + `Face accuracy floor check` `PASS`; `Publish` skipped on `pull_request`) |
 | 2026-12-18 | `c694397` | CodeQL (PR #36) | https://github.com/mkduncan/Media-Player/actions/runs/50269507115 | 1/1 | `0` open alerts |
+| 2026-12-18 | `71169de` | CI (`main`, PR #36 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50273033037 | 3/3 | `588/588` passed (`0` skipped); `79.34%` lines (`15,123/19,061`) / `66.92%` branches (`6,460/9,653`); `21/21` floors; `windows-2025` 4-session UIA `PASS` (`UIA_CHECKED=18` S1–S4, `UIA_EXCLUDED=4`, `18/18` focus, `PIC_SOUND_TAB_160=True`, `PLAYBACK_SUBMENUS_OK=True`, `CHAP_FOCUS_ASSERTED=True`, `TOOLS_170_KB_OK=True`); `0` advisories |
+| 2026-12-18 | `71169de` | CodeQL (`main`, PR #36 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50273033067 | 1/1 | `0` open alerts |
+| 2026-12-18 | `e02dee0` | CI (PR #37, `ci/release-gate-and-pr-uia`) | https://github.com/mkduncan/Media-Player/actions/runs/50273285559 | 3/3 | `588/588` passed (`0` skipped); `79.34%` lines (`15,123/19,061`) / `66.92%` branches (`6,460/9,653`); `21/21` floors; first automatic `Publish and smoke-test win-x64` run on `pull_request` (triggered by `tools/Test-ReleasePushGate.ps1`); `windows-2025` 4-session UIA `PASS` (`UIA_CHECKED=18` S1–S4, `S4` `UIA_EXCLUDED=5`, `18/18` focus); `0` advisories |
+| 2026-12-18 | `e02dee0` | CodeQL (PR #37) | https://github.com/mkduncan/Media-Player/actions/runs/50273285544 | 1/1 | `0` open alerts |
+| 2026-12-18 | `4414889` | CodeQL (`main`, PR #37 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50277282049 | 1/1 | `0` open alerts |
+| 2026-12-18 | `4414889` | Release dry-run (`workflow_dispatch`, `dry_run_sha=8920b0f`) | https://github.com/mkduncan/Media-Player/actions/runs/50277292376 | 0/1 | Expected failure: `Release push gate FAILED for 8920b0fcfca83a23e00dee8313be11bed8f04757` — neither `.github/workflows/ci.yml` nor `.github/workflows/codeql.yml` had a `push` run on `8920b0f`; no release built or published |
+| 2026-12-18 | `6337d5e` | CI (PR #38, failing-first commit 1) | https://github.com/mkduncan/Media-Player/actions/runs/50277545209 | 0/1 | Failing-first sidecar proof: `588/589` passed (`0` skipped); failed only `LibVlcPlayback_SidecarSubtitles_MatchesV160AutoDetect_AndLoadsNoneWhenDisabled` — `1.6.0 loaded 4 [2:'Track 1', 3:'Track 2', 4:'Track 3', 5:'Track 4 - [English]'], current (on) loaded 1 [2:'Track 1']` (`0` when disabled) |
+| 2026-12-18 | `6337d5e` | CodeQL (PR #38, initial head) | https://github.com/mkduncan/Media-Player/actions/runs/50277545203 | 1/1 | `0` open alerts (superseded by PR #38 fix commit) |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -201,6 +209,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `test/revert-proof-uia-keys` | `029ee96` | #35 | Throwaway revert-proof (Item 1 `Keys.G` disabled; CI `50265111095`); closed unmerged to keep `refs/pull/35/head`; remote branch deleted |
 | `test/strengthen-160-170` | `9f6a999` | #32 | Strengthened 1.6.0/1.7.0 tests & UIA, removed pre-disable `1.0f` adjust writes, exposed live `ToolStripStatusLabel` text; merged to `main` (`1d061bb`); remote branch deleted |
 | `docs/correct-records-1.7.1` | `c694397` | #36 | Docs-only correction pass for `v1.5.1`–`v1.7.0` records and ledger (paired with dated corrections appended to `v1.5.1`/`v1.6.0`/`v1.7.0` GitHub releases); merged to `main` (`71169de`); remote branch deleted |
+| `ci/release-gate-and-pr-uia` | `e02dee0` | #37 | Added `tools/Test-ReleasePushGate.ps1` + dry-run `workflow_dispatch` to `release.yml` (enforcing green push workflows and non-empty test/coverage/mutation summaries) and enabled `Publish and smoke-test win-x64` on PRs touching `src/` or `tools/`; merged to `main` (`4414889`); remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 
