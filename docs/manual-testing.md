@@ -4,6 +4,14 @@ This document records clean-profile UI-Automation-scripted and live-application 
 
 ---
 
+## Automated CI & Release Clean-Profile UI Automation Check (`windows-2025`, `v1.7.0` tag `e87b85a`) — 2026-12-18
+
+- **Script:** [`tools/Test-CleanProfileUia.ps1`](../tools/Test-CleanProfileUia.ps1) executed inside `Publish and smoke-test win-x64` (`windows-2025`) of `v1.7.0` tagged-commit `main` push CI https://github.com/mkduncan/Media-Player/actions/runs/50250120883 (Job `154991950358`).
+- **Session 1 (clean empty `MEDIAPLAYER_DATA_DIR`):** `S1_PASS=True EXIT=0 USER_VER=5 SETTINGS_VER=8 RESUME=True CONSENT=False FACE_ON=False MODELS_COUNT=0 UIA_CHECKED=22 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 PIC_SOUND_UIA=21 PIC_SOUND_FOCUS=21 SEEK_SLIDER=True SEEK_PATTERNS=ValuePatternIdentifiers.Pattern`, confirming all 6 new `Playback` menu items (`Frame Step`, `Save Still Frame`, `Set Still Frame Folder...`, `A-B Repeat`, `Timing & Delay`, `Subtitles`) are enabled and keyboard-focusable.
+- **Sessions 2–4:** All passed (`ALL_UIA_CHECKS_PASSED=True`; `S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=22 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 CHAPTERS_COUNT=3 CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True`).
+
+---
+
 ## Automated CI & Release Clean-Profile UI Automation Check (`windows-2025`, `v1.6.0` tag `07d39ac`) — 2026-12-18
 
 - **Script:** [`tools/Test-CleanProfileUia.ps1`](../tools/Test-CleanProfileUia.ps1) executed inside `Publish and smoke-test win-x64` (`windows-2025`) of `v1.6.0` tagged-commit `main` push CI https://github.com/mkduncan/Media-Player/actions/runs/50235267132 (Job `154939109329`).
