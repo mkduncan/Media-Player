@@ -497,6 +497,178 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public void LibVlcPlayback_SidecarSubtitles_MatchesV160AutoDetect_AndLoadsNoneWhenDisabled()
+		{
+			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();
+			Assert.False(string.IsNullOrWhiteSpace(ffmpegExe), "ffmpeg.exe must be available on PATH.");
+
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_sidecar_{Guid.NewGuid():N}");
+			var mediaDir = Path.Combine(tempDir, "media");
+			var subsDir = Path.Combine(mediaDir, "Subs");
+			var dataOn = Path.Combine(tempDir, "data_on");
+			var dataOff = Path.Combine(tempDir, "data_off");
+			var clipPath = Path.Combine(mediaDir, "clip.mkv");
+			Directory.CreateDirectory(subsDir);
+			Directory.CreateDirectory(dataOn);
+			Directory.CreateDirectory(dataOff);
+
+			try
+			{
+				var psi = new ProcessStartInfo
+				{
+					FileName = ffmpegExe,
+					UseShellExecute = false,
+					RedirectStandardError = true,
+					CreateNoWindow = true
+				};
+				foreach (var arg in new[]
+				{
+					"-y", "-hide_banner", "-loglevel", "error",
+					"-f", "lavfi", "-i", "testsrc=size=160x120:rate=5:duration=8",
+					"-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+					"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+					"-c:a", "aac", "-shortest",
+					clipPath
+				})
+				{
+					psi.ArgumentList.Add(arg);
+				}
+				using (var proc = Process.Start(psi)!)
+				{
+					var err = proc.StandardError.ReadToEnd();
+					Assert.True(proc.WaitForExit(30_000), "ffmpeg timed out.");
+					Assert.True(proc.ExitCode == 0 && File.Exists(clipPath), $"ffmpeg failed: {err}");
+				}
+
+				const string srtBody = "1\n00:00:00,000 --> 00:00:05,000\nLine one\n";
+				const string ssaBody =
+					"[Script Info]\nScriptType: v4.00\nPlayResX: 384\nPlayResY: 288\n\n" +
+					"[V4 Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, TertiaryColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, AlphaLevel, Encoding\n" +
+					"Style: Default,Arial,20,16777215,0,0,0,0,0,1,2,2,2,10,10,10,0,1\n\n" +
+					"[Events]\nFormat: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n" +
+					"Dialogue: Marked=0,0:00:00.00,0:00:05.00,Default,,0000,0000,0000,,Line ssa\n";
+
+				File.WriteAllText(Path.Combine(mediaDir, "clip.srt"), srtBody);
+				File.WriteAllText(Path.Combine(mediaDir, "clip.en.srt"), srtBody);
+				File.WriteAllText(Path.Combine(subsDir, "clip.srt"), srtBody);
+				File.WriteAllText(Path.Combine(mediaDir, "clip.ssa"), ssaBody);
+
+				static List<MediaTrackInfo> WaitAndCollectStableTracks(IPlaybackBackend backend, int expectedMin, int timeoutMs = 4_000)
+				{
+					var dl = Environment.TickCount64 + timeoutMs;
+					List<MediaTrackInfo> last = new();
+					int stableTicks = 0;
+					while (Environment.TickCount64 < dl)
+					{
+						var cur = backend.GetSubtitleTracks().Where(t => t.Id >= 0).ToList();
+						if (cur.Count == last.Count && cur.Count >= expectedMin)
+						{
+							stableTicks++;
+							if (stableTicks >= 10) return cur; // stable for ~400 ms
+						}
+						else
+						{
+							stableTicks = 0;
+							last = cur;
+						}
+						Application.DoEvents();
+						Thread.Sleep(40);
+					}
+					return backend.GetSubtitleTracks().Where(t => t.Id >= 0).ToList();
+				}
+
+				static string FormatTracks(IEnumerable<MediaTrackInfo> tracks) =>
+					string.Join(", ", tracks.Select(t => $"{t.Id}:'{t.Name}'"));
+
+				// 1. 1.6.0 behaviour: LibVLC default sidecar autodetection (no :no-sub-autodetect-file, no manual AddSubtitleFile).
+				List<MediaTrackInfo> v160Tracks = new();
+				LibVLCSharp.Shared.Core.Initialize();
+				using (var libVlc = new LibVLCSharp.Shared.LibVLC(VlcMediaOptions.BuildLibVlcStartupArguments(AudioNormalizationMode.None)))
+				using (var v160Backend = new LibVlcPlaybackBackend(libVlc))
+				{
+					Assert.True(v160Backend.OpenAndPlay(clipPath, Array.Empty<string>(), 1.0f, 0));
+					Assert.True(WaitUntil(() => v160Backend.IsPlaying, 15_000));
+					v160Tracks = WaitAndCollectStableTracks(v160Backend, expectedMin: 4, timeoutMs: 3_000);
+					v160Backend.Stop();
+				}
+
+				// 2. Current behaviour with AutoLoadSidecarSubtitles = true (default).
+				List<MediaTrackInfo> currentOnTracks = new();
+				using (var scopeOn = AppPaths.OverrideDataDirectoryForTests(dataOn))
+				{
+					StaTestHelper.Run(() =>
+					{
+						using var form = new MainForm();
+						form.Show();
+						try
+						{
+							Assert.True(WaitUntil(() => !form.IsDisposed && form.IsReady, 60_000));
+							Assert.True(form.AutoLoadSidecarSubtitlesForTests);
+							form.SetPlaylistForTests(new[]
+							{
+								new VideoFileInfo { FilePath = clipPath, Filename = "clip.mkv", Directory = mediaDir, DurationMs = 8_000 }
+							});
+							StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+							var backend = form.PlaybackBackendForTests!;
+							backend.Volume = 0;
+							Assert.True(WaitUntil(() => backend.IsPlaying, 15_000));
+							currentOnTracks = WaitAndCollectStableTracks(backend, expectedMin: 4, timeoutMs: 3_000);
+						}
+						finally
+						{
+							if (!form.IsDisposed) form.Close();
+							Application.DoEvents();
+						}
+					});
+				}
+
+				// 3. Current behaviour with AutoLoadSidecarSubtitles = false -> must load 0 sidecars.
+				List<MediaTrackInfo> currentOffTracks = new();
+				using (var scopeOff = AppPaths.OverrideDataDirectoryForTests(dataOff))
+				{
+					new UserSettings { AutoLoadSidecarSubtitles = false }.Save();
+					StaTestHelper.Run(() =>
+					{
+						using var form = new MainForm();
+						form.Show();
+						try
+						{
+							Assert.True(WaitUntil(() => !form.IsDisposed && form.IsReady, 60_000));
+							Assert.False(form.AutoLoadSidecarSubtitlesForTests);
+							form.SetPlaylistForTests(new[]
+							{
+								new VideoFileInfo { FilePath = clipPath, Filename = "clip.mkv", Directory = mediaDir, DurationMs = 8_000 }
+							});
+							StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+							var backend = form.PlaybackBackendForTests!;
+							backend.Volume = 0;
+							Assert.True(WaitUntil(() => backend.IsPlaying, 15_000));
+							Thread.Sleep(600);
+							Application.DoEvents();
+							currentOffTracks = backend.GetSubtitleTracks().Where(t => t.Id >= 0).ToList();
+						}
+						finally
+						{
+							if (!form.IsDisposed) form.Close();
+							Application.DoEvents();
+						}
+					});
+				}
+
+				Assert.True(currentOffTracks.Count == 0,
+					$"Expected 0 subtitle tracks when AutoLoadSidecarSubtitles=false, got {currentOffTracks.Count} [{FormatTracks(currentOffTracks)}].");
+				Assert.True(currentOnTracks.Count >= v160Tracks.Count,
+					$"Sidecar regression vs 1.6.0: 1.6.0 loaded {v160Tracks.Count} [{FormatTracks(v160Tracks)}], current (on) loaded {currentOnTracks.Count} [{FormatTracks(currentOnTracks)}].");
+				Assert.True(currentOnTracks.Count == 4,
+					$"Expected exact 4 unique sidecar tracks (clip.srt, clip.en.srt, Subs/clip.srt, clip.ssa), got {currentOnTracks.Count} [{FormatTracks(currentOnTracks)}] (1.6.0 loaded {v160Tracks.Count} [{FormatTracks(v160Tracks)}]).");
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, true); } catch { }
+			}
+		}
+
+		[Fact]
 		public void LibVlcPlayback_FrameStep_MatchesConsecutiveFfmpegExtractedFrames()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();
