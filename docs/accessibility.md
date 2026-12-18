@@ -4,10 +4,10 @@ This document records the accessibility checks, keyboard navigation coverage, co
 
 ## Automated Checks (`tests/MediaPlayer.Tests`)
 
-1. **Theme & live-control WCAG contrast verification** (`IconRendererTests.ThemePalette_MeetsWcagContrastTargetsInEveryTheme`, `RobustnessAndAccessibilityTests.MainForm_LiveControlColorsPanelsAndTabOrder_MeetAccessibilityRequirements`):
-   - Verified across all five themes (**Dark**, **Light**, **Cyberpunk**, **Retro**, and **Frost**):
-     - Theme palette text foregrounds and live constructed `MainForm` controls (FFmpeg notice banner, playlist filter box, status strip label, Keyboard Shortcuts group headers via `MainForm.GetShortcutGroupHeaderColors`) meet **WCAG AA >= 4.5:1**.
-     - Active-mode icon accents and primary transport glyphs meet **WCAG 1.4.11 >= 3.0:1**.
+1. **Theme & live-control WCAG 2.2 contrast verification** (`IconRendererTests.ThemePalette_MeetsWcagContrastTargetsInEveryTheme`, `RobustnessAndAccessibilityTests.MainForm_LiveControlColorsPanelsAndTabOrder_MeetAccessibilityRequirements`):
+   - Verified across all five themes (**Dark**, **Light**, **Cyberpunk**, **Retro**, and **Frost**) using an independent WCAG 2.2 relative-luminance formula (`0.04045` sRGB threshold, cross-checked against `ThemeManager.ContrastRatio` within `1e-9`):
+     - Normal text surfaces (including `Foreground` on `Background`/`MenuBackground`/`ToolbarBackground`/`ControlBackground`/`ListBackground`/`InputBackground`, `ButtonForeground`/`ControlBackground`, `HighlightText`/`Highlight`, hover/selection blends, FFmpeg notice banner, playlist filter box, status strip label, Keyboard Shortcuts group headers, and live `ManageBookmarksForm` controls) meet **WCAG 2.2 AA >= 4.5:1** *(inactive/disabled text is exempt under SC 1.4.3)*.
+     - Large text, active-mode icon accents, `ProgressBar`, input borders, and primary transport glyphs meet **WCAG 2.2 >= 3.0:1**.
 2. **Keyboard Shortcuts dialog** (`RobustnessAndAccessibilityTests.KeyboardShortcutsDialog_RendersAllGroupsAndShortcutsWithAccessibleContrast`, `KeyboardShortcuts_ListsAllDocumentedShortcutsWithoutDuplicates_AndMatchesReadmeTable`):
    - Constructs `MainForm.CreateKeyboardShortcutsDialog` for every `UITheme`, verifies **>= 4.5:1** contrast on every group header and shortcut row, verifies the list exposes a non-empty `AccessibleName`, and checks one-to-one parity between `MainForm.KeyboardShortcuts` and the `README.md` table.
 3. **Interactive control accessible names, named panels, and tab order**:

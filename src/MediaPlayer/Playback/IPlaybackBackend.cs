@@ -98,6 +98,7 @@ namespace MediaPlayer
 		private readonly object _mediaLock = new();
 		private PictureAdjustments _activePicture = new();
 		private VideoDeinterlaceMode? _appliedDeinterlaceMode;
+		private bool _deinterlacePinnedOnPlayer;
 		private EqualizerSettings _activeEqualizerSettings = new();
 		private Equalizer? _activeEqualizer;
 		private bool _lastEqualizerApplySucceeded;
@@ -107,6 +108,7 @@ namespace MediaPlayer
 		internal bool IsPictureAdjustEnabledForTests => !_activePicture.IsDefault;
 		internal Equalizer? ActiveEqualizerForTests => _activeEqualizer;
 		internal bool LastEqualizerApplySucceededForTests => _lastEqualizerApplySucceeded;
+		internal bool IsDeinterlacePinnedOnPlayer => _deinterlacePinnedOnPlayer;
 
 		public LibVlcPlaybackBackend(LibVLC libVlc, Func<IntPtr>? getVideoWindowHandle = null)
 		{
@@ -254,14 +256,34 @@ namespace MediaPlayer
 			ApplyActiveDeinterlaceCore();
 		}
 
-		private void ApplyActiveDeinterlaceCore()
+		private void ApplyActiveDeinterlaceCore(bool hasOrOpeningMedia = false)
 		{
 			if (_disposed) return;
 			var mode = _activePicture.DeinterlaceMode;
-			if (_appliedDeinterlaceMode == mode) return;
+			if (_appliedDeinterlaceMode == mode && !(mode == VideoDeinterlaceMode.Off && hasOrOpeningMedia && !_deinterlacePinnedOnPlayer))
+			{
+				return;
+			}
 			try
 			{
+				// LibVLC 3.0.x's libvlc_video_set_deinterlace(mp, psz_mode) only supports forced-on
+				// filter names or NULL (forced-off); passing "auto" leaves deinterlacing unchanged,
+				// and per-media :deinterlace=-1/0 options do not override a player-level pin set by
+				// SetDeinterlace. Keep a fresh player unpinned (inheriting --deinterlace=-1 from
+				// LibVLC) until Off or an explicit filter mode actually plays; when returning to Auto
+				// after pinning, MainForm reinitializes the player engine.
+				if (mode == VideoDeinterlaceMode.Auto)
+				{
+					_appliedDeinterlaceMode = mode;
+					return;
+				}
+				if (mode == VideoDeinterlaceMode.Off && !hasOrOpeningMedia && !HasMedia && !_deinterlacePinnedOnPlayer)
+				{
+					_appliedDeinterlaceMode = mode;
+					return;
+				}
 				_player.SetDeinterlace(VideoDeinterlaceModes.ToVlcMode(mode));
+				_deinterlacePinnedOnPlayer = true;
 				_appliedDeinterlaceMode = mode;
 			}
 			catch (Exception ex)
@@ -480,10 +502,10 @@ namespace MediaPlayer
 			{
 				media.AddOption(opt);
 			}
-			_appliedDeinterlaceMode = _activePicture.DeinterlaceMode;
 			try
 			{
 				_player.Media = media;
+				ApplyActiveDeinterlaceCore(hasOrOpeningMedia: true);
 				_player.SetRate(rate);
 				_player.Volume = volume;
 				if (!_player.Play())

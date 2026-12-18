@@ -376,7 +376,7 @@ namespace MediaPlayer.Tests
 			}
 		}
 
-		private static void GenerateFrameIndexedClip(string ffmpegExe, string clipPath, int width, int height, int fps, int frameCount)
+		internal static void GenerateFrameIndexedClip(string ffmpegExe, string clipPath, int width, int height, int fps, int frameCount, int gop = -1)
 		{
 			var psi = new ProcessStartInfo
 			{
@@ -392,7 +392,7 @@ namespace MediaPlayer.Tests
 				"-f", "rawvideo", "-pix_fmt", "rgb24", "-s", $"{width}x{height}", "-r", fps.ToString(System.Globalization.CultureInfo.InvariantCulture), "-i", "pipe:0",
 				"-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
 				"-c:v", "libx264", "-preset", "ultrafast", "-crf", "10", "-pix_fmt", "yuv420p",
-				"-bf", "0", "-g", fps.ToString(System.Globalization.CultureInfo.InvariantCulture), "-keyint_min", fps.ToString(System.Globalization.CultureInfo.InvariantCulture),
+				"-bf", "0", "-g", (gop > 0 ? gop : fps).ToString(System.Globalization.CultureInfo.InvariantCulture), "-keyint_min", (gop > 0 ? gop : fps).ToString(System.Globalization.CultureInfo.InvariantCulture),
 				"-c:a", "aac", "-shortest",
 				clipPath
 			})
@@ -435,7 +435,7 @@ namespace MediaPlayer.Tests
 			Assert.True(proc.ExitCode == 0 && File.Exists(clipPath), $"ffmpeg failed ({proc.ExitCode}): {err}");
 		}
 
-		private static List<byte[]> ExtractReferenceFrameLuma(string ffmpegExe, string clipPath, string refDir, int expectedWidth, int expectedHeight)
+		internal static List<byte[]> ExtractReferenceFrameLuma(string ffmpegExe, string clipPath, string refDir, int expectedWidth, int expectedHeight)
 		{
 			Directory.CreateDirectory(refDir);
 			var pattern = Path.Combine(refDir, "ref_%04d.png");
@@ -464,7 +464,7 @@ namespace MediaPlayer.Tests
 			return frames;
 		}
 
-		private static byte[] ReadPngLuma(string pngPath, int expectedWidth, int expectedHeight)
+		internal static byte[] ReadPngLuma(string pngPath, int expectedWidth, int expectedHeight)
 		{
 			using var fs = new FileStream(pngPath, FileMode.Open, FileAccess.Read, FileShare.Read);
 			using var raw = new Bitmap(fs);
@@ -497,7 +497,7 @@ namespace MediaPlayer.Tests
 			}
 		}
 
-		private static (int Index, double BestMad, double SecondBestMad) FindBestMatchingFrame(byte[] snapshotLuma, IReadOnlyList<byte[]> refFrames)
+		internal static (int Index, double BestMad, double SecondBestMad) FindBestMatchingFrame(byte[] snapshotLuma, IReadOnlyList<byte[]> refFrames)
 		{
 			int bestIdx = -1;
 			double bestMad = double.MaxValue;
