@@ -158,7 +158,7 @@ Requires Windows 10 (1809+, x64; Windows 11 x64 is expected to work but untested
 # Build (warnings are errors)
 dotnet build MediaPlayer.sln
 
-# Run the full test suite (420 test methods / 589 test cases, 0 skipped)
+# Run the full test suite (421 test methods / 590 test cases, 0 skipped)
 dotnet test MediaPlayer.sln
 
 # Run unit/UI/database tests without cached ONNX models, 25k UI scale, or exe smoke launches
@@ -247,7 +247,7 @@ See [SECURITY.md](SECURITY.md) for private vulnerability reporting ([GitHub Secu
 
 ## Development Approach
 
-The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Changes are validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`, `AnalysisLevel=latest`, `CheckForOverflowUnderflow`), xUnit test runs with 0 skipped tests (`420` test methods / `589` test cases, `0` skipped), `FaceEval` accuracy floor checks (`21/21` on `windows-2025`), live NuGet vulnerability auditing (`0` advisories), CodeQL static analysis (`0` open alerts), clean-profile Windows UI Automation verification (`windows-2025`, 4 sessions including a forced high-contrast session and a 3-chapter keyboard session with `ALL_UIA_CHECKS_PASSED=True`, [`tools/Test-CleanProfileUia.ps1`](tools/Test-CleanProfileUia.ps1)) recorded in [docs/manual-testing.md](docs/manual-testing.md), and 6-job Stryker.NET mutation testing across the 12 core non-UI source files ([`docs/mutation-equivalents.md`](docs/mutation-equivalents.md)). Every CI and local verification record (with per-commit coverage, mutation scores, and workflow run URLs) is logged in [docs/VERIFICATION.md](docs/VERIFICATION.md).
+The repository owner designs, specifies, reviews, and verifies the application and directs AI coding agents through implementation using the engineering conventions and invariants in [AGENTS.md](AGENTS.md). Changes are validated against strict compiler/analyzer settings (`TreatWarningsAsErrors`, `AnalysisLevel=latest`, `CheckForOverflowUnderflow`), xUnit test runs with 0 skipped tests (`421` test methods / `590` test cases, `0` skipped), `FaceEval` accuracy floor checks (`21/21` on `windows-2025`), live NuGet vulnerability auditing (`0` advisories), CodeQL static analysis (`0` open alerts), clean-profile Windows UI Automation verification (`windows-2025`, 4 sessions including a forced high-contrast session and a 3-chapter keyboard session with `ALL_UIA_CHECKS_PASSED=True`, [`tools/Test-CleanProfileUia.ps1`](tools/Test-CleanProfileUia.ps1)) recorded in [docs/manual-testing.md](docs/manual-testing.md), and 6-job Stryker.NET mutation testing across the 12 core non-UI source files ([`docs/mutation-equivalents.md`](docs/mutation-equivalents.md)). Every CI and local verification record (with per-commit coverage, mutation scores, and workflow run URLs) is logged in [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 ## License
 
