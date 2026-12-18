@@ -97,6 +97,7 @@ namespace MediaPlayer
 		private Media? _currentMedia;
 		private readonly object _mediaLock = new();
 		private PictureAdjustments _activePicture = new();
+		private VideoDeinterlaceMode? _appliedDeinterlaceMode;
 		private EqualizerSettings _activeEqualizerSettings = new();
 		private Equalizer? _activeEqualizer;
 		private bool _lastEqualizerApplySucceeded;
@@ -250,6 +251,23 @@ namespace MediaPlayer
 			if (_disposed) return;
 			_activePicture = (adjustments ?? new PictureAdjustments()).CloneSanitized();
 			ApplyActivePictureCore();
+			ApplyActiveDeinterlaceCore();
+		}
+
+		private void ApplyActiveDeinterlaceCore()
+		{
+			if (_disposed) return;
+			var mode = _activePicture.DeinterlaceMode;
+			if (_appliedDeinterlaceMode == mode) return;
+			try
+			{
+				_player.SetDeinterlace(VideoDeinterlaceModes.ToVlcMode(mode));
+				_appliedDeinterlaceMode = mode;
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Debug, $"Apply deinterlace mode '{mode}': {ex.Message}");
+			}
 		}
 
 		private void ApplyActivePictureCore()
@@ -462,6 +480,7 @@ namespace MediaPlayer
 			{
 				media.AddOption(opt);
 			}
+			_appliedDeinterlaceMode = _activePicture.DeinterlaceMode;
 			try
 			{
 				_player.Media = media;

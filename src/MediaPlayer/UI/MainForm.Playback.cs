@@ -379,6 +379,7 @@ namespace MediaPlayer
 			await RunPlaybackActionAsync(async () =>
 			{
 				_lastPlayedToolsFilePath = null;
+				_activeFileBookmarks.Clear();
 				ResetPerFilePlaybackTools();
 				await StopAndDisposeCurrentMediaAsync();
 				SetStatus("Stopped");
@@ -641,6 +642,7 @@ namespace MediaPlayer
 				{
 					options.Add($":start-time={(resumeMs / 1000.0).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}");
 				}
+				options.AddRange(VlcMediaOptions.GetDeinterlaceOptions(_pictureAdjustments.DeinterlaceMode));
 				var volume = _isMuted ? 0 : _volumeBar.Value;
 				var rate = _playbackRate;
 				var backend = _playbackBackend;
@@ -678,6 +680,7 @@ namespace MediaPlayer
 				}
 				TryApplyPendingResumePosition();
 				SyncChaptersMenuVisibility();
+				await RefreshActiveBookmarksAsync(file.FilePath).ConfigureAwait(true);
 				SetStatus(resumeMs > 0 ? $"Resuming {file.Filename} at {VideoFileInfo.FormatTime(resumeMs)}" : $"Playing: {file.Filename}");
 				UpdateWindowTitle();
 				ResetPlaybackUiCache();
@@ -1657,6 +1660,169 @@ namespace MediaPlayer
 			RequestSaveUserSettings();
 		}
 
+		internal VideoDeinterlaceMode DeinterlaceModeForTests => _pictureAdjustments.DeinterlaceMode;
+		internal IReadOnlyList<VideoBookmark> ActiveFileBookmarksForTests => _activeFileBookmarks;
+		internal ToolStripMenuItem BookmarksMenuForTests => _bookmarksMenu;
+		internal ToolStripMenuItem DeinterlaceMenuForTests => _deinterlaceMenu;
+		internal void SetDeinterlaceModeForTests(VideoDeinterlaceMode mode) => SetDeinterlaceMode(mode);
+		internal Task<VideoBookmark?> AddBookmarkForTestsAsync(string? name, long positionMs) => AddBookmarkCoreAsync(name, positionMs);
+		internal Task JumpToBookmarkForTestsAsync(VideoBookmark bookmark) => JumpToBookmarkAsync(bookmark);
+		internal Task RefreshActiveBookmarksForTestsAsync(string? filePath) => RefreshActiveBookmarksAsync(filePath);
+
+		private void SetDeinterlaceMode(VideoDeinterlaceMode mode)
+		{
+			_pictureAdjustments.DeinterlaceMode = Enum.IsDefined(mode) ? mode : VideoDeinterlaceMode.Off;
+			_playbackBackend?.ApplyPictureAdjustments(_pictureAdjustments);
+			SetStatus($"Deinterlace: {VideoDeinterlaceModes.ToLabel(_pictureAdjustments.DeinterlaceMode)}");
+			RequestSaveUserSettings();
+		}
+
+		private void CycleDeinterlaceMode()
+		{
+			var all = VideoDeinterlaceModes.All;
+			int idx = 0;
+			for (int i = 0; i < all.Count; i++)
+			{
+				if (all[i] == _pictureAdjustments.DeinterlaceMode)
+				{
+					idx = (i + 1) % all.Count;
+					break;
+				}
+			}
+			SetDeinterlaceMode(all[idx]);
+		}
+
+		private void PopulateDeinterlaceMenu()
+		{
+			_deinterlaceMenu.DropDownItems.Clear();
+			foreach (var mode in VideoDeinterlaceModes.All)
+			{
+				var target = mode;
+				var label = VideoDeinterlaceModes.ToLabel(mode);
+				_deinterlaceMenu.DropDownItems.Add(new ToolStripMenuItem(label, null, (_, __) => SetDeinterlaceMode(target))
+				{
+					Checked = _pictureAdjustments.DeinterlaceMode == mode,
+					AccessibleName = label
+				});
+			}
+		}
+
+		private async Task RefreshActiveBookmarksAsync(string? filePath)
+		{
+			if (_playlistDatabase == null || string.IsNullOrWhiteSpace(filePath))
+			{
+				_activeFileBookmarks = new List<VideoBookmark>();
+				return;
+			}
+			var loaded = await _playlistDatabase.GetBookmarksAsync(filePath).ConfigureAwait(true);
+			if (string.Equals(_activeMediaFilePath, filePath, StringComparison.OrdinalIgnoreCase))
+			{
+				_activeFileBookmarks = loaded;
+			}
+		}
+
+		private void PopulateBookmarksMenu()
+		{
+			_bookmarksMenu.DropDownItems.Clear();
+			bool hasMedia = _playbackBackend != null && _playbackBackend.HasMedia && !string.IsNullOrWhiteSpace(_activeMediaFilePath);
+			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem("Add Bookmark...", null, async (_, __) => await PromptAddBookmarkAsync())
+			{
+				Enabled = hasMedia,
+				ShortcutKeyDisplayString = "Ctrl+D",
+				AccessibleName = "Add Bookmark..."
+			});
+			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem("Manage Bookmarks...", null, (_, __) => ShowManageBookmarksDialog())
+			{
+				Enabled = hasMedia,
+				ShortcutKeyDisplayString = "Ctrl+Shift+B",
+				AccessibleName = "Manage Bookmarks..."
+			});
+			_bookmarksMenu.DropDownItems.Add(new ToolStripSeparator());
+			if (!hasMedia)
+			{
+				_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem("(No active media)") { Enabled = false });
+				return;
+			}
+			if (_activeFileBookmarks.Count == 0)
+			{
+				_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem("(No bookmarks)") { Enabled = false });
+				return;
+			}
+			foreach (var bm in _activeFileBookmarks)
+			{
+				var target = bm;
+				var label = BookmarkHelper.FormatMenuLabel(bm);
+				_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(label.Replace("&", "&&"), null, async (_, __) => await JumpToBookmarkAsync(target))
+				{
+					AccessibleName = label
+				});
+			}
+		}
+
+		private async Task PromptAddBookmarkAsync()
+		{
+			var backend = _playbackBackend;
+			var filePath = _activeMediaFilePath;
+			if (backend == null || !backend.HasMedia || string.IsNullOrWhiteSpace(filePath) || _playlistDatabase == null)
+			{
+				SetStatus("Open a video before adding a bookmark");
+				return;
+			}
+			long posMs = Math.Max(0L, ReportedPlaybackTimeMsForTests);
+			var defaultName = BookmarkHelper.FormatDefaultName(posMs);
+			var entered = ManageBookmarksForm.PromptBookmarkName(this, defaultName, _themeColors);
+			if (entered == null) return;
+			await AddBookmarkCoreAsync(entered, posMs).ConfigureAwait(true);
+		}
+
+		private async Task<VideoBookmark?> AddBookmarkCoreAsync(string? name, long positionMs)
+		{
+			var filePath = _activeMediaFilePath;
+			if (string.IsNullOrWhiteSpace(filePath) || _playlistDatabase == null) return null;
+			var added = await _playlistDatabase.AddBookmarkAsync(filePath, name, positionMs).ConfigureAwait(true);
+			if (added != null)
+			{
+				await RefreshActiveBookmarksAsync(filePath).ConfigureAwait(true);
+				SetStatus($"Added bookmark: {added.Name} ({VideoFileInfo.FormatTime(added.PositionMs)})");
+			}
+			return added;
+		}
+
+		private void ShowManageBookmarksDialog()
+		{
+			var filePath = _activeMediaFilePath;
+			if (_playbackBackend == null || !_playbackBackend.HasMedia || string.IsNullOrWhiteSpace(filePath) || _playlistDatabase == null)
+			{
+				SetStatus("Open a video before managing bookmarks");
+				return;
+			}
+			using var dialog = new ManageBookmarksForm(
+				_playlistDatabase,
+				filePath,
+				_themeColors,
+				bm => JumpToBookmarkAsync(bm),
+				() => _ = RefreshActiveBookmarksAsync(filePath));
+			dialog.Owner = this;
+			dialog.ShowDialog(this);
+			_ = RefreshActiveBookmarksAsync(filePath);
+		}
+
+		private Task JumpToBookmarkAsync(VideoBookmark bookmark) =>
+			RunPlaybackActionAsync(async () =>
+			{
+				var backend = _playbackBackend;
+				if (backend == null || !backend.HasMedia) return;
+				long targetMs = Math.Max(0L, bookmark.PositionMs);
+				var length = backend.Length;
+				if (length > 0 && targetMs > length) targetMs = length;
+				ClearPausedFrameStepOffset();
+				backend.Time = targetMs;
+				_lastKnownPositionMs = targetMs;
+				UpdatePlaybackUi();
+				SetStatus($"Jumped to bookmark: {bookmark.Name} ({VideoFileInfo.FormatTime(targetMs)})");
+				await Task.CompletedTask;
+			});
+
 		internal static string DescribeDisplayMode(VideoDisplayMode mode) => mode switch
 		{
 			VideoDisplayMode.FitFrame => "Fit to window",
@@ -1894,6 +2060,9 @@ namespace MediaPlayer
 				case Keys.Z:
 					ToggleZoomToFill();
 					break;
+				case Keys.D:
+					CycleDeinterlaceMode();
+					break;
 				case Keys.E:
 					_ = StepFrameAsync();
 					break;
@@ -1926,6 +2095,12 @@ namespace MediaPlayer
 					break;
 				case Keys.Shift | Keys.D:
 					ResetDelays();
+					break;
+				case Keys.Control | Keys.D:
+					_ = PromptAddBookmarkAsync();
+					break;
+				case Keys.Control | Keys.Shift | Keys.B:
+					ShowManageBookmarksDialog();
 					break;
 				default:
 					handled = false;

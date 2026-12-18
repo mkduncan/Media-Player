@@ -969,11 +969,12 @@ function Test-PlaybackSubmenuByKeyboard {
     [void]$exclude.Add($pbPopup.Hwnd)
     $subPopup = $null
     $subDl = [DateTime]::UtcNow.AddSeconds(5)
+    $allExpectedChildren = @($ExpectedChildNames) + @($ExpectedDisabledChildNames)
     while ([DateTime]::UtcNow -lt $subDl) {
         $popups = @(Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $exclude)
         $subPopup = $popups | Where-Object {
             $nList = $_.Names
-            @($ExpectedChildNames | Where-Object { $nList -contains $_ }).Count -gt 0
+            @($allExpectedChildren | Where-Object { $nList -contains $_ }).Count -gt 0
         } | Select-Object -First 1
         if ($subPopup) { break }
         Start-Sleep -Milliseconds 100
@@ -1140,7 +1141,7 @@ try {
     if (-not $picSoundMenuItem -or -not $picSoundMenuItem.Current.IsEnabled -or -not $picSoundMenuItem.Current.IsKeyboardFocusable) {
         throw "Playback > 'Picture & Sound...' missing, disabled, or not keyboard focusable."
     }
-    foreach ($toolMenuName in @('Frame Step', 'Save Still Frame', 'Set Still Frame Folder...', 'A-B Repeat', 'Timing & Delay', 'Subtitles')) {
+    foreach ($toolMenuName in @('Frame Step', 'Save Still Frame', 'Set Still Frame Folder...', 'A-B Repeat', 'Timing & Delay', 'Bookmarks', 'Subtitles', 'Deinterlace')) {
         $tm = Find-MenuItemInProcess -MainEl $main1 -TopMenuItem $playbackTop -MainHwnd $hwnd1 -ProcessId $p1.Id -TargetName $toolMenuName
         if (-not $tm -or -not $tm.Current.IsEnabled -or -not $tm.Current.IsKeyboardFocusable) {
             throw "Playback > '$toolMenuName' missing, disabled, or not keyboard focusable."
@@ -1176,6 +1177,8 @@ try {
     Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'A-B Repeat' -ExpectedChildNames @('Mark A', 'Mark B', 'Clear A-B Repeat') -SessionLabel 'S1'
     Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Timing & Delay' -ExpectedChildNames @('Subtitle Delay -50 ms', 'Subtitle Delay +50 ms', 'Audio Delay -50 ms', 'Audio Delay +50 ms', 'Reset Delays') -SessionLabel 'S1'
     Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Subtitles' -ExpectedChildNames @('Auto-Load Sidecar Subtitles') -ExpectedDisabledChildNames @('Load Subtitle File...') -SessionLabel 'S1'
+    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Deinterlace' -ExpectedChildNames @('Off', 'Auto', 'Blend', 'Bob', 'Yadif', 'Yadif 2x') -SessionLabel 'S1'
+    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Bookmarks' -ExpectedChildNames @() -ExpectedDisabledChildNames @('Add Bookmark...', 'Manage Bookmarks...') -SessionLabel 'S1'
 
     $playEl.SetFocus()
     $playFocusDeadline = (Get-Date).AddMilliseconds(1500)
@@ -1251,6 +1254,7 @@ try {
         'Gamma',
         'Crop preset',
         'Zoom to fill',
+        'Deinterlace mode',
         'Enable Equalizer',
         'Equalizer preset',
         'Equalizer preamp',
@@ -1282,7 +1286,7 @@ try {
     [void][UiaWin32Helper]::SetForegroundWindow($picDlgWin.Hwnd)
     Start-Sleep -Milliseconds 100
     $picSoundFocusCount = 0
-    $tabReachedControls = @('Crop preset', 'Zoom to fill')
+    $tabReachedControls = @('Crop preset', 'Zoom to fill', 'Deinterlace mode')
     $tabReachedVerified = New-Object System.Collections.Generic.List[string]
     foreach ($fn in $requiredPicSoundControls) {
         $ft = $picSoundFocusables[$fn]
@@ -1344,17 +1348,17 @@ try {
     }
 
     $userVer = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('PRAGMA user_version').fetchone()[0])")
-    if ($userVer -ne 5) {
-        throw "Expected playlist.db user_version == 5, got $userVer."
+    if ($userVer -ne 6) {
+        throw "Expected playlist.db user_version == 6, got $userVer."
     }
-    $posTableExists = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM sqlite_master WHERE type=? AND name=?', ('table', 'PlaybackPositions')).fetchone()[0])")
-    if ($posTableExists -ne 1) {
-        throw "Expected PlaybackPositions table in playlist.db."
+    $posTableExists = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM sqlite_master WHERE type=? AND name IN (?, ?)', ('table', 'PlaybackPositions', 'Bookmarks')).fetchone()[0])")
+    if ($posTableExists -ne 2) {
+        throw "Expected PlaybackPositions and Bookmarks tables in playlist.db (found $posTableExists)."
     }
 
     $s1Settings = Get-Content -Path $s1SettingsPath -Encoding UTF8 | ConvertFrom-Json
-    if ([string]$s1Settings.SettingsVersion -ne '8') {
-        throw "Expected SettingsVersion == '8', got '$($s1Settings.SettingsVersion)'."
+    if ([string]$s1Settings.SettingsVersion -ne '9') {
+        throw "Expected SettingsVersion == '9', got '$($s1Settings.SettingsVersion)'."
     }
     if ($s1Settings.ResumePlayback -ne $true) {
         throw "Expected ResumePlayback=true on fresh first run."
@@ -1753,6 +1757,58 @@ try {
         throw "[S4] Expected elapsed time label to advance by >= 1s after 6 E frame steps at 5 fps (before=$elBeforeStep, after=$elAfterStep)."
     }
     Write-UiaLog "[S4] Frame step keyboard shortcut (E) verified via status bar and elapsed time ($elBeforeStep -> $elAfterStep s)"
+
+    # 5) Exercise 1.8.0 Deinterlace (D shortcut + menu) and Bookmarks (Ctrl+D add + Enter, Bookmarks submenu, Ctrl+Shift+B dialog + Esc).
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4)
+    $stopBtn4.SetFocus()
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendKey(0x44) # D -> Auto
+    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Deinterlace: Auto' -Context 'D deinterlace Auto')
+    [UiaWin32Helper]::SendKey(0x44) # D -> Blend
+    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Deinterlace: Blend' -Context 'D deinterlace Blend')
+    Write-UiaLog "[S4] Deinterlace keyboard shortcut (D) verified via status bar"
+
+    [UiaWin32Helper]::SendCtrlKey(0x44) # Ctrl+D -> Add Bookmark dialog
+    $addBmWin = $null
+    $addBmDl = [DateTime]::UtcNow.AddSeconds(8)
+    while ([DateTime]::UtcNow -lt $addBmDl) {
+        $addBmWin = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4.Id) |
+            Where-Object { $_.Hwnd -ne $hwnd4 -and $_.Title -eq 'Add Bookmark' } |
+            Select-Object -First 1
+        if ($addBmWin) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $addBmWin) {
+        throw "[S4] Ctrl+D did not open 'Add Bookmark' dialog within 8s."
+    }
+    Start-Sleep -Milliseconds 120
+    [void][UiaWin32Helper]::SetForegroundWindow($addBmWin.Hwnd)
+    [UiaWin32Helper]::SendKey(0x0D) # Enter -> accept default bookmark name
+    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Added bookmark:' -Context 'Ctrl+D save bookmark')
+    Start-Sleep -Milliseconds 200
+    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd4 -PidVal $p4.Id -MainEl $main4 -SubmenuName 'Bookmarks' -ExpectedChildNames @('Add Bookmark...', 'Manage Bookmarks...') -SessionLabel 'S4'
+
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4)
+    $stopBtn4.SetFocus()
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendCtrlShiftKey(0x42) # Ctrl+Shift+B -> Manage Bookmarks dialog
+    $mgrBmWin = $null
+    $mgrBmDl = [DateTime]::UtcNow.AddSeconds(8)
+    while ([DateTime]::UtcNow -lt $mgrBmDl) {
+        $mgrBmWin = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4.Id) |
+            Where-Object { $_.Hwnd -ne $hwnd4 -and $_.Title -eq 'Manage Bookmarks' } |
+            Select-Object -First 1
+        if ($mgrBmWin) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $mgrBmWin) {
+        throw "[S4] Ctrl+Shift+B did not open 'Manage Bookmarks' dialog within 8s."
+    }
+    Start-Sleep -Milliseconds 120
+    [void][UiaWin32Helper]::SetForegroundWindow($mgrBmWin.Hwnd)
+    [UiaWin32Helper]::SendKey(0x1B) # Esc -> close Manage Bookmarks
+    Start-Sleep -Milliseconds 200
+    Write-UiaLog "[S4] Bookmarks keyboard flow (Ctrl+D, Bookmarks menu, Ctrl+Shift+B) verified"
 
     Close-Cleanly -Proc $p4 -Hwnd $hwnd4
     Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True"

@@ -12,7 +12,7 @@ namespace MediaPlayer
 {
 	public sealed class PlaylistDatabase : IDisposable
 	{
-		public const int CurrentSchemaVersion = 5;
+		public const int CurrentSchemaVersion = 6;
 
 		private readonly string _dbPath;
 		private SqliteConnection? _connection;
@@ -192,7 +192,15 @@ namespace MediaPlayer
 						PositionMs INTEGER NOT NULL DEFAULT 0,
 						DurationMs INTEGER NOT NULL DEFAULT 0,
 						UpdatedUtc TEXT NOT NULL
-					);";
+					);
+					CREATE TABLE IF NOT EXISTS Bookmarks (
+						Id INTEGER PRIMARY KEY AUTOINCREMENT,
+						FilePath TEXT NOT NULL,
+						Name TEXT NOT NULL,
+						PositionMs INTEGER NOT NULL DEFAULT 0,
+						CreatedUtc TEXT NOT NULL
+					);
+					CREATE INDEX IF NOT EXISTS idx_bookmarks_filepath ON Bookmarks(FilePath, PositionMs ASC);";
 				using (var posCmd = new SqliteCommand(createPlaybackPositions, _connection, txn)) posCmd.ExecuteNonQuery();
 
 				txn.Commit();
@@ -691,6 +699,85 @@ namespace MediaPlayer
 			RunLockedAsync("ClearAllPlaybackPositions", 0, conn =>
 			{
 				using var cmd = new SqliteCommand("DELETE FROM PlaybackPositions;", conn);
+				return cmd.ExecuteNonQuery();
+			}, CorruptionHandling.Recover);
+
+		// ----------------------------------------------------------------
+		// Persistent Per-File Bookmarks (schema v6+)
+		// ----------------------------------------------------------------
+
+		public Task<List<VideoBookmark>> GetBookmarksAsync(string filePath)
+		{
+			if (string.IsNullOrWhiteSpace(filePath)) return Task.FromResult(new List<VideoBookmark>());
+			return RunLockedAsync("GetBookmarks", new List<VideoBookmark>(), conn =>
+			{
+				var list = new List<VideoBookmark>();
+				using var cmd = new SqliteCommand(
+					"SELECT Id, FilePath, Name, PositionMs, CreatedUtc FROM Bookmarks WHERE FilePath = @FilePath ORDER BY PositionMs ASC, Id ASC;",
+					conn);
+				cmd.Parameters.AddWithValue("@FilePath", filePath);
+				using var reader = cmd.ExecuteReader();
+				while (reader.Read())
+				{
+					list.Add(new VideoBookmark(
+						reader.GetInt64(0),
+						reader.GetString(1),
+						reader.GetString(2),
+						reader.GetInt64(3),
+						reader.GetString(4)));
+				}
+				return list;
+			}, CorruptionHandling.Recover);
+		}
+
+		public Task<VideoBookmark?> AddBookmarkAsync(string filePath, string? name, long positionMs)
+		{
+			if (string.IsNullOrWhiteSpace(filePath)) return Task.FromResult<VideoBookmark?>(null);
+			long clampedPos = Math.Max(0L, positionMs);
+			string cleanName = BookmarkHelper.SanitizeName(name, clampedPos);
+			string now = DateTime.UtcNow.ToString("O");
+			return RunLockedAsync<VideoBookmark?>("AddBookmark", null, conn =>
+			{
+				using var cmd = new SqliteCommand(
+					"INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc) VALUES (@FilePath, @Name, @PositionMs, @CreatedUtc); SELECT last_insert_rowid();",
+					conn);
+				cmd.Parameters.AddWithValue("@FilePath", filePath);
+				cmd.Parameters.AddWithValue("@Name", cleanName);
+				cmd.Parameters.AddWithValue("@PositionMs", clampedPos);
+				cmd.Parameters.AddWithValue("@CreatedUtc", now);
+				long id = Convert.ToInt64(cmd.ExecuteScalar());
+				return new VideoBookmark(id, filePath, cleanName, clampedPos, now);
+			}, CorruptionHandling.Recover);
+		}
+
+		public Task<bool> RenameBookmarkAsync(long bookmarkId, string? newName)
+		{
+			var cleanName = BookmarkHelper.SanitizeOptionalName(newName);
+			if (bookmarkId <= 0 || string.IsNullOrEmpty(cleanName)) return Task.FromResult(false);
+			return RunLockedAsync("RenameBookmark", false, conn =>
+			{
+				using var cmd = new SqliteCommand("UPDATE Bookmarks SET Name = @Name WHERE Id = @Id;", conn);
+				cmd.Parameters.AddWithValue("@Name", cleanName);
+				cmd.Parameters.AddWithValue("@Id", bookmarkId);
+				return cmd.ExecuteNonQuery() > 0;
+			}, CorruptionHandling.Recover);
+		}
+
+		public Task<bool> DeleteBookmarkAsync(long bookmarkId)
+		{
+			if (bookmarkId <= 0) return Task.FromResult(false);
+			return RunLockedAsync("DeleteBookmark", false, conn =>
+			{
+				using var cmd = new SqliteCommand("DELETE FROM Bookmarks WHERE Id = @Id;", conn);
+				cmd.Parameters.AddWithValue("@Id", bookmarkId);
+				return cmd.ExecuteNonQuery() > 0;
+			}, CorruptionHandling.Recover);
+		}
+
+		public Task<int> ClearAllBookmarksAsync() =>
+			RunLockedAsync("ClearAllBookmarks", 0, conn =>
+			{
+				using var cmd = new SqliteCommand("DELETE FROM Bookmarks;", conn);
 				return cmd.ExecuteNonQuery();
 			}, CorruptionHandling.Recover);
 

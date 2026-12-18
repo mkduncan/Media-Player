@@ -75,5 +75,19 @@ namespace MediaPlayer
 				_ => "0"
 			};
 		}
+
+		public static string[] GetDeinterlaceOptions(VideoDeinterlaceMode mode)
+		{
+			if (mode == VideoDeinterlaceMode.Off)
+			{
+				return new[] { ":deinterlace=0" };
+			}
+			if (mode == VideoDeinterlaceMode.Auto)
+			{
+				return new[] { ":deinterlace=-1", ":deinterlace-mode=auto" };
+			}
+			var vlcMode = VideoDeinterlaceModes.ToVlcMode(mode) ?? "blend";
+			return new[] { ":deinterlace=1", $":deinterlace-mode={vlcMode}" };
+		}
 	}
 }

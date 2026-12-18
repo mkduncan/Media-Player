@@ -128,6 +128,7 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playback | `Ctrl+E` | Picture & Sound |
 | Playback | `C` | Cycle crop preset |
 | Playback | `Z` | Toggle zoom to fill |
+| Playback | `D` | Cycle deinterlace mode |
 | Playback | `E` | Step forward one frame (while paused) |
 | Playback | `Shift+S` | Save still frame (PNG) |
 | Playback | `Shift+A` | Mark A-B repeat start (A) |
@@ -137,6 +138,8 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playback | `G / H` | Subtitle delay -50 ms / +50 ms |
 | Playback | `J / K` | Audio delay -50 ms / +50 ms |
 | Playback | `Shift+D` | Reset subtitle and audio delays |
+| Playback | `Ctrl+D` | Add bookmark |
+| Playback | `Ctrl+Shift+B` | Manage bookmarks |
 | View | `F` or `F11` | Full screen |
 | View | `Esc` | Leave full screen |
 | Playlist | `Ctrl+F` | Focus playlist filter |

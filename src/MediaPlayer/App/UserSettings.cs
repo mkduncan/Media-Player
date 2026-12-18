@@ -18,8 +18,8 @@ namespace MediaPlayer
 
 	public sealed class UserSettings
 	{
-		public const int CurrentSettingsVersion = 8;
-		public string SettingsVersion { get; set; } = "8";
+		public const int CurrentSettingsVersion = 9;
+		public string SettingsVersion { get; set; } = "9";
 		public UITheme Theme { get; set; } = UITheme.ModernDark;
 		public int VolumePercent { get; set; } = Constants.DefaultVolumePercent;
 		public bool IsMuted { get; set; }

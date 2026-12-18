@@ -106,8 +106,8 @@ namespace MediaPlayer.Tests
 
 				using (var db = new PlaylistDatabase(dbPath))
 				{
-					Assert.Equal(5, PlaylistDatabase.CurrentSchemaVersion);
-					Assert.Equal(5, db.GetSchemaVersion());
+					Assert.Equal(6, PlaylistDatabase.CurrentSchemaVersion);
+					Assert.Equal(6, db.GetSchemaVersion());
 
 					var files = await db.GetAllFilesAsync();
 					Assert.Single(files);
@@ -165,7 +165,7 @@ namespace MediaPlayer.Tests
 				""";
 				File.WriteAllText(path, v5Json);
 				var migrated = UserSettings.LoadFromPath(path);
-				Assert.Equal("8", migrated.SettingsVersion);
+				Assert.Equal("9", migrated.SettingsVersion);
 				Assert.True(migrated.ResumePlayback);
 				Assert.True(migrated.Picture.IsDefault);
 				Assert.Equal(VideoCropPreset.None, migrated.Picture.CropPreset);
@@ -391,6 +391,7 @@ namespace MediaPlayer.Tests
 						dlg.GammaBarForTests,
 						dlg.CropPresetComboForTests,
 						dlg.ZoomToFillCheckBoxForTests,
+						dlg.DeinterlaceComboForTests,
 						dlg.EqualizerEnableCheckBoxForTests,
 						dlg.EqualizerPresetComboForTests,
 						dlg.PreampBarForTests,
@@ -398,7 +399,7 @@ namespace MediaPlayer.Tests
 						dlg.CloseButtonForTests
 					}.Concat(dlg.EqualizerBandBarsForTests).ToList();
 
-					Assert.Equal(21, interactive.Count);
+					Assert.Equal(22, interactive.Count);
 					foreach (var ctrl in interactive)
 					{
 						Assert.False(string.IsNullOrWhiteSpace(ctrl.AccessibleName));
