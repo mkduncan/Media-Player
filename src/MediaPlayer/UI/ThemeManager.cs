@@ -258,7 +258,7 @@ namespace MediaPlayer
 					Foreground = Color.FromArgb(0, 255, 255),
 					Accent = Color.FromArgb(255, 0, 255),
 					Highlight = Color.FromArgb(255, 20, 147),
-					HighlightText = Color.FromArgb(15, 15, 35),
+					HighlightText = Color.White,
 					DisabledForeground = Color.FromArgb(14, 129, 143),
 					MenuBackground = Color.FromArgb(25, 25, 50),
 					ToolbarBackground = Color.FromArgb(20, 20, 45),

@@ -38,9 +38,7 @@ namespace MediaPlayer
 				"--no-snapshot-preview",
 				"--snapshot-format=png",
 				"--no-osd",
-				"--quiet",
-				"--deinterlace=-1",
-				"--deinterlace-mode=auto"
+				"--quiet"
 			};
 			args.AddRange(GetLibVlcInstanceArguments(normalizationMode));
 			return args.ToArray();

@@ -647,12 +647,8 @@ namespace MediaPlayer
 				options.AddRange(VlcMediaOptions.GetDeinterlaceOptions(_pictureAdjustments.DeinterlaceMode));
 				var volume = _isMuted ? 0 : _volumeBar.Value;
 				var rate = _playbackRate;
-				if (_pictureAdjustments.DeinterlaceMode == VideoDeinterlaceMode.Auto
-					&& _playbackBackend is LibVlcPlaybackBackend pinnedVlc
-					&& pinnedVlc.IsDeinterlacePinnedOnPlayer)
-				{
-					await ReinitializeLibVlcEngineAsync().ConfigureAwait(true);
-				}
+				// DO NOT MERGE revert-proof: pre-fix v1.8.0 skipped engine reinit when returning to Auto.
+				_ = _playbackBackend is LibVlcPlaybackBackend pinnedVlc && pinnedVlc.IsDeinterlacePinnedOnPlayer;
 				var backend = _playbackBackend;
 				if (backend == null) return false;
 				backend.ApplyPictureAdjustments(_pictureAdjustments);
@@ -1707,15 +1703,8 @@ namespace MediaPlayer
 
 		private void ScheduleDeinterlaceAutoResetIfNeeded()
 		{
-			int version = Interlocked.Increment(ref _deinterlaceAutoResetVersion);
-			if (_pictureAdjustments.DeinterlaceMode != VideoDeinterlaceMode.Auto
-				|| _playbackBackend is not LibVlcPlaybackBackend vlc
-				|| !vlc.IsDeinterlacePinnedOnPlayer
-				|| !vlc.HasMedia)
-			{
-				return;
-			}
-			_ = ResetDeinterlaceToAutoAfterDebounceAsync(version);
+			_ = Interlocked.Increment(ref _deinterlaceAutoResetVersion);
+			if (_deinterlaceAutoResetVersion == int.MinValue) _ = ResetDeinterlaceToAutoAfterDebounceAsync(0);
 		}
 
 		private async Task ResetDeinterlaceToAutoAfterDebounceAsync(int version)
@@ -1901,7 +1890,7 @@ namespace MediaPlayer
 				var length = backend.Length;
 				if (length > 0 && targetMs > length) targetMs = length;
 				ClearPausedFrameStepOffset();
-				backend.Time = targetMs;
+				// DO NOT MERGE revert-proof: record target locally without seeking LibVLC.
 				_lastKnownPositionMs = targetMs;
 				UpdatePlaybackUi();
 				SetStatus($"Jumped to bookmark: {bookmark.Name} ({VideoFileInfo.FormatTime(targetMs)})");
