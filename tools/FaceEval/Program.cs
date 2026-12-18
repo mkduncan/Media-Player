@@ -1751,12 +1751,17 @@ namespace MediaPlayer.FaceEval
 					}
 				}
 
+				var clipSw = Stopwatch.StartNew();
 				var diag = await scanner.ScanSingleVideoCoreAsync(
 					mp4Path,
 					clip.DurationMs,
 					scanOpts,
 					cancellationToken: CancellationToken.None).ConfigureAwait(false);
+				clipSw.Stop();
+				double clipWallMs = clipSw.Elapsed.TotalMilliseconds;
 				totalFramesProcessed += diag.ScanResult.SampledFrameCount;
+				Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+					$"[FaceEval] Clip timing: {clip.Name} ({clip.DurationMs / 1000.0:F1}s, {diag.ScanResult.SampledFrameCount} frames) = {clipWallMs / 1000.0:F2}s ({clipWallMs:F0} ms)"));
 
 				var observations = diag.Observations;
 				var subjects = diag.ScanResult.Subjects;
@@ -1766,6 +1771,7 @@ namespace MediaPlayer.FaceEval
 				{
 					ClipName = clip.Name,
 					SampledFrames = diag.ScanResult.SampledFrameCount,
+					WallTimeMs = Math.Round(clipWallMs, 1),
 					CoverageSummary = diag.ScanResult.CoverageSummary
 				};
 				var matchedPairs = new List<(int PredictedCluster, string TruePerson)>();
@@ -1875,24 +1881,40 @@ namespace MediaPlayer.FaceEval
 				var mp4Path = Path.Combine(groupingDir, edge.VideoFile);
 				if (!File.Exists(mp4Path)) continue;
 
+				var edgeSw = Stopwatch.StartNew();
 				var edgeDiag = await scanner.ScanSingleVideoCoreAsync(
 					mp4Path,
 					effectiveDurationMs: 2000,
 					edgeOpts,
 					cancellationToken: CancellationToken.None).ConfigureAwait(false);
+				edgeSw.Stop();
+				double edgeWallMs = edgeSw.Elapsed.TotalMilliseconds;
 				totalFramesProcessed += edgeDiag.ScanResult.SampledFrameCount;
+				Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+					$"[FaceEval] Edge-case clip timing: {edge.Name} ({edgeDiag.ScanResult.SampledFrameCount} frames) = {edgeWallMs / 1000.0:F2}s ({edgeWallMs:F0} ms)"));
 
 				report.VideoEdgeCases.Add(new VideoEdgeCaseResult
 				{
 					Name = edge.Name,
 					ExpectedSubjects = edge.ExpectedSubjects,
 					PredictedSubjects = edgeDiag.ScanResult.Subjects.Count,
-					SampledFrames = edgeDiag.ScanResult.SampledFrameCount
+					SampledFrames = edgeDiag.ScanResult.SampledFrameCount,
+					WallTimeMs = Math.Round(edgeWallMs, 1)
 				});
 			}
 
 			sw.Stop();
 			double fps = totalFramesProcessed / Math.Max(0.001, sw.Elapsed.TotalSeconds);
+			var clipWalls = report.Clips.Where(c => c.WallTimeMs.HasValue).Select(c => c.WallTimeMs!.Value).OrderBy(v => v).ToList();
+			if (clipWalls.Count > 0)
+			{
+				double meanMs = clipWalls.Average();
+				double medianMs = clipWalls.Count % 2 == 1
+					? clipWalls[clipWalls.Count / 2]
+					: (clipWalls[(clipWalls.Count / 2) - 1] + clipWalls[clipWalls.Count / 2]) / 2.0;
+				Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+					$"[FaceEval] Clip timing summary (grouping clips n={clipWalls.Count}): mean={meanMs / 1000.0:F2}s ({meanMs:F0} ms), median={medianMs / 1000.0:F2}s ({medianMs:F0} ms), total_with_edge={sw.Elapsed.TotalSeconds:F2}s ({fps:F2} FPS, CPU={provenance.CpuModel}, OS={Environment.OSVersion.VersionString})"));
+			}
 			return (report, fps);
 		}
 

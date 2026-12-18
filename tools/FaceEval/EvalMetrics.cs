@@ -109,6 +109,7 @@ namespace MediaPlayer.FaceEval
 		public int TrueSubjects { get; set; }
 		public int PredictedSubjects { get; set; }
 		public int SampledFrames { get; set; }
+		public double? WallTimeMs { get; set; }
 		public string? CoverageSummary { get; set; }
 		public int MatchedObservations { get; set; }
 		/// <summary>Matched ground-truth observations that were dropped/unassigned by the clusterer (subjectId &lt;= 0, D-13).</summary>
@@ -133,6 +134,7 @@ namespace MediaPlayer.FaceEval
 		public int ExpectedSubjects { get; init; }
 		public int PredictedSubjects { get; set; }
 		public int SampledFrames { get; set; }
+		public double? WallTimeMs { get; set; }
 		public bool Passed => PredictedSubjects == ExpectedSubjects;
 	}
 
