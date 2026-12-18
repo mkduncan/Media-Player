@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-18
+
+### Added
+- **Deinterlacing (`VideoDeinterlaceMode`, `VideoDeinterlaceModes`, `PictureAndSoundForm`, `VlcMediaOptions`, `SettingsVersion = 9`, zero new dependencies):**
+  - Added six deinterlace modes (`Off`, `Auto`, `Blend`, `Bob`, `Yadif`, `Yadif 2x`) inside **Picture & Sound...** (`Ctrl+E`, `22` named focusable controls) and **Playback > Deinterlace**, plus keyboard shortcut `D` to cycle modes with status-bar feedback.
+  - Passes `:deinterlace=0` / `:deinterlace=-1` (`Auto`) / `:deinterlace=1` + `:deinterlace-mode=<mode>` on file open and applies live mode changes via `libvlc_video_set_deinterlace`. Persisted in `settings.json` with a tested `v8 -> v9` migration, invalid-enum sanitization, and `Reset` returning to `Off`.
+- **Per-file bookmarks (`VideoBookmark`, `BookmarkHelper`, `PlaylistDatabase` `user_version = 6`, `ManageBookmarksForm`, zero new dependencies):**
+  - Added **Playback > Bookmarks** (**Add Bookmark...** `Ctrl+D`, **Manage Bookmarks...** `Ctrl+Shift+B`, and per-file bookmarks sorted by timestamp for one-click/keyboard jump), plus a themed, WCAG-checked, accessible **Manage Bookmarks** dialog supporting jump, rename, delete, and `Esc` close.
+  - Stored in the `Bookmarks` table in `playlist.db` with a tested `v5 -> v6` migration and cleared alongside saved resume positions via **Tools > Clean Cache...**.
+  - Updated `MainForm.KeyboardShortcuts` (`36` total shortcuts, matching the `F1` dialog and `README.md`).
+- **Verification (`tests/MediaPlayer.Tests/PlaybackAndBookmarks180Tests.cs`, `tools/Test-CleanProfileUia.ps1`):** added 4 tests covering `v5 -> v6` migration, bookmark CRUD, `Clean Cache` clearing, `v8 -> v9` migration, `ManageBookmarksForm` theming/accessibility, a live LibVLC combing-metric check on an FFmpeg-generated interlaced MPEG-2 clip verifying `Blend` cuts combing below 50% of `Off`, and a live LibVLC bookmark persistence check across `MainForm` restart verifying LibVLC's `backend.Time` lands within one frame (`<= 200 ms` at `5 fps`) for both bookmarks; extended `tools/Test-CleanProfileUia.ps1` to verify `USER_VER=6`, `SETTINGS_VER=9`, `Bookmarks` table, `22/22` `Picture & Sound` controls (reaching `Deinterlace mode` strictly via `Tab`), `Playback > Deinterlace` & `Bookmarks` submenus via keyboard, `D` deinterlace cycling, `Ctrl+D` add + `Enter`, and `Ctrl+Shift+B` dialog open + `Esc`.
+
 ## [1.7.1] - 2026-12-18
 
 Verification, release-gate, documentation, and sidecar-subtitle bugfix release (no feature changes beyond restoring `v1.6.0` sidecar subtitle discovery).
@@ -207,7 +219,8 @@ Initial public release of Media Player.
 - **Desktop integration, theming, and accessibility**: single-instance per-user named pipe forwarding, `MEDIAPLAYER_DATA_DIR` storage override, five WCAG-checked themes (Dark, Light, Cyberpunk, Retro, Frost) with matching Windows title bars, menus, scroll bars, headers, and DPI-aware vector icons, full session persistence, keyboard context menus (`Shift+F10` / `Apps`), and accessible control names.
 - **Help, security, and release automation**: keyboard shortcuts dialog (`F1`) with all 19 shortcuts, Open Log Folder, About dialog with version and license notices, `SECURITY.md`, bundled `LICENSE` and `THIRD-PARTY-NOTICES.txt` (including full LGPL-2.1 and Apache-2.0 texts), self-contained single-file `win-x64` publish profile, CI vulnerability gate, and automated tagged GitHub releases with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.7.1...HEAD
+[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/mkduncan/Media-Player/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/mkduncan/Media-Player/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/mkduncan/Media-Player/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/mkduncan/Media-Player/compare/v1.5.1...v1.6.0
