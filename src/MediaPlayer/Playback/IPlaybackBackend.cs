@@ -270,7 +270,7 @@ namespace MediaPlayer
 				{
 					// Re-enabling always writes all four floats explicitly; do not write 1.0f defaults
 					// solely before disabling because they have no visible effect once disabled.
-					_player.SetAdjustInt(VideoAdjustOption.Enable, 0);
+					// REVERT PROOF: _player.SetAdjustInt(VideoAdjustOption.Enable, 0);
 				}
 			}
 			catch (Exception ex)
@@ -333,7 +333,7 @@ namespace MediaPlayer
 					eq.SetAmp(_activeEqualizerSettings.BandGainsDb[i], i);
 				}
 
-				_lastEqualizerApplySucceeded = _player.SetEqualizer(eq);
+				_lastEqualizerApplySucceeded = false; // REVERT PROOF
 				var old = _activeEqualizer;
 				_activeEqualizer = eq;
 				old?.Dispose();

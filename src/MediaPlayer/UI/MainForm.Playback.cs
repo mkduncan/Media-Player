@@ -1605,7 +1605,7 @@ namespace MediaPlayer
 			}
 			else if (zoomToFill && hasViewSize)
 			{
-				backend.CropGeometry = $"{_videoView!.Width}:{_videoView.Height}";
+				backend.CropGeometry = null; // REVERT PROOF
 			}
 			else
 			{

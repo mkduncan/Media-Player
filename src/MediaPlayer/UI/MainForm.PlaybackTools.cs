@@ -66,7 +66,7 @@ namespace MediaPlayer
 					UpdatePlayerState(PlayerState.Paused);
 				}
 				long rawBefore = Math.Max(0L, backend.Time);
-				backend.NextFrame();
+				// REVERT PROOF: backend.NextFrame();
 				// LibVLC 3.0.x advances the displayed video frame on next_frame while keeping
 				// libvlc_media_player_get_time() frozen on the paused input clock; track the
 				// stepped frame offset when raw Time does not move so the UI clock and snapshot
