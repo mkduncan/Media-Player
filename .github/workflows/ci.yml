@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+  group: ci-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
 env:
   DOTNET_NOLOGO: true
@@ -32,7 +32,7 @@ jobs:
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
-      - name: Detect src/ or tools/ changes (PR)
+      - name: Detect code, build, tool, or workflow changes (PR)
         id: changed_files
         shell: pwsh
         run: |
@@ -52,13 +52,13 @@ jobs:
           }
           $changed = @(git diff --name-only $baseRef HEAD)
           if ($LASTEXITCODE -ne 0) { throw "git diff --name-only $baseRef HEAD failed with $LASTEXITCODE." }
-          $matched = @($changed | Where-Object { $_ -match '^(src|tools)/' })
+          $matched = @($changed | Where-Object { $_ -match '^(src|tools|\.github/workflows)/|^(Directory\.Build\.props|Directory\.Packages\.props|global\.json)$|\.(csproj|sln|props|targets)$' })
           Write-Host "Changed files ($($changed.Count)): $($changed -join ', ')"
           if ($matched.Count -gt 0) {
-            Write-Host "Matched src/ or tools/ ($($matched.Count)): $($matched -join ', ')"
+            Write-Host "Matched code/build/tool/workflow paths ($($matched.Count)): $($matched -join ', ')"
             "touches_src_or_tools=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           } else {
-            Write-Host "No files under src/ or tools/ changed; publish and UIA job will be skipped."
+            Write-Host "No code, build, tool, or workflow files changed; publish and UIA job will be skipped."
             "touches_src_or_tools=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
 

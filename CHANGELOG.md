@@ -6,7 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- **Stop playback UI-thread deadlock (`MainForm.Playback.cs`, `MainForm.cs`):** pauses `_uiTimer` and skips UI-thread LibVLC property queries/callbacks (`UpdatePlaybackUi`, `UpdatePlayerState`, `SyncPlaybackUiTimer`, `SyncPlayPauseButtonIcon`, `SyncChaptersMenuVisibility`, `OnBackendPlayingStarted`, `OnBackendLengthResolved`, `ApplyVideoScaling`) while `StopAndDisposeCurrentMediaAsync` is running `Stop()` and `DetachAndDisposeMedia()` on a worker thread, preventing an AB-BA deadlock between the UI thread and LibVLC's video-output teardown during active playback (surfaced when UI Automation Session 2 invoked `Stop` on `windows-2025`; failing runs recorded in `docs/VERIFICATION.md`).
+
 ### Changed
+- **Deterministic UI Automation Session 4 & widened PR UIA filter (`tools/Test-CleanProfileUia.ps1`, `.github/workflows/ci.yml`):** stops playback and waits for `Seek` to settle at `0` (confirming Win32 `msctls_trackbar32`'s dynamic `Large decrease` child is absent) before auditing the main window in Sessions 2 and 4 (then restarts playback before chapter checks in Session 4), logs parent control names and sorted excluded controls, asserts `UIA_EXCLUDED=4` alongside `UIA_CHECKED=18` across all four sessions (emitting `UIA_EXCLUDED` on every session summary line), widens the PR `Publish and smoke-test win-x64` trigger to cover build files and workflows (`Directory.Build.props`, `Directory.Packages.props`, `global.json`, `*.csproj`, `*.sln`, `*.props`, `*.targets`, `.github/workflows/`), and assigns unique concurrency groups to `workflow_dispatch` CI runs so repeat dispatches do not cancel each other.
 - **Release-notes validation gate (`tools/Test-ReleaseNotesText.ps1`, `.github/workflows/release.yml`):** validates generated release notes before `gh release create` for strict UTF-8, absence of control characters (including tabs, NUL, vertical tab, and ESC), Unicode replacement characters, common mojibake sequences, literal caret-escaped NUL/ESC artifacts, and successful status on every cited GitHub Actions run (both full URLs and bare run IDs); exposes non-publishing `workflow_dispatch` dry-run inputs (`dry_run_inject_control_char`, `dry_run_cited_run_id`).
 
 ## [1.8.0] - 2026-12-18

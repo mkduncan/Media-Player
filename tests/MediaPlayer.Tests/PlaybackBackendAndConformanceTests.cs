@@ -92,13 +92,46 @@ namespace MediaPlayer.Tests
 		public int PauseCalls { get; private set; }
 		public int StopCalls { get; private set; }
 		public Func<string, bool>? OpenShouldSucceed { get; set; }
+		public Action? OnStop { get; set; }
+		public volatile bool TrackQueries;
+		private int _trackedQueryCount;
+		public int TrackedQueryCount => Volatile.Read(ref _trackedQueryCount);
 
 		bool IPlaybackBackend.IsPlaying
 		{
 			get
 			{
+				if (TrackQueries) Interlocked.Increment(ref _trackedQueryCount);
 				IsPlayingCallerThreads.Add(Environment.CurrentManagedThreadId);
 				return IsPlaying;
+			}
+		}
+
+		long IPlaybackBackend.Time
+		{
+			get
+			{
+				if (TrackQueries) Interlocked.Increment(ref _trackedQueryCount);
+				return Time;
+			}
+			set => Time = value;
+		}
+
+		long IPlaybackBackend.Length
+		{
+			get
+			{
+				if (TrackQueries) Interlocked.Increment(ref _trackedQueryCount);
+				return Length;
+			}
+		}
+
+		int IPlaybackBackend.ChapterCount
+		{
+			get
+			{
+				if (TrackQueries) Interlocked.Increment(ref _trackedQueryCount);
+				return Chapters.Count;
 			}
 		}
 
@@ -138,6 +171,7 @@ namespace MediaPlayer.Tests
 		public void Stop()
 		{
 			StopCalls++;
+			OnStop?.Invoke();
 			IsPlaying = false;
 		}
 
@@ -404,6 +438,73 @@ namespace MediaPlayer.Tests
 					Application.DoEvents();
 					Assert.NotEqual(-1, callbackThreadId);
 					Assert.DoesNotContain(callbackThreadId, backend.IsPlayingCallerThreads);
+				}
+				finally
+				{
+					try { Directory.Delete(tempDir, recursive: true); } catch { }
+				}
+			});
+		}
+
+		[Fact]
+		public void StopPlayback_DoesNotQueryBackendFromUiThreadWhileStopIsInFlight()
+		{
+			StaTestHelper.Run(() =>
+			{
+				var tempDir = Path.Combine(Path.GetTempPath(), $"mp_stop_guard_{Guid.NewGuid():N}");
+				Directory.CreateDirectory(tempDir);
+				try
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					using var enteredStop = new ManualResetEventSlim(false);
+					using var releaseStop = new ManualResetEventSlim(false);
+					using var backend = new FakePlaybackBackend
+					{
+						HasMedia = true,
+						IsPlaying = true,
+						OnStop = () =>
+						{
+							enteredStop.Set();
+							releaseStop.Wait(TimeSpan.FromSeconds(5));
+						}
+					};
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+					form.SkipFileExistenceCheckForTests = true;
+					form.SetPlaylistForTests(new[] { MakeClip("a.mp4") });
+					StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
+
+					var stopTask = form.StopPlaybackForTestsAsync();
+					var waitDl = DateTime.UtcNow.AddSeconds(5);
+					while (!enteredStop.IsSet && DateTime.UtcNow < waitDl)
+					{
+						Application.DoEvents();
+						Thread.Sleep(5);
+					}
+					Assert.True(enteredStop.IsSet, "Stop() did not start on worker thread.");
+
+					backend.TrackQueries = true;
+					try
+					{
+						form.UpdatePlayerState(PlayerState.Playing);
+						form.SyncChaptersMenuVisibility();
+						backend.RaisePlaying();
+						backend.RaiseLengthChanged();
+						backend.RaiseTimeChanged(1500);
+						backend.RaiseStopped();
+						Application.DoEvents();
+						Thread.Sleep(220); // allow >2 ticks of the 100 ms UI timer if still running
+						Application.DoEvents();
+						Assert.Equal(0, backend.TrackedQueryCount);
+					}
+					finally
+					{
+						backend.TrackQueries = false;
+						releaseStop.Set();
+					}
+
+					StaTestHelper.WaitPumping(stopTask);
+					Assert.False(backend.HasMedia);
 				}
 				finally
 				{

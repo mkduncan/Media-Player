@@ -626,7 +626,8 @@ function Get-MainWindowAudit {
         [System.Windows.Automation.AutomationElement]$MainEl,
         [System.Windows.Automation.TreeWalker]$Walker,
         [object[]]$InteractiveTypes,
-        [string]$SessionLabel
+        [string]$SessionLabel,
+        [int]$ExpectedExcludedCount = 4
     )
     $all = $MainEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
     $checked = 0
@@ -668,7 +669,12 @@ function Get-MainWindowAudit {
             if ($el.Current.IsKeyboardFocusable) {
                 throw "[$SessionLabel] Excluded control '$name' [$($ct.ProgrammaticName)] reported IsKeyboardFocusable=True; remove from exclusion list."
             }
-            $excluded.Add("$name [$($ct.ProgrammaticName)] ($excludeReason)")
+            $parentName = ''
+            if ($parent) {
+                try { $parentName = [string]$parent.Current.Name } catch { }
+            }
+            $parentTag = if (-not [string]::IsNullOrWhiteSpace($parentName)) { " [parent='$parentName']" } else { '' }
+            $excluded.Add("$name [$($ct.ProgrammaticName)]$parentTag ($excludeReason)")
             continue
         }
         $checked++
@@ -699,11 +705,15 @@ function Get-MainWindowAudit {
         }
     }
     $countedNames = @($countedElements | ForEach-Object { $_.Name })
+    $sortedExcluded = @($excluded | Sort-Object)
     Write-UiaLog "[$SessionLabel] Counted focusable controls ($checked): $($countedNames -join ', ')"
-    Write-UiaLog "[$SessionLabel] Excluded non-focusable controls ($($excluded.Count)): $($excluded -join '; ')"
+    Write-UiaLog "[$SessionLabel] Excluded non-focusable controls ($($sortedExcluded.Count)): $($sortedExcluded -join '; ')"
     $expectedCount = $script:RequiredMainCoreFocusableNames.Count + $script:RequiredMainMenuFocusableNames.Count
     if ($checked -ne $expectedCount) {
         throw "[$SessionLabel] Expected exact $expectedCount focusable UIA interactive controls on MainForm, found $checked. Discovered: $($summary -join '; ')"
+    }
+    if ($ExpectedExcludedCount -ge 0 -and $sortedExcluded.Count -ne $ExpectedExcludedCount) {
+        throw "[$SessionLabel] Expected exact $ExpectedExcludedCount excluded non-focusable UIA controls on MainForm, found $($sortedExcluded.Count). Excluded: $($sortedExcluded -join '; ')"
     }
     if ($unnamed.Count -gt 0) {
         throw "[$SessionLabel] Found $($unnamed.Count) unnamed UIA interactive control(s): $($unnamed -join '; ')"
@@ -1384,10 +1394,75 @@ try {
 
     $hwnd2 = Wait-UntilReady -Proc $p2 -ProfileDir $s2Profile -TimeoutSeconds 60
     $main2 = Get-MainAutomationElement -Hwnd $hwnd2 -ProcessId $p2.Id
-    $s2Audit = Get-MainWindowAudit -MainEl $main2 -Walker $walker -InteractiveTypes $interactiveTypes -SessionLabel 'S2'
-    $s2Focus = Assert-MainWindowFocusAll -WindowHwnd $hwnd2 -ProcessId $p2.Id -Walker $walker -ByName $s2Audit.ByName -Summary $s2Audit.Summary -Elements $s2Audit.Elements -SessionLabel 'S2'
     $s2DbPath = Join-Path $s2Profile 'playlist.db'
     $s2ModelsDir = Join-Path $s2Profile 'Models'
+
+function Set-SeekAtZeroStoppedForAudit {
+    param(
+        [System.Windows.Automation.AutomationElement]$MainEl,
+        [string]$SessionLabel
+    )
+    $stopCond  = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Stop')
+    $pauseCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Pause')
+    $seekCond  = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Seek')
+    $decCond   = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Large decrease')
+
+    $invokeStop = {
+        $stopBtn = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $stopCond)
+        if ($stopBtn) {
+            try {
+                $inv = $stopBtn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+                $tStop = [UiaWin32Helper]::InvokeElementAsync([System.Windows.Automation.InvokePattern]$inv)
+                [void]$tStop.Wait(2000)
+            } catch { }
+        }
+    }
+
+    Write-UiaLog "[$SessionLabel] Stabilizing Seek at 0 (stopping playback)..."
+    & $invokeStop
+    $seekEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $seekCond)
+    if (-not $seekEl) {
+        throw "[$SessionLabel] Could not find Seek slider while stabilizing for audit."
+    }
+
+    $dl = [DateTime]::UtcNow.AddSeconds(10)
+    $lastStop = [DateTime]::UtcNow
+    $lastValNum = -1.0
+    $lastHasLargeDec = $false
+    $lastHasPause = $false
+    while ([DateTime]::UtcNow -lt $dl) {
+        $valNum = -1.0
+        try {
+            $vp = $seekEl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+            [void][double]::TryParse([string]$vp.Current.Value, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$valNum)
+        } catch { }
+        $largeDec = $seekEl.FindFirst([System.Windows.Automation.TreeScope]::Children, $decCond)
+        $pauseBtn = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $pauseCond)
+        $lastValNum = $valNum
+        $lastHasLargeDec = [bool]$largeDec
+        $lastHasPause = [bool]$pauseBtn
+        if ($valNum -le 0.0 -and -not $largeDec -and -not $pauseBtn) {
+            Start-Sleep -Milliseconds 180
+            $largeDec2 = $seekEl.FindFirst([System.Windows.Automation.TreeScope]::Children, $decCond)
+            $pauseBtn2 = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $pauseCond)
+            $valNum2 = -1.0
+            try {
+                $vp2 = $seekEl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+                [void][double]::TryParse([string]$vp2.Current.Value, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$valNum2)
+            } catch { }
+            if ($valNum2 -le 0.0 -and -not $largeDec2 -and -not $pauseBtn2) {
+                Write-UiaLog "[$SessionLabel] Stabilized Seek at 0 (stopped; Play button shown; no 'Large decrease' child)."
+                return
+            }
+        }
+        if (([DateTime]::UtcNow - $lastStop).TotalMilliseconds -ge 2000) {
+            & $invokeStop
+            $lastStop = [DateTime]::UtcNow
+        }
+        Start-Sleep -Milliseconds 120
+    }
+    throw "[$SessionLabel] Timed out waiting for Seek to settle at 0 without 'Large decrease' child (seek=$lastValNum, hasLargeDec=$lastHasLargeDec, hasPause=$lastHasPause)."
+}
 
     # Wait for MediaFiles == 1 in playlist.db.
     $mediaCount = 0
@@ -1401,6 +1476,10 @@ try {
         throw "Expected MediaFiles >= 1 after launching with sample clip, got $mediaCount."
     }
     Write-UiaLog "[S2] After add: MediaFiles=$mediaCount"
+
+    Set-SeekAtZeroStoppedForAudit -MainEl $main2 -SessionLabel 'S2'
+    $s2Audit = Get-MainWindowAudit -MainEl $main2 -Walker $walker -InteractiveTypes $interactiveTypes -SessionLabel 'S2'
+    $s2Focus = Assert-MainWindowFocusAll -WindowHwnd $hwnd2 -ProcessId $p2.Id -Walker $walker -ByName $s2Audit.ByName -Summary $s2Audit.Summary -Elements $s2Audit.Elements -SessionLabel 'S2'
 
     # 1) Decline consent -> scan blocked, 0 models downloaded.
     $tDecline = Start-MenuClickAsync -MainEl $main2 -MainHwnd $hwnd2 -ProcessId $p2.Id -TopMenu 'Tools' -SubMenu 'Scan Playlist for Faces'
@@ -1511,7 +1590,7 @@ try {
     }
 
     Close-Cleanly -Proc $p2 -Hwnd $hwnd2
-    Write-UiaLog "S2_PASS=True EXIT=0 UIA_CHECKED=$($s2Audit.Checked) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s2Focus.Verified) FOCUS_TOTAL=$($s2Focus.Total) MEDIA_ADD=$mediaCount SUBJ_DECLINE=$subjAfterDecline SUBJ_SCAN=$subjAfterScan HAS_MPDP=True DPAPI_PREFIX=$dpapiPrefix MODELS=$($downloadedModels -join ',') MEDIA_AFTER_CLEAR_PL=$mediaAfterClearPl SUBJ_AFTER_CLEAR_PL=$subjAfterClearPl SUBJ_AFTER_CLEAR_FACE=$subjAfterClearFace VFS_AFTER_CLEAR_FACE=$vfsAfterClearFace"
+    Write-UiaLog "S2_PASS=True EXIT=0 UIA_CHECKED=$($s2Audit.Checked) UIA_EXCLUDED=$($s2Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s2Focus.Verified) FOCUS_TOTAL=$($s2Focus.Total) MEDIA_ADD=$mediaCount SUBJ_DECLINE=$subjAfterDecline SUBJ_SCAN=$subjAfterScan HAS_MPDP=True DPAPI_PREFIX=$dpapiPrefix MODELS=$($downloadedModels -join ',') MEDIA_AFTER_CLEAR_PL=$mediaAfterClearPl SUBJ_AFTER_CLEAR_PL=$subjAfterClearPl SUBJ_AFTER_CLEAR_FACE=$subjAfterClearFace VFS_AFTER_CLEAR_FACE=$vfsAfterClearFace"
 
     # ================================================================
     # Session 3: Forced high-contrast session (MEDIAPLAYER_FORCE_HIGH_CONTRAST=1)
@@ -1546,7 +1625,7 @@ try {
 
     Close-Cleanly -Proc $p3 -Hwnd $hwnd3
     [Environment]::SetEnvironmentVariable('MEDIAPLAYER_FORCE_HIGH_CONTRAST', $null, 'Process')
-    Write-UiaLog "S3_HC_PASS=True EXIT=0 UIA_CHECKED=$($s3Audit.Checked) UIA_UNNAMED=0 SEEK_SLIDER=$($s3Audit.SeekFound) FOCUS_VERIFIED=$($s3Focus.Verified) FOCUS_TOTAL=$($s3Focus.Total)"
+    Write-UiaLog "S3_HC_PASS=True EXIT=0 UIA_CHECKED=$($s3Audit.Checked) UIA_EXCLUDED=$($s3Audit.ExcludedCount) UIA_UNNAMED=0 SEEK_SLIDER=$($s3Audit.SeekFound) FOCUS_VERIFIED=$($s3Focus.Verified) FOCUS_TOTAL=$($s3Focus.Total)"
 
     # ================================================================
     # Session 4: Three-chapter clip — keyboard Chapters menu (list, next, previous)
@@ -1571,8 +1650,27 @@ try {
         throw "[S4] Three-chapter clip did not report expected duration >= 20s (raw='$($s4Time.Raw)')."
     }
 
+    # Stop playback and wait for Seek to return to 0 so Win32 msctls_trackbar32 exposes a
+    # deterministic single page-step button ('Large increase') rather than racing against playback.
+    Set-SeekAtZeroStoppedForAudit -MainEl $main4 -SessionLabel 'S4'
     $s4Audit = Get-MainWindowAudit -MainEl $main4 -Walker $walker -InteractiveTypes $interactiveTypes -SessionLabel 'S4'
     $s4Focus = Assert-MainWindowFocusAll -WindowHwnd $hwnd4 -ProcessId $p4.Id -Walker $walker -ByName $s4Audit.ByName -Summary $s4Audit.Summary -Elements $s4Audit.Elements -SessionLabel 'S4'
+
+    # Restart playback of the 3-chapter clip and confirm duration >= 20s before chapter checks.
+    $playBtn4 = $main4.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Play')))
+    if (-not $playBtn4) { throw "[S4] Could not find 'Play' button to resume chapter clip after audit." }
+    $tPlay4 = [UiaWin32Helper]::InvokeElementAsync([System.Windows.Automation.InvokePattern]$playBtn4.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern))
+    [void]$tPlay4.Wait(3000)
+    $s4ResumeDeadline = [DateTime]::UtcNow.AddSeconds(20)
+    $s4Time = $null
+    while ([DateTime]::UtcNow -lt $s4ResumeDeadline) {
+        $s4Time = Get-ElapsedSecondsFromUi -MainEl $main4
+        if ($s4Time.Duration -ge 20) { break }
+        Start-Sleep -Milliseconds 250
+    }
+    if (-not $s4Time -or $s4Time.Duration -lt 20) {
+        throw "[S4] Three-chapter clip did not report duration >= 20s after resuming playback (raw='$($s4Time.Raw)')."
+    }
 
     function Open-ChaptersSubmenuByKeyboard {
         param([IntPtr]$Hwnd, [int]$PidVal, [System.Windows.Automation.AutomationElement]$MainEl)
@@ -1813,6 +1911,22 @@ try {
     Close-Cleanly -Proc $p4 -Hwnd $hwnd4
     Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True"
     Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
+}
+catch {
+    Write-UiaLog "ERROR: $($_.Exception.Message)"
+    if ($_.ScriptStackTrace) {
+        Write-UiaLog "STACK:`n$($_.ScriptStackTrace)"
+    }
+    try {
+        if ($workRoot -and (Test-Path $workRoot)) {
+            Get-ChildItem -Path $workRoot -Filter 'app.log' -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+                Write-UiaLog "--- tail of $($_.FullName) ---"
+                $tail = Get-Content -Path $_.FullName -Tail 30 -ErrorAction SilentlyContinue
+                foreach ($line in $tail) { Write-UiaLog "  $line" }
+            }
+        }
+    } catch { }
+    throw
 }
 finally {
     [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $prevDataDir, 'Process')

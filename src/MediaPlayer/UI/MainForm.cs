@@ -1358,6 +1358,7 @@ namespace MediaPlayer
 				UiHelpers.SafeInvoke(this, () => UpdatePlayerState(state), "UpdatePlayerState");
 				return;
 			}
+			if (_isStoppingMedia) return;
 
 			state = TransportButtonState.ReconcileIncomingState(state, _playbackBackend?.IsPlaying == true);
 
@@ -1377,6 +1378,11 @@ namespace MediaPlayer
 		private void SyncPlaybackUiTimer()
 		{
 			if (_uiTimer == null || _isClosing) return;
+			if (_isStoppingMedia)
+			{
+				if (_uiTimer.Enabled) _uiTimer.Stop();
+				return;
+			}
 
 			PlayerState state;
 			lock (_stateLock) { state = _playerState; }
