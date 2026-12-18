@@ -74,7 +74,8 @@ namespace MediaPlayer
 		private int _subtitleDelayMs;
 		private int _audioDelayMs;
 		private long _lastAbLoopSeekTick;
-		private string? _pendingSidecarSubtitlePath;
+		private List<string>? _pendingSidecarSubtitlePaths;
+		private readonly HashSet<string> _attachedSidecarSubtitlePaths = new(StringComparer.OrdinalIgnoreCase);
 		private string? _lastPlayedToolsFilePath;
 		private long _pausedFrameStepAnchorBackendMs = -1;
 		private long _pausedFrameStepOffsetMs;

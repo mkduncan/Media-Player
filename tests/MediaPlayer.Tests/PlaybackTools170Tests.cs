@@ -102,6 +102,35 @@ namespace MediaPlayer.Tests
 				File.WriteAllText(srt, "1\n00:00:00,000 --> 00:00:02,000\nHi\n");
 				Assert.Equal(srt, SubtitleFileDiscovery.FindMatchingSidecar(video)); // .srt preferred over .vtt
 
+				var enSrt = Path.Combine(dir, "movie.en.srt");
+				var forcedAss = Path.Combine(dir, "movie_en.forced.ass");
+				var ssa = Path.Combine(dir, "movie.ssa");
+				var unrelated = Path.Combine(dir, "other.srt");
+				var prefixCollision = Path.Combine(dir, "movie2.srt");
+				var subsDir = Path.Combine(dir, "Subs");
+				var subtitlesDir = Path.Combine(dir, "Subtitles");
+				Directory.CreateDirectory(subsDir);
+				Directory.CreateDirectory(subtitlesDir);
+				var subSrt = Path.Combine(subsDir, "movie.srt");
+				var subFrSub = Path.Combine(subtitlesDir, "movie-fr.sub");
+				var plainTxt = Path.Combine(dir, "movie.txt");
+				foreach (var p in new[] { enSrt, forcedAss, ssa, unrelated, prefixCollision, subSrt, subFrSub, plainTxt })
+				{
+					File.WriteAllText(p, "data");
+				}
+
+				var all = SubtitleFileDiscovery.FindMatchingSidecars(video);
+				Assert.Equal(new[] { srt, ssa, vtt, enSrt, forcedAss, subSrt, subFrSub }, all);
+				Assert.DoesNotContain(unrelated, all, StringComparer.OrdinalIgnoreCase);
+				Assert.DoesNotContain(prefixCollision, all, StringComparer.OrdinalIgnoreCase);
+				Assert.DoesNotContain(plainTxt, all, StringComparer.OrdinalIgnoreCase);
+				Assert.Contains("*.ssa", SubtitleFileDiscovery.BuildOpenFileDialogFilter());
+				Assert.DoesNotContain("*.txt", SubtitleFileDiscovery.BuildOpenFileDialogFilter());
+				Assert.True(SubtitleFileDiscovery.TryValidateLocalSubtitlePath(Path.Combine(dir, "a.ssa"), out _));
+				Assert.True(SubtitleFileDiscovery.TryValidateLocalSubtitlePath(Path.Combine(dir, "a.sub"), out _));
+				Assert.True(SubtitleFileDiscovery.TryValidateLocalSubtitlePath(Path.Combine(dir, "a.idx"), out _));
+				Assert.True(SubtitleFileDiscovery.TryValidateLocalSubtitlePath(Path.Combine(dir, "a.smi"), out _));
+
 				Assert.True(SubtitleFileDiscovery.TryValidateLocalSubtitlePath(srt, out _));
 				Assert.True(SubtitleFileDiscovery.TryValidateLocalSubtitlePath(Path.Combine(dir, "a.ass"), out _));
 				Assert.False(SubtitleFileDiscovery.TryValidateLocalSubtitlePath(Path.Combine(dir, "a.txt"), out _));
@@ -613,6 +642,16 @@ namespace MediaPlayer.Tests
 							backend.Volume = 0;
 							Assert.True(WaitUntil(() => backend.IsPlaying, 15_000));
 							currentOnTracks = WaitAndCollectStableTracks(backend, expectedMin: 4, timeoutMs: 3_000);
+
+							// Pause and resume (which fires Playing again) must not duplicate attached sidecars.
+							backend.Pause();
+							Assert.True(WaitUntil(() => !backend.IsPlaying, 5_000));
+							backend.Play();
+							Assert.True(WaitUntil(() => backend.IsPlaying, 5_000));
+							Thread.Sleep(400);
+							Application.DoEvents();
+							var afterResumeTracks = backend.GetSubtitleTracks().Where(t => t.Id >= 0).ToList();
+							Assert.Equal(currentOnTracks.Count, afterResumeTracks.Count);
 						}
 						finally
 						{

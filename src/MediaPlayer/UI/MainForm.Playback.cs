@@ -633,8 +633,9 @@ namespace MediaPlayer
 				}
 
 				var options = VlcMediaOptions.GetVideoRotationOptions(_videoRotation).ToList();
-				// Always disable LibVLC's automatic sidecar scanner so only PathValidator-checked .srt/.ass/.vtt
-				// sidecars are loaded when AutoLoadSidecarSubtitles is enabled.
+				// Always disable LibVLC's automatic sidecar scanner so only PathValidator-checked local
+				// sidecars (including language suffixes, Subs/Subtitles subfolders, and supported formats)
+				// are loaded once via SubtitleFileDiscovery when AutoLoadSidecarSubtitles is enabled.
 				options.Add(":no-sub-autodetect-file");
 				if (resumeMs > 0)
 				{
@@ -654,12 +655,13 @@ namespace MediaPlayer
 				}
 
 				_activeMediaFilePath = file.FilePath;
-				_pendingSidecarSubtitlePath = _autoLoadSidecarSubtitles
-					? SubtitleFileDiscovery.FindMatchingSidecar(file.FilePath)
+				_attachedSidecarSubtitlePaths.Clear();
+				_pendingSidecarSubtitlePaths = _autoLoadSidecarSubtitles
+					? SubtitleFileDiscovery.FindMatchingSidecars(file.FilePath).ToList()
 					: null;
 				backend.SubtitleDelayUs = _subtitleDelayMs * 1000L;
 				backend.AudioDelayUs = _audioDelayMs * 1000L;
-				TryAttachPendingSidecarSubtitle();
+				TryAttachPendingSidecarSubtitles();
 				_lastKnownPositionMs = resumeMs;
 				_lastKnownDurationMs = file.DurationMs;
 				Interlocked.Exchange(ref _pendingResumePositionMs, resumeMs);
@@ -699,7 +701,7 @@ namespace MediaPlayer
 				_playbackBackend?.ApplyPictureAdjustments(_pictureAdjustments);
 			}
 			ApplyVideoScaling();
-			TryAttachPendingSidecarSubtitle();
+			TryAttachPendingSidecarSubtitles();
 			if (_playbackBackend != null)
 			{
 				_playbackBackend.SubtitleDelayUs = _subtitleDelayMs * 1000L;

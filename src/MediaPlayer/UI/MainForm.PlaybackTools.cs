@@ -260,7 +260,7 @@ namespace MediaPlayer
 			using var dialog = new OpenFileDialog
 			{
 				Title = "Load Subtitle File",
-				Filter = "Subtitle Files (*.srt;*.ass;*.vtt)|*.srt;*.ass;*.vtt",
+				Filter = SubtitleFileDiscovery.BuildOpenFileDialogFilter(),
 				CheckFileExists = true,
 				Multiselect = false
 			};
@@ -294,7 +294,7 @@ namespace MediaPlayer
 			}
 			if (!SubtitleFileDiscovery.TryValidateLocalSubtitlePath(filePath, out var normalized))
 			{
-				error = "Subtitle must be a local .srt, .ass, or .vtt file";
+				error = "Subtitle must be a supported local subtitle file";
 				return false;
 			}
 			if (!File.Exists(normalized))
@@ -307,21 +307,36 @@ namespace MediaPlayer
 				error = "Could not attach subtitle file";
 				return false;
 			}
+			_attachedSidecarSubtitlePaths.Add(normalized);
+			_pendingSidecarSubtitlePaths?.RemoveAll(p => string.Equals(p, normalized, StringComparison.OrdinalIgnoreCase));
 			return true;
 		}
 
-		private void TryAttachPendingSidecarSubtitle()
+		private void TryAttachPendingSidecarSubtitles()
 		{
 			if (!_autoLoadSidecarSubtitles) return;
-			var pending = _pendingSidecarSubtitlePath;
-			if (string.IsNullOrWhiteSpace(pending)) return;
+			var pending = _pendingSidecarSubtitlePaths;
+			if (pending == null || pending.Count == 0) return;
 			var backend = _playbackBackend;
 			if (backend == null || !backend.HasMedia) return;
-			if (backend.AddSubtitleFile(pending, select: true))
+			bool selectNext = _attachedSidecarSubtitlePaths.Count == 0;
+			List<string>? remaining = null;
+			foreach (var path in pending)
 			{
-				_pendingSidecarSubtitlePath = null;
-				Logger.Log(Logger.Level.Info, $"Auto-loaded sidecar subtitle: {Path.GetFileName(pending)}");
+				if (string.IsNullOrWhiteSpace(path) || _attachedSidecarSubtitlePaths.Contains(path)) continue;
+				if (backend.AddSubtitleFile(path, select: selectNext))
+				{
+					_attachedSidecarSubtitlePaths.Add(path);
+					selectNext = false;
+					Logger.Log(Logger.Level.Info, $"Auto-loaded sidecar subtitle: {Path.GetFileName(path)}");
+				}
+				else
+				{
+					remaining ??= new List<string>();
+					remaining.Add(path);
+				}
 			}
+			_pendingSidecarSubtitlePaths = remaining;
 		}
 
 		private void AdjustSubtitleDelay(int deltaSteps)
@@ -364,7 +379,8 @@ namespace MediaPlayer
 			_abRepeatLoop.Clear();
 			_subtitleDelayMs = 0;
 			_audioDelayMs = 0;
-			_pendingSidecarSubtitlePath = null;
+			_pendingSidecarSubtitlePaths = null;
+			_attachedSidecarSubtitlePaths.Clear();
 			_lastAbLoopSeekTick = 0;
 			ClearPausedFrameStepOffset();
 			if (_playbackBackend != null)
