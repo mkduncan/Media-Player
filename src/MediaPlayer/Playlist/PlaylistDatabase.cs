@@ -354,205 +354,168 @@ namespace MediaPlayer
 			}
 		}
 
+		private enum CorruptionHandling
+		{
+			None,
+			Recover,
+			RecoverAndRetry
+		}
+
+		private async Task<T> RunLockedAsync<T>(
+			string operationName,
+			T fallback,
+			Func<SqliteConnection, T> action,
+			CorruptionHandling corruption = CorruptionHandling.None,
+			bool rethrow = false)
+		{
+			if (_disposed || _connection == null)
+			{
+				if (rethrow) throw new ObjectDisposedException(nameof(PlaylistDatabase));
+				return fallback;
+			}
+
+			bool acquired = false;
+			try
+			{
+				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
+				acquired = true;
+				int maxAttempts = corruption == CorruptionHandling.RecoverAndRetry ? 2 : 1;
+				for (int attempt = 0; attempt < maxAttempts; attempt++)
+				{
+					try
+					{
+						return action(_connection!);
+					}
+					catch (SqliteException ex) when (corruption != CorruptionHandling.None && IsCorruptionError(ex) && attempt == 0)
+					{
+						RecoverFromPostOpenCorruption(ex);
+						if (corruption == CorruptionHandling.Recover)
+						{
+							return fallback;
+						}
+					}
+				}
+				return fallback;
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(rethrow ? Logger.Level.Error : Logger.Level.Warning, $"{operationName} failed: {ex.Message}");
+				if (rethrow) throw;
+				return fallback;
+			}
+			finally
+			{
+				if (acquired) _semaphore.Release();
+			}
+		}
+
 		public async Task<bool> UpsertFileAsync(VideoFileInfo info)
 		{
 			var (succeeded, failed) = await UpsertFilesAsync(new[] { info }).ConfigureAwait(false);
 			return succeeded == 1 && failed == 0;
 		}
 
-		public async Task<(int succeeded, int failed)> UpsertFilesAsync(IReadOnlyList<VideoFileInfo> files)
+		public Task<(int succeeded, int failed)> UpsertFilesAsync(IReadOnlyList<VideoFileInfo> files)
 		{
-			if (_disposed) return (0, files.Count);
-			if (files.Count == 0) return (0, 0);
-			bool acquired = false;
-			try
+			if (files.Count == 0) return Task.FromResult((0, 0));
+			return RunLockedAsync("UpsertFiles batch", (0, files.Count), conn =>
 			{
-				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
-				acquired = true;
-				for (int attempt = 0; attempt < 2; attempt++)
-				{
-					int succeeded = 0;
-					int failed = 0;
-					try
-					{
-						using var txn = _connection!.BeginTransaction();
-						const string sql = @"
-							INSERT OR REPLACE INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata, InPlaylist)
-							VALUES (@FilePath, @Filename, @Directory, @DurationMs, @LastPlayed, @FaceScanHash, @FaceSubjectsSummary, @Metadata, 1);";
-						using var cmd = new SqliteCommand(sql, _connection, txn);
-						var filePathParam = cmd.Parameters.Add("@FilePath", SqliteType.Text);
-						var filenameParam = cmd.Parameters.Add("@Filename", SqliteType.Text);
-						var directoryParam = cmd.Parameters.Add("@Directory", SqliteType.Text);
-						var durationParam = cmd.Parameters.Add("@DurationMs", SqliteType.Integer);
-						var lastPlayedParam = cmd.Parameters.Add("@LastPlayed", SqliteType.Text);
-						var faceScanHashParam = cmd.Parameters.Add("@FaceScanHash", SqliteType.Text);
-						var faceSubjectsSummaryParam = cmd.Parameters.Add("@FaceSubjectsSummary", SqliteType.Text);
-						var metadataParam = cmd.Parameters.Add("@Metadata", SqliteType.Text);
-						var lastPlayed = DateTime.UtcNow.ToString("O");
-						foreach (var info in files)
-						{
-							try
-							{
-								filePathParam.Value = info.FilePath;
-								filenameParam.Value = info.Filename;
-								directoryParam.Value = info.Directory;
-								durationParam.Value = info.DurationMs;
-								lastPlayedParam.Value = lastPlayed;
-								faceScanHashParam.Value = FaceScanMetadata.GetScanHash(info);
-								faceSubjectsSummaryParam.Value = FaceScanMetadata.GetSubjectsDisplay(info);
-								metadataParam.Value = info.Metadata.Count > 0
-									? JsonSerializer.Serialize(info.Metadata)
-									: string.Empty;
-								cmd.ExecuteNonQuery();
-								succeeded++;
-							}
-							catch (SqliteException ex) when (IsCorruptionError(ex))
-							{
-								throw;
-							}
-							catch (Exception ex)
-							{
-								Logger.Log(Logger.Level.Warning, $"UpsertFile failed for {info.FilePath}: {ex.Message}");
-								failed++;
-							}
-						}
-						if (failed == files.Count)
-						{
-							txn.Rollback();
-						}
-						else
-						{
-							txn.Commit();
-						}
-						return (succeeded, failed);
-					}
-					catch (SqliteException ex) when (attempt == 0 && IsCorruptionError(ex))
-					{
-						RecoverFromPostOpenCorruption(ex);
-					}
-				}
-				return (0, files.Count);
-			}
-			catch (Exception ex)
-			{
-				Logger.Log(Logger.Level.Warning, $"UpsertFiles batch failed: {ex.Message}");
-				return (0, files.Count);
-			}
-			finally
-			{
-				if (acquired) _semaphore.Release();
-			}
-		}
-
-		public async Task<List<VideoFileInfo>> GetAllFilesAsync()
-		{
-			var results = new List<VideoFileInfo>();
-			if (_disposed) return results;
-			bool acquired = false;
-			try
-			{
-				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
-				acquired = true;
-				for (int attempt = 0; attempt < 2; attempt++)
-				{
-					results.Clear();
-					try
-					{
-						const string sql = "SELECT FilePath, Filename, Directory, DurationMs, Metadata FROM MediaFiles WHERE InPlaylist = 1 ORDER BY rowid ASC;";
-						using var cmd = new SqliteCommand(sql, _connection);
-						using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
-						while (await reader.ReadAsync().ConfigureAwait(false))
-						{
-							results.Add(ReadVideoFileInfo(reader));
-						}
-						return results;
-					}
-					catch (SqliteException ex) when (attempt == 0 && IsCorruptionError(ex))
-					{
-						RecoverFromPostOpenCorruption(ex);
-					}
-				}
-			}
-			catch (Exception ex)
-			{
-				Logger.Log(Logger.Level.Warning, $"GetAllFiles failed: {ex.Message}");
-			}
-			finally
-			{
-				if (acquired) _semaphore.Release();
-			}
-			return results;
-		}
-
-		public async Task<VideoFileInfo?> GetFileAsync(string filePath)
-		{
-			if (_disposed) return null;
-			bool acquired = false;
-			try
-			{
-				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
-				acquired = true;
-				for (int attempt = 0; attempt < 2; attempt++)
+				int succeeded = 0;
+				int failed = 0;
+				using var txn = conn.BeginTransaction();
+				const string sql = @"
+					INSERT OR REPLACE INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata, InPlaylist)
+					VALUES (@FilePath, @Filename, @Directory, @DurationMs, @LastPlayed, @FaceScanHash, @FaceSubjectsSummary, @Metadata, 1);";
+				using var cmd = new SqliteCommand(sql, conn, txn);
+				var filePathParam = cmd.Parameters.Add("@FilePath", SqliteType.Text);
+				var filenameParam = cmd.Parameters.Add("@Filename", SqliteType.Text);
+				var directoryParam = cmd.Parameters.Add("@Directory", SqliteType.Text);
+				var durationParam = cmd.Parameters.Add("@DurationMs", SqliteType.Integer);
+				var lastPlayedParam = cmd.Parameters.Add("@LastPlayed", SqliteType.Text);
+				var faceScanHashParam = cmd.Parameters.Add("@FaceScanHash", SqliteType.Text);
+				var faceSubjectsSummaryParam = cmd.Parameters.Add("@FaceSubjectsSummary", SqliteType.Text);
+				var metadataParam = cmd.Parameters.Add("@Metadata", SqliteType.Text);
+				var lastPlayed = DateTime.UtcNow.ToString("O");
+				foreach (var info in files)
 				{
 					try
 					{
-						const string sql = "SELECT FilePath, Filename, Directory, DurationMs, Metadata FROM MediaFiles WHERE FilePath = @FilePath";
-						using var cmd = new SqliteCommand(sql, _connection);
-						cmd.Parameters.AddWithValue("@FilePath", filePath);
-						using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
-						if (await reader.ReadAsync().ConfigureAwait(false))
-						{
-							return ReadVideoFileInfo(reader);
-						}
-						return null;
+						filePathParam.Value = info.FilePath;
+						filenameParam.Value = info.Filename;
+						directoryParam.Value = info.Directory;
+						durationParam.Value = info.DurationMs;
+						lastPlayedParam.Value = lastPlayed;
+						faceScanHashParam.Value = FaceScanMetadata.GetScanHash(info);
+						faceSubjectsSummaryParam.Value = FaceScanMetadata.GetSubjectsDisplay(info);
+						metadataParam.Value = info.Metadata.Count > 0
+							? JsonSerializer.Serialize(info.Metadata)
+							: string.Empty;
+						cmd.ExecuteNonQuery();
+						succeeded++;
 					}
-					catch (SqliteException ex) when (attempt == 0 && IsCorruptionError(ex))
+					catch (SqliteException ex) when (IsCorruptionError(ex))
 					{
-						RecoverFromPostOpenCorruption(ex);
+						throw;
+					}
+					catch (Exception ex)
+					{
+						Logger.Log(Logger.Level.Warning, $"UpsertFile failed for {info.FilePath}: {ex.Message}");
+						failed++;
 					}
 				}
-			}
-			catch
-			{
-				return null;
-			}
-			finally
-			{
-				if (acquired) _semaphore.Release();
-			}
-			return null;
+				if (failed == files.Count)
+				{
+					txn.Rollback();
+				}
+				else
+				{
+					txn.Commit();
+				}
+				return (succeeded, failed);
+			}, CorruptionHandling.RecoverAndRetry);
 		}
 
-		public async Task<List<VideoFileInfo>> SearchFilesAsync(string searchTerm, int maxResults = 1000)
-		{
-			var results = new List<VideoFileInfo>();
-			if (_disposed) return results;
-			if (string.IsNullOrWhiteSpace(searchTerm)) return results;
-			bool acquired = false;
-			try
+		public Task<List<VideoFileInfo>> GetAllFilesAsync() =>
+			RunLockedAsync("GetAllFiles", new List<VideoFileInfo>(), conn =>
 			{
-				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
-				acquired = true;
-				const string sql = "SELECT FilePath, Filename, Directory, DurationMs, Metadata FROM MediaFiles WHERE Filename LIKE @search OR FaceSubjectsSummary LIKE @search OR Metadata LIKE @search LIMIT @limit";
-				using var cmd = new SqliteCommand(sql, _connection);
-
-				cmd.Parameters.AddWithValue("@search", "%" + searchTerm + "%");
-				cmd.Parameters.AddWithValue("@limit", maxResults);
-				using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
-				while (await reader.ReadAsync().ConfigureAwait(false))
+				var results = new List<VideoFileInfo>();
+				const string sql = "SELECT FilePath, Filename, Directory, DurationMs, Metadata FROM MediaFiles WHERE InPlaylist = 1 ORDER BY rowid ASC;";
+				using var cmd = new SqliteCommand(sql, conn);
+				using var reader = cmd.ExecuteReader();
+				while (reader.Read())
 				{
 					results.Add(ReadVideoFileInfo(reader));
 				}
-			}
-			catch (Exception ex)
+				return results;
+			}, CorruptionHandling.RecoverAndRetry);
+
+		public Task<VideoFileInfo?> GetFileAsync(string filePath) =>
+			RunLockedAsync<VideoFileInfo?>("GetFile", null, conn =>
 			{
-				Logger.Log(Logger.Level.Warning, $"SearchFiles failed: {ex.Message}");
-			}
-			finally
+				const string sql = "SELECT FilePath, Filename, Directory, DurationMs, Metadata FROM MediaFiles WHERE FilePath = @FilePath";
+				using var cmd = new SqliteCommand(sql, conn);
+				cmd.Parameters.AddWithValue("@FilePath", filePath);
+				using var reader = cmd.ExecuteReader();
+				return reader.Read() ? ReadVideoFileInfo(reader) : null;
+			}, CorruptionHandling.RecoverAndRetry);
+
+		public Task<List<VideoFileInfo>> SearchFilesAsync(string searchTerm, int maxResults = 1000)
+		{
+			if (string.IsNullOrWhiteSpace(searchTerm)) return Task.FromResult(new List<VideoFileInfo>());
+			return RunLockedAsync("SearchFiles", new List<VideoFileInfo>(), conn =>
 			{
-				if (acquired) _semaphore.Release();
-			}
-			return results;
+				var results = new List<VideoFileInfo>();
+				const string sql = "SELECT FilePath, Filename, Directory, DurationMs, Metadata FROM MediaFiles WHERE Filename LIKE @search OR FaceSubjectsSummary LIKE @search OR Metadata LIKE @search LIMIT @limit";
+				using var cmd = new SqliteCommand(sql, conn);
+				cmd.Parameters.AddWithValue("@search", "%" + searchTerm + "%");
+				cmd.Parameters.AddWithValue("@limit", maxResults);
+				using var reader = cmd.ExecuteReader();
+				while (reader.Read())
+				{
+					results.Add(ReadVideoFileInfo(reader));
+				}
+				return results;
+			});
 		}
 
 		/// <summary>
@@ -561,28 +524,24 @@ namespace MediaPlayer
 		/// </summary>
 		/// <param name="filePath">Path to the file to delete</param>
 		/// <returns>True if any playlist or face-link record was deleted.</returns>
-		public async Task<bool> DeleteFileAsync(string filePath)
+		public Task<bool> DeleteFileAsync(string filePath)
 		{
-			if (_disposed) return false;
-			if (string.IsNullOrWhiteSpace(filePath)) return false;
-			bool acquired = false;
-			try
+			if (string.IsNullOrWhiteSpace(filePath)) return Task.FromResult(false);
+			return RunLockedAsync("DeleteFile", false, conn =>
 			{
-				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
-				acquired = true;
-				using (var sec = new SqliteCommand("PRAGMA secure_delete = ON;", _connection))
+				using (var sec = new SqliteCommand("PRAGMA secure_delete = ON;", conn))
 				{
 					sec.ExecuteNonQuery();
 				}
-				using var txn = _connection!.BeginTransaction();
+				using var txn = conn.BeginTransaction();
 				int mediaDeleted;
-				using (var cmd = new SqliteCommand("DELETE FROM MediaFiles WHERE FilePath = @FilePath;", _connection, txn))
+				using (var cmd = new SqliteCommand("DELETE FROM MediaFiles WHERE FilePath = @FilePath;", conn, txn))
 				{
 					cmd.Parameters.AddWithValue("@FilePath", filePath);
 					mediaDeleted = cmd.ExecuteNonQuery();
 				}
 				int vfsDeleted;
-				using (var cmdVfs = new SqliteCommand("DELETE FROM VideoFaceSubjects WHERE FilePath = @FilePath;", _connection, txn))
+				using (var cmdVfs = new SqliteCommand("DELETE FROM VideoFaceSubjects WHERE FilePath = @FilePath;", conn, txn))
 				{
 					cmdVfs.Parameters.AddWithValue("@FilePath", filePath);
 					vfsDeleted = cmdVfs.ExecuteNonQuery();
@@ -593,59 +552,25 @@ namespace MediaPlayer
 				}
 				txn.Commit();
 				return mediaDeleted > 0 || vfsDeleted > 0;
-			}
-			catch (SqliteException ex) when (IsCorruptionError(ex))
-			{
-				RecoverFromPostOpenCorruption(ex);
-				return false;
-			}
-			catch (Exception ex)
-			{
-				Logger.Log(Logger.Level.Warning, $"DeleteFile failed: {ex.Message}");
-				return false;
-			}
-			finally
-			{
-				if (acquired) _semaphore.Release();
-			}
+			}, CorruptionHandling.Recover);
 		}
 
 		/// <summary>
 		/// Removes all active playlist entries from <c>MediaFiles</c> without deleting stored face subjects
 		/// or user-renamed subject records (face data erasure is handled exclusively by <see cref="ClearAllFaceDataAsync"/>).
 		/// </summary>
-		public async Task<int> ClearAllMediaFilesAsync()
-		{
-			if (_disposed) return 0;
-			bool acquired = false;
-			try
+		public Task<int> ClearAllMediaFilesAsync() =>
+			RunLockedAsync("ClearAllMediaFiles", 0, conn =>
 			{
-				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
-				acquired = true;
-				using var txn = _connection!.BeginTransaction();
+				using var txn = conn.BeginTransaction();
 				int deleted;
-				using (var delMedia = new SqliteCommand("DELETE FROM MediaFiles;", _connection, txn))
+				using (var delMedia = new SqliteCommand("DELETE FROM MediaFiles;", conn, txn))
 				{
 					deleted = delMedia.ExecuteNonQuery();
 				}
 				txn.Commit();
 				return deleted;
-			}
-			catch (SqliteException ex) when (IsCorruptionError(ex))
-			{
-				RecoverFromPostOpenCorruption(ex);
-				return 0;
-			}
-			catch (Exception ex)
-			{
-				Logger.Log(Logger.Level.Warning, $"ClearAllMediaFiles failed: {ex.Message}");
-				return 0;
-			}
-			finally
-			{
-				if (acquired) _semaphore.Release();
-			}
-		}
+			}, CorruptionHandling.Recover);
 
 		private void PruneOrphanedFaceSubjectsCore(SqliteTransaction txn, bool includeUserEdited, HashSet<string>? candidateKeys = null)
 		{
@@ -685,63 +610,32 @@ namespace MediaPlayer
 		// Persistent Playback Positions (schema v5+)
 		// ----------------------------------------------------------------
 
-		public async Task<long> GetPlaybackPositionAsync(string filePath)
+		public Task<long> GetPlaybackPositionAsync(string filePath)
 		{
-			if (_disposed || string.IsNullOrWhiteSpace(filePath)) return 0;
-			bool acquired = false;
-			try
+			if (string.IsNullOrWhiteSpace(filePath)) return Task.FromResult(0L);
+			return RunLockedAsync("GetPlaybackPosition", 0L, conn =>
 			{
-				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
-				acquired = true;
 				using var cmd = new SqliteCommand(
 					"SELECT PositionMs, DurationMs FROM PlaybackPositions WHERE FilePath = @FilePath;",
-					_connection);
+					conn);
 				cmd.Parameters.AddWithValue("@FilePath", filePath);
-				using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
-				if (!await reader.ReadAsync().ConfigureAwait(false)) return 0;
-				long pos = reader.IsDBNull(0) ? 0 : reader.GetInt64(0);
-				long dur = reader.IsDBNull(1) ? 0 : reader.GetInt64(1);
+				using var reader = cmd.ExecuteReader();
+				if (!reader.Read()) return 0L;
+				long pos = ReadInt64OrZero(reader, 0);
+				long dur = ReadInt64OrZero(reader, 1);
 				if (dur > 0) return PlaybackResumePolicy.GetEffectiveResumePositionMs(pos, dur);
-				return pos >= PlaybackResumePolicy.MinResumeMs ? pos : 0;
-			}
-			catch (SqliteException ex) when (IsCorruptionError(ex))
-			{
-				RecoverFromPostOpenCorruption(ex);
-				return 0;
-			}
-			catch (Exception ex)
-			{
-				Logger.Log(Logger.Level.Warning, $"GetPlaybackPosition failed for {filePath}: {ex.Message}");
-				return 0;
-			}
-			finally
-			{
-				if (acquired) _semaphore.Release();
-			}
+				return pos >= PlaybackResumePolicy.MinResumeMs ? pos : 0L;
+			}, CorruptionHandling.Recover);
 		}
 
-		public async Task SavePlaybackPositionAsync(string filePath, long positionMs, long durationMs)
+		public Task SavePlaybackPositionAsync(string filePath, long positionMs, long durationMs)
 		{
-			if (_disposed || string.IsNullOrWhiteSpace(filePath)) return;
-			bool acquired = false;
-			try
+			if (string.IsNullOrWhiteSpace(filePath)) return Task.CompletedTask;
+			return RunLockedAsync("SavePlaybackPosition", false, _ =>
 			{
-				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
-				acquired = true;
 				SavePlaybackPositionCore(filePath, positionMs, durationMs);
-			}
-			catch (SqliteException ex) when (IsCorruptionError(ex))
-			{
-				RecoverFromPostOpenCorruption(ex);
-			}
-			catch (Exception ex)
-			{
-				Logger.Log(Logger.Level.Warning, $"SavePlaybackPosition failed for {filePath}: {ex.Message}");
-			}
-			finally
-			{
-				if (acquired) _semaphore.Release();
-			}
+				return true;
+			}, CorruptionHandling.Recover);
 		}
 
 		public void SavePlaybackPositionSync(string filePath, long positionMs, long durationMs)
@@ -793,32 +687,12 @@ namespace MediaPlayer
 			cmd.ExecuteNonQuery();
 		}
 
-		public async Task<int> ClearAllPlaybackPositionsAsync()
-		{
-			if (_disposed) return 0;
-			bool acquired = false;
-			try
+		public Task<int> ClearAllPlaybackPositionsAsync() =>
+			RunLockedAsync("ClearAllPlaybackPositions", 0, conn =>
 			{
-				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
-				acquired = true;
-				using var cmd = new SqliteCommand("DELETE FROM PlaybackPositions;", _connection);
+				using var cmd = new SqliteCommand("DELETE FROM PlaybackPositions;", conn);
 				return cmd.ExecuteNonQuery();
-			}
-			catch (SqliteException ex) when (IsCorruptionError(ex))
-			{
-				RecoverFromPostOpenCorruption(ex);
-				return 0;
-			}
-			catch (Exception ex)
-			{
-				Logger.Log(Logger.Level.Warning, $"ClearAllPlaybackPositions failed: {ex.Message}");
-				return 0;
-			}
-			finally
-			{
-				if (acquired) _semaphore.Release();
-			}
-		}
+			}, CorruptionHandling.Recover);
 
 		// ----------------------------------------------------------------
 		// Persistent Face Subjects (per-video scoped by default; opt-in cross-video linking)
@@ -829,24 +703,16 @@ namespace MediaPlayer
 		/// user-named or merged subjects (and, when <paramref name="linkAcrossVideos"/> is true, against
 		/// subjects from other scanned videos) so user corrections survive re-scans.
 		/// </summary>
-		public async Task<IReadOnlyList<ClassifiedFaceSubject>> ResolveAndSaveVideoSubjectsAsync(
+		public Task<IReadOnlyList<ClassifiedFaceSubject>> ResolveAndSaveVideoSubjectsAsync(
 			string filePath,
 			IReadOnlyList<ClassifiedFaceSubject> subjects,
 			bool linkAcrossVideos)
 		{
-			if (_disposed || string.IsNullOrWhiteSpace(filePath))
+			if (string.IsNullOrWhiteSpace(filePath)) return Task.FromResult(subjects);
+			return RunLockedAsync("ResolveAndSaveVideoSubjects", subjects, conn =>
 			{
-				return subjects;
-			}
-
-			bool acquired = false;
-			try
-			{
-				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
-				acquired = true;
 				var now = DateTime.UtcNow.ToString("O");
-
-				using var txn = _connection!.BeginTransaction();
+				using var txn = conn.BeginTransaction();
 				var allSubjects = LoadAllFaceSubjectsCore(txn);
 				var priorVideoRows = LoadVideoFaceSubjectsCore(filePath, txn);
 				var priorVideoKeys = new HashSet<string>(priorVideoRows.Select(r => r.SubjectKey), StringComparer.OrdinalIgnoreCase);
@@ -1129,54 +995,23 @@ namespace MediaPlayer
 				PruneOrphanedFaceSubjectsCore(txn, includeUserEdited: false, candidateKeys: priorVideoKeys);
 
 				txn.Commit();
-				return resolved;
-			}
-			catch (Exception ex)
-			{
-				Logger.Log(Logger.Level.Warning, $"ResolveAndSaveVideoSubjects failed for {filePath}: {ex.Message}");
-				return subjects;
-			}
-			finally
-			{
-				if (acquired) _semaphore.Release();
-			}
+				return (IReadOnlyList<ClassifiedFaceSubject>)resolved;
+			});
 		}
 
 		/// <summary>Returns the current linked face subjects for one video file.</summary>
-		public async Task<List<VideoFaceSubjectRecord>> GetVideoFaceSubjectsAsync(string filePath)
+		public Task<List<VideoFaceSubjectRecord>> GetVideoFaceSubjectsAsync(string filePath)
 		{
-			if (_disposed || string.IsNullOrWhiteSpace(filePath)) return new List<VideoFaceSubjectRecord>();
-			bool acquired = false;
-			try
-			{
-				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
-				acquired = true;
-				using var txn = _connection!.BeginTransaction();
-				var rows = LoadVideoFaceSubjectsCore(filePath, txn);
-				txn.Commit();
-				return rows;
-			}
-			catch (Exception ex)
-			{
-				Logger.Log(Logger.Level.Warning, $"GetVideoFaceSubjects failed for {filePath}: {ex.Message}");
-				return new List<VideoFaceSubjectRecord>();
-			}
-			finally
-			{
-				if (acquired) _semaphore.Release();
-			}
+			if (string.IsNullOrWhiteSpace(filePath)) return Task.FromResult(new List<VideoFaceSubjectRecord>());
+			return RunLockedAsync("GetVideoFaceSubjects", new List<VideoFaceSubjectRecord>(), _ =>
+				LoadVideoFaceSubjectsCore(filePath, txn: null));
 		}
 
 		/// <summary>Returns all active (non-merged) face subjects aggregated with video counts and screen time.</summary>
-		public async Task<List<StoredFaceSubject>> GetAllFaceSubjectsAsync()
-		{
-			var list = new List<StoredFaceSubject>();
-			if (_disposed) return list;
-			bool acquired = false;
-			try
+		public Task<List<StoredFaceSubject>> GetAllFaceSubjectsAsync() =>
+			RunLockedAsync("GetAllFaceSubjects", new List<StoredFaceSubject>(), conn =>
 			{
-				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
-				acquired = true;
+				var list = new List<StoredFaceSubject>();
 				const string sql = @"
 					SELECT fs.SubjectKey, fs.DisplayName, fs.MergedIntoKey, fs.EmbeddingBlob, fs.SampleCount,
 						fs.IsUserEdited, fs.AttributesSummary,
@@ -1189,55 +1024,42 @@ namespace MediaPlayer
 					WHERE fs.MergedIntoKey IS NULL OR fs.MergedIntoKey = ''
 					GROUP BY fs.SubjectKey
 					ORDER BY TotalScreenTimeMs DESC, TotalAppearances DESC, fs.SubjectKey ASC;";
-				using var cmd = new SqliteCommand(sql, _connection);
-				using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
-				while (await reader.ReadAsync().ConfigureAwait(false))
+				using var cmd = new SqliteCommand(sql, conn);
+				using var reader = cmd.ExecuteReader();
+				while (reader.Read())
 				{
-					var samplePath = reader.IsDBNull(10) ? string.Empty : reader.GetString(10);
+					var samplePath = ReadStringOrEmpty(reader, 10);
 					list.Add(new StoredFaceSubject
 					{
 						SubjectKey = reader.GetString(0),
-						DisplayName = reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+						DisplayName = ReadStringOrEmpty(reader, 1),
 						MergedIntoKey = reader.IsDBNull(2) ? null : reader.GetString(2),
-						Embedding = reader.IsDBNull(3) ? Array.Empty<float>() : FaceSubjectRegistry.DeserializeEmbedding((byte[])reader[3]),
+						Embedding = ReadEmbeddingOrEmpty(reader, 3),
 						SampleCount = reader.GetInt32(4),
 						IsUserEdited = reader.GetInt32(5) != 0,
-						AttributesSummary = reader.IsDBNull(6) ? string.Empty : reader.GetString(6),
+						AttributesSummary = ReadStringOrEmpty(reader, 6),
 						VideoCount = reader.GetInt32(7),
 						TotalAppearances = reader.GetInt32(8),
 						TotalScreenTimeMs = reader.GetInt64(9),
 						SampleVideoName = string.IsNullOrWhiteSpace(samplePath) ? string.Empty : Path.GetFileName(samplePath)
 					});
 				}
-			}
-			catch (Exception ex)
-			{
-				Logger.Log(Logger.Level.Warning, $"GetAllFaceSubjects failed: {ex.Message}");
-			}
-			finally
-			{
-				if (acquired) _semaphore.Release();
-			}
-
-			return list;
-		}
+				return list;
+			});
 
 		/// <summary>Renames a subject and returns all affected video file paths so their cached tags can be updated.</summary>
-		public async Task<IReadOnlyList<string>> RenameFaceSubjectAsync(string subjectKey, string newDisplayName)
+		public Task<IReadOnlyList<string>> RenameFaceSubjectAsync(string subjectKey, string newDisplayName)
 		{
-			if (_disposed || string.IsNullOrWhiteSpace(subjectKey)) return Array.Empty<string>();
-			bool acquired = false;
-			try
+			if (string.IsNullOrWhiteSpace(subjectKey)) return Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+			return RunLockedAsync<IReadOnlyList<string>>("RenameFaceSubject", Array.Empty<string>(), conn =>
 			{
-				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
-				acquired = true;
 				var trimmed = FaceScanMetadata.SanitizeDisplayName(newDisplayName);
 				var now = DateTime.UtcNow.ToString("O");
-				using var txn = _connection!.BeginTransaction();
+				using var txn = conn.BeginTransaction();
 
 				using (var cmd = new SqliteCommand(
 					"UPDATE FaceSubjects SET DisplayName = @Name, IsUserEdited = 1, UpdatedUtc = @Now WHERE SubjectKey = @Key;",
-					_connection, txn))
+					conn, txn))
 				{
 					cmd.Parameters.AddWithValue("@Name", trimmed);
 					cmd.Parameters.AddWithValue("@Now", now);
@@ -1247,7 +1069,7 @@ namespace MediaPlayer
 
 				using (var cmd = new SqliteCommand(
 					"UPDATE VideoFaceSubjects SET DisplayName = @Name WHERE SubjectKey = @Key;",
-					_connection, txn))
+					conn, txn))
 				{
 					cmd.Parameters.AddWithValue("@Name", trimmed);
 					cmd.Parameters.AddWithValue("@Key", subjectKey);
@@ -1257,38 +1079,26 @@ namespace MediaPlayer
 				var affected = GetVideoPathsForSubjectKeyCore(subjectKey, txn);
 				txn.Commit();
 				return affected;
-			}
-			catch (Exception ex)
-			{
-				Logger.Log(Logger.Level.Warning, $"RenameFaceSubject failed for {subjectKey}: {ex.Message}");
-				return Array.Empty<string>();
-			}
-			finally
-			{
-				if (acquired) _semaphore.Release();
-			}
+			});
 		}
 
 		/// <summary>
 		/// Merges one or more <paramref name="sourceSubjectKeys"/> into <paramref name="targetSubjectKey"/>,
 		/// blending embeddings, redirecting merge pointers, updating video links, and returning affected video paths.
 		/// </summary>
-		public async Task<IReadOnlyList<string>> MergeFaceSubjectsAsync(
+		public Task<IReadOnlyList<string>> MergeFaceSubjectsAsync(
 			string targetSubjectKey,
 			IReadOnlyList<string> sourceSubjectKeys)
 		{
-			if (_disposed || string.IsNullOrWhiteSpace(targetSubjectKey) || sourceSubjectKeys == null || sourceSubjectKeys.Count == 0)
+			if (string.IsNullOrWhiteSpace(targetSubjectKey) || sourceSubjectKeys == null || sourceSubjectKeys.Count == 0)
 			{
-				return Array.Empty<string>();
+				return Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
 			}
 
-			bool acquired = false;
-			try
+			return RunLockedAsync<IReadOnlyList<string>>("MergeFaceSubjects", Array.Empty<string>(), conn =>
 			{
-				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
-				acquired = true;
 				var now = DateTime.UtcNow.ToString("O");
-				using var txn = _connection!.BeginTransaction();
+				using var txn = conn.BeginTransaction();
 
 				var all = LoadAllFaceSubjectsCore(txn);
 				if (!all.TryGetValue(targetSubjectKey, out var target))
@@ -1353,16 +1163,7 @@ namespace MediaPlayer
 
 				txn.Commit();
 				return affectedPaths.ToList();
-			}
-			catch (Exception ex)
-			{
-				Logger.Log(Logger.Level.Warning, $"MergeFaceSubjects failed: {ex.Message}");
-				return Array.Empty<string>();
-			}
-			finally
-			{
-				if (acquired) _semaphore.Release();
-			}
+			});
 		}
 
 		/// <summary>
@@ -1371,32 +1172,22 @@ namespace MediaPlayer
 		/// <c>PRAGMA secure_delete = ON</c>, compacts via <c>VACUUM</c>, and truncates the WAL file.
 		/// Throws on database or quarantine-deletion failure so callers never report false success.
 		/// </summary>
-		public async Task<int> ClearAllFaceDataAsync()
-		{
-			if (_disposed || _connection == null)
+		public Task<int> ClearAllFaceDataAsync() =>
+			RunLockedAsync("ClearAllFaceData", 0, conn =>
 			{
-				throw new ObjectDisposedException(nameof(PlaylistDatabase));
-			}
-
-			bool acquired = false;
-			try
-			{
-				await _semaphore.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
-				acquired = true;
-
-				using (var secCmd = new SqliteCommand("PRAGMA secure_delete = ON;", _connection))
+				using (var secCmd = new SqliteCommand("PRAGMA secure_delete = ON;", conn))
 				{
 					secCmd.ExecuteNonQuery();
 				}
 
 				int cleanedCount;
-				using (var txn = _connection.BeginTransaction())
+				using (var txn = conn.BeginTransaction())
 				{
-					using (var delVfs = new SqliteCommand("DELETE FROM VideoFaceSubjects;", _connection, txn))
+					using (var delVfs = new SqliteCommand("DELETE FROM VideoFaceSubjects;", conn, txn))
 					{
 						delVfs.ExecuteNonQuery();
 					}
-					using (var delFs = new SqliteCommand("DELETE FROM FaceSubjects;", _connection, txn))
+					using (var delFs = new SqliteCommand("DELETE FROM FaceSubjects;", conn, txn))
 					{
 						delFs.ExecuteNonQuery();
 					}
@@ -1404,13 +1195,13 @@ namespace MediaPlayer
 					var toClean = new List<(string FilePath, string CleanedMetadata)>();
 					using (var sel = new SqliteCommand(
 						"SELECT FilePath, Metadata FROM MediaFiles WHERE FaceScanHash != '' OR FaceSubjectsSummary != '' OR Metadata LIKE '%face_%';",
-						_connection, txn))
+						conn, txn))
 					using (var reader = sel.ExecuteReader())
 					{
 						while (reader.Read())
 						{
-							var path = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
-							var rawMeta = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+							var path = ReadStringOrEmpty(reader, 0);
+							var rawMeta = ReadStringOrEmpty(reader, 1);
 							var cleaned = string.Empty;
 							if (!string.IsNullOrWhiteSpace(rawMeta))
 							{
@@ -1434,7 +1225,7 @@ namespace MediaPlayer
 
 					using (var upd = new SqliteCommand(
 						"UPDATE MediaFiles SET FaceScanHash = '', FaceSubjectsSummary = '', Metadata = @Metadata WHERE FilePath = @FilePath;",
-						_connection, txn))
+						conn, txn))
 					{
 						var pMeta = upd.Parameters.Add("@Metadata", SqliteType.Text);
 						var pPath = upd.Parameters.Add("@FilePath", SqliteType.Text);
@@ -1452,25 +1243,15 @@ namespace MediaPlayer
 
 				// Compact and truncate WAL so deleted embeddings and names do not remain in free pages or -wal files.
 				// D-9: Verify the wal_checkpoint(TRUNCATE) result row (busy == 0) instead of ignoring silent busy failures.
-				using (var vacuum = new SqliteCommand("VACUUM;", _connection))
+				using (var vacuum = new SqliteCommand("VACUUM;", conn))
 				{
 					vacuum.ExecuteNonQuery();
 				}
-				CheckpointWalTruncateOrThrow(_connection);
+				CheckpointWalTruncateOrThrow(conn);
 
 				DeleteCorruptDatabaseCopies(_dbPath);
 				return cleanedCount;
-			}
-			catch (Exception ex)
-			{
-				Logger.Log(Logger.Level.Error, $"ClearAllFaceData failed: {ex.Message}");
-				throw;
-			}
-			finally
-			{
-				if (acquired) _semaphore.Release();
-			}
-		}
+			}, rethrow: true);
 
 		/// <summary>
 		/// Executes <c>PRAGMA wal_checkpoint(TRUNCATE)</c>, inspects the returned <c>(busy, log, checkpointed)</c>
@@ -1515,9 +1296,9 @@ namespace MediaPlayer
 						return;
 					}
 
-					lastBusy = reader.IsDBNull(0) ? 0 : reader.GetInt32(0);
-					lastLog = reader.FieldCount > 1 && !reader.IsDBNull(1) ? reader.GetInt32(1) : 0;
-					lastCheckpointed = reader.FieldCount > 2 && !reader.IsDBNull(2) ? reader.GetInt32(2) : 0;
+					lastBusy = ReadInt32OrZero(reader, 0);
+					lastLog = ReadInt32OrZero(reader, 1);
+					lastCheckpointed = ReadInt32OrZero(reader, 2);
 					if (lastBusy == 0 && (lastLog <= 0 || lastCheckpointed >= lastLog))
 					{
 						return;
@@ -1587,19 +1368,19 @@ namespace MediaPlayer
 				map[key] = new StoredFaceSubject
 				{
 					SubjectKey = key,
-					DisplayName = reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+					DisplayName = ReadStringOrEmpty(reader, 1),
 					MergedIntoKey = reader.IsDBNull(2) ? null : reader.GetString(2),
-					Embedding = reader.IsDBNull(3) ? Array.Empty<float>() : FaceSubjectRegistry.DeserializeEmbedding((byte[])reader[3]),
+					Embedding = ReadEmbeddingOrEmpty(reader, 3),
 					SampleCount = reader.GetInt32(4),
 					IsUserEdited = reader.GetInt32(5) != 0,
-					AttributesSummary = reader.IsDBNull(6) ? string.Empty : reader.GetString(6)
+					AttributesSummary = ReadStringOrEmpty(reader, 6)
 				};
 			}
 
 			return map;
 		}
 
-		private List<VideoFaceSubjectRecord> LoadVideoFaceSubjectsCore(string filePath, SqliteTransaction txn)
+		private List<VideoFaceSubjectRecord> LoadVideoFaceSubjectsCore(string filePath, SqliteTransaction? txn)
 		{
 			var rows = new List<VideoFaceSubjectRecord>();
 			using var cmd = new SqliteCommand(
@@ -1619,8 +1400,8 @@ namespace MediaPlayer
 					FilePath = reader.GetString(0),
 					LocalSubjectId = reader.GetInt32(1),
 					SubjectKey = reader.GetString(2),
-					DisplayName = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
-					Embedding = reader.IsDBNull(4) ? Array.Empty<float>() : FaceSubjectRegistry.DeserializeEmbedding((byte[])reader[4]),
+					DisplayName = ReadStringOrEmpty(reader, 3),
+					Embedding = ReadEmbeddingOrEmpty(reader, 4),
 					AppearanceCount = reader.GetInt32(5),
 					ScreenTimeMs = reader.GetInt64(6),
 					FirstSeenMs = reader.GetInt64(7),
@@ -1628,14 +1409,14 @@ namespace MediaPlayer
 					EstimatedAge = reader.IsDBNull(9) ? null : reader.GetInt32(9),
 					AgeMin = reader.IsDBNull(10) ? null : reader.GetInt32(10),
 					AgeMax = reader.IsDBNull(11) ? null : reader.GetInt32(11),
-					AgeBucket = reader.IsDBNull(12) ? null : (string.IsNullOrEmpty(reader.GetString(12)) ? null : reader.GetString(12)),
-					AgeConfidence = reader.IsDBNull(13) ? 0f : Convert.ToSingle(reader.GetDouble(13)),
+					AgeBucket = ReadNonEmptyStringOrNull(reader, 12),
+					AgeConfidence = ReadFloatOrZero(reader, 13),
 					AgeUncertain = !reader.IsDBNull(14) && reader.GetInt32(14) != 0,
-					Gender = reader.IsDBNull(15) ? null : (string.IsNullOrEmpty(reader.GetString(15)) ? null : reader.GetString(15)),
-					GenderConfidence = reader.IsDBNull(16) ? 0f : Convert.ToSingle(reader.GetDouble(16)),
+					Gender = ReadNonEmptyStringOrNull(reader, 15),
+					GenderConfidence = ReadFloatOrZero(reader, 16),
 					GenderUncertain = !reader.IsDBNull(17) && reader.GetInt32(17) != 0,
-					Race = reader.IsDBNull(18) ? null : (string.IsNullOrEmpty(reader.GetString(18)) ? null : reader.GetString(18)),
-					RaceConfidence = reader.IsDBNull(19) ? 0f : Convert.ToSingle(reader.GetDouble(19)),
+					Race = ReadNonEmptyStringOrNull(reader, 18),
+					RaceConfidence = ReadFloatOrZero(reader, 19),
 					RaceUncertain = !reader.IsDBNull(20) && reader.GetInt32(20) != 0
 				});
 			}
@@ -1702,10 +1483,32 @@ namespace MediaPlayer
 			return string.Join(", ", parts);
 		}
 
+		private static string ReadStringOrEmpty(SqliteDataReader reader, int ordinal) =>
+			reader.IsDBNull(ordinal) ? string.Empty : reader.GetString(ordinal);
+
+		private static string? ReadNonEmptyStringOrNull(SqliteDataReader reader, int ordinal)
+		{
+			if (reader.IsDBNull(ordinal)) return null;
+			var value = reader.GetString(ordinal);
+			return string.IsNullOrEmpty(value) ? null : value;
+		}
+
+		private static int ReadInt32OrZero(SqliteDataReader reader, int ordinal) =>
+			ordinal < reader.FieldCount && !reader.IsDBNull(ordinal) ? reader.GetInt32(ordinal) : 0;
+
+		private static long ReadInt64OrZero(SqliteDataReader reader, int ordinal) =>
+			reader.IsDBNull(ordinal) ? 0L : reader.GetInt64(ordinal);
+
+		private static float ReadFloatOrZero(SqliteDataReader reader, int ordinal) =>
+			reader.IsDBNull(ordinal) ? 0f : Convert.ToSingle(reader.GetDouble(ordinal));
+
+		private static float[] ReadEmbeddingOrEmpty(SqliteDataReader reader, int ordinal) =>
+			reader.IsDBNull(ordinal) ? Array.Empty<float>() : FaceSubjectRegistry.DeserializeEmbedding((byte[])reader[ordinal]);
+
 		private static VideoFileInfo ReadVideoFileInfo(SqliteDataReader reader)
 		{
 			var metadata = new Dictionary<string, string>();
-			var metadataJson = reader.IsDBNull(4) ? string.Empty : reader.GetString(4);
+			var metadataJson = ReadStringOrEmpty(reader, 4);
 			if (!string.IsNullOrWhiteSpace(metadataJson))
 			{
 				try
@@ -1720,31 +1523,31 @@ namespace MediaPlayer
 
 			return new VideoFileInfo
 			{
-				FilePath = reader.IsDBNull(0) ? string.Empty : reader.GetString(0),
-				Filename = reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
-				Directory = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
-				DurationMs = reader.IsDBNull(3) ? 0 : reader.GetInt64(3),
+				FilePath = ReadStringOrEmpty(reader, 0),
+				Filename = ReadStringOrEmpty(reader, 1),
+				Directory = ReadStringOrEmpty(reader, 2),
+				DurationMs = ReadInt64OrZero(reader, 3),
 				Metadata = metadata
 			};
 		}
 
-		public void Dispose()
+		private static void SafeDisposeStep(Action action, string label)
 		{
-			Dispose(true);
-			GC.SuppressFinalize(this);
+			try { action(); }
+			catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to {label}: {ex.Message}"); }
 		}
 
-		private void Dispose(bool disposing)
+		public void Dispose()
 		{
 			if (_disposed) return;
 			_disposed = true;
-			if (!disposing) return;
-			try { _disposeCts.Cancel(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to cancel dispose token: {ex.Message}"); }
-			try { _connection?.Close(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to close database connection: {ex.Message}"); }
-			try { _connection?.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose database connection: {ex.Message}"); }
+			SafeDisposeStep(() => _disposeCts.Cancel(), "cancel dispose token");
+			SafeDisposeStep(() => _connection?.Close(), "close database connection");
+			SafeDisposeStep(() => _connection?.Dispose(), "dispose database connection");
 			_connection = null;
-			try { _disposeCts.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose token source: {ex.Message}"); }
-			try { _semaphore.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose semaphore: {ex.Message}"); }
+			SafeDisposeStep(() => _disposeCts.Dispose(), "dispose token source");
+			SafeDisposeStep(() => _semaphore.Dispose(), "dispose semaphore");
+			GC.SuppressFinalize(this);
 		}
 	}
 }

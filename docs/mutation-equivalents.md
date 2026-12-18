@@ -8,7 +8,7 @@
 - **Prior `1.4` baseline:** commit `ac7c326` ([run 48900237723](https://github.com/mkduncan/Media-Player/actions/runs/48900237723), 6/6 jobs) — **77.20%** (`1,585 / 2,053` detected; `PlaylistDatabase.cs` `64.82%`).
 - **Strict equivalence policy (updated 2026-12-18):** An entry stays in this file **only if no input can distinguish the mutant from the original** (including return values, thrown exceptions and their messages, file bytes, SQLite PRAGMAs, synchronization-context scheduling, and logged diagnostics). Previously this file listed **72** entries, including `PRAGMA secure_delete = ON`, `VACUUM`, `busy_timeout`, `uri.Host`, `ConfigureAwait(false)`, and `Logger.Log` calls; **65 of 72 entries were removed** on re-review because observable behavior distinguishes the mutant from the original.
 
-## Verified Equivalent Entries (`7` kept of original `72`)
+## Verified Equivalent Entries (`6` kept of original `72`)
 
 ### `PlaylistColumns.cs`
 
@@ -29,8 +29,8 @@
 
 ### `PlaylistDatabase.cs`
 
-- `PlaylistDatabase.cs:1156` *(formerly line 1007)* — `txn.Commit();` -> `;`: In `GetVideoFaceSubjectsAsync`, the transaction executes only `SELECT` statements (`LoadVideoFaceSubjectsCore`); committing versus rolling back on `Dispose()` leaves identical database state and returned rows for all inputs.
-- `PlaylistDatabase.cs:1734` *(formerly line 1585)* — `GC.SuppressFinalize(this);` -> `;`: `PlaylistDatabase` is `sealed` and declares no finalizer (`~PlaylistDatabase`), so finalization suppression is a no-op for every instance.
+- `PlaylistDatabase.cs:1550` *(formerly line 1734 / 1585)* — `GC.SuppressFinalize(this);` -> `;`: `PlaylistDatabase` is `sealed` and declares no finalizer (`~PlaylistDatabase`), so finalization suppression is a no-op for every instance.
+- *(Removed: former `PlaylistDatabase.cs:1156` `txn.Commit()` -> `;` in `GetVideoFaceSubjectsAsync` — the unnecessary read-only transaction was dropped in `1.7.1`, calling `LoadVideoFaceSubjectsCore(filePath, txn: null)` directly.)*
 
 ## Removed Non-Equivalent Entries (`65` removed on 2026-12-18)
 

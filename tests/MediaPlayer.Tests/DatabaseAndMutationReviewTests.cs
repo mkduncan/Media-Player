@@ -1044,5 +1044,214 @@ namespace MediaPlayer.Tests
 				SafeDeleteDir(dir);
 			}
 		}
+
+		[Fact]
+		public async Task PlaylistDatabase_ErrorLogging_CorruptionEvent_NullColumns_AndSubjectEdgeCases()
+		{
+			var dir = CreateTempDir("dbmut");
+			try
+			{
+				// 1. Post-open corruption via GetAllFilesAsync (RecoverAndRetry): fires DatabaseQuarantined with filename,
+				// logs warning, recreates usable DB, and returns empty.
+				var corruptPath = Path.Combine(dir, "post_corrupt.db");
+				var logPath = Path.Combine(dir, "dbmut.log");
+				using (var seed = new PlaylistDatabase(corruptPath))
+				{
+					var batch = Enumerable.Range(0, 60)
+						.Select(i => new VideoFileInfo { FilePath = $@"C:\v\f_{i:D3}.mp4", Filename = $"f_{i:D3}.mp4", Directory = @"C:\v", DurationMs = 1000 })
+						.ToList();
+					Assert.Equal((60, 0), await seed.UpsertFilesAsync(batch));
+				}
+				CorruptPagesAfterHeader(corruptPath);
+
+				var events = new List<string>();
+				Logger.Initialize(logPath);
+				try
+				{
+					using (var db = new PlaylistDatabase(corruptPath))
+					{
+						db.DatabaseQuarantined += msg => events.Add(msg);
+						var all = await db.GetAllFilesAsync();
+						Assert.Empty(all);
+						Assert.True(await db.UpsertFileAsync(new VideoFileInfo { FilePath = @"C:\v\after.mp4", Filename = "after.mp4", Directory = @"C:\v" }));
+						Assert.Single(await db.GetAllFilesAsync());
+					}
+
+					// 2. Non-corruption error logs warning and returns fallback; ClearAllFaceData logs error and rethrows;
+					// disposed ClearAllFaceData throws ObjectDisposedException.
+					var errPath = Path.Combine(dir, "err.db");
+					var errDb = new PlaylistDatabase(errPath);
+					using (var dropPos = new SqliteCommand("DROP TABLE PlaybackPositions;", GetInternalConnection(errDb)))
+					{
+						dropPos.ExecuteNonQuery();
+					}
+					Assert.Equal(0L, await errDb.GetPlaybackPositionAsync(@"C:\v\x.mp4"));
+
+					using (var dropMedia = new SqliteCommand("DROP TABLE MediaFiles;", GetInternalConnection(errDb)))
+					{
+						dropMedia.ExecuteNonQuery();
+					}
+					await Assert.ThrowsAsync<SqliteException>(() => errDb.ClearAllFaceDataAsync());
+					errDb.Dispose();
+					await Assert.ThrowsAsync<ObjectDisposedException>(() => errDb.ClearAllFaceDataAsync());
+				}
+				finally
+				{
+					Logger.Shutdown();
+				}
+
+				Assert.Single(events);
+				Assert.Contains("post_corrupt.db", events[0], StringComparison.Ordinal);
+				var logText = File.ReadAllText(logPath);
+				Assert.Contains("Playlist database corruption detected after open", logText, StringComparison.Ordinal);
+				Assert.Contains("GetPlaybackPosition failed:", logText, StringComparison.Ordinal);
+				Assert.Contains("ClearAllFaceData failed:", logText, StringComparison.Ordinal);
+
+				// 3. PlaybackPositions: whitespace saves insert 0 rows; dur > 0 near end returns 0; SavePlaybackPositionSync skips when lock held.
+				var dbPath = Path.Combine(dir, "edge.db");
+				using var edge = new PlaylistDatabase(dbPath);
+				var conn = GetInternalConnection(edge);
+				await edge.SavePlaybackPositionAsync("   ", 20_000, 100_000);
+				edge.SavePlaybackPositionSync("  ", 20_000, 100_000);
+				using (var cnt = new SqliteCommand("SELECT COUNT(*) FROM PlaybackPositions;", conn))
+				{
+					Assert.Equal(0L, (long)cnt.ExecuteScalar()!);
+				}
+				using (var insPos = new SqliteCommand(@"
+					INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc)
+					VALUES ('C:\v\near_end.mp4', 99000, 100000, '2026-01-01T00:00:00Z');", conn))
+				{
+					insPos.ExecuteNonQuery();
+				}
+				Assert.Equal(0L, await edge.GetPlaybackPositionAsync(@"C:\v\near_end.mp4"));
+
+				var sem = GetInternalSemaphore(edge);
+				sem.Wait();
+				try
+				{
+					// Should time out waiting on the semaphore and return without modifying the table.
+					edge.SavePlaybackPositionSync(@"C:\v\blocked.mp4", 30_000, 100_000);
+				}
+				finally
+				{
+					sem.Release();
+				}
+				Assert.Equal(0L, await edge.GetPlaybackPositionAsync(@"C:\v\blocked.mp4"));
+
+				// 4. NULL columns in MediaFiles read back as empty/0; NULL Metadata with FaceScanHash cleans cleanly.
+				using (var insNull = new SqliteCommand(@"
+					INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, FaceScanHash, Metadata, InPlaylist)
+					VALUES ('C:\v\nulls.mp4', NULL, NULL, NULL, 'hash1', NULL, 1);", conn))
+				{
+					insNull.ExecuteNonQuery();
+				}
+				var nullFile = await edge.GetFileAsync(@"C:\v\nulls.mp4");
+				Assert.NotNull(nullFile);
+				Assert.Equal(string.Empty, nullFile!.Filename);
+				Assert.Equal(string.Empty, nullFile.Directory);
+				Assert.Equal(0L, nullFile.DurationMs);
+				Assert.Empty(nullFile.Metadata);
+
+				// 5. Same-video rescan: empty embedding & mismatched dimension skipped, greedy sorting assigns optimal 1-to-1 pair,
+				// user-renamed orphan is preserved on rescan, and UpdatedUtc is strict ISO-8601 "O".
+				var p1 = UnitVector(128, 0);
+				var p2 = UnitVector(128, 0, 0.72f, 1, 0.69f); // cosine ~0.72 with p1
+				var seedPair = await edge.ResolveAndSaveVideoSubjectsAsync(@"C:\v\pair.mp4", new[]
+				{
+					new ClassifiedFaceSubject { SubjectId = 1, AppearanceCount = 2, CentroidEmbedding = p1 },
+					new ClassifiedFaceSubject { SubjectId = 2, AppearanceCount = 2, CentroidEmbedding = p2 },
+					new ClassifiedFaceSubject { SubjectId = 3, AppearanceCount = 1, CentroidEmbedding = UnitVector(128, 50) }
+				}, linkAcrossVideos: false);
+				await edge.RenameFaceSubjectAsync(seedPair[0].SubjectKey!, "P1");
+				await edge.RenameFaceSubjectAsync(seedPair[1].SubjectKey!, "P2");
+				await edge.RenameFaceSubjectAsync(seedPair[2].SubjectKey!, "KeptOrphan");
+
+				using (var qUtc = new SqliteCommand("SELECT UpdatedUtc FROM FaceSubjects WHERE SubjectKey = @k;", conn))
+				{
+					qUtc.Parameters.AddWithValue("@k", seedPair[0].SubjectKey!);
+					var utc = (string)qUtc.ExecuteScalar()!;
+					Assert.True(DateTime.TryParseExact(utc, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _));
+				}
+
+				// New subject 1 is closest to p2 (0.999) and also >0.50 to p1; subject 2 is closest to p1 (0.999).
+				// Subject 3 has empty embedding; subject 4 has 64-d mismatched embedding; KeptOrphan disappears.
+				var rescan = await edge.ResolveAndSaveVideoSubjectsAsync(@"C:\v\pair.mp4", new[]
+				{
+					new ClassifiedFaceSubject { SubjectId = 1, AppearanceCount = 1, CentroidEmbedding = UnitVector(128, 0, 0.70f, 1, 0.71f) },
+					new ClassifiedFaceSubject { SubjectId = 2, AppearanceCount = 1, CentroidEmbedding = UnitVector(128, 0, 0.99f, 2, 0.05f) },
+					new ClassifiedFaceSubject { SubjectId = 3, AppearanceCount = 1, CentroidEmbedding = Array.Empty<float>() },
+					new ClassifiedFaceSubject { SubjectId = 4, AppearanceCount = 1, CentroidEmbedding = UnitVector(64, 0) }
+				}, linkAcrossVideos: false);
+				Assert.Equal(seedPair[1].SubjectKey, Assert.Single(rescan, r => r.SubjectId == 1).SubjectKey);
+				Assert.Equal(seedPair[0].SubjectKey, Assert.Single(rescan, r => r.SubjectId == 2).SubjectKey);
+				Assert.Contains(await edge.GetAllFaceSubjectsAsync(), s => s.SubjectKey == seedPair[2].SubjectKey && s.DisplayName == "KeptOrphan");
+
+				// 6. Cross-video link: below threshold does not link; mismatched dim skipped; editedBonus (+0.03) breaks close tie;
+				// ordinalKey collision assigns unique key without overwriting.
+				var baseVec = UnitVector(128, 10);
+				var closeUnedited = UnitVector(128, 10, 0.90f, 11, MathF.Sqrt(1f - 0.90f * 0.90f)); // sim = 0.90
+				var closeEdited = UnitVector(128, 10, 0.89f, 12, MathF.Sqrt(1f - 0.89f * 0.89f));   // sim = 0.89 + 0.03 = 0.92 > 0.90
+				var farVec = UnitVector(128, 10, 0.50f, 13, MathF.Sqrt(1f - 0.25f));                // sim = 0.50 < 0.56
+				var cvA = await edge.ResolveAndSaveVideoSubjectsAsync(@"C:\v\cva.mp4", new[]
+				{
+					new ClassifiedFaceSubject { SubjectId = 1, AppearanceCount = 1, CentroidEmbedding = closeUnedited },
+					new ClassifiedFaceSubject { SubjectId = 2, AppearanceCount = 1, CentroidEmbedding = closeEdited },
+					new ClassifiedFaceSubject { SubjectId = 3, AppearanceCount = 1, CentroidEmbedding = UnitVector(64, 5) }
+				}, linkAcrossVideos: false);
+				await edge.RenameFaceSubjectAsync(cvA[1].SubjectKey!, "EditedWinner");
+
+				var cvB = await edge.ResolveAndSaveVideoSubjectsAsync(@"C:\v\cvb.mp4", new[]
+				{
+					new ClassifiedFaceSubject { SubjectId = 1, AppearanceCount = 1, CentroidEmbedding = baseVec },
+					new ClassifiedFaceSubject { SubjectId = 2, AppearanceCount = 1, CentroidEmbedding = farVec }
+				}, linkAcrossVideos: true);
+				Assert.Equal(cvA[1].SubjectKey, cvB[0].SubjectKey);
+				Assert.NotEqual(cvA[0].SubjectKey, cvB[1].SubjectKey);
+				Assert.NotEqual(cvA[1].SubjectKey, cvB[1].SubjectKey);
+
+				// Ordinal key collision: pre-occupy the ordinal key for col.mp4 subject 1.
+				var collideKey = FaceSubjectRegistry.CreateVideoScopedKey(@"C:\v\col.mp4", 1);
+				using (var insCol = new SqliteCommand(@"
+					INSERT INTO FaceSubjects (SubjectKey, DisplayName, EmbeddingBlob, EmbeddingDim, SampleCount, IsUserEdited, AttributesSummary, CreatedUtc, UpdatedUtc)
+					VALUES (@k, 'Occupied', NULL, 0, 1, 1, '', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');", conn))
+				{
+					insCol.Parameters.AddWithValue("@k", collideKey);
+					insCol.ExecuteNonQuery();
+				}
+				var colRes = await edge.ResolveAndSaveVideoSubjectsAsync(@"C:\v\col.mp4", new[]
+				{
+					new ClassifiedFaceSubject { SubjectId = 1, AppearanceCount = 1, CentroidEmbedding = UnitVector(128, 99) }
+				}, linkAcrossVideos: false);
+				Assert.NotEqual(collideKey, colRes[0].SubjectKey);
+
+				// 7. Merge into whitespace-named target inherits source name and records ISO-8601 UpdatedUtc.
+				using (var insWs = new SqliteCommand(@"
+					INSERT INTO FaceSubjects (SubjectKey, DisplayName, EmbeddingBlob, EmbeddingDim, SampleCount, IsUserEdited, AttributesSummary, CreatedUtc, UpdatedUtc)
+					VALUES ('ws_target', '   ', NULL, 0, 1, 0, '', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+					       ('ws_src', 'FromSrc', NULL, 0, 0, 1, '', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');", conn))
+				{
+					insWs.ExecuteNonQuery();
+				}
+				await edge.MergeFaceSubjectsAsync("ws_target", new[] { "ws_src" });
+				var wsTarget = Assert.Single(await edge.GetAllFaceSubjectsAsync(), s => s.SubjectKey == "ws_target");
+				Assert.Equal("FromSrc", wsTarget.DisplayName);
+				using (var qMergedUtc = new SqliteCommand("SELECT UpdatedUtc FROM FaceSubjects WHERE SubjectKey = 'ws_target';", conn))
+				{
+					var utc = (string)qMergedUtc.ExecuteScalar()!;
+					Assert.True(DateTime.TryParseExact(utc, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _));
+				}
+
+				// 8. ClearAllFaceDataAsync cleans the NULL-metadata MediaFiles row cleanly.
+				int cleaned = await edge.ClearAllFaceDataAsync();
+				Assert.True(cleaned >= 1);
+				var afterNull = await edge.GetFileAsync(@"C:\v\nulls.mp4");
+				Assert.NotNull(afterNull);
+				Assert.Empty(afterNull!.Metadata);
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
 	}
 }
