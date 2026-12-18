@@ -2,16 +2,16 @@
 
 [![CI](https://github.com/mkduncan/Media-Player/actions/workflows/ci.yml/badge.svg)](https://github.com/mkduncan/Media-Player/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6.svg)
+![Platform: Windows 10 | Server 2025](https://img.shields.io/badge/Platform-Windows%2010%20%7C%20Server%202025-0078D6.svg)
 ![.NET 10](https://img.shields.io/badge/.NET-10-512BD4.svg)
 
-A keyboard-friendly Windows 10/11 desktop video player and media library browser built with C#, WinForms, LibVLC, and .NET 10.
+A keyboard-friendly Windows (x64) desktop video player and media library browser built with C#, WinForms, LibVLC, and .NET 10. Tested on Windows 10 and GitHub-hosted Windows Server 2025 runners; Windows 11 (x64) is expected to work but untested.
 
 ![Media Player in Dark theme playing a video alongside the playlist metadata columns](docs/images/main-window.png)
 
 ## Requirements
 
-- **OS:** Windows 10 (1809 / build 17763+) or Windows 11 (x64)
+- **OS:** Windows 10 (1809 / build 17763+, x64). Tested on Windows 10 and GitHub-hosted Windows Server 2025 runners; Windows 11 (x64) is expected to work but untested.
 - **Runtime:** None required for release binaries (the self-contained build bundles .NET 10 and LibVLC). Building from source requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 - **Optional — FFmpeg on `PATH`:** Stream metadata (duration, resolution, codecs, frame rate, embedded tags), video thumbnails, and playlist face-scan frame extraction use `ffprobe.exe` and `ffmpeg.exe` resolved explicitly from absolute local directories on `PATH` once at startup (the current working directory, relative/UNC `PATH` segments, and `ffmpeg.config.json` are ignored). **If FFmpeg is not installed**, playback, playlist management, filename/extension filtering, themes, and keyboard controls continue to work normally while metadata columns and thumbnail previews remain empty; Media Player shows a single dismissible banner explaining how to install FFmpeg (for example, `winget install Gyan.FFmpeg`).
 
@@ -105,7 +105,7 @@ Press `Ctrl+F` to focus the filter input and choose a target column (or **All fi
 ![Media Player in Light theme showing themed title bar, crisp input borders, metadata columns, and live playback](docs/images/light-theme.png)
 
 ### Keyboard Shortcuts Reference (`F1`)
-![Keyboard Shortcuts dialog displaying all 19 grouped keyboard bindings](docs/images/keyboard-shortcuts.png)
+![Keyboard Shortcuts dialog captured when 19 grouped keyboard bindings existed; the app dialog and table below list all 22](docs/images/keyboard-shortcuts.png)
 
 ## Keyboard Shortcuts
 
@@ -140,7 +140,7 @@ Single-key shortcuts are ignored while typing in the filter input, arrow/typing 
 
 ## Build from Source
 
-Requires Windows 10 or 11 (x64) and the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+Requires Windows 10 (1809+, x64; Windows 11 x64 is expected to work but untested) and the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 
 ```powershell
 # Build (warnings are errors)
