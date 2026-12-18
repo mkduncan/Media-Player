@@ -1618,22 +1618,21 @@ namespace MediaPlayer
 			};
 		}
 
-		private static void SafeDisposeStep(Action action, string label)
+		private static void SafeDisposeStep(Action action)
 		{
 			try { action(); }
-			catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to {label}: {ex.Message}"); }
+			catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Database dispose step failed: {ex.Message}"); }
 		}
 
 		public void Dispose()
 		{
 			if (_disposed) return;
 			_disposed = true;
-			SafeDisposeStep(() => _disposeCts.Cancel(), "cancel dispose token");
-			SafeDisposeStep(() => _connection?.Close(), "close database connection");
-			SafeDisposeStep(() => _connection?.Dispose(), "dispose database connection");
+			SafeDisposeStep(() => _disposeCts.Cancel());
+			SafeDisposeStep(() => _connection?.Dispose());
 			_connection = null;
-			SafeDisposeStep(() => _disposeCts.Dispose(), "dispose token source");
-			SafeDisposeStep(() => _semaphore.Dispose(), "dispose semaphore");
+			SafeDisposeStep(() => _disposeCts.Dispose());
+			SafeDisposeStep(() => _semaphore.Dispose());
 			GC.SuppressFinalize(this);
 		}
 	}
