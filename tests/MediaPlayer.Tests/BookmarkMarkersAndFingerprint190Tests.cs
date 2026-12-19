@@ -609,5 +609,175 @@ namespace MediaPlayer.Tests
 				SafeDeleteDir(dir);
 			}
 		}
+
+		[Fact]
+		public async Task ReattachByFingerprint_CopiesRowsWhenSourceStillExists_AndMovesWhenMissing()
+		{
+			var dir = CreateTempDir("copy_db");
+			var dbPath = Path.Combine(dir, "playlist.db");
+			try
+			{
+				int len = (ContentFingerprintHelper.ChunkSizeBytes * 2) + 4096;
+				var payload = new byte[len];
+				new Random(190).NextBytes(payload);
+
+				var fileA = Path.Combine(dir, "fileA.mkv");
+				var fileB = Path.Combine(dir, "fileB.mkv");
+				var fileC = Path.Combine(dir, "fileC.mkv");
+				File.WriteAllBytes(fileA, payload);
+				File.Copy(fileA, fileB);
+				File.Copy(fileA, fileC);
+
+				string fp = ContentFingerprintHelper.ComputeForFile(fileA)!;
+				Assert.False(string.IsNullOrEmpty(fp));
+				Assert.Equal(fp, ContentFingerprintHelper.ComputeForFile(fileB));
+				Assert.Equal(fp, ContentFingerprintHelper.ComputeForFile(fileC));
+
+				using var db = new PlaylistDatabase(dbPath);
+				await db.AddBookmarkAsync(fileA, "Intro", 3_000, fp);
+				await db.AddBookmarkAsync(fileA, "Middle", 10_000, fp);
+				await db.SavePlaybackPositionAsync(fileA, 25_000, 120_000, fp);
+
+				// While A still exists, B gets independent copies (A keeps its rows).
+				Assert.True(await db.ReattachByFingerprintAsync(fileB, fp));
+				var marksAAfterCopy = await db.GetBookmarksAsync(fileA);
+				var marksB = await db.GetBookmarksAsync(fileB);
+				Assert.Equal(2, marksAAfterCopy.Count);
+				Assert.Equal(2, marksB.Count);
+				Assert.Equal(new[] { "Intro", "Middle" }, marksAAfterCopy.Select(m => m.Name).ToArray());
+				Assert.Equal(new[] { "Intro", "Middle" }, marksB.Select(m => m.Name).ToArray());
+				Assert.Empty(marksAAfterCopy.Select(m => m.Id).Intersect(marksB.Select(m => m.Id)));
+				Assert.Equal(25_000L, await db.GetPlaybackPositionAsync(fileA));
+				Assert.Equal(25_000L, await db.GetPlaybackPositionAsync(fileB));
+
+				// Mutate B's bookmarks and resume position -> A must remain untouched.
+				await db.AddBookmarkAsync(fileB, "CopyOnly", 15_000, fp);
+				Assert.True(await db.RenameBookmarkAsync(marksB[0].Id, "CopyIntro"));
+				await db.SavePlaybackPositionAsync(fileB, 40_000, 120_000, fp);
+
+				Assert.False(await db.ReattachByFingerprintAsync(fileA, fp));
+				var marksAStill = await db.GetBookmarksAsync(fileA);
+				Assert.Equal(new[] { "Intro", "Middle" }, marksAStill.Select(m => m.Name).ToArray());
+				Assert.Equal(25_000L, await db.GetPlaybackPositionAsync(fileA));
+
+				// C copies from the most recent existing path (B).
+				Assert.True(await db.ReattachByFingerprintAsync(fileC, fp));
+				var marksC = await db.GetBookmarksAsync(fileC);
+				Assert.Equal(new[] { "CopyIntro", "Middle", "CopyOnly" }, marksC.Select(m => m.Name).ToArray());
+				Assert.Equal(40_000L, await db.GetPlaybackPositionAsync(fileC));
+
+				// Moving A -> A_moved (A no longer exists while B & C still exist) moves A's unique rows.
+				var fileAMoved = Path.Combine(dir, "fileA_moved.mkv");
+				File.Move(fileA, fileAMoved);
+				Assert.True(await db.ReattachByFingerprintAsync(fileAMoved, fp));
+
+				var marksAMoved = await db.GetBookmarksAsync(fileAMoved);
+				Assert.Equal(new[] { "Intro", "Middle" }, marksAMoved.Select(m => m.Name).ToArray());
+				Assert.Equal(25_000L, await db.GetPlaybackPositionAsync(fileAMoved));
+				Assert.Empty(await db.GetBookmarksAsync(fileA));
+				Assert.Equal(0L, await db.GetPlaybackPositionAsync(fileA));
+				Assert.Equal(new[] { "CopyIntro", "Middle", "CopyOnly" }, (await db.GetBookmarksAsync(fileB)).Select(m => m.Name).ToArray());
+				Assert.Equal(new[] { "CopyIntro", "Middle", "CopyOnly" }, (await db.GetBookmarksAsync(fileC)).Select(m => m.Name).ToArray());
+
+				// Non-local path moves cleanly without probing SMB/network share.
+				const string remotePath = @"\\server\share\remote_only.mkv";
+				const string fpRemote = "v1:777:remotefp";
+				await db.AddBookmarkAsync(remotePath, "RemoteMark", 5_000, fpRemote);
+				await db.SavePlaybackPositionAsync(remotePath, 12_000, 90_000, fpRemote);
+				var localDest = Path.Combine(dir, "local_dest.mkv");
+				Assert.True(await db.ReattachByFingerprintAsync(localDest, fpRemote));
+				Assert.Empty(await db.GetBookmarksAsync(remotePath));
+				Assert.Single(await db.GetBookmarksAsync(localDest));
+				Assert.Equal("RemoteMark", (await db.GetBookmarksAsync(localDest))[0].Name);
+				Assert.Equal(12_000L, await db.GetPlaybackPositionAsync(localDest));
+			}
+			finally
+			{
+				SqliteConnection.ClearAllPools();
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public async Task CopiedFile_DoesNotStealOriginalsBookmarks_BothKeepTheirOwn()
+		{
+			var dir = CreateTempDir("copy_form");
+			var dbPath = Path.Combine(dir, "playlist.db");
+			try
+			{
+				int len = (ContentFingerprintHelper.ChunkSizeBytes * 2) + 2048;
+				var payload = new byte[len];
+				new Random(191).NextBytes(payload);
+
+				var fileA = Path.Combine(dir, "original.mkv");
+				var fileB = Path.Combine(dir, "copy.mkv");
+				File.WriteAllBytes(fileA, payload);
+
+				using var scope = AppPaths.OverrideDataDirectoryForTests(dir);
+				using var db = new PlaylistDatabase(dbPath);
+				StaTestHelper.Run(() =>
+				{
+					using var backend = new FakePlaybackBackend { Length = 60_000 };
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+					form.AttachPlaylistDatabaseForTests(db);
+					form.SkipFileExistenceCheckForTests = false;
+					form.Show();
+					try
+					{
+						var clipA = new VideoFileInfo { FilePath = fileA, Filename = "original.mkv", Directory = dir, DurationMs = 60_000 };
+						form.SetPlaylistForTests(new[] { clipA });
+						StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+						Assert.NotNull(StaTestHelper.WaitPumping(form.AddBookmarkForTestsAsync("Opening", 3_000)));
+						Assert.NotNull(StaTestHelper.WaitPumping(form.AddBookmarkForTestsAsync("Finale", 15_000)));
+						Assert.Equal(2, form.ActiveFileBookmarksForTests.Count);
+						Assert.Equal(2, form.SeekBarForTests.BookmarkMarkerCountForTests);
+
+						// Copy A -> B while A still exists, add B, play B -> B gets independent copies.
+						File.Copy(fileA, fileB);
+						var clipB = new VideoFileInfo { FilePath = fileB, Filename = "copy.mkv", Directory = dir, DurationMs = 60_000 };
+						form.SetPlaylistForTests(new[] { clipA, clipB });
+						StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(1));
+						Assert.True(WaitUntil(() => form.ActiveFileBookmarksForTests.Count == 2 && form.SeekBarForTests.BookmarkMarkerCountForTests == 2, 5_000),
+							$"Expected copy B to inherit 2 bookmarks, got {form.ActiveFileBookmarksForTests.Count}.");
+						Assert.Equal(new[] { "Opening", "Finale" }, form.ActiveFileBookmarksForTests.Select(m => m.Name).ToArray());
+
+						Assert.NotNull(StaTestHelper.WaitPumping(form.AddBookmarkForTestsAsync("CopyMark", 22_000)));
+						Assert.Equal(3, form.ActiveFileBookmarksForTests.Count);
+
+						// Switch back to A -> A MUST still have its exact original 2 bookmarks.
+						StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+						Assert.True(WaitUntil(() => form.ActiveFileBookmarksForTests.Count == 2 && form.SeekBarForTests.BookmarkMarkerCountForTests == 2, 5_000),
+							$"Expected original A to retain its 2 bookmarks after opening copy B, got {form.ActiveFileBookmarksForTests.Count}.");
+						var aMarks = form.ActiveFileBookmarksForTests.ToList();
+						Assert.Equal("Opening", aMarks[0].Name);
+						Assert.Equal(3_000L, aMarks[0].PositionMs);
+						Assert.Equal("Finale", aMarks[1].Name);
+						Assert.Equal(15_000L, aMarks[1].PositionMs);
+
+						// Switch back to B -> B retains all 3 bookmarks.
+						StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(1));
+						Assert.True(WaitUntil(() => form.ActiveFileBookmarksForTests.Count == 3 && form.SeekBarForTests.BookmarkMarkerCountForTests == 3, 5_000),
+							$"Expected copy B to retain its 3 bookmarks, got {form.ActiveFileBookmarksForTests.Count}.");
+					}
+					finally
+					{
+						if (!form.IsDisposed) form.Close();
+						Application.DoEvents();
+					}
+				});
+
+				var dbA = await db.GetBookmarksAsync(fileA);
+				var dbB = await db.GetBookmarksAsync(fileB);
+				Assert.Equal(2, dbA.Count);
+				Assert.Equal(3, dbB.Count);
+				Assert.Empty(dbA.Select(m => m.Id).Intersect(dbB.Select(m => m.Id)));
+			}
+			finally
+			{
+				SqliteConnection.ClearAllPools();
+				SafeDeleteDir(dir);
+			}
+		}
 	}
 }
