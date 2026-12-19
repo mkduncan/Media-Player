@@ -220,6 +220,21 @@ namespace MediaPlayer.Tests
 			}
 		}
 
+		private static double ComputeIndependentWcagContrast(Color a, Color b)
+		{
+			static double Channel(int value)
+			{
+				double v = value / 255.0;
+				return v <= 0.04045 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4);
+			}
+			static double Luminance(Color c) =>
+				0.2126 * Channel(c.R) + 0.7152 * Channel(c.G) + 0.0722 * Channel(c.B);
+
+			double la = Luminance(a);
+			double lb = Luminance(b);
+			return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+		}
+
 		[Fact]
 		public void SeekTrackBar_DrawsBookmarkTicksInEveryThemeAndHighContrast_AndShowsTooltip()
 		{
@@ -231,25 +246,57 @@ namespace MediaPlayer.Tests
 
 			StaTestHelper.Run(() =>
 			{
-				var themes = Enum.GetValues<UITheme>()
-					.Select(t => ThemeManager.GetThemeColors(t))
-					.Append(ThemeManager.ResolveThemeColors(Enum.GetValues<UITheme>()[0], highContrast: true, new SystemColorPalette(
-						Window: Color.Black,
-						WindowText: Color.White,
-						Control: Color.Black,
-						ControlText: Color.White,
-						Highlight: Color.FromArgb(26, 235, 255),
-						HighlightText: Color.Black,
-						GrayText: Color.FromArgb(63, 242, 63),
-						HotTrack: Color.Yellow,
-						Menu: Color.Black,
-						MenuText: Color.White,
-						ButtonFace: Color.Black,
-						ButtonHighlight: Color.White)))
-					.ToList();
+				var hcBlack = ThemeManager.ResolveThemeColors(Enum.GetValues<UITheme>()[0], highContrast: true, new SystemColorPalette(
+					Window: Color.Black,
+					WindowText: Color.White,
+					Control: Color.Black,
+					ControlText: Color.White,
+					Highlight: Color.FromArgb(26, 235, 255),
+					HighlightText: Color.Black,
+					GrayText: Color.FromArgb(63, 242, 63),
+					HotTrack: Color.Yellow,
+					Menu: Color.Black,
+					MenuText: Color.White,
+					ButtonFace: Color.Black,
+					ButtonHighlight: Color.White));
+				var hcWhite = ThemeManager.ResolveThemeColors(Enum.GetValues<UITheme>()[0], highContrast: true, new SystemColorPalette(
+					Window: Color.White,
+					WindowText: Color.Black,
+					Control: Color.White,
+					ControlText: Color.Black,
+					Highlight: Color.FromArgb(55, 0, 110),
+					HighlightText: Color.White,
+					GrayText: Color.FromArgb(96, 0, 0),
+					HotTrack: Color.FromArgb(0, 0, 159),
+					Menu: Color.White,
+					MenuText: Color.Black,
+					ButtonFace: Color.White,
+					ButtonHighlight: Color.Black));
+				var hcLowContrastHighlight = ThemeManager.ResolveThemeColors(Enum.GetValues<UITheme>()[0], highContrast: true, new SystemColorPalette(
+					Window: Color.Black,
+					WindowText: Color.White,
+					Control: Color.Black,
+					ControlText: Color.White,
+					Highlight: Color.FromArgb(0, 51, 128),
+					HighlightText: Color.White,
+					GrayText: Color.FromArgb(63, 242, 63),
+					HotTrack: Color.Yellow,
+					Menu: Color.Black,
+					MenuText: Color.White,
+					ButtonFace: Color.Black,
+					ButtonHighlight: Color.White));
 
-				foreach (var theme in themes)
+				var themes = Enum.GetValues<UITheme>()
+					.Select(t => (Name: t.ToString(), Colors: ThemeManager.GetThemeColors(t), ExpectHcHighlight: false, ExpectHcFallback: false))
+					.Append((Name: "HC Black", Colors: hcBlack, ExpectHcHighlight: true, ExpectHcFallback: false))
+					.Append((Name: "HC White", Colors: hcWhite, ExpectHcHighlight: true, ExpectHcFallback: false))
+					.Append((Name: "HC Low-Contrast Highlight", Colors: hcLowContrastHighlight, ExpectHcHighlight: false, ExpectHcFallback: true))
+					.ToList();
+				Assert.Equal(8, themes.Count);
+
+				foreach (var entry in themes)
 				{
+					var theme = entry.Colors;
 					using var host = new Form { Size = new Size(460, 120), StartPosition = FormStartPosition.Manual, Location = new Point(-2000, -2000) };
 					using var bar = new SeekTrackBar
 					{
@@ -281,37 +328,65 @@ namespace MediaPlayer.Tests
 					int? x2 = bar.GetMarkerClientX(80_000);
 					Assert.True(x1.HasValue && x2.HasValue && x2.Value > x1.Value + 100);
 
-					// Marker contrast check for every standard theme
+					// Marker contrast check for EVERY theme (all 5 standard + 3 high-contrast palettes)
 					var markerColor = bar.ResolveMarkerColor();
-					if (!theme.IsHighContrast)
-					{
-						Assert.True(ThemeManager.ContrastRatio(markerColor, theme.ControlBackground) >= 3.0,
-							$"Marker color contrast below 3.0:1 for theme.");
-					}
-					else
+					double ratio = ComputeIndependentWcagContrast(markerColor, theme.ControlBackground);
+					double helperRatio = ThemeManager.ContrastRatio(markerColor, theme.ControlBackground);
+					Assert.True(Math.Abs(ratio - helperRatio) < 1e-9,
+						$"Independent WCAG 2.2 formula mismatch for {entry.Name}: {ratio:F6} vs {helperRatio:F6}.");
+					Assert.True(ratio >= 3.0,
+						$"Marker color contrast below 3.0:1 for {entry.Name}: got {ratio:F2}:1 (marker={markerColor}, bg={theme.ControlBackground}).");
+
+					if (entry.ExpectHcHighlight)
 					{
 						Assert.Equal(theme.Highlight.ToArgb(), markerColor.ToArgb());
+					}
+					else if (entry.ExpectHcFallback)
+					{
+						Assert.Equal(theme.Foreground.ToArgb(), markerColor.ToArgb());
 					}
 
 					using var withBmp = new Bitmap(bar.Width, bar.Height);
 					bar.DrawToBitmap(withBmp, new Rectangle(Point.Empty, bar.Size));
 
-					// Verify pixels changed at both marker X columns
+					// Verify pixels changed at both marker X columns, match markerColor, and meet 3.0:1 against rendered background
+					static bool CloseRgb(Color a, Color b, int tol = 2) =>
+						Math.Abs(a.R - b.R) <= tol && Math.Abs(a.G - b.G) <= tol && Math.Abs(a.B - b.B) <= tol;
+
 					foreach (int mx in new[] { x1.Value, x2.Value })
 					{
 						int changedPixels = 0;
+						int matchingMarkerPixels = 0;
+						Color? renderedMarker = null;
+						Color? renderedBg = null;
 						for (int dx = -2; dx <= 2; dx++)
 						{
 							int px = Math.Clamp(mx + dx, 0, bar.Width - 1);
 							for (int py = 0; py < bar.Height; py++)
 							{
-								if (withoutBmp.GetPixel(px, py).ToArgb() != withBmp.GetPixel(px, py).ToArgb())
+								var beforePx = withoutBmp.GetPixel(px, py);
+								var afterPx = withBmp.GetPixel(px, py);
+								if (beforePx.ToArgb() != afterPx.ToArgb())
 								{
 									changedPixels++;
+									if (CloseRgb(afterPx, markerColor))
+									{
+										matchingMarkerPixels++;
+										renderedMarker ??= afterPx;
+										if (renderedBg == null && CloseRgb(beforePx, theme.ControlBackground, tol: 8))
+										{
+											renderedBg = beforePx;
+										}
+									}
 								}
 							}
 						}
-						Assert.True(changedPixels >= 4, $"Expected rendered bookmark tick pixels near x={mx}, found {changedPixels}.");
+						Assert.True(changedPixels >= 4, $"Expected rendered bookmark tick pixels near x={mx} ({entry.Name}), found {changedPixels}.");
+						Assert.True(matchingMarkerPixels >= 4, $"Expected rendered marker pixels matching {markerColor} near x={mx} ({entry.Name}), found {matchingMarkerPixels}.");
+						var bgForContrast = renderedBg ?? theme.ControlBackground;
+						double renderedRatio = ComputeIndependentWcagContrast(renderedMarker!.Value, bgForContrast);
+						Assert.True(renderedRatio >= 3.0,
+							$"Rendered marker pixel contrast below 3.0:1 for {entry.Name} at x={mx}: {renderedRatio:F2}:1 (pixel={renderedMarker.Value}, bg={bgForContrast}).");
 					}
 
 					// Tooltip hit-test & hover clearing
@@ -326,6 +401,29 @@ namespace MediaPlayer.Tests
 					bar.SetBookmarkMarkers(Array.Empty<VideoBookmark>(), 0);
 					Assert.Equal(0, bar.BookmarkMarkerCountForTests);
 					host.Close();
+				}
+
+				// Verify EnsureContrast fallback when both Highlight and Foreground are < 3.0:1 on ControlBackground
+				var hcBothLow = ThemeManager.ResolveThemeColors(Enum.GetValues<UITheme>()[0], highContrast: true, new SystemColorPalette(
+					Window: Color.Black,
+					WindowText: Color.FromArgb(34, 34, 34),
+					Control: Color.Black,
+					ControlText: Color.FromArgb(34, 34, 34),
+					Highlight: Color.FromArgb(0, 51, 128),
+					HighlightText: Color.White,
+					GrayText: Color.Gray,
+					HotTrack: Color.Yellow,
+					Menu: Color.Black,
+					MenuText: Color.White,
+					ButtonFace: Color.Black,
+					ButtonHighlight: Color.White));
+				using (var bar = new SeekTrackBar())
+				{
+					bar.ApplyTheme(hcBothLow);
+					var fallbackColor = bar.ResolveMarkerColor();
+					double fallbackRatio = ComputeIndependentWcagContrast(fallbackColor, hcBothLow.ControlBackground);
+					Assert.True(fallbackRatio >= 3.0,
+						$"Expected HC EnsureContrast fallback >= 3.0:1 when both Highlight and Foreground are low contrast, got {fallbackRatio:F2}:1.");
 				}
 			});
 		}
@@ -452,14 +550,14 @@ namespace MediaPlayer.Tests
 					"-y", "-hide_banner", "-loglevel", "error",
 					"-f", "lavfi", "-i", "testsrc=size=320x240:rate=5:duration=20",
 					"-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
-					"-c:v", "libx264", "-preset", "ultrafast", "-g", "5", "-b:v", "120k", "-pix_fmt", "yuv420p",
+					"-c:v", "libx264", "-preset", "ultrafast", "-g", "1", "-b:v", "120k", "-pix_fmt", "yuv420p",
 					"-c:a", "aac", "-shortest",
 					origClip);
 				RunFfmpeg(ffmpegExe!,
 					"-y", "-hide_banner", "-loglevel", "error",
 					"-f", "lavfi", "-i", "smptebars=size=320x240:rate=5:duration=20",
 					"-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
-					"-c:v", "libx264", "-preset", "ultrafast", "-g", "5", "-b:v", "120k", "-pix_fmt", "yuv420p",
+					"-c:v", "libx264", "-preset", "ultrafast", "-g", "1", "-b:v", "120k", "-pix_fmt", "yuv420p",
 					"-c:a", "aac", "-shortest",
 					otherClip);
 
@@ -509,10 +607,12 @@ namespace MediaPlayer.Tests
 						Assert.NotNull(StaTestHelper.WaitPumping(form.AddBookmarkForTestsAsync("Opening", 3_000)));
 						Assert.NotNull(StaTestHelper.WaitPumping(form.AddBookmarkForTestsAsync("Finale", 15_000)));
 
+						backend.Pause();
+						Assert.True(WaitUntil(() => !backend.IsPlaying, 5_000));
 						backend.Time = 10_000;
-						Assert.True(WaitUntil(() => backend.Time >= 8_500 && backend.Time <= 13_500, 5_000),
+						Assert.True(WaitUntil(() => Math.Abs(backend.Time - 10_000) <= 400, 5_000),
 							$"Failed to seek to 10 s before saving resume position (time={backend.Time}).");
-						Thread.Sleep(250);
+						Thread.Sleep(200);
 						Application.DoEvents();
 					}
 					finally
@@ -522,6 +622,14 @@ namespace MediaPlayer.Tests
 					}
 				});
 
+				long savedResumeMs;
+				using (var checkDb = new PlaylistDatabase(Path.Combine(dataDir, "playlist.db")))
+				{
+					savedResumeMs = await checkDb.GetPlaybackPositionAsync(origClip);
+				}
+				Assert.True(Math.Abs(savedResumeMs - 10_000) <= 400,
+					$"Expected saved resume position within +-400 ms of 10000 ms, got {savedResumeMs} ms.");
+
 				// Move and rename original clip into a new subfolder.
 				var movedDir = Path.Combine(dir, "relocated");
 				Directory.CreateDirectory(movedDir);
@@ -529,7 +637,7 @@ namespace MediaPlayer.Tests
 				File.Move(origClip, movedClip);
 				Assert.Equal(origFp, ContentFingerprintHelper.ComputeForFile(movedClip));
 
-				// Session 2: open moved & renamed clip -> reattaches both bookmarks and resume position.
+				// Session 2: open moved & renamed clip -> reattaches both bookmarks and resume position within +-1 s.
 				StaTestHelper.Run(() =>
 				{
 					using var form = new MainForm();
@@ -544,7 +652,24 @@ namespace MediaPlayer.Tests
 						StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
 						var backend = form.PlaybackBackendForTests!;
 						backend.Volume = 0;
-						Assert.True(WaitUntil(() => backend.IsPlaying && form.ActiveFileBookmarksForTests.Count == 2, 15_000),
+
+						long firstObservedResumeMs = -1;
+						long observedResumeMs = -1;
+						bool resumedWithinOneSecond = WaitUntil(() =>
+						{
+							observedResumeMs = backend.Time;
+							if (backend.IsPlaying && observedResumeMs > 0 && firstObservedResumeMs < 0)
+							{
+								firstObservedResumeMs = observedResumeMs;
+							}
+							return backend.IsPlaying
+								&& Math.Abs(observedResumeMs - 10_000) <= 1_000
+								&& Math.Abs(observedResumeMs - savedResumeMs) <= 1_000;
+						}, 3_500);
+						Assert.True(resumedWithinOneSecond,
+							$"Expected resumed playback within +-1000 ms of 10000 ms (saved={savedResumeMs} ms) after move/rename, got first={firstObservedResumeMs} ms, last={observedResumeMs} ms.");
+
+						Assert.True(WaitUntil(() => form.ActiveFileBookmarksForTests.Count == 2, 10_000),
 							$"Expected 2 reattached bookmarks after move/rename, got {form.ActiveFileBookmarksForTests.Count}.");
 
 						var marks = form.ActiveFileBookmarksForTests.ToList();
@@ -553,9 +678,6 @@ namespace MediaPlayer.Tests
 						Assert.Equal("Finale", marks[1].Name);
 						Assert.Equal(15_000L, marks[1].PositionMs);
 						Assert.True(WaitUntil(() => form.SeekBarForTests.BookmarkMarkerCountForTests == 2, 5_000));
-
-						Assert.True(WaitUntil(() => backend.Time >= 7_000 && backend.Time <= 15_000, 8_000),
-							$"Expected resumed playback near 10 s after move/rename, got {backend.Time} ms.");
 					}
 					finally
 					{
