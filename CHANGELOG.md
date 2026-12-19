@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-19
+
+Maintenance release containing documentation and release-record corrections, independent copied-file bookmarks, strengthened verification tests, and High Contrast seek-bar marker contrast enforcement. No new features or dependencies.
+
 ### Fixed
 - **High-contrast bookmark marker contrast (`SeekTrackBar.cs`):** `ResolveMarkerColor` now verifies WCAG `>= 3.0:1` contrast against `ControlBackground` in High Contrast mode (preferring `SystemColors.Highlight`, falling back to `Foreground`, then `ThemeManager.EnsureContrast`), instead of only checking color inequality.
 - **Copied files keep independent bookmarks & resume positions (`PlaylistDatabase.cs`, `BookmarkMarkersAndFingerprint190Tests.cs`):** `ReattachByFingerprintAsync` now reattaches (moves) rows only when a previous path sharing the content fingerprint no longer exists on disk; when all matching paths still exist, it copies rows independently so a duplicate copy never steals the original's bookmarks or resume position.
@@ -272,7 +276,8 @@ Initial public release of Media Player.
 - **Desktop integration, theming, and accessibility**: single-instance per-user named pipe forwarding, `MEDIAPLAYER_DATA_DIR` storage override, five themes (Dark, Light, Cyberpunk, Retro, Frost) with matching Windows title bars, menus, scroll bars, headers, and DPI-aware vector icons, full session persistence, keyboard context menus (`Shift+F10` / `Apps`), and accessible control names.
 - **Help, security, and release automation**: keyboard shortcuts dialog (`F1`) with all 19 shortcuts, Open Log Folder, About dialog with version and license notices, `SECURITY.md`, bundled `LICENSE` and `THIRD-PARTY-NOTICES.txt` (including full LGPL-2.1 and Apache-2.0 texts), self-contained single-file `win-x64` publish profile, CI vulnerability gate, and automated tagged GitHub releases with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.9.1...HEAD
+[1.9.1]: https://github.com/mkduncan/Media-Player/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/mkduncan/Media-Player/compare/v1.8.1...v1.9.0
 [1.8.1]: https://github.com/mkduncan/Media-Player/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/mkduncan/Media-Player/compare/v1.7.1...v1.8.0
