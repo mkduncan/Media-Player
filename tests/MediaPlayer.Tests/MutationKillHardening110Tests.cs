@@ -199,10 +199,13 @@ namespace MediaPlayer.Tests
 
 				var missingWithFpRow = Path.Combine(dir, "gone_earlier.mkv");
 				Assert.NotNull(await db2.AddBookmarkAsync(missingWithFpRow, "GoneEarlier", 999, "v1:77:match"));
+				var matchLocalOlder = Path.Combine(dir, "match_local_older.mkv");
 				var matchLocal = Path.Combine(dir, "match_local.mkv");
+				File.WriteAllBytes(matchLocalOlder, MakeBytes(33));
 				File.WriteAllBytes(matchLocal, MakeBytes(33));
 				var matchLocalFp = ContentFingerprintHelper.ComputeForFile(matchLocal)!;
-				// Seed gone_newer with matchLocalFp (higher Id than matchLocal) so import must skip gone_newer and pick matchLocal!
+				// Seed matchLocalOlder before matchLocal, and gone_newer after matchLocal, so import skips gone_newer, picks matchLocal, and breaks before matchLocalOlder.
+				Assert.NotNull(await db2.AddBookmarkAsync(matchLocalOlder, "OlderLocalExisting", 500, matchLocalFp));
 				Assert.NotNull(await db2.AddBookmarkAsync(matchLocal, "LocalExisting", 1_000, matchLocalFp));
 				var goneNewer = Path.Combine(dir, "gone_newer.mkv");
 				Assert.NotNull(await db2.AddBookmarkAsync(goneNewer, "GoneNewer", 2_000, matchLocalFp));
@@ -262,11 +265,12 @@ namespace MediaPlayer.Tests
 				var otherMarks = await db2.GetBookmarksAsync(otherContent);
 				Assert.Equal(3, otherMarks.Count);
 				Assert.Equal("2026-12-19T05:00:00Z", otherMarks[0].CreatedUtc);
-				Assert.True(DateTime.TryParse(otherMarks[1].CreatedUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _));
-				Assert.True(DateTime.TryParse(otherMarks[2].CreatedUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _));
+				Assert.True(DateTime.TryParseExact(otherMarks[1].CreatedUtc, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _));
+				Assert.True(DateTime.TryParseExact(otherMarks[2].CreatedUtc, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _));
 				Assert.Equal(ContentFingerprintHelper.ComputeForFile(otherContent), (await db2.GetBookmarksForFilesAsync(new[] { otherContent }))[otherContent].ContentFingerprint);
 
 				Assert.Contains((await db2.GetBookmarksAsync(matchLocal)), b => b.Name == "AttachedToMatch");
+				Assert.DoesNotContain((await db2.GetBookmarksAsync(matchLocalOlder)), b => b.Name == "AttachedToMatch");
 				Assert.Single(await db2.GetBookmarksAsync(noFpMissing));
 				Assert.Single(await db2.GetBookmarksAsync(uncPath));
 
@@ -286,10 +290,13 @@ namespace MediaPlayer.Tests
 					Assert.Equal(string.Empty, ReadFp(dupMissingNoFp, "StayEmpty"));
 				}
 
-				// Short-circuits & error paths on dropped Bookmarks table.
+				// Short-circuits & error paths on dropped Bookmarks table (verifying Warning log level and operation names).
 				var dropDbPath = Path.Combine(dir, "drop.db");
-				using (var dropDb = new PlaylistDatabase(dropDbPath))
+				var dropLogPath = Path.Combine(dir, "drop.log");
+				Logger.Initialize(new LoggerOptions(dropLogPath, Constants.DefaultMaxLogFileSize, 1000));
+				try
 				{
+					using var dropDb = new PlaylistDatabase(dropDbPath);
 					using (var c = new SqliteCommand("DROP TABLE Bookmarks;", GetInternalConnection(dropDb)))
 					{
 						c.ExecuteNonQuery();
@@ -302,6 +309,15 @@ namespace MediaPlayer.Tests
 						new PlaylistDatabase.BookmarkImportItem(existing, fp, new List<PlaylistBookmarkEntry> { new() { Name = "Fail", PositionMs = 1_000 } })
 					}));
 				}
+				finally
+				{
+					Logger.Shutdown();
+				}
+				var dropLogText = File.ReadAllText(dropLogPath);
+				Assert.Contains("[Warning]", dropLogText, StringComparison.Ordinal);
+				Assert.Contains("GetBookmarksForFiles failed:", dropLogText, StringComparison.Ordinal);
+				Assert.Contains("ImportBookmarks failed:", dropLogText, StringComparison.Ordinal);
+				Assert.DoesNotContain("[Error]", dropLogText, StringComparison.Ordinal);
 			}
 			finally
 			{
@@ -346,6 +362,16 @@ namespace MediaPlayer.Tests
 				Assert.Null(initial[0].DisplayName);
 				Assert.Equal("NamedBob", initial[1].DisplayName);
 				var key1 = initial[0].SubjectKey!;
+				Assert.Equal(FaceSubjectRegistry.CreateVideoScopedKey(vidA, 1), key1);
+				{
+					var conn = GetInternalConnection(db);
+					using var tsCmd = new SqliteCommand("SELECT CreatedUtc, UpdatedUtc FROM FaceSubjects WHERE SubjectKey = @K;", conn);
+					tsCmd.Parameters.AddWithValue("@K", key1);
+					using var r = tsCmd.ExecuteReader();
+					Assert.True(r.Read());
+					Assert.True(DateTime.TryParseExact(r.GetString(0), "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _));
+					Assert.True(DateTime.TryParseExact(r.GetString(1), "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _));
+				}
 
 				// Mark key1 user-edited and verify rescan preserves IsUserEdited & doesn't inflate SampleCount.
 				Assert.NotEmpty(await db.RenameFaceSubjectAsync(key1, "Alice"));
@@ -505,6 +531,41 @@ namespace MediaPlayer.Tests
 					MakeSubject(1, qTie)
 				}, linkAcrossVideos: true);
 				Assert.Equal(tieBSeed[0].SubjectKey, tieMatch[0].SubjectKey);
+
+				// Cross-video hard floor: editedBonus (+0.03f) never rescues a candidate below CrossVideoLinkCosineThreshold.
+				var namedFloorSeed = await db.ResolveAndSaveVideoSubjectsAsync(Path.Combine(dir, "strict_floor.mp4"), new[]
+				{
+					MakeSubject(1, UnitVec(128, 105), name: "NamedFloor")
+				}, linkAcrossVideos: false);
+				float sBelow = FaceSubjectRegistry.CrossVideoLinkCosineThreshold - 0.01f;
+				var qBelow = UnitVec(128, 105, sBelow, 106, MathF.Sqrt(1f - (sBelow * sBelow)));
+				Assert.True(FaceSubjectClusterer.CosineSimilarity(UnitVec(128, 105), qBelow) < tCross);
+				Assert.True(FaceSubjectClusterer.CosineSimilarity(UnitVec(128, 105), qBelow) + 0.03f > tCross);
+				var floorCheck = await db.ResolveAndSaveVideoSubjectsAsync(Path.Combine(dir, "strict_floor2.mp4"), new[]
+				{
+					MakeSubject(1, qBelow)
+				}, linkAcrossVideos: true);
+				Assert.NotEqual(namedFloorSeed[0].SubjectKey, floorCheck[0].SubjectKey);
+
+				// Same-frame duplicate embeddings with cross-video linking enabled cannot claim the same canonical key.
+				var sameFrame = await db.ResolveAndSaveVideoSubjectsAsync(Path.Combine(dir, "vid_same_frame.mp4"), new[]
+				{
+					MakeSubject(1, UnitVec(128, 100)),
+					MakeSubject(2, UnitVec(128, 100))
+				}, linkAcrossVideos: true);
+				Assert.NotEqual(sameFrame[0].SubjectKey, sameFrame[1].SubjectKey);
+
+				// D-10 skips empty-embedding prior subject.
+				var vidD10Zero = Path.Combine(dir, "d10_zero.mp4");
+				var zeroSeed = await db.ResolveAndSaveVideoSubjectsAsync(vidD10Zero, new[]
+				{
+					MakeSubject(1, Array.Empty<float>(), name: "EmptyPrior")
+				}, linkAcrossVideos: false);
+				var zeroRescan = await db.ResolveAndSaveVideoSubjectsAsync(vidD10Zero, new[]
+				{
+					MakeSubject(1, UnitVec(128, 35))
+				}, linkAcrossVideos: false);
+				Assert.NotEqual(zeroSeed[0].SubjectKey, zeroRescan[0].SubjectKey);
 
 				// Cross-model multi-video D-10 replace vs blend (dim mismatch with otherVideoSamples > 0 replaces embedding cleanly).
 				var d10MultiA = Path.Combine(dir, "d10_multi_a.mp4");
@@ -700,8 +761,98 @@ namespace MediaPlayer.Tests
 						using var q = new SqliteCommand($"SELECT EmbeddingBlob FROM {tbl} WHERE SubjectKey = 'k1';", conn);
 						var blob = (byte[])q.ExecuteScalar()!;
 						Assert.True(FaceSubjectRegistry.IsProtectedEmbeddingBlob(blob));
+						using var qBad = new SqliteCommand($"SELECT EmbeddingBlob FROM {tbl} WHERE SubjectKey = 'kbad';", conn);
+						var badBlob = (byte[])qBad.ExecuteScalar()!;
+						Assert.Equal(new byte[] { 0x01 }, badBlob);
 					}
 					Assert.Equal(PlaylistDatabase.CurrentSchemaVersion, QueryUserVersion(legPath));
+				}
+
+				// OpenAndInitializeSchema error log, transaction rollback, and rethrow on conflicting view.
+				var viewDbPath = Path.Combine(dir, "view_conflict.db");
+				var viewLogPath = Path.Combine(dir, "view_conflict.log");
+				using (var raw = new SqliteConnection($"Data Source={viewDbPath};Pooling=False"))
+				{
+					raw.Open();
+					using var v = new SqliteCommand("CREATE VIEW Bookmarks AS SELECT 1;", raw);
+					v.ExecuteNonQuery();
+				}
+				Logger.Initialize(new LoggerOptions(viewLogPath, Constants.DefaultMaxLogFileSize, 1000));
+				try
+				{
+					Assert.Throws<SqliteException>(() => new PlaylistDatabase(viewDbPath));
+				}
+				finally
+				{
+					Logger.Shutdown();
+				}
+				var viewLogText = File.ReadAllText(viewLogPath);
+				Assert.Contains("[Error]", viewLogText, StringComparison.Ordinal);
+				Assert.Contains("Playlist database schema init failed:", viewLogText, StringComparison.Ordinal);
+				using (var raw = new SqliteConnection($"Data Source={viewDbPath};Pooling=False"))
+				{
+					raw.Open();
+					using var chk = new SqliteCommand("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='MediaFiles';", raw);
+					Assert.Equal(0L, Convert.ToInt64(chk.ExecuteScalar(), CultureInfo.InvariantCulture));
+				}
+
+				// EnsureColumnExists returns false when InPlaylist already exists on v2 database (preserves active rows).
+				var v2HasColPath = Path.Combine(dir, "v2_has_col.db");
+				using (var raw = new SqliteConnection($"Data Source={v2HasColPath};Pooling=False"))
+				{
+					raw.Open();
+					using var s = new SqliteCommand(@"
+						CREATE TABLE MediaFiles (FilePath TEXT PRIMARY KEY, Filename TEXT, Directory TEXT, DurationMs INTEGER, LastPlayed TEXT, FaceScanHash TEXT, FaceSubjectsSummary TEXT, Metadata TEXT, InPlaylist INTEGER NOT NULL DEFAULT 1);
+						INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, InPlaylist) VALUES ('C:\keep_v2.mp4', 'keep_v2.mp4', 'C:\', 1000, 1);
+						PRAGMA user_version = 2;", raw);
+					s.ExecuteNonQuery();
+				}
+				using (var v2Db = new PlaylistDatabase(v2HasColPath))
+				{
+					Assert.Single(await v2Db.GetAllFilesAsync(), f => f.FilePath == @"C:\keep_v2.mp4");
+				}
+
+				// SavePlaybackPositionSync post-open corruption triggers quarantine & recovery.
+				var syncCorruptPath = Path.Combine(dir, "sync_corrupt.db");
+				using (var sdb = new PlaylistDatabase(syncCorruptPath))
+				{
+					bool quarantined = false;
+					sdb.DatabaseQuarantined += _ => quarantined = true;
+					Assert.True(await sdb.UpsertFileAsync(new VideoFileInfo { FilePath = @"C:\seed_sync.mp4", Filename = "seed_sync.mp4", Directory = @"C:\" }));
+					CorruptPagesAfterHeader(syncCorruptPath);
+					sdb.SavePlaybackPositionSync(@"C:\sync_corrupt.mp4", 15_000, 60_000);
+					Assert.True(quarantined);
+					Assert.True(await sdb.UpsertFileAsync(new VideoFileInfo { FilePath = @"C:\after_sync.mp4", Filename = "after_sync.mp4", Directory = @"C:\" }));
+				}
+
+				// ClearAllFaceDataAsync handles empty Metadata, malformed JSON Metadata, and mixed face_*/non-face tags.
+				var clearDbPath = Path.Combine(dir, "clear_meta.db");
+				using (var clearDb = new PlaylistDatabase(clearDbPath))
+				{
+					{
+						var conn = GetInternalConnection(clearDb);
+						using var ins = new SqliteCommand(@"
+							INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, FaceScanHash, Metadata, InPlaylist) VALUES
+							('C:\clear_empty.mp4', 'clear_empty.mp4', 'C:\', 1000, 'h1', '', 1),
+							('C:\clear_badjson.mp4', 'clear_badjson.mp4', 'C:\', 1000, 'h2', '{not-json', 1),
+							('C:\clear_good.mp4', 'clear_good.mp4', 'C:\', 1000, 'h3', '{""face_count"":""1"",""keep"":""yes""}', 1);", conn);
+						ins.ExecuteNonQuery();
+					}
+					Assert.Equal(3, await clearDb.ClearAllFaceDataAsync());
+					{
+						var conn = GetInternalConnection(clearDb);
+						string ReadMeta(string path)
+						{
+							using var c = new SqliteCommand("SELECT Metadata FROM MediaFiles WHERE FilePath = @P;", conn);
+							c.Parameters.AddWithValue("@P", path);
+							return Convert.ToString(c.ExecuteScalar()) ?? string.Empty;
+						}
+						Assert.Equal(string.Empty, ReadMeta(@"C:\clear_empty.mp4"));
+						Assert.Equal(string.Empty, ReadMeta(@"C:\clear_badjson.mp4"));
+						var goodMeta = ReadMeta(@"C:\clear_good.mp4");
+						Assert.Contains("keep", goodMeta, StringComparison.Ordinal);
+						Assert.DoesNotContain("face_count", goodMeta, StringComparison.Ordinal);
+					}
 				}
 			}
 			finally

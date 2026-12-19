@@ -1286,7 +1286,6 @@ namespace MediaPlayer
 						txn,
 						matchedKey,
 						displayName,
-						mergedIntoKey: null,
 						updatedEmbedding,
 						updatedSamples,
 						isUserEdited: existing?.IsUserEdited ?? false,
@@ -1378,7 +1377,7 @@ namespace MediaPlayer
 					{
 						pPath.Value = filePath;
 						pLocal.Value = r.SubjectId;
-						pKey.Value = r.SubjectKey ?? string.Empty;
+						pKey.Value = r.SubjectKey;
 						pName.Value = r.DisplayName ?? string.Empty;
 						pBlob.Value = FaceSubjectRegistry.SerializeEmbedding(r.CentroidEmbedding);
 						pCount.Value = r.AppearanceCount;
@@ -1564,7 +1563,6 @@ namespace MediaPlayer
 					txn,
 					canonicalTarget,
 					targetName,
-					mergedIntoKey: null,
 					blendedEmb,
 					totalSamples,
 					isUserEdited: true,
@@ -1852,7 +1850,6 @@ namespace MediaPlayer
 			SqliteTransaction txn,
 			string subjectKey,
 			string displayName,
-			string? mergedIntoKey,
 			float[] embedding,
 			int sampleCount,
 			bool isUserEdited,
@@ -1873,13 +1870,13 @@ namespace MediaPlayer
 					UpdatedUtc = excluded.UpdatedUtc;";
 			using var cmd = new SqliteCommand(sql, _connection, txn);
 			cmd.Parameters.AddWithValue("@Key", subjectKey);
-			cmd.Parameters.AddWithValue("@Name", displayName ?? string.Empty);
-			cmd.Parameters.AddWithValue("@Merged", (object?)mergedIntoKey ?? DBNull.Value);
+			cmd.Parameters.AddWithValue("@Name", displayName);
+			cmd.Parameters.AddWithValue("@Merged", DBNull.Value);
 			cmd.Parameters.AddWithValue("@Blob", FaceSubjectRegistry.SerializeEmbedding(embedding));
 			cmd.Parameters.AddWithValue("@Dim", embedding.Length);
 			cmd.Parameters.AddWithValue("@Samples", sampleCount);
 			cmd.Parameters.AddWithValue("@Edited", isUserEdited ? 1 : 0);
-			cmd.Parameters.AddWithValue("@Attrs", attributesSummary ?? string.Empty);
+			cmd.Parameters.AddWithValue("@Attrs", attributesSummary);
 			cmd.Parameters.AddWithValue("@Now", nowUtc);
 			cmd.ExecuteNonQuery();
 		}
