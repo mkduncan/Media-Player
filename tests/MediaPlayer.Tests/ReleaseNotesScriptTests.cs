@@ -766,6 +766,64 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			return map;
 		}
 
+		[Fact]
+		public void CurrentVersionChangelogSection_IsCleanAndHasNoBareWorkflowRunIds()
+		{
+			var runUrlRegex = new System.Text.RegularExpressions.Regex(@"/actions/runs/\d{8,14}\b");
+			var bareRunRegex = new System.Text.RegularExpressions.Regex(@"(?i)\b(?:run|runs|CI|CodeQL|Mutation|Release)\s+`?\d{9,14}`?\b");
+
+			// Self-check: ensure the guard matches the exact patterns that Test-ReleaseNotesText.ps1 enforces.
+			Assert.Matches(runUrlRegex, "https://github.com/mkduncan/Media-Player/actions/runs/50468514643");
+			Assert.Matches(bareRunRegex, "PR #54 (run `50468514643`)");
+
+			var repoRoot = FindRepoRoot();
+			var propsPath = Path.Combine(repoRoot, "Directory.Build.props");
+			var propsDoc = System.Xml.Linq.XDocument.Load(propsPath);
+			var version = propsDoc.Descendants("Version").FirstOrDefault()?.Value?.Trim();
+			Assert.False(string.IsNullOrWhiteSpace(version), "Could not read <Version> from Directory.Build.props.");
+
+			var changelogPath = Path.Combine(repoRoot, "CHANGELOG.md");
+			var lines = File.ReadAllLines(changelogPath, System.Text.Encoding.UTF8);
+			var escapedVersion = System.Text.RegularExpressions.Regex.Escape(version!);
+			var headingRegex = new System.Text.RegularExpressions.Regex($@"^##\s+\[?{escapedVersion}\]?(?:\s|$)");
+			var headingIndex = Array.FindIndex(lines, line => headingRegex.IsMatch(line));
+			Assert.True(headingIndex >= 0, $"Section for version '{version}' not found in CHANGELOG.md.");
+
+			var heading = lines[headingIndex];
+			Assert.Matches(new System.Text.RegularExpressions.Regex(@"^##\s+\[?" + escapedVersion + @"\]?\s+-\s+\d{4}-\d{2}-\d{2}\s*$"), heading);
+			Assert.DoesNotContain("unpublished", heading, StringComparison.OrdinalIgnoreCase);
+
+			var bodyLines = new System.Collections.Generic.List<string>();
+			for (var i = headingIndex + 1; i < lines.Length; i++)
+			{
+				if (System.Text.RegularExpressions.Regex.IsMatch(lines[i], @"^##\s+") ||
+					System.Text.RegularExpressions.Regex.IsMatch(lines[i], @"^\[[^\]]+\]:\s+https?://"))
+				{
+					break;
+				}
+				bodyLines.Add(lines[i]);
+			}
+
+			var body = string.Join("\n", bodyLines).Trim();
+			Assert.False(string.IsNullOrWhiteSpace(body), $"Section for version '{version}' in CHANGELOG.md is empty.");
+
+			for (var i = 0; i < body.Length; i++)
+			{
+				var code = (int)body[i];
+				if (code is 0x0A or 0x0D) continue;
+				Assert.False(code < 0x20 || (code >= 0x7F && code <= 0x9F),
+					$"Control character U+{code:X4} found in CHANGELOG.md [{version}] at offset {i}.");
+				Assert.False(code == 0xFFFD,
+					$"Unicode replacement character U+FFFD found in CHANGELOG.md [{version}] at offset {i}.");
+			}
+
+			Assert.DoesNotMatch(new System.Text.RegularExpressions.Regex(@"\^(?:@|\[)"), body);
+			Assert.False(runUrlRegex.IsMatch(body),
+				$"CHANGELOG.md [{version}] contains a workflow run URL; link docs/VERIFICATION.md instead so failing runs cannot block release.yml.");
+			Assert.False(bareRunRegex.IsMatch(body),
+				$"CHANGELOG.md [{version}] contains a bare workflow run ID; link docs/VERIFICATION.md instead so failing runs cannot block release.yml.");
+		}
+
 		private static string FindRepoRoot()
 		{
 			var dir = new DirectoryInfo(AppContext.BaseDirectory);
