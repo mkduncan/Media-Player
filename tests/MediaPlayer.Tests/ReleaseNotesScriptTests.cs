@@ -411,46 +411,20 @@ namespace MediaPlayer.Tests
 				}
 				""", new System.Text.UTF8Encoding(false));
 
-				(int ExitCode, string Output) RunGate(string filePath, bool checkRuns = false)
-				{
-					var psi = new ProcessStartInfo
-					{
-						FileName = "powershell",
-						UseShellExecute = false,
-						RedirectStandardOutput = true,
-						RedirectStandardError = true,
-						CreateNoWindow = true
-					};
-					psi.ArgumentList.Add("-NoProfile");
-					psi.ArgumentList.Add("-ExecutionPolicy");
-					psi.ArgumentList.Add("Bypass");
-					psi.ArgumentList.Add("-File");
-					psi.ArgumentList.Add(scriptPath);
-					psi.ArgumentList.Add("-Path");
-					psi.ArgumentList.Add(filePath);
-					if (checkRuns)
-					{
-						psi.ArgumentList.Add("-CheckCitedRuns");
-						psi.ArgumentList.Add("-RunStatusJsonPath");
-						psi.ArgumentList.Add(statusMapPath);
-						psi.ArgumentList.Add("-CurrentRunId");
-						psi.ArgumentList.Add("50327461706");
-					}
-					using var proc = Process.Start(psi)!;
-					var stdout = proc.StandardOutput.ReadToEnd();
-					var stderr = proc.StandardError.ReadToEnd();
-					Assert.True(proc.WaitForExit(30_000), "Test-ReleaseNotesText.ps1 timed out.");
-					return (proc.ExitCode, stdout + "\n" + stderr);
-				}
-
 				var utf8 = new System.Text.UTF8Encoding(false);
+				var cases = new List<(string Id, string ScriptPath, System.Collections.Generic.Dictionary<string, object> Params)>();
+
 				var cleanPath = Path.Combine(tempDir, "clean.md");
 				File.WriteAllText(cleanPath, "Release 1.8.1 \u2014 verified in CI 50320647818 and https://github.com/mkduncan/Media-Player/actions/runs/50327461706.\n", utf8);
-				var clean = RunGate(cleanPath, checkRuns: true);
-				Assert.True(clean.ExitCode == 0, $"Expected clean notes to pass: {clean.Output}");
-				Assert.Contains("RELEASE_NOTES_TEXT_OK=True", clean.Output, StringComparison.Ordinal);
+				cases.Add(("clean", scriptPath, new()
+				{
+					["Path"] = cleanPath,
+					["CheckCitedRuns"] = true,
+					["RunStatusJsonPath"] = statusMapPath,
+					["CurrentRunId"] = "50327461706"
+				}));
 
-				foreach (var (name, content) in new[]
+				var badCases = new[]
 				{
 					("vtab", "In \u000B1.7.0 notes.\n"),
 					("nul", "Commit \07d39ac.\n"),
@@ -460,29 +434,61 @@ namespace MediaPlayer.Tests
 					("replacement", "Broken \uFFFD char.\n"),
 					("mojibake-emdash", "Bad \u00E2\u20AC\u2014 dash.\n"),
 					("empty", "   \n")
-				})
+				};
+				foreach (var (name, content) in badCases)
 				{
 					var badPath = Path.Combine(tempDir, $"bad-{name}.md");
 					File.WriteAllText(badPath, content, utf8);
-					var res = RunGate(badPath);
-					Assert.True(res.ExitCode != 0, $"Expected '{name}' to be rejected, got exit 0: {res.Output}");
+					cases.Add((name, scriptPath, new() { ["Path"] = badPath }));
 				}
 
 				var invalidUtf8 = Path.Combine(tempDir, "bad-utf8.md");
 				File.WriteAllBytes(invalidUtf8, new byte[] { 0x48, 0x69, 0xFF, 0xFE, 0x0A });
-				Assert.NotEqual(0, RunGate(invalidUtf8).ExitCode);
+				cases.Add(("bad-utf8", scriptPath, new() { ["Path"] = invalidUtf8 }));
 
 				var badUrlRun = Path.Combine(tempDir, "bad-url-run.md");
 				File.WriteAllText(badUrlRun, "See https://github.com/mkduncan/Media-Player/actions/runs/50277545209\n", utf8);
-				Assert.NotEqual(0, RunGate(badUrlRun, checkRuns: true).ExitCode);
+				cases.Add(("bad-url-run", scriptPath, new()
+				{
+					["Path"] = badUrlRun,
+					["CheckCitedRuns"] = true,
+					["RunStatusJsonPath"] = statusMapPath,
+					["CurrentRunId"] = "50327461706"
+				}));
 
 				var badBareRun = Path.Combine(tempDir, "bad-bare-run.md");
 				File.WriteAllText(badBareRun, "Verified in run `50277545209`.\n", utf8);
-				Assert.NotEqual(0, RunGate(badBareRun, checkRuns: true).ExitCode);
+				cases.Add(("bad-bare-run", scriptPath, new()
+				{
+					["Path"] = badBareRun,
+					["CheckCitedRuns"] = true,
+					["RunStatusJsonPath"] = statusMapPath,
+					["CurrentRunId"] = "50327461706"
+				}));
 
 				var unknownRun = Path.Combine(tempDir, "unknown-run.md");
 				File.WriteAllText(unknownRun, "Verified in run 99999999999.\n", utf8);
-				Assert.NotEqual(0, RunGate(unknownRun, checkRuns: true).ExitCode);
+				cases.Add(("unknown-run", scriptPath, new()
+				{
+					["Path"] = unknownRun,
+					["CheckCitedRuns"] = true,
+					["RunStatusJsonPath"] = statusMapPath,
+					["CurrentRunId"] = "50327461706"
+				}));
+
+				var results = RunPowerShellBatch(tempDir, cases);
+				Assert.Equal(13, results.Count);
+				Assert.True(results["clean"].Passed, $"Expected clean notes to pass: {results["clean"].Output}");
+				Assert.Contains("RELEASE_NOTES_TEXT_OK=True", results["clean"].Output, StringComparison.Ordinal);
+
+				foreach (var (name, _) in badCases)
+				{
+					Assert.False(results[name].Passed, $"Expected '{name}' to be rejected, got pass: {results[name].Output}");
+				}
+				Assert.False(results["bad-utf8"].Passed, $"Expected 'bad-utf8' to be rejected: {results["bad-utf8"].Output}");
+				Assert.False(results["bad-url-run"].Passed, $"Expected 'bad-url-run' to be rejected: {results["bad-url-run"].Output}");
+				Assert.False(results["bad-bare-run"].Passed, $"Expected 'bad-bare-run' to be rejected: {results["bad-bare-run"].Output}");
+				Assert.False(results["unknown-run"].Passed, $"Expected 'unknown-run' to be rejected: {results["unknown-run"].Output}");
 			}
 			finally
 			{
@@ -580,65 +586,49 @@ namespace MediaPlayer.Tests
 			try
 			{
 				File.WriteAllText(Path.Combine(srcDir, "hello.txt"), "release checksum payload");
-				var zipPath = Path.Combine(tempDir, "MediaPlayer-test-win-x64.zip");
-				System.IO.Compression.ZipFile.CreateFromDirectory(srcDir, zipPath);
-				var originalZipBytes = File.ReadAllBytes(zipPath);
+				var baseZip = Path.Combine(tempDir, "base.zip");
+				System.IO.Compression.ZipFile.CreateFromDirectory(srcDir, baseZip);
+				var originalZipBytes = File.ReadAllBytes(baseZip);
 				var validHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(originalZipBytes)).ToLowerInvariant();
-				var sumsPath = Path.Combine(tempDir, "SHA256SUMS.txt");
 				var utf8 = new System.Text.UTF8Encoding(false);
-				File.WriteAllText(sumsPath, $"{validHash}  MediaPlayer-test-win-x64.zip\n", utf8);
 
-				(int ExitCode, string Output) RunGate(string z, string s)
+				(string Zip, string Sums) PrepareCase(string name, byte[]? zipBytes, string sumsContent)
 				{
-					var psi = new ProcessStartInfo
-					{
-						FileName = "powershell",
-						UseShellExecute = false,
-						RedirectStandardOutput = true,
-						RedirectStandardError = true,
-						CreateNoWindow = true
-					};
-					psi.ArgumentList.Add("-NoProfile");
-					psi.ArgumentList.Add("-ExecutionPolicy");
-					psi.ArgumentList.Add("Bypass");
-					psi.ArgumentList.Add("-File");
-					psi.ArgumentList.Add(scriptPath);
-					psi.ArgumentList.Add("-ZipPath");
-					psi.ArgumentList.Add(z);
-					psi.ArgumentList.Add("-ChecksumsPath");
-					psi.ArgumentList.Add(s);
-					using var proc = Process.Start(psi)!;
-					var stdout = proc.StandardOutput.ReadToEnd();
-					var stderr = proc.StandardError.ReadToEnd();
-					Assert.True(proc.WaitForExit(30_000), "Test-ReleaseZipChecksum.ps1 timed out.");
-					return (proc.ExitCode, stdout + "\n" + stderr);
+					var caseDir = Path.Combine(tempDir, name);
+					Directory.CreateDirectory(caseDir);
+					var z = Path.Combine(caseDir, "MediaPlayer-test-win-x64.zip");
+					if (zipBytes != null) File.WriteAllBytes(z, zipBytes);
+					var s = Path.Combine(caseDir, "SHA256SUMS.txt");
+					File.WriteAllText(s, sumsContent, utf8);
+					return (z, s);
 				}
 
-				var ok = RunGate(zipPath, sumsPath);
-				Assert.True(ok.ExitCode == 0, $"Expected valid zip to pass: {ok.Output}");
-				Assert.Contains("ZIP_CHECKSUM_VERIFIED=True", ok.Output, StringComparison.Ordinal);
-
-				// Flip 1 byte in zip -> must fail
 				var corruptBytes = (byte[])originalZipBytes.Clone();
 				corruptBytes[^1] ^= 0xFF;
-				File.WriteAllBytes(zipPath, corruptBytes);
-				var corrupt = RunGate(zipPath, sumsPath);
-				Assert.NotEqual(0, corrupt.ExitCode);
-				Assert.Contains("mismatch", corrupt.Output, StringComparison.OrdinalIgnoreCase);
 
-				// Restore zip, wrong filename in SHA256SUMS.txt -> must fail
-				File.WriteAllBytes(zipPath, originalZipBytes);
-				File.WriteAllText(sumsPath, $"{validHash}  WrongName.zip\n", utf8);
-				Assert.NotEqual(0, RunGate(zipPath, sumsPath).ExitCode);
+				var validCase = PrepareCase("valid", originalZipBytes, $"{validHash}  MediaPlayer-test-win-x64.zip\n");
+				var corruptCase = PrepareCase("corrupt", corruptBytes, $"{validHash}  MediaPlayer-test-win-x64.zip\n");
+				var wrongNameCase = PrepareCase("wrongname", originalZipBytes, $"{validHash}  WrongName.zip\n");
+				var malformedCase = PrepareCase("malformed", originalZipBytes, "not-a-sha256-line\n");
+				var missingCase = PrepareCase("missing", null, $"{validHash}  MediaPlayer-test-win-x64.zip\n");
 
-				// Malformed SHA256SUMS.txt -> must fail
-				File.WriteAllText(sumsPath, "not-a-sha256-line\n", utf8);
-				Assert.NotEqual(0, RunGate(zipPath, sumsPath).ExitCode);
+				var results = RunPowerShellBatch(tempDir, new List<(string Id, string ScriptPath, System.Collections.Generic.Dictionary<string, object> Params)>
+				{
+					("valid", scriptPath, new() { ["ZipPath"] = validCase.Zip, ["ChecksumsPath"] = validCase.Sums }),
+					("corrupt", scriptPath, new() { ["ZipPath"] = corruptCase.Zip, ["ChecksumsPath"] = corruptCase.Sums }),
+					("wrongname", scriptPath, new() { ["ZipPath"] = wrongNameCase.Zip, ["ChecksumsPath"] = wrongNameCase.Sums }),
+					("malformed", scriptPath, new() { ["ZipPath"] = malformedCase.Zip, ["ChecksumsPath"] = malformedCase.Sums }),
+					("missing", scriptPath, new() { ["ZipPath"] = missingCase.Zip, ["ChecksumsPath"] = missingCase.Sums })
+				});
 
-				// Missing zip -> must fail
-				File.Delete(zipPath);
-				File.WriteAllText(sumsPath, $"{validHash}  MediaPlayer-test-win-x64.zip\n", utf8);
-				Assert.NotEqual(0, RunGate(zipPath, sumsPath).ExitCode);
+				Assert.Equal(5, results.Count);
+				Assert.True(results["valid"].Passed, $"Expected valid zip to pass: {results["valid"].Output}");
+				Assert.Contains("ZIP_CHECKSUM_VERIFIED=True", results["valid"].Output, StringComparison.Ordinal);
+				Assert.False(results["corrupt"].Passed, $"Expected corrupted zip to fail: {results["corrupt"].Output}");
+				Assert.Contains("mismatch", results["corrupt"].Output, StringComparison.OrdinalIgnoreCase);
+				Assert.False(results["wrongname"].Passed, $"Expected wrong filename to fail: {results["wrongname"].Output}");
+				Assert.False(results["malformed"].Passed, $"Expected malformed checksums to fail: {results["malformed"].Output}");
+				Assert.False(results["missing"].Passed, $"Expected missing zip to fail: {results["missing"].Output}");
 			}
 			finally
 			{
@@ -658,54 +648,122 @@ namespace MediaPlayer.Tests
 			try
 			{
 				var utf8 = new System.Text.UTF8Encoding(false);
-				(int ExitCode, string Output) RunGate(string jsonPath, int minCount)
-				{
-					var psi = new ProcessStartInfo
-					{
-						FileName = "powershell",
-						UseShellExecute = false,
-						RedirectStandardOutput = true,
-						RedirectStandardError = true,
-						CreateNoWindow = true
-					};
-					psi.ArgumentList.Add("-NoProfile");
-					psi.ArgumentList.Add("-ExecutionPolicy");
-					psi.ArgumentList.Add("Bypass");
-					psi.ArgumentList.Add("-File");
-					psi.ArgumentList.Add(scriptPath);
-					psi.ArgumentList.Add("-ReleasesJsonPath");
-					psi.ArgumentList.Add(jsonPath);
-					psi.ArgumentList.Add("-MinExpectedCount");
-					psi.ArgumentList.Add(minCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
-					using var proc = Process.Start(psi)!;
-					var stdout = proc.StandardOutput.ReadToEnd();
-					var stderr = proc.StandardError.ReadToEnd();
-					Assert.True(proc.WaitForExit(30_000), "Test-AllPublishedReleaseNotes.ps1 timed out.");
-					return (proc.ExitCode, stdout + "\n" + stderr);
-				}
-
 				var cleanJson = Path.Combine(tempDir, "clean.json");
 				File.WriteAllText(cleanJson, "[{\"tag_name\":\"v1.0.0\",\"published_at\":\"2026-12-01T00:00:00Z\",\"draft\":false,\"body\":\"Clean release one.\\n\"},{\"tag_name\":\"v1.1.0\",\"published_at\":\"2026-12-02T00:00:00Z\",\"draft\":false,\"body\":\"Clean release two \\u2014 verified.\\n\"},{\"tag_name\":\"v1.2.0-draft\",\"published_at\":\"2026-12-03T00:00:00Z\",\"draft\":true,\"body\":\"Draft with \\u000B ctrl char ignored.\\n\"}]", utf8);
-				var ok = RunGate(cleanJson, 2);
-				Assert.True(ok.ExitCode == 0, $"Expected clean published set to pass: {ok.Output}");
-				Assert.Contains("ALL_PUBLISHED_RELEASE_NOTES_OK=True checked=2 failed=0", ok.Output, StringComparison.Ordinal);
 
 				var vtabJson = Path.Combine(tempDir, "vtab.json");
 				File.WriteAllText(vtabJson, "[{\"tag_name\":\"v1.0.0\",\"published_at\":\"2026-12-01T00:00:00Z\",\"draft\":false,\"body\":\"Bad \\u000B1.7.0 notes.\\n\"}]", utf8);
-				Assert.NotEqual(0, RunGate(vtabJson, 1).ExitCode);
 
 				var caretJson = Path.Combine(tempDir, "caret.json");
 				File.WriteAllText(caretJson, "[{\"tag_name\":\"v1.0.0\",\"published_at\":\"2026-12-01T00:00:00Z\",\"draft\":false,\"body\":\"Bad ^@7d39ac ref.\\n\"}]", utf8);
-				Assert.NotEqual(0, RunGate(caretJson, 1).ExitCode);
 
 				var emptyJson = Path.Combine(tempDir, "empty.json");
 				File.WriteAllText(emptyJson, "[]", utf8);
-				Assert.NotEqual(0, RunGate(emptyJson, 1).ExitCode);
+
+				var results = RunPowerShellBatch(tempDir, new List<(string Id, string ScriptPath, System.Collections.Generic.Dictionary<string, object> Params)>
+				{
+					("clean", scriptPath, new() { ["ReleasesJsonPath"] = cleanJson, ["MinExpectedCount"] = 2 }),
+					("vtab", scriptPath, new() { ["ReleasesJsonPath"] = vtabJson, ["MinExpectedCount"] = 1 }),
+					("caret", scriptPath, new() { ["ReleasesJsonPath"] = caretJson, ["MinExpectedCount"] = 1 }),
+					("empty", scriptPath, new() { ["ReleasesJsonPath"] = emptyJson, ["MinExpectedCount"] = 1 })
+				});
+
+				Assert.Equal(4, results.Count);
+				Assert.True(results["clean"].Passed, $"Expected clean published set to pass: {results["clean"].Output}");
+				Assert.Contains("ALL_PUBLISHED_RELEASE_NOTES_OK=True checked=2 failed=0", results["clean"].Output, StringComparison.Ordinal);
+				Assert.False(results["vtab"].Passed, $"Expected vtab release to fail: {results["vtab"].Output}");
+				Assert.False(results["caret"].Passed, $"Expected caret release to fail: {results["caret"].Output}");
+				Assert.False(results["empty"].Passed, $"Expected empty release set to fail: {results["empty"].Output}");
 			}
 			finally
 			{
 				try { Directory.Delete(tempDir, recursive: true); } catch { }
 			}
+		}
+
+		private static System.Collections.Generic.Dictionary<string, (bool Passed, string Output)> RunPowerShellBatch(
+			string tempDir,
+			System.Collections.Generic.IReadOnlyList<(string Id, string ScriptPath, System.Collections.Generic.Dictionary<string, object> Params)> cases)
+		{
+			var utf8NoBom = new System.Text.UTF8Encoding(false);
+			var inputPath = Path.Combine(tempDir, $"ps_batch_in_{Guid.NewGuid():N}.json");
+			var outputPath = Path.Combine(tempDir, $"ps_batch_out_{Guid.NewGuid():N}.json");
+			var harnessPath = Path.Combine(tempDir, $"ps_batch_{Guid.NewGuid():N}.ps1");
+
+			var payload = new System.Collections.Generic.List<object>(cases.Count);
+			foreach (var c in cases)
+			{
+				payload.Add(new { id = c.Id, script = c.ScriptPath, parameters = c.Params });
+			}
+			File.WriteAllText(inputPath, System.Text.Json.JsonSerializer.Serialize(payload), utf8NoBom);
+
+			File.WriteAllText(harnessPath, @"param([string]$InputPath, [string]$OutputPath)
+$ErrorActionPreference = 'Stop'
+$cases = Get-Content -LiteralPath $InputPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$results = @()
+foreach ($c in @($cases)) {
+    $splat = @{}
+    if ($null -ne $c.parameters) {
+        foreach ($prop in $c.parameters.PSObject.Properties) {
+            $splat[$prop.Name] = $prop.Value
+        }
+    }
+    $passed = $false
+    $output = ''
+    try {
+        $captured = & ([string]$c.script) @splat 6>&1 2>&1
+        $output = ($captured | Out-String).Trim()
+        $passed = $true
+    }
+    catch {
+        $output = $_.Exception.Message
+        $passed = $false
+    }
+    $results += [pscustomobject]@{
+        id = [string]$c.id
+        passed = [bool]$passed
+        output = [string]$output
+    }
+}
+$utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
+[System.IO.File]::WriteAllText($OutputPath, ($results | ConvertTo-Json -Depth 4 -Compress), $utf8NoBom)
+", utf8NoBom);
+
+			var psi = new ProcessStartInfo
+			{
+				FileName = "powershell",
+				UseShellExecute = false,
+				RedirectStandardOutput = true,
+				RedirectStandardError = true,
+				CreateNoWindow = true
+			};
+			psi.ArgumentList.Add("-NoProfile");
+			psi.ArgumentList.Add("-ExecutionPolicy");
+			psi.ArgumentList.Add("Bypass");
+			psi.ArgumentList.Add("-File");
+			psi.ArgumentList.Add(harnessPath);
+			psi.ArgumentList.Add("-InputPath");
+			psi.ArgumentList.Add(inputPath);
+			psi.ArgumentList.Add("-OutputPath");
+			psi.ArgumentList.Add(outputPath);
+
+			using var proc = Process.Start(psi)!;
+			var stdout = proc.StandardOutput.ReadToEnd();
+			var stderr = proc.StandardError.ReadToEnd();
+			Assert.True(proc.WaitForExit(60_000), "PowerShell batch harness timed out.");
+			Assert.True(proc.ExitCode == 0, $"PowerShell batch harness failed ({proc.ExitCode}): {stderr} {stdout}");
+
+			var map = new System.Collections.Generic.Dictionary<string, (bool Passed, string Output)>(StringComparer.Ordinal);
+			using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(outputPath, utf8NoBom));
+			var root = doc.RootElement;
+			var items = root.ValueKind == System.Text.Json.JsonValueKind.Array ? root.EnumerateArray() : new[] { root }.AsEnumerable();
+			foreach (var item in items)
+			{
+				map[item.GetProperty("id").GetString()!] = (
+					item.GetProperty("passed").GetBoolean(),
+					item.GetProperty("output").GetString() ?? string.Empty);
+			}
+			return map;
 		}
 
 		private static string FindRepoRoot()
