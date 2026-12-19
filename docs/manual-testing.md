@@ -4,6 +4,14 @@ This document records clean-profile UI-Automation-scripted and live-application 
 
 ---
 
+## Automated CI & Release Clean-Profile UI Automation Check (`windows-2025`, `v1.9.0` tag `2d1fcaf`) — 2026-12-19
+
+- **Script:** [`tools/Test-CleanProfileUia.ps1`](../tools/Test-CleanProfileUia.ps1) executed inside `Publish and smoke-test win-x64` (`windows-2025`) of `v1.9.0` tagged-commit `main` push CI https://github.com/mkduncan/Media-Player/actions/runs/50426062657 (Job `155595907835`) and Release https://github.com/mkduncan/Media-Player/actions/runs/50430110976 (Job `155601200983`, against extracted `MediaPlayer-1.9.0-win-x64.zip`).
+- **Sessions 1–4:** All four sessions passed with `USER_VER=7`, `SETTINGS_VER=9`, deterministic `UIA_CHECKED=18`, `UIA_EXCLUDED=4`, `UIA_UNNAMED=0`, `FOCUS_VERIFIED=18`, `FOCUS_TOTAL=18`, `PIC_SOUND_UIA=22`, `PIC_SOUND_FOCUS=22` (`Tab` to `Crop preset`, `Zoom to fill`, and `Deinterlace mode`), `Playback > Bookmarks` verified with 4 disabled items in S1 and 4 enabled items in S4 (`Add Bookmark...`, `Manage Bookmarks...`, `Next Bookmark`, `Previous Bookmark`), and Session 4 `BOOKMARK_NAV_KB_OK=True` exercising `Shift+F2` and `F2` via keyboard and verifying the elapsed-time label after each jump.
+- **Result:** **`ALL_UIA_CHECKS_PASSED=True`**.
+
+---
+
 ## Automated CI & Release Clean-Profile UI Automation Check (`windows-2025`, `v1.8.1` tag `06150bc`) — 2026-12-19
 
 - **Script:** [`tools/Test-CleanProfileUia.ps1`](../tools/Test-CleanProfileUia.ps1) executed inside `Publish and smoke-test win-x64` (`windows-2025`) of `v1.8.1` tagged-commit `main` push CI https://github.com/mkduncan/Media-Player/actions/runs/50415941640 (Job `155558574739`) and Release https://github.com/mkduncan/Media-Player/actions/runs/50420012360 (Job `155567671819`, against extracted `MediaPlayer-1.8.1-win-x64.zip`).
