@@ -58,7 +58,16 @@ if ($null -eq $expected) {
     throw "No checksum entry matching filename '$zipLeaf' found in '$resolvedSums'."
 }
 
-$actual = (Get-FileHash -LiteralPath $resolvedZip -Algorithm SHA256).Hash.ToLowerInvariant()
+$sha256 = [System.Security.Cryptography.SHA256]::Create()
+$stream = [System.IO.File]::OpenRead($resolvedZip)
+try {
+    $hashBytes = $sha256.ComputeHash($stream)
+    $actual = ([System.BitConverter]::ToString($hashBytes)).Replace('-', '').ToLowerInvariant()
+}
+finally {
+    $stream.Dispose()
+    $sha256.Dispose()
+}
 if ($actual -cne $expected) {
     throw "SHA-256 checksum mismatch for '$zipLeaf': expected $expected, actual $actual"
 }
