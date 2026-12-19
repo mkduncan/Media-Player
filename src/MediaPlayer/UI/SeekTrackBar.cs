@@ -86,9 +86,15 @@ namespace MediaPlayer
 			if (_theme is not { } theme) return ForeColor;
 			if (theme.IsHighContrast)
 			{
-				return theme.Highlight.ToArgb() != theme.ControlBackground.ToArgb()
-					? theme.Highlight
-					: theme.Foreground;
+				if (ThemeManager.ContrastRatio(theme.Highlight, theme.ControlBackground) >= 3.0)
+				{
+					return theme.Highlight;
+				}
+				if (ThemeManager.ContrastRatio(theme.Foreground, theme.ControlBackground) >= 3.0)
+				{
+					return theme.Foreground;
+				}
+				return ThemeManager.EnsureContrast(theme.Highlight, theme.ControlBackground, 3.0);
 			}
 			return ThemeManager.EnsureContrast(theme.Accent, theme.ControlBackground, 3.0);
 		}
