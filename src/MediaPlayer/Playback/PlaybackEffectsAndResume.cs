@@ -47,6 +47,35 @@ namespace MediaPlayer
 		public static string FormatTooltipLabel(VideoBookmark bookmark) =>
 			$"{bookmark.Name} ({VideoFileInfo.FormatTime(Math.Max(0L, bookmark.PositionMs))})";
 
+		public static string FormatNearestSummary(string name, long positionMs) =>
+			$"Nearest bookmark: {name} ({VideoFileInfo.FormatTime(Math.Max(0L, positionMs))})";
+
+		public static string FormatNavigationAnnouncement(VideoBookmark bookmark) =>
+			$"Bookmark: {bookmark.Name} ({VideoFileInfo.FormatTime(Math.Max(0L, bookmark.PositionMs))})";
+
+		/// <summary>Returns the bookmark closest to <paramref name="currentPositionMs"/>, breaking exact
+		/// ties in favor of the earlier timestamp.</summary>
+		public static VideoBookmark? FindNearest(
+			IReadOnlyList<VideoBookmark>? bookmarks,
+			long currentPositionMs)
+		{
+			if (bookmarks == null || bookmarks.Count == 0) return null;
+			long pos = Math.Max(0L, currentPositionMs);
+			VideoBookmark best = bookmarks[0];
+			long bestDist = Math.Abs(best.PositionMs - pos);
+			for (int i = 1; i < bookmarks.Count; i++)
+			{
+				var candidate = bookmarks[i];
+				long dist = Math.Abs(candidate.PositionMs - pos);
+				if (dist < bestDist || (dist == bestDist && candidate.PositionMs < best.PositionMs))
+				{
+					best = candidate;
+					bestDist = dist;
+				}
+			}
+			return best;
+		}
+
 		/// <summary>Returns the next or previous bookmark relative to <paramref name="currentPositionMs"/>,
 		/// skipping the bookmark the player is already sitting on within <paramref name="toleranceMs"/>.</summary>
 		public static VideoBookmark? FindAdjacent(

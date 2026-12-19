@@ -1866,9 +1866,12 @@ function Set-SeekAtZeroStoppedForAudit {
     [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Deinterlace: Blend' -Context 'D deinterlace Blend')
     Write-UiaLog "[S4] Deinterlace keyboard shortcut (D) verified via status bar"
 
-    # Helper to add a bookmark via Ctrl+D -> Enter and return elapsed seconds before opening dialog.
+    # Helper to add a named bookmark via Ctrl+D -> set name -> Enter and return elapsed seconds before opening dialog.
     function Add-BookmarkByKeyboard {
-        param([string]$Label)
+        param(
+            [string]$Label,
+            [string]$BookmarkName
+        )
         [void][UiaWin32Helper]::SetForegroundWindow($hwnd4)
         $stopBtn4.SetFocus()
         Start-Sleep -Milliseconds 100
@@ -1888,11 +1891,50 @@ function Set-SeekAtZeroStoppedForAudit {
             throw "[S4] Ctrl+D did not open 'Add Bookmark' dialog within 8s ($Label)."
         }
         Start-Sleep -Milliseconds 120
+        $addEl = [System.Windows.Automation.AutomationElement]::FromHandle($addWin.Hwnd)
+        $nameBoxCond = New-Object System.Windows.Automation.AndCondition(
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)),
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Bookmark name'))
+        )
+        $nameBox = $addEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $nameBoxCond)
+        if (-not $nameBox) {
+            throw "[S4] Could not find 'Bookmark name' Edit box inside 'Add Bookmark' dialog ($Label)."
+        }
+        $valPat = $nameBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        $valPat.SetValue($BookmarkName)
+        Start-Sleep -Milliseconds 80
         [void][UiaWin32Helper]::SetForegroundWindow($addWin.Hwnd)
-        [UiaWin32Helper]::SendKey(0x0D) # Enter -> accept default bookmark name
-        [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Added bookmark:' -Context "Ctrl+D save bookmark $Label")
+        [UiaWin32Helper]::SendKey(0x0D) # Enter -> save bookmark
+        [void](Wait-StatusBarContains -MainEl $main4 -Substring "Added bookmark: $BookmarkName" -Context "Ctrl+D save bookmark $Label")
         Start-Sleep -Milliseconds 200
         return $sec
+    }
+
+    function Wait-SeekHelpTextContains {
+        param(
+            [System.Windows.Automation.AutomationElement]$MainEl,
+            [string]$ExpectedName,
+            [string]$ExcludedName,
+            [string]$Context
+        )
+        $seekCond = New-Object System.Windows.Automation.AndCondition(
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Slider)),
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Seek'))
+        )
+        $seekEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $seekCond)
+        if (-not $seekEl) {
+            throw "[S4] Could not find UIA 'Seek' Slider control ($Context)."
+        }
+        $helpDl = [DateTime]::UtcNow.AddSeconds(4)
+        $lastHelp = ''
+        while ([DateTime]::UtcNow -lt $helpDl) {
+            $lastHelp = [string]$seekEl.GetCurrentPropertyValue([System.Windows.Automation.AutomationElement]::HelpTextProperty)
+            if ($lastHelp.Contains($ExpectedName) -and -not $lastHelp.Contains($ExcludedName)) {
+                return $lastHelp
+            }
+            Start-Sleep -Milliseconds 120
+        }
+        throw "[S4] Seek slider UIA HelpText did not expose '$ExpectedName' (without '$ExcludedName') after $Context (got '$lastHelp')."
     }
 
     # Jump to Chapter 1 (~0s) for bm1, then Chapter 2 (~8s) for bm2 so both bookmarks are
@@ -1907,7 +1949,9 @@ function Set-SeekAtZeroStoppedForAudit {
         if ((Get-ElapsedSecondsFromUi -MainEl $main4).Elapsed -le 3) { break }
         Start-Sleep -Milliseconds 150
     }
-    $bm1Sec = Add-BookmarkByKeyboard -Label 'first'
+    $bm1Name = 'Intro Mark'
+    $bm2Name = 'Middle Mark'
+    $bm1Sec = Add-BookmarkByKeyboard -Label 'first' -BookmarkName $bm1Name
 
     [void][UiaWin32Helper]::SetForegroundWindow($hwnd4)
     $stopBtn4.SetFocus()
@@ -1924,16 +1968,17 @@ function Set-SeekAtZeroStoppedForAudit {
     if ($bm2Ready -lt ($bm1Sec + 4)) {
         throw "[S4] Expected Chapter 2 jump to advance at least 4s before second bookmark (bm1=$bm1Sec, now=$bm2Ready)."
     }
-    $bm2Sec = Add-BookmarkByKeyboard -Label 'second'
+    $bm2Sec = Add-BookmarkByKeyboard -Label 'second' -BookmarkName $bm2Name
 
     Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd4 -PidVal $p4.Id -MainEl $main4 -SubmenuName 'Bookmarks' -ExpectedChildNames @('Add Bookmark...', 'Manage Bookmarks...', 'Next Bookmark', 'Previous Bookmark') -SessionLabel 'S4'
 
-    # Exercise Shift+F2 (Previous Bookmark) and F2 (Next Bookmark) by keyboard and check elapsed time label.
+    # Exercise Shift+F2 (Previous Bookmark) and F2 (Next Bookmark) by keyboard, checking elapsed time label
+    # AND reading the jumped bookmark's name directly from the Seek slider's UIA HelpText property.
     [void][UiaWin32Helper]::SetForegroundWindow($hwnd4)
     $stopBtn4.SetFocus()
     Start-Sleep -Milliseconds 100
     [UiaWin32Helper]::SendShiftKey(0x71) # Shift+F2 -> Previous Bookmark
-    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Jumped to bookmark:' -Context 'Shift+F2 previous bookmark')
+    [void](Wait-StatusBarContains -MainEl $main4 -Substring "Jumped to bookmark: $bm1Name" -Context 'Shift+F2 previous bookmark')
     $prevDl = [DateTime]::UtcNow.AddSeconds(6)
     $afterPrev = -1
     while ([DateTime]::UtcNow -lt $prevDl) {
@@ -1944,9 +1989,10 @@ function Set-SeekAtZeroStoppedForAudit {
     if ($afterPrev -lt 0 -or [Math]::Abs($afterPrev - $bm1Sec) -gt 2 -or $afterPrev -ge ($bm2Sec - 1)) {
         throw "[S4] Shift+F2 did not jump elapsed time label near first bookmark (expected ~${bm1Sec}s, bm2=${bm2Sec}s, got ${afterPrev}s)."
     }
+    $seekHelpPrev = Wait-SeekHelpTextContains -MainEl $main4 -ExpectedName $bm1Name -ExcludedName $bm2Name -Context 'Shift+F2'
 
     [UiaWin32Helper]::SendKey(0x71) # F2 -> Next Bookmark
-    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Jumped to bookmark:' -Context 'F2 next bookmark')
+    [void](Wait-StatusBarContains -MainEl $main4 -Substring "Jumped to bookmark: $bm2Name" -Context 'F2 next bookmark')
     $nextDl = [DateTime]::UtcNow.AddSeconds(6)
     $afterNext = -1
     while ([DateTime]::UtcNow -lt $nextDl) {
@@ -1957,7 +2003,9 @@ function Set-SeekAtZeroStoppedForAudit {
     if ($afterNext -lt 0 -or [Math]::Abs($afterNext - $bm2Sec) -gt 2 -or $afterNext -le ($bm1Sec + 1)) {
         throw "[S4] F2 did not jump elapsed time label near second bookmark (expected ~${bm2Sec}s, bm1=${bm1Sec}s, got ${afterNext}s)."
     }
+    $seekHelpNext = Wait-SeekHelpTextContains -MainEl $main4 -ExpectedName $bm2Name -ExcludedName $bm1Name -Context 'F2'
     Write-UiaLog "[S4] Bookmark navigation shortcuts (Shift+F2 -> ${afterPrev}s, F2 -> ${afterNext}s; marks ${bm1Sec}s / ${bm2Sec}s) verified via keyboard and elapsed time label"
+    Write-UiaLog "[S4] Seek slider UIA HelpText verified after Shift+F2 ('$seekHelpPrev') and F2 ('$seekHelpNext')"
 
     [void][UiaWin32Helper]::SetForegroundWindow($hwnd4)
     $stopBtn4.SetFocus()
@@ -1982,7 +2030,7 @@ function Set-SeekAtZeroStoppedForAudit {
     Write-UiaLog "[S4] Bookmarks keyboard flow (Ctrl+D x2, Bookmarks menu, Shift+F2/F2, Ctrl+Shift+B) verified"
 
     Close-Cleanly -Proc $p4 -Hwnd $hwnd4
-    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True"
+    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True"
     Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
 }
 catch {

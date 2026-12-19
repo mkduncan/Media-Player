@@ -161,7 +161,8 @@ function Get-UiaReleaseCheckLine([string]$LogPath) {
         $hasBookmarks = ($s4['BOOKMARKS_KB_OK'] -eq 'True') -or ($s4['BOOKMARK_NAV_KB_OK'] -eq 'True') -or [bool]($logLines | Where-Object { $_ -match '\[S4\] Bookmarks keyboard flow' })
         if ($hasBookmarks) {
             if ($s4['BOOKMARK_NAV_KB_OK'] -eq 'True') {
-                $s4Details.Add('bookmarks workflow (`Ctrl+D`, `Bookmarks` submenu, `Shift+F2`/`F2` navigation, `Ctrl+Shift+B`) verified')
+                $bmUiaNote = if ($s4['SEEK_BM_UIA_OK'] -eq 'True') { ' with `Seek` slider UIA bookmark description' } else { '' }
+                $s4Details.Add("bookmarks workflow (``Ctrl+D``, ``Bookmarks`` submenu, ``Shift+F2``/``F2`` navigation$bmUiaNote, ``Ctrl+Shift+B``) verified")
             }
             else {
                 $s4Details.Add('bookmarks workflow (`Ctrl+D`, `Bookmarks` submenu, `Ctrl+Shift+B`) verified')
