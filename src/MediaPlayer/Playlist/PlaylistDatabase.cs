@@ -765,8 +765,10 @@ namespace MediaPlayer
 
 		/// <summary>
 		/// Backfills <c>ContentFingerprint</c> on legacy schema-v6 rows for <paramref name="filePath"/> and,
-		/// when <paramref name="filePath"/> has no playback position or bookmarks yet, reattaches rows from
-		/// the most recent path sharing <paramref name="contentFingerprint"/>.
+		/// when <paramref name="filePath"/> has no playback position or bookmarks yet, reattaches (moves) rows
+		/// when a previous path sharing <paramref name="contentFingerprint"/> no longer exists on disk, or
+		/// copies rows from the most recent existing path when all matching paths still exist so a copied file
+		/// never steals the original's bookmarks or resume position.
 		/// </summary>
 		public Task<bool> ReattachByFingerprintAsync(string filePath, string? contentFingerprint)
 		{
@@ -809,20 +811,43 @@ namespace MediaPlayer
 			}
 
 			string findSql = isBookmarks
-				? "SELECT FilePath FROM Bookmarks WHERE ContentFingerprint = @Fp ORDER BY Id DESC LIMIT 1;"
-				: "SELECT FilePath FROM PlaybackPositions WHERE ContentFingerprint = @Fp ORDER BY UpdatedUtc DESC LIMIT 1;";
-			using var findCmd = new SqliteCommand(findSql, conn, txn);
-			findCmd.Parameters.AddWithValue("@Fp", fp);
-			if (findCmd.ExecuteScalar() is not string oldPath || oldPath.Length == 0) return false;
+				? "SELECT FilePath FROM Bookmarks WHERE ContentFingerprint = @Fp AND FilePath <> '' GROUP BY FilePath ORDER BY MAX(Id) DESC;"
+				: "SELECT FilePath FROM PlaybackPositions WHERE ContentFingerprint = @Fp AND FilePath <> '' ORDER BY UpdatedUtc DESC;";
+			string? mostRecentExisting = null;
+			string? missingPath = null;
+			using (var findCmd = new SqliteCommand(findSql, conn, txn))
+			{
+				findCmd.Parameters.AddWithValue("@Fp", fp);
+				using var reader = findCmd.ExecuteReader();
+				while (reader.Read())
+				{
+					var candidate = reader.GetString(0);
+					if (!PathValidator.TryGetLocalFilePath(candidate, out var localCandidate) || !File.Exists(localCandidate))
+					{
+						missingPath = candidate;
+						break;
+					}
+					mostRecentExisting ??= candidate;
+				}
+			}
 
-			string moveSql = isBookmarks
-				? "UPDATE Bookmarks SET FilePath = @NewPath WHERE FilePath = @OldPath AND ContentFingerprint = @Fp;"
-				: "UPDATE PlaybackPositions SET FilePath = @NewPath WHERE FilePath = @OldPath AND ContentFingerprint = @Fp;";
-			using var moveCmd = new SqliteCommand(moveSql, conn, txn);
-			moveCmd.Parameters.AddWithValue("@NewPath", newPath);
-			moveCmd.Parameters.AddWithValue("@OldPath", oldPath);
-			moveCmd.Parameters.AddWithValue("@Fp", fp);
-			return moveCmd.ExecuteNonQuery() > 0;
+			string? sourcePath = missingPath ?? mostRecentExisting;
+			if (sourcePath == null) return false;
+
+			bool moveRows = missingPath != null;
+			string sql = (isBookmarks, moveRows) switch
+			{
+				(true, true) => "UPDATE Bookmarks SET FilePath = @NewPath WHERE FilePath = @OldPath AND ContentFingerprint = @Fp;",
+				(false, true) => "UPDATE PlaybackPositions SET FilePath = @NewPath WHERE FilePath = @OldPath AND ContentFingerprint = @Fp;",
+				(true, false) => "INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) SELECT @NewPath, Name, PositionMs, CreatedUtc, ContentFingerprint FROM Bookmarks WHERE FilePath = @OldPath AND ContentFingerprint = @Fp ORDER BY Id ASC;",
+				(false, false) => "INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint) SELECT @NewPath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint FROM PlaybackPositions WHERE FilePath = @OldPath AND ContentFingerprint = @Fp;"
+			};
+
+			using var applyCmd = new SqliteCommand(sql, conn, txn);
+			applyCmd.Parameters.AddWithValue("@NewPath", newPath);
+			applyCmd.Parameters.AddWithValue("@OldPath", sourcePath);
+			applyCmd.Parameters.AddWithValue("@Fp", fp);
+			return applyCmd.ExecuteNonQuery() > 0;
 		}
 
 		public Task<bool> RenameBookmarkAsync(long bookmarkId, string? newName)

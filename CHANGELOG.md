@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Fixed
+- **Copied files keep independent bookmarks & resume positions (`PlaylistDatabase.cs`, `BookmarkMarkersAndFingerprint190Tests.cs`):** `ReattachByFingerprintAsync` now reattaches (moves) rows only when a previous path sharing the content fingerprint no longer exists on disk; when all matching paths still exist, it copies rows independently so a duplicate copy never steals the original's bookmarks or resume position.
 - **Documentation & changelog records (`docs/accessibility.md`, `CHANGELOG.md`, `tests/MediaPlayer.Tests/RobustnessAndAccessibilityTests.cs`):**
   - Fixed the swapped `F2`/`Shift+F2` description in `docs/accessibility.md`, added `F2`/`Shift+F2` (and the `Files & playlists` row `Ctrl+O`, `Ctrl+Shift+O`, `Ctrl+L`, `Ctrl+S`) to the `Keyboard-Only Operation` table, added a temporary `Known Limits` note that seek-bar bookmark ticks show tooltips only on pointer hover and are not yet exposed to UI Automation, and added `KeyboardShortcuts_AllKeysAppearInAccessibilityDocTable` to enforce ongoing parity with `MainForm.KeyboardShortcuts`.
   - Corrected the `1.8.1` heading date in `CHANGELOG.md` from `2026-12-18` to its UTC publication date `2026-12-19`.
