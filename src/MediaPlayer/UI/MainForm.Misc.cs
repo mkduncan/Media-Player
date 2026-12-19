@@ -61,6 +61,7 @@ namespace MediaPlayer
 
 				if (entries.Count > 0)
 				{
+					await ImportPlaylistBookmarksAsync(entries);
 					await ProcessPlaylistEntriesAsync(entries, replace: false);
 					if (truncatedPlaylists > 0)
 					{

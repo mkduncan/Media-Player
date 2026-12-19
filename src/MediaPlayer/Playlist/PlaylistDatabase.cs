@@ -791,9 +791,42 @@ namespace MediaPlayer
 				{
 					reattached = true;
 				}
+				if (ClaimParkedFingerprintBookmarks(conn, txn, filePath, fp))
+				{
+					reattached = true;
+				}
 				txn.Commit();
 				return reattached;
 			}, CorruptionHandling.Recover);
+		}
+
+		private static bool ClaimParkedFingerprintBookmarks(SqliteConnection conn, SqliteTransaction txn, string newPath, string fp)
+		{
+			string parkedPath = $"fingerprint:{fp}";
+			int changed;
+			using (var insertCmd = new SqliteCommand(@"
+				INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint)
+				SELECT @NewPath, p.Name, p.PositionMs, p.CreatedUtc, p.ContentFingerprint
+				FROM Bookmarks p
+				WHERE p.FilePath = @ParkedPath AND p.ContentFingerprint = @Fp
+				  AND NOT EXISTS (
+					SELECT 1 FROM Bookmarks e
+					WHERE e.FilePath = @NewPath AND e.PositionMs = p.PositionMs AND e.Name = p.Name
+				  );", conn, txn))
+			{
+				insertCmd.Parameters.AddWithValue("@NewPath", newPath);
+				insertCmd.Parameters.AddWithValue("@ParkedPath", parkedPath);
+				insertCmd.Parameters.AddWithValue("@Fp", fp);
+				changed = insertCmd.ExecuteNonQuery();
+			}
+			using (var deleteCmd = new SqliteCommand(
+				"DELETE FROM Bookmarks WHERE FilePath = @ParkedPath AND ContentFingerprint = @Fp;", conn, txn))
+			{
+				deleteCmd.Parameters.AddWithValue("@ParkedPath", parkedPath);
+				deleteCmd.Parameters.AddWithValue("@Fp", fp);
+				if (deleteCmd.ExecuteNonQuery() > 0) changed = Math.Max(changed, 1);
+			}
+			return changed > 0;
 		}
 
 		private static string NormalizeFingerprint(string? contentFingerprint) =>
@@ -811,7 +844,7 @@ namespace MediaPlayer
 			}
 
 			string findSql = isBookmarks
-				? "SELECT FilePath FROM Bookmarks WHERE ContentFingerprint = @Fp AND FilePath <> '' GROUP BY FilePath ORDER BY MAX(Id) DESC;"
+				? "SELECT FilePath FROM Bookmarks WHERE ContentFingerprint = @Fp AND FilePath <> '' AND FilePath NOT LIKE 'fingerprint:%' GROUP BY FilePath ORDER BY MAX(Id) DESC;"
 				: "SELECT FilePath FROM PlaybackPositions WHERE ContentFingerprint = @Fp AND FilePath <> '' ORDER BY UpdatedUtc DESC;";
 			string? mostRecentExisting = null;
 			string? missingPath = null;
@@ -848,6 +881,201 @@ namespace MediaPlayer
 			applyCmd.Parameters.AddWithValue("@OldPath", sourcePath);
 			applyCmd.Parameters.AddWithValue("@Fp", fp);
 			return applyCmd.ExecuteNonQuery() > 0;
+		}
+
+		internal readonly record struct BookmarkImportItem(
+			string FilePath,
+			string? ContentFingerprint,
+			IReadOnlyList<PlaylistBookmarkEntry> Bookmarks);
+
+		internal Task<Dictionary<string, PlaylistFileBookmarks>> GetBookmarksForFilesAsync(IEnumerable<string> filePaths)
+		{
+			var uniquePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			foreach (var p in filePaths)
+			{
+				if (!string.IsNullOrWhiteSpace(p)) uniquePaths.Add(p);
+			}
+			if (uniquePaths.Count == 0)
+			{
+				return Task.FromResult(new Dictionary<string, PlaylistFileBookmarks>(StringComparer.OrdinalIgnoreCase));
+			}
+
+			return RunLockedAsync("GetBookmarksForFiles", new Dictionary<string, PlaylistFileBookmarks>(StringComparer.OrdinalIgnoreCase), conn =>
+			{
+				var result = new Dictionary<string, PlaylistFileBookmarks>(StringComparer.OrdinalIgnoreCase);
+				using var cmd = new SqliteCommand(
+					"SELECT Name, PositionMs, CreatedUtc, ContentFingerprint FROM Bookmarks WHERE FilePath = @FilePath ORDER BY PositionMs ASC, Id ASC;",
+					conn);
+				var pathParam = cmd.Parameters.Add("@FilePath", SqliteType.Text);
+				foreach (var path in uniquePaths)
+				{
+					pathParam.Value = path;
+					using var reader = cmd.ExecuteReader();
+					PlaylistFileBookmarks? group = null;
+					while (reader.Read())
+					{
+						group ??= new PlaylistFileBookmarks();
+						var fp = NormalizeFingerprint(reader.IsDBNull(3) ? null : reader.GetString(3));
+						if (group.ContentFingerprint.Length == 0 && fp.Length > 0)
+						{
+							group.ContentFingerprint = fp;
+						}
+						group.Bookmarks.Add(new PlaylistBookmarkEntry
+						{
+							Name = reader.GetString(0),
+							PositionMs = reader.GetInt64(1),
+							CreatedUtc = reader.IsDBNull(2) ? null : reader.GetString(2)
+						});
+					}
+					if (group != null)
+					{
+						result[path] = group;
+					}
+				}
+				return result;
+			}, CorruptionHandling.Recover);
+		}
+
+		internal async Task<int> ImportBookmarksAsync(IEnumerable<BookmarkImportItem> items)
+		{
+			var prepared = new List<(string FilePath, string ExportedFp, string LocalFp, IReadOnlyList<PlaylistBookmarkEntry> Bookmarks)>();
+			foreach (var item in items)
+			{
+				if (string.IsNullOrWhiteSpace(item.FilePath) || item.Bookmarks == null || item.Bookmarks.Count == 0)
+				{
+					continue;
+				}
+				prepared.Add((item.FilePath, NormalizeFingerprint(item.ContentFingerprint), string.Empty, item.Bookmarks));
+			}
+			if (prepared.Count == 0) return 0;
+
+			// Compute local file fingerprints off the database lock.
+			await Task.Run(() =>
+			{
+				for (int i = 0; i < prepared.Count; i++)
+				{
+					var entry = prepared[i];
+					if (PathValidator.TryGetLocalFilePath(entry.FilePath, out var localPath) && File.Exists(localPath))
+					{
+						var localFp = NormalizeFingerprint(ContentFingerprintHelper.ComputeForFile(localPath));
+						prepared[i] = (entry.FilePath, entry.ExportedFp, localFp, entry.Bookmarks);
+					}
+				}
+			}).ConfigureAwait(false);
+
+			return await RunLockedAsync("ImportBookmarks", 0, conn =>
+			{
+				int inserted = 0;
+				using var txn = conn.BeginTransaction();
+				using var findExistingPathCmd = new SqliteCommand(
+					"SELECT FilePath FROM Bookmarks WHERE ContentFingerprint = @Fp AND FilePath <> '' AND FilePath NOT LIKE 'fingerprint:%' GROUP BY FilePath ORDER BY MAX(Id) DESC;",
+					conn,
+					txn);
+				var findFpParam = findExistingPathCmd.Parameters.Add("@Fp", SqliteType.Text);
+
+				using var dupCmd = new SqliteCommand(
+					"SELECT Id, ContentFingerprint FROM Bookmarks WHERE FilePath = @FilePath AND PositionMs = @PositionMs AND Name = @Name LIMIT 1;",
+					conn,
+					txn);
+				var dupPathParam = dupCmd.Parameters.Add("@FilePath", SqliteType.Text);
+				var dupPosParam = dupCmd.Parameters.Add("@PositionMs", SqliteType.Integer);
+				var dupNameParam = dupCmd.Parameters.Add("@Name", SqliteType.Text);
+
+				using var backfillCmd = new SqliteCommand(
+					"UPDATE Bookmarks SET ContentFingerprint = @Fp WHERE Id = @Id;",
+					conn,
+					txn);
+				var bfFpParam = backfillCmd.Parameters.Add("@Fp", SqliteType.Text);
+				var bfIdParam = backfillCmd.Parameters.Add("@Id", SqliteType.Integer);
+
+				using var insertCmd = new SqliteCommand(
+					"INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (@FilePath, @Name, @PositionMs, @CreatedUtc, @Fp);",
+					conn,
+					txn);
+				var insPathParam = insertCmd.Parameters.Add("@FilePath", SqliteType.Text);
+				var insNameParam = insertCmd.Parameters.Add("@Name", SqliteType.Text);
+				var insPosParam = insertCmd.Parameters.Add("@PositionMs", SqliteType.Integer);
+				var insCreatedParam = insertCmd.Parameters.Add("@CreatedUtc", SqliteType.Text);
+				var insFpParam = insertCmd.Parameters.Add("@Fp", SqliteType.Text);
+
+				foreach (var entry in prepared)
+				{
+					string targetPath;
+					string effectiveFp;
+					if (entry.ExportedFp.Length > 0 && entry.LocalFp.Length > 0 &&
+						!string.Equals(entry.ExportedFp, entry.LocalFp, StringComparison.Ordinal))
+					{
+						// Content at FilePath no longer matches exported fingerprint; park under fingerprint key
+						// so the actual file claims these bookmarks via ReattachByFingerprintAsync when opened.
+						effectiveFp = entry.ExportedFp;
+						targetPath = $"fingerprint:{effectiveFp}";
+					}
+					else
+					{
+						effectiveFp = entry.LocalFp.Length > 0 ? entry.LocalFp : entry.ExportedFp;
+						targetPath = entry.FilePath;
+						if (entry.LocalFp.Length == 0 && effectiveFp.Length > 0)
+						{
+							findFpParam.Value = effectiveFp;
+							using var fpReader = findExistingPathCmd.ExecuteReader();
+							while (fpReader.Read())
+							{
+								var candidate = fpReader.GetString(0);
+								if (PathValidator.TryGetLocalFilePath(candidate, out var localCandidate) && File.Exists(localCandidate))
+								{
+									targetPath = candidate;
+									break;
+								}
+							}
+						}
+					}
+
+					foreach (var bm in entry.Bookmarks)
+					{
+						if (bm == null) continue;
+						long clampedPos = Math.Clamp(bm.PositionMs, 0L, VideoFileInfo.MaxSafeDurationMs);
+						string cleanName = BookmarkHelper.SanitizeName(bm.Name, clampedPos);
+						string created = string.IsNullOrWhiteSpace(bm.CreatedUtc)
+							? DateTime.UtcNow.ToString("O")
+							: bm.CreatedUtc.Trim();
+
+						dupPathParam.Value = targetPath;
+						dupPosParam.Value = clampedPos;
+						dupNameParam.Value = cleanName;
+						long? existingId = null;
+						string existingFp = string.Empty;
+						using (var dupReader = dupCmd.ExecuteReader())
+						{
+							if (dupReader.Read())
+							{
+								existingId = dupReader.GetInt64(0);
+								existingFp = NormalizeFingerprint(dupReader.IsDBNull(1) ? null : dupReader.GetString(1));
+							}
+						}
+
+						if (existingId.HasValue)
+						{
+							if (existingFp.Length == 0 && effectiveFp.Length > 0)
+							{
+								bfFpParam.Value = effectiveFp;
+								bfIdParam.Value = existingId.Value;
+								backfillCmd.ExecuteNonQuery();
+							}
+							continue;
+						}
+
+						insPathParam.Value = targetPath;
+						insNameParam.Value = cleanName;
+						insPosParam.Value = clampedPos;
+						insCreatedParam.Value = created;
+						insFpParam.Value = effectiveFp;
+						insertCmd.ExecuteNonQuery();
+						inserted++;
+					}
+				}
+				txn.Commit();
+				return inserted;
+			}, CorruptionHandling.Recover).ConfigureAwait(false);
 		}
 
 		public Task<bool> RenameBookmarkAsync(long bookmarkId, string? newName)
