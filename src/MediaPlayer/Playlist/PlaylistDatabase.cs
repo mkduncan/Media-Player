@@ -562,7 +562,7 @@ namespace MediaPlayer
 				}
 				if (vfsDeleted > 0)
 				{
-					PruneOrphanedFaceSubjectsCore(txn, includeUserEdited: true);
+					PruneOrphanedFaceSubjectsCore(txn);
 				}
 				txn.Commit();
 				return mediaDeleted > 0 || vfsDeleted > 0;
@@ -586,20 +586,15 @@ namespace MediaPlayer
 				return deleted;
 			}, CorruptionHandling.Recover);
 
-		private void PruneOrphanedFaceSubjectsCore(SqliteTransaction txn, bool includeUserEdited, HashSet<string>? candidateKeys = null)
+		private void PruneOrphanedFaceSubjectsCore(SqliteTransaction txn, HashSet<string>? candidateKeys = null)
 		{
-			var sql = includeUserEdited
-				? @"DELETE FROM FaceSubjects
-					WHERE SubjectKey NOT IN (SELECT DISTINCT SubjectKey FROM VideoFaceSubjects)
-					  AND SubjectKey NOT IN (SELECT DISTINCT MergedIntoKey FROM FaceSubjects WHERE MergedIntoKey IS NOT NULL AND MergedIntoKey != '');"
-				: @"DELETE FROM FaceSubjects
-					WHERE IsUserEdited = 0 AND (DisplayName IS NULL OR DisplayName = '')
-					  AND SubjectKey NOT IN (SELECT DISTINCT SubjectKey FROM VideoFaceSubjects)
-					  AND SubjectKey NOT IN (SELECT DISTINCT MergedIntoKey FROM FaceSubjects WHERE MergedIntoKey IS NOT NULL AND MergedIntoKey != '');";
-
 			if (candidateKeys == null)
 			{
-				using var cmd = new SqliteCommand(sql, _connection, txn);
+				using var cmd = new SqliteCommand(
+					@"DELETE FROM FaceSubjects
+						WHERE SubjectKey NOT IN (SELECT DISTINCT SubjectKey FROM VideoFaceSubjects)
+						  AND SubjectKey NOT IN (SELECT DISTINCT MergedIntoKey FROM FaceSubjects WHERE MergedIntoKey IS NOT NULL AND MergedIntoKey != '');",
+					_connection, txn);
 				cmd.ExecuteNonQuery();
 				return;
 			}
@@ -915,7 +910,7 @@ namespace MediaPlayer
 					while (reader.Read())
 					{
 						group ??= new PlaylistFileBookmarks();
-						var fp = NormalizeFingerprint(reader.IsDBNull(3) ? null : reader.GetString(3));
+						var fp = NormalizeFingerprint(ReadStringOrEmpty(reader, 3));
 						if (group.ContentFingerprint.Length == 0 && fp.Length > 0)
 						{
 							group.ContentFingerprint = fp;
@@ -924,7 +919,7 @@ namespace MediaPlayer
 						{
 							Name = reader.GetString(0),
 							PositionMs = reader.GetInt64(1),
-							CreatedUtc = reader.IsDBNull(2) ? null : reader.GetString(2)
+							CreatedUtc = ReadNonEmptyStringOrNull(reader, 2)
 						});
 					}
 					if (group != null)
@@ -1049,7 +1044,7 @@ namespace MediaPlayer
 							if (dupReader.Read())
 							{
 								existingId = dupReader.GetInt64(0);
-								existingFp = NormalizeFingerprint(dupReader.IsDBNull(1) ? null : dupReader.GetString(1));
+								existingFp = NormalizeFingerprint(ReadStringOrEmpty(dupReader, 1));
 							}
 						}
 
@@ -1407,7 +1402,7 @@ namespace MediaPlayer
 				}
 
 				// Prune unlinked, un-named prior records for this video.
-				PruneOrphanedFaceSubjectsCore(txn, includeUserEdited: false, candidateKeys: priorVideoKeys);
+				PruneOrphanedFaceSubjectsCore(txn, candidateKeys: priorVideoKeys);
 
 				txn.Commit();
 				return (IReadOnlyList<ClassifiedFaceSubject>)resolved;
