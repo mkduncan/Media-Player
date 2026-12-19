@@ -223,6 +223,9 @@ namespace MediaPlayer.Tests
 				Assert.Contains("Coverlet Cobertura coverage report", notes);
 				Assert.DoesNotContain("Windows High Contrast session", notes);
 				Assert.DoesNotContain("19 named focusable controls", notes);
+				Assert.DoesNotContain("1.7.0 shortcuts verified", notes);
+				Assert.DoesNotContain("deinterlace cycle", notes);
+				Assert.DoesNotContain("bookmarks workflow", notes);
 
 				// Verify -UiaVerifiedInRelease without -UiaLogPath fails loudly instead of inventing counts.
 				var missingLogPsi = new ProcessStartInfo
@@ -480,6 +483,224 @@ namespace MediaPlayer.Tests
 				var unknownRun = Path.Combine(tempDir, "unknown-run.md");
 				File.WriteAllText(unknownRun, "Verified in run 99999999999.\n", utf8);
 				Assert.NotEqual(0, RunGate(unknownRun, checkRuns: true).ExitCode);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void GetReleaseNotesScript_DescribesActualS4StepsAndZipChecksumVerification()
+		{
+			var repoRoot = FindRepoRoot();
+			var scriptPath = Path.Combine(repoRoot, "tools", "Get-ReleaseNotes.ps1");
+			var tempDir = Path.Combine(Path.GetTempPath(), $"ReleaseNotesV19Test_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				var sampleChangelog = Path.Combine(tempDir, "CHANGELOG.md");
+				var sampleUiaLog = Path.Combine(tempDir, "uia.log");
+				var outFile = Path.Combine(tempDir, "notes.md");
+
+				File.WriteAllText(sampleChangelog, @"# Changelog
+
+## [1.9.1] - 2026-12-19
+
+### Fixed
+- Notes generator accuracy.
+");
+				File.WriteAllText(sampleUiaLog, @"2026-12-19 02:00:01.000 [UIA] S1_PASS=True EXIT=0 USER_VER=7 SETTINGS_VER=9 RESUME=True CONSENT=False FACE_ON=False MODELS_COUNT=0 UIA_CHECKED=18 UIA_EXCLUDED=4 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 PIC_SOUND_UIA=22 PIC_SOUND_FOCUS=22 PIC_SOUND_TAB_160=True PLAYBACK_SUBMENUS_OK=True SEEK_SLIDER=True SEEK_PATTERNS=ValuePatternIdentifiers.Pattern
+2026-12-19 02:00:02.000 [UIA] S2_PASS=True EXIT=0 UIA_CHECKED=18 UIA_EXCLUDED=4 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18
+2026-12-19 02:00:03.000 [UIA] S3_HC_PASS=True EXIT=0 UIA_CHECKED=18 UIA_EXCLUDED=4 UIA_UNNAMED=0 SEEK_SLIDER=True FOCUS_VERIFIED=18 FOCUS_TOTAL=18
+2026-12-19 02:00:04.000 [UIA] S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=18 UIA_EXCLUDED=4 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 CHAPTERS_COUNT=3 CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True
+2026-12-19 02:00:04.001 [UIA] ALL_UIA_CHECKS_PASSED=True
+");
+
+				var psi = new ProcessStartInfo
+				{
+					FileName = "powershell",
+					UseShellExecute = false,
+					RedirectStandardOutput = true,
+					RedirectStandardError = true,
+					CreateNoWindow = true
+				};
+				psi.ArgumentList.Add("-NoProfile");
+				psi.ArgumentList.Add("-ExecutionPolicy");
+				psi.ArgumentList.Add("Bypass");
+				psi.ArgumentList.Add("-File");
+				psi.ArgumentList.Add(scriptPath);
+				psi.ArgumentList.Add("-Version");
+				psi.ArgumentList.Add("1.9.1");
+				psi.ArgumentList.Add("-ChangelogPath");
+				psi.ArgumentList.Add(sampleChangelog);
+				psi.ArgumentList.Add("-CiRunUrl");
+				psi.ArgumentList.Add("https://github.com/mkduncan/Media-Player/actions/runs/11111111111");
+				psi.ArgumentList.Add("-MainCiRunUrl");
+				psi.ArgumentList.Add("https://github.com/mkduncan/Media-Player/actions/runs/22222222222");
+				psi.ArgumentList.Add("-UiaVerifiedInRelease");
+				psi.ArgumentList.Add("-UiaLogPath");
+				psi.ArgumentList.Add(sampleUiaLog);
+				psi.ArgumentList.Add("-OutFile");
+				psi.ArgumentList.Add(outFile);
+
+				using var proc = Process.Start(psi)!;
+				var stdout = proc.StandardOutput.ReadToEnd();
+				var stderr = proc.StandardError.ReadToEnd();
+				Assert.True(proc.WaitForExit(30_000), "Get-ReleaseNotes.ps1 timed out.");
+				Assert.True(proc.ExitCode == 0, $"Get-ReleaseNotes.ps1 failed ({proc.ExitCode}): {stderr} {stdout}");
+
+				var notes = File.ReadAllText(outFile);
+				Assert.Contains("4 excluded", notes);
+				Assert.Contains("Tab order verified", notes);
+				Assert.Contains("`Playback` menu and submenus verified by keyboard", notes);
+				Assert.Contains("with focused-item assertions", notes);
+				Assert.Contains("delay (`G`/`H`/`Shift+D`), A-B repeat (`Shift+A`/`Shift+B`/`Shift+C`), and frame step (`E`) keyboard shortcuts verified", notes);
+				Assert.Contains("deinterlace cycle (`D`) verified", notes);
+				Assert.Contains("bookmarks workflow (`Ctrl+D`, `Bookmarks` submenu, `Shift+F2`/`F2` navigation, `Ctrl+Shift+B`) verified", notes);
+				Assert.Contains("SHA-256 verification against `SHA256SUMS.txt`", notes);
+				Assert.DoesNotContain("1.7.0 shortcuts verified", notes);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void ReleaseZipChecksumGate_VerifiesValidZipAndRejectsCorruptedZip()
+		{
+			var repoRoot = FindRepoRoot();
+			var scriptPath = Path.Combine(repoRoot, "tools", "Test-ReleaseZipChecksum.ps1");
+			Assert.True(File.Exists(scriptPath), $"Script not found at {scriptPath}");
+
+			var tempDir = Path.Combine(Path.GetTempPath(), $"ZipChecksumGateTest_{Guid.NewGuid():N}");
+			var srcDir = Path.Combine(tempDir, "payload");
+			Directory.CreateDirectory(srcDir);
+			try
+			{
+				File.WriteAllText(Path.Combine(srcDir, "hello.txt"), "release checksum payload");
+				var zipPath = Path.Combine(tempDir, "MediaPlayer-test-win-x64.zip");
+				System.IO.Compression.ZipFile.CreateFromDirectory(srcDir, zipPath);
+				var originalZipBytes = File.ReadAllBytes(zipPath);
+				var validHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(originalZipBytes)).ToLowerInvariant();
+				var sumsPath = Path.Combine(tempDir, "SHA256SUMS.txt");
+				var utf8 = new System.Text.UTF8Encoding(false);
+				File.WriteAllText(sumsPath, $"{validHash}  MediaPlayer-test-win-x64.zip\n", utf8);
+
+				(int ExitCode, string Output) RunGate(string z, string s)
+				{
+					var psi = new ProcessStartInfo
+					{
+						FileName = "powershell",
+						UseShellExecute = false,
+						RedirectStandardOutput = true,
+						RedirectStandardError = true,
+						CreateNoWindow = true
+					};
+					psi.ArgumentList.Add("-NoProfile");
+					psi.ArgumentList.Add("-ExecutionPolicy");
+					psi.ArgumentList.Add("Bypass");
+					psi.ArgumentList.Add("-File");
+					psi.ArgumentList.Add(scriptPath);
+					psi.ArgumentList.Add("-ZipPath");
+					psi.ArgumentList.Add(z);
+					psi.ArgumentList.Add("-ChecksumsPath");
+					psi.ArgumentList.Add(s);
+					using var proc = Process.Start(psi)!;
+					var stdout = proc.StandardOutput.ReadToEnd();
+					var stderr = proc.StandardError.ReadToEnd();
+					Assert.True(proc.WaitForExit(30_000), "Test-ReleaseZipChecksum.ps1 timed out.");
+					return (proc.ExitCode, stdout + "\n" + stderr);
+				}
+
+				var ok = RunGate(zipPath, sumsPath);
+				Assert.True(ok.ExitCode == 0, $"Expected valid zip to pass: {ok.Output}");
+				Assert.Contains("ZIP_CHECKSUM_VERIFIED=True", ok.Output, StringComparison.Ordinal);
+
+				// Flip 1 byte in zip -> must fail
+				var corruptBytes = (byte[])originalZipBytes.Clone();
+				corruptBytes[^1] ^= 0xFF;
+				File.WriteAllBytes(zipPath, corruptBytes);
+				var corrupt = RunGate(zipPath, sumsPath);
+				Assert.NotEqual(0, corrupt.ExitCode);
+				Assert.Contains("mismatch", corrupt.Output, StringComparison.OrdinalIgnoreCase);
+
+				// Restore zip, wrong filename in SHA256SUMS.txt -> must fail
+				File.WriteAllBytes(zipPath, originalZipBytes);
+				File.WriteAllText(sumsPath, $"{validHash}  WrongName.zip\n", utf8);
+				Assert.NotEqual(0, RunGate(zipPath, sumsPath).ExitCode);
+
+				// Malformed SHA256SUMS.txt -> must fail
+				File.WriteAllText(sumsPath, "not-a-sha256-line\n", utf8);
+				Assert.NotEqual(0, RunGate(zipPath, sumsPath).ExitCode);
+
+				// Missing zip -> must fail
+				File.Delete(zipPath);
+				File.WriteAllText(sumsPath, $"{validHash}  MediaPlayer-test-win-x64.zip\n", utf8);
+				Assert.NotEqual(0, RunGate(zipPath, sumsPath).ExitCode);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void AllPublishedReleaseNotesGate_PassesCleanSetAndRejectsCorruptOrEmptySet()
+		{
+			var repoRoot = FindRepoRoot();
+			var scriptPath = Path.Combine(repoRoot, "tools", "Test-AllPublishedReleaseNotes.ps1");
+			Assert.True(File.Exists(scriptPath), $"Script not found at {scriptPath}");
+
+			var tempDir = Path.Combine(Path.GetTempPath(), $"AllRelNotesGateTest_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				var utf8 = new System.Text.UTF8Encoding(false);
+				(int ExitCode, string Output) RunGate(string jsonPath, int minCount)
+				{
+					var psi = new ProcessStartInfo
+					{
+						FileName = "powershell",
+						UseShellExecute = false,
+						RedirectStandardOutput = true,
+						RedirectStandardError = true,
+						CreateNoWindow = true
+					};
+					psi.ArgumentList.Add("-NoProfile");
+					psi.ArgumentList.Add("-ExecutionPolicy");
+					psi.ArgumentList.Add("Bypass");
+					psi.ArgumentList.Add("-File");
+					psi.ArgumentList.Add(scriptPath);
+					psi.ArgumentList.Add("-ReleasesJsonPath");
+					psi.ArgumentList.Add(jsonPath);
+					psi.ArgumentList.Add("-MinExpectedCount");
+					psi.ArgumentList.Add(minCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+					using var proc = Process.Start(psi)!;
+					var stdout = proc.StandardOutput.ReadToEnd();
+					var stderr = proc.StandardError.ReadToEnd();
+					Assert.True(proc.WaitForExit(30_000), "Test-AllPublishedReleaseNotes.ps1 timed out.");
+					return (proc.ExitCode, stdout + "\n" + stderr);
+				}
+
+				var cleanJson = Path.Combine(tempDir, "clean.json");
+				File.WriteAllText(cleanJson, "[{\"tag_name\":\"v1.0.0\",\"published_at\":\"2026-12-01T00:00:00Z\",\"draft\":false,\"body\":\"Clean release one.\\n\"},{\"tag_name\":\"v1.1.0\",\"published_at\":\"2026-12-02T00:00:00Z\",\"draft\":false,\"body\":\"Clean release two \\u2014 verified.\\n\"},{\"tag_name\":\"v1.2.0-draft\",\"published_at\":\"2026-12-03T00:00:00Z\",\"draft\":true,\"body\":\"Draft with \\u000B ctrl char ignored.\\n\"}]", utf8);
+				var ok = RunGate(cleanJson, 2);
+				Assert.True(ok.ExitCode == 0, $"Expected clean published set to pass: {ok.Output}");
+				Assert.Contains("ALL_PUBLISHED_RELEASE_NOTES_OK=True checked=2 failed=0", ok.Output, StringComparison.Ordinal);
+
+				var vtabJson = Path.Combine(tempDir, "vtab.json");
+				File.WriteAllText(vtabJson, "[{\"tag_name\":\"v1.0.0\",\"published_at\":\"2026-12-01T00:00:00Z\",\"draft\":false,\"body\":\"Bad \\u000B1.7.0 notes.\\n\"}]", utf8);
+				Assert.NotEqual(0, RunGate(vtabJson, 1).ExitCode);
+
+				var caretJson = Path.Combine(tempDir, "caret.json");
+				File.WriteAllText(caretJson, "[{\"tag_name\":\"v1.0.0\",\"published_at\":\"2026-12-01T00:00:00Z\",\"draft\":false,\"body\":\"Bad ^@7d39ac ref.\\n\"}]", utf8);
+				Assert.NotEqual(0, RunGate(caretJson, 1).ExitCode);
+
+				var emptyJson = Path.Combine(tempDir, "empty.json");
+				File.WriteAllText(emptyJson, "[]", utf8);
+				Assert.NotEqual(0, RunGate(emptyJson, 1).ExitCode);
 			}
 			finally
 			{

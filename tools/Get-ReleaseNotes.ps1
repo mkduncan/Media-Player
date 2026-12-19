@@ -119,30 +119,55 @@ function Get-UiaReleaseCheckLine([string]$LogPath) {
         $userVer = $s1['USER_VER']
         $settingsVer = $s1['SETTINGS_VER']
         $checked = $s1['UIA_CHECKED']
+        $s1Excluded = if ($s1.ContainsKey('UIA_EXCLUDED')) { ", $($s1['UIA_EXCLUDED']) excluded" } else { '' }
         $unnamed = $s1['UIA_UNNAMED']
         $focusVer = $s1['FOCUS_VERIFIED']
         $focusTot = $s1['FOCUS_TOTAL']
         $picUia = $s1['PIC_SOUND_UIA']
         $picFocus = $s1['PIC_SOUND_FOCUS']
-        $s1Text = "clean first run (schema v$userVer / settings v$settingsVer, $checked named focusable main-window controls, $unnamed unnamed, focus confirmed on $focusVer/$focusTot counted controls, ``Seek`` UIA ``Slider``/``ValuePattern``, ``Playback`` menu & submenus, ``Ctrl+E`` ``Picture & Sound`` dialog with $picUia named focusable controls and focus confirmed on $picFocus/$picUia, ``Esc`` close)"
+        $picTabNote = if ($s1['PIC_SOUND_TAB_160'] -eq 'True') { ' (Tab order verified)' } else { '' }
+        $pbMenuNote = if ($s1['PLAYBACK_SUBMENUS_OK'] -eq 'True') { '`Playback` menu and submenus verified by keyboard' } else { '`Playback` menu & submenus' }
+        $s1Text = "clean first run (schema v$userVer / settings v$settingsVer, $checked named focusable main-window controls$s1Excluded, $unnamed unnamed, focus confirmed on $focusVer/$focusTot counted controls, ``Seek`` UIA ``Slider``/``ValuePattern``, $pbMenuNote, ``Ctrl+E`` ``Picture & Sound`` dialog with $picUia named focusable controls and focus confirmed on $picFocus/$picUia$picTabNote, ``Esc`` close)"
         $parts.Add($s1Text)
     }
     if ($s2Line) {
         $s2 = Parse-UiaKvTokens $s2Line
+        $s2Excluded = if ($s2.ContainsKey('UIA_EXCLUDED')) { ", $($s2['UIA_EXCLUDED']) excluded" } else { '' }
         $s2Focus = if ($s2.ContainsKey('FOCUS_VERIFIED') -and $s2.ContainsKey('FOCUS_TOTAL')) {
             ", focus confirmed on $($s2['FOCUS_VERIFIED'])/$($s2['FOCUS_TOTAL']) controls"
         } else { '' }
-        $s2Text = "consent decline/accept, permissive YuNet + SFace scan, DPAPI ``MPDP`` encryption, ``Clear Playlist``, and ``Clear Face Data`` ($($s2['UIA_CHECKED']) focusable controls, $($s2['UIA_UNNAMED']) unnamed$s2Focus)"
+        $s2Text = "consent decline/accept, permissive YuNet + SFace scan, DPAPI ``MPDP`` encryption, ``Clear Playlist``, and ``Clear Face Data`` ($($s2['UIA_CHECKED']) focusable controls$s2Excluded, $($s2['UIA_UNNAMED']) unnamed$s2Focus)"
         $parts.Add($s2Text)
     }
     if ($s3Line) {
         $s3 = Parse-UiaKvTokens $s3Line
-        $s3Text = "a forced high-contrast session ($($s3['UIA_CHECKED']) focusable controls, $($s3['UIA_UNNAMED']) unnamed, focus confirmed on $($s3['FOCUS_VERIFIED'])/$($s3['FOCUS_TOTAL']) controls)"
+        $s3Excluded = if ($s3.ContainsKey('UIA_EXCLUDED')) { ", $($s3['UIA_EXCLUDED']) excluded" } else { '' }
+        $s3Text = "a forced high-contrast session ($($s3['UIA_CHECKED']) focusable controls$s3Excluded, $($s3['UIA_UNNAMED']) unnamed, focus confirmed on $($s3['FOCUS_VERIFIED'])/$($s3['FOCUS_TOTAL']) controls)"
         $parts.Add($s3Text)
     }
     if ($s4Line) {
         $s4 = Parse-UiaKvTokens $s4Line
-        $s4Text = "chaptered clip session ($($s4['CHAPTERS_COUNT']) chapters exercised via keyboard list/next/previous with focused-item assertions, 1.7.0 shortcuts verified, $($s4['UIA_CHECKED']) focusable controls, $($s4['UIA_UNNAMED']) unnamed, focus confirmed on $($s4['FOCUS_VERIFIED'])/$($s4['FOCUS_TOTAL']) controls)"
+        $s4Excluded = if ($s4.ContainsKey('UIA_EXCLUDED')) { ", $($s4['UIA_EXCLUDED']) excluded" } else { '' }
+        $chapFocusNote = if ($s4['CHAP_FOCUS_ASSERTED'] -eq 'True') { ' with focused-item assertions' } else { '' }
+        $s4Details = New-Object System.Collections.Generic.List[string]
+        $s4Details.Add("$($s4['CHAPTERS_COUNT']) chapters exercised via keyboard list/next/previous$chapFocusNote")
+        if ($s4['TOOLS_170_KB_OK'] -eq 'True') {
+            $s4Details.Add('delay (`G`/`H`/`Shift+D`), A-B repeat (`Shift+A`/`Shift+B`/`Shift+C`), and frame step (`E`) keyboard shortcuts verified')
+        }
+        $hasDeint = ($s4['DEINTERLACE_KB_OK'] -eq 'True') -or [bool]($logLines | Where-Object { $_ -match '\[S4\] Deinterlace keyboard shortcut' })
+        if ($hasDeint) {
+            $s4Details.Add('deinterlace cycle (`D`) verified')
+        }
+        $hasBookmarks = ($s4['BOOKMARKS_KB_OK'] -eq 'True') -or ($s4['BOOKMARK_NAV_KB_OK'] -eq 'True') -or [bool]($logLines | Where-Object { $_ -match '\[S4\] Bookmarks keyboard flow' })
+        if ($hasBookmarks) {
+            if ($s4['BOOKMARK_NAV_KB_OK'] -eq 'True') {
+                $s4Details.Add('bookmarks workflow (`Ctrl+D`, `Bookmarks` submenu, `Shift+F2`/`F2` navigation, `Ctrl+Shift+B`) verified')
+            }
+            else {
+                $s4Details.Add('bookmarks workflow (`Ctrl+D`, `Bookmarks` submenu, `Ctrl+Shift+B`) verified')
+            }
+        }
+        $s4Text = "chaptered clip session ($($s4Details -join ', '), $($s4['UIA_CHECKED']) focusable controls$s4Excluded, $($s4['UIA_UNNAMED']) unnamed, focus confirmed on $($s4['FOCUS_VERIFIED'])/$($s4['FOCUS_TOTAL']) controls)"
         $parts.Add($s4Text)
     }
 
@@ -190,7 +215,7 @@ if (-not [string]::IsNullOrWhiteSpace($CiRunUrl)) {
   - Warnings-as-errors Release build (``0`` warnings)
   - $xunitBullet$coverageBullet$mutationBullet
   - ``FaceEval`` accuracy floor gate (21/21 thresholds on pinned FairFace validation splits)
-  - Extracted ``$zipName`` SHA-256 verification and single-file executable smoke test
+  - ``$zipName`` SHA-256 verification against ``SHA256SUMS.txt`` and extracted single-file executable smoke test
   - $uiaCheckLine
   - SLSA build-provenance attestation (``actions/attest-build-provenance``)
 "@
