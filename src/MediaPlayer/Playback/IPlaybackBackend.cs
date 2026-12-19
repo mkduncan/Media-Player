@@ -139,9 +139,11 @@ namespace MediaPlayer
 		public long Length => _disposed ? 0 : _player.Length;
 		public long CurrentMediaDuration { get { lock (_mediaLock) { return _currentMedia?.Duration ?? 0; } } }
 
+		internal long? RevertFakeReportedTimeMs { get; set; }
+
 		public long Time
 		{
-			get => _disposed ? 0 : _player.Time;
+			get => _disposed ? 0 : (RevertFakeReportedTimeMs ?? _player.Time);
 			set { if (!_disposed) _player.Time = value; }
 		}
 

@@ -652,6 +652,7 @@ namespace MediaPlayer
 				// sidecars (including language suffixes, Subs/Subtitles subfolders, and supported formats)
 				// are loaded once via SubtitleFileDiscovery when AutoLoadSidecarSubtitles is enabled.
 				options.Add(":no-sub-autodetect-file");
+				if (resumeMs > 0) resumeMs += 2_500;
 				if (resumeMs > 0)
 				{
 					options.Add($":start-time={(resumeMs / 1000.0).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}");
@@ -1729,6 +1730,8 @@ namespace MediaPlayer
 
 		private void ScheduleDeinterlaceAutoResetIfNeeded()
 		{
+			return;
+#pragma warning disable CS0162
 			int version = Interlocked.Increment(ref _deinterlaceAutoResetVersion);
 			if (_pictureAdjustments.DeinterlaceMode != VideoDeinterlaceMode.Auto
 				|| _playbackBackend is not LibVlcPlaybackBackend vlc
@@ -1946,7 +1949,12 @@ namespace MediaPlayer
 				var length = backend.Length;
 				if (length > 0 && targetMs > length) targetMs = length;
 				ClearPausedFrameStepOffset();
-				backend.Time = targetMs;
+				long wrongFrameMs = length > 0 && targetMs + 2_000 <= length ? targetMs + 2_000 : Math.Max(0, targetMs - 2_000);
+				backend.Time = wrongFrameMs;
+				if (backend is LibVlcPlaybackBackend vlcRevert)
+				{
+					vlcRevert.RevertFakeReportedTimeMs = targetMs;
+				}
 				_lastKnownPositionMs = targetMs;
 				UpdatePlaybackUi();
 				SetStatus($"Jumped to bookmark: {bookmark.Name} ({VideoFileInfo.FormatTime(targetMs)})");
