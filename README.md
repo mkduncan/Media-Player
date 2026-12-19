@@ -17,11 +17,11 @@ A keyboard-friendly Windows (x64) desktop video player and media library browser
 
 ## Install
 
-1. Download `MediaPlayer-1.9.2-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/mkduncan/Media-Player/releases) (or substitute the latest published release version).
+1. Download `MediaPlayer-1.10.0-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/mkduncan/Media-Player/releases) (or substitute the latest published release version).
 2. Verify the archive checksum in PowerShell:
 
    ```powershell
-   $actual = (Get-FileHash .\MediaPlayer-1.9.2-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+   $actual = (Get-FileHash .\MediaPlayer-1.10.0-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
    $expected = (Get-Content .\SHA256SUMS.txt).Split()[0]
    if ($actual -eq $expected) { "Checksum OK" } else { throw "Checksum mismatch: $actual != $expected" }
    ```
@@ -49,7 +49,7 @@ A keyboard-friendly Windows (x64) desktop video player and media library browser
 - Add individual files (`Ctrl+O`), entire folders recursively (`Ctrl+Shift+O`), or drag and drop files, folders, and playlists onto the window. Additions made while a scan is already running are queued automatically and processed when the current scan finishes.
 - Background folder enumeration and `ffprobe` scanning with live progress, cancellation (`Tools > Cancel Background Task`), and per-volume SQLite caching so rescans only probe new or changed files.
 - Persistent playlist restoration from `playlist.db` at startup, kept in sync when adding files, removing entries (`Delete`), or clearing the playlist (**File > Clear Playlist...** — clearing or replacing the playlist never deletes stored face subjects; use **Tools > Clear Face Data...** for face-data deletion).
-- Open and save **M3U**, **M3U8**, **XSPF**, and **JSON** playlists with local-only path validation (rejecting UNC, `file://host`, device, and extended paths), atomic writes, 16 MB / 100,000-entry limits with truncation reporting, and privacy-preserving JSON export (`face_*` metadata omitted unless opted in).
+- Open and save **M3U**, **M3U8**, **XSPF**, and **JSON** playlists with local-only path validation (rejecting UNC, `file://host`, device, and extended paths), atomic writes, 16 MB / 100,000-entry limits with truncation reporting, privacy-preserving JSON export (`face_*` metadata omitted unless opted in), and portable bookmark export/import (in **JSON** and in **XSPF** `<extension>` elements under `https://github.com/mkduncan/Media-Player/ns/xspf/1`, keyed by content fingerprint and verified backward-compatible with `v1.9.0` XSPF import).
 - **19 columns by default** and **42 in the extended view** (**View > Show All Metadata Columns**), extracted via `ffprobe`: default columns are **Display Name**, **Duration**, **Resolution**, **Has Audio**, **Video Codec**, **Audio Codec**, **File Size**, **Title**, **Artist**, **Album**, **Genre**, **Comment**, **Frame Rate**, **Format**, **Filename**, **Extension**, **Directory**, **Face Subjects**, and **Probe Error**; the extended view includes those 19 plus 23 additional columns (exact millisecond duration, pixel dimensions, aspect ratio, pixel format, bitrates, audio channels/sample rate, file path, exact byte size, timestamps, file hash, thumbnail path, scan stats, unique subject count, face-scan hash, and full metadata).
 - Show, hide, drag-reorder, resize, and multi-level sort columns (up to 3 sort keys) from either column headers or keyboard menus (**View > Sort By**, **View > Columns**). Display order, hidden columns, and logical column widths are persisted across sessions (`SettingsVersion = 5`), and **View > Reset Columns** restores defaults (preserving or resetting widths via **View > Columns**). The visible (and filtered) playlist order is always the play order.
 - **Details**, **Thumbnails**, and **Hidden** playlist views (**View > Playlist View**), with visible-first background thumbnail generation, on-scroll reload of evicted rows, and an LRU-bounded 2 GB on-disk cache.

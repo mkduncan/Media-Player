@@ -6,11 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-19
+
 ### Added
-- **Screen-reader accessible bookmarks (`PlaybackEffectsAndResume.cs`, `SeekTrackBar.cs`, `MainForm.Playback.cs`, `docs/accessibility.md`, `tools/Test-CleanProfileUia.ps1`):**
-  - Exposes the nearest bookmark's name and timestamp alongside playback time in `SeekTrackBar.AccessibleDescription` and UIA `HelpText` (via `QueryAccessibilityHelp`), preserving the native `Slider` role, `ValuePattern`, and `UIA_CHECKED=18` / `UIA_EXCLUDED=4` counts.
+- **Screen-reader accessible bookmarks (`PlaybackEffectsAndResume.cs`, `SeekTrackBar.cs`, `MainForm.Playback.cs`, `docs/accessibility.md`, `tools/Test-CleanProfileUia.ps1`, `tools/Get-ReleaseNotes.ps1`):**
+  - Exposes the nearest bookmark's name and timestamp alongside playback time in `SeekTrackBar.AccessibleDescription` and UIA `HelpText` (via `QueryAccessibilityHelp`, fixing empty live UIA `HelpText` on WinForms `TrackBar`), preserving the native `Slider` role, `ValuePattern`, and `UIA_CHECKED=18` / `UIA_EXCLUDED=4` counts.
   - Raises UIA notifications (`RaiseAutomationNotification`) announcing `"Bookmark: <name> (<time>)"` after `F2` / `Shift+F2` jumps (and `"No next/previous bookmark"` / `"No bookmarks for this video"` boundary notices).
-  - Removed the temporary seek-bar bookmark ticks entry from `docs/accessibility.md` `Known Limits`, added unit/STA tests, and extended UI Automation Session 4 (`SEEK_BM_UIA_OK=True`) to name bookmarks, press `Shift+F2` and `F2`, and read each jumped bookmark's name directly from the `Seek` slider's UIA `HelpText`.
+  - Removed the temporary seek-bar bookmark ticks entry from `docs/accessibility.md` `Known Limits`, added unit/STA tests, and extended UI Automation Session 4 (`SEEK_BM_UIA_OK=True`) to name bookmarks (`Intro Mark`, `Middle Mark`), press `Shift+F2` and `F2`, and read each jumped bookmark's name directly from the `Seek` slider's UIA `HelpText`.
+- **Portable bookmarks in JSON and XSPF playlists (`PlaylistFiles.cs`, `PlaylistDatabase.cs`, `MainForm.Playlist.cs`, `MainForm.Misc.cs`, `tools/Test-XspfCompatWith190.ps1`, `.github/workflows/ci.yml`, zero new dependencies):**
+  - Exports per-file bookmarks and content fingerprints with saved **JSON** playlists (optional `ContentFingerprint` and `Bookmarks` fields, omitted when empty) and **XSPF** playlists (an XSPF `<extension application="https://github.com/mkduncan/Media-Player/ns/xspf/1">` element with `<mp:bookmarks>` / `<mp:bookmark>` under the project namespace, XML-escaped and preserving foreign extensions).
+  - Imports exported bookmarks back on playlist open and drag-drop/CLI launch with deduplication, empty-fingerprint backfill, content-fingerprint mismatch protection (parking mismatched entries under `fingerprint:<fp>` so the wrong file never steals them and the real file claims and cleans them up in `ReattachByFingerprintAsync`), and moved/renamed file reattachment by fingerprint.
+  - Added `PlaylistBookmarkExport110Tests` (including deleting `playlist.db` between export and import for both `.json` and `.xspf` with a moved clip) and `tools/Test-XspfCompatWith190.ps1` (wired into CI `Publish and smoke-test win-x64`) verifying the published `v1.9.0` binary opens a `1.10.0`-exported `.xspf` with zero errors and imports every track.
 
 ## [1.9.2] - 2026-12-19
 
@@ -288,7 +294,8 @@ Initial public release of Media Player.
 - **Desktop integration, theming, and accessibility**: single-instance per-user named pipe forwarding, `MEDIAPLAYER_DATA_DIR` storage override, five themes (Dark, Light, Cyberpunk, Retro, Frost) with matching Windows title bars, menus, scroll bars, headers, and DPI-aware vector icons, full session persistence, keyboard context menus (`Shift+F10` / `Apps`), and accessible control names.
 - **Help, security, and release automation**: keyboard shortcuts dialog (`F1`) with all 19 shortcuts, Open Log Folder, About dialog with version and license notices, `SECURITY.md`, bundled `LICENSE` and `THIRD-PARTY-NOTICES.txt` (including full LGPL-2.1 and Apache-2.0 texts), self-contained single-file `win-x64` publish profile, CI vulnerability gate, and automated tagged GitHub releases with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.9.2...HEAD
+[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.10.0...HEAD
+[1.10.0]: https://github.com/mkduncan/Media-Player/compare/v1.9.2...v1.10.0
 [1.9.2]: https://github.com/mkduncan/Media-Player/compare/v1.9.1...v1.9.2
 [1.9.1]: https://github.com/mkduncan/Media-Player/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/mkduncan/Media-Player/compare/v1.8.1...v1.9.0

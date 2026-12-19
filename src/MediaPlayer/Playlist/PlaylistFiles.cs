@@ -6,6 +6,22 @@ using Newtonsoft.Json;
 
 namespace MediaPlayer
 {
+	/// <summary>One bookmark exported alongside a playlist entry.</summary>
+	internal sealed class PlaylistBookmarkEntry
+	{
+		public string Name { get; set; } = string.Empty;
+		public long PositionMs { get; set; }
+		[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+		public string? CreatedUtc { get; set; }
+	}
+
+	/// <summary>Bookmarks and optional content fingerprint exported for one playlist file.</summary>
+	internal sealed class PlaylistFileBookmarks
+	{
+		public string ContentFingerprint { get; set; } = string.Empty;
+		public List<PlaylistBookmarkEntry> Bookmarks { get; set; } = new();
+	}
+
 	/// <summary>One entry read from or written to a playlist file. Paths are absolute after loading.</summary>
 	internal sealed class PlaylistEntry
 	{
@@ -18,6 +34,10 @@ namespace MediaPlayer
 		public long DurationMs { get; set; }
 		[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
 		public Dictionary<string, string>? Metadata { get; set; }
+		[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+		public string? ContentFingerprint { get; set; }
+		[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+		public List<PlaylistBookmarkEntry>? Bookmarks { get; set; }
 	}
 
 	internal readonly record struct PlaylistLoadResult(List<PlaylistEntry> Entries, bool Truncated);
@@ -36,6 +56,8 @@ namespace MediaPlayer
 			"M3U8 playlist, UTF-8 (*.m3u8)|*.m3u8|M3U playlist (*.m3u)|*.m3u|XSPF playlist (*.xspf)|*.xspf|JSON playlist (*.json)|*.json";
 
 		private static readonly XNamespace XspfNamespace = "http://xspf.org/ns/0/";
+		internal const string MediaPlayerXspfExtensionApp = "https://github.com/mkduncan/Media-Player/ns/xspf/1";
+		internal static readonly XNamespace MediaPlayerXspfNamespace = MediaPlayerXspfExtensionApp;
 
 		public static bool IsSupportedExtension(string filePath) =>
 			Path.GetExtension(filePath).ToLowerInvariant() is ".m3u" or ".m3u8" or ".xspf" or ".json";
@@ -72,7 +94,11 @@ namespace MediaPlayer
 		/// sibling first and moved into place, so a failed save never destroys an existing playlist.
 		/// Enforces <see cref="MaxEntries"/> and <see cref="MaxFileBytes"/> so saved files can always be reopened,
 		/// and omits <c>face_*</c> metadata tags unless <paramref name="includeFaceMetadata"/> is explicitly true.</summary>
-		public static void Save(string filePath, IReadOnlyList<VideoFileInfo> files, bool includeFaceMetadata = false)
+		public static void Save(
+			string filePath,
+			IReadOnlyList<VideoFileInfo> files,
+			bool includeFaceMetadata = false,
+			IReadOnlyDictionary<string, PlaylistFileBookmarks>? bookmarksByPath = null)
 		{
 			if (files.Count > MaxEntries)
 			{
@@ -89,17 +115,17 @@ namespace MediaPlayer
 					case ".xspf":
 						using (var stream = File.Create(tempPath))
 						{
-							BuildXspf(files).Save(stream);
+							BuildXspf(files, bookmarksByPath).Save(stream);
 						}
 						break;
 					case ".json":
-						var json = BuildJson(files, includeFaceMetadata, indented: files.Count <= 2_000);
+						var json = BuildJson(files, includeFaceMetadata, indented: files.Count <= 2_000, includeMetadata: true, bookmarksByPath: bookmarksByPath);
 						File.WriteAllText(tempPath, json, new UTF8Encoding(false));
 						if (new FileInfo(tempPath).Length > MaxFileBytes && files.Count <= 2_000)
 						{
 							// D-19: Retry compact JSON (no indentation) without silently dropping metadata;
 							// if still above 16 MB, the MaxFileBytes check below throws InvalidDataException.
-							var compactJson = BuildJson(files, includeFaceMetadata, indented: false, includeMetadata: true);
+							var compactJson = BuildJson(files, includeFaceMetadata, indented: false, includeMetadata: true, bookmarksByPath: bookmarksByPath);
 							File.WriteAllText(tempPath, compactJson, new UTF8Encoding(false));
 						}
 						break;
@@ -204,6 +230,7 @@ namespace MediaPlayer
 				}
 
 				long.TryParse(track.Element(ns + "duration")?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var durationMs);
+				var (xspfFp, xspfBookmarks) = ParseXspfBookmarks(track, ns);
 				entries.Add(new PlaylistEntry
 				{
 					FilePath = path,
@@ -211,7 +238,9 @@ namespace MediaPlayer
 					Artist = track.Element(ns + "creator")?.Value ?? string.Empty,
 					Album = track.Element(ns + "album")?.Value ?? string.Empty,
 					Comment = track.Element(ns + "annotation")?.Value ?? string.Empty,
-					DurationMs = Math.Clamp(durationMs, 0, VideoFileInfo.MaxSafeDurationMs)
+					DurationMs = Math.Clamp(durationMs, 0, VideoFileInfo.MaxSafeDurationMs),
+					ContentFingerprint = xspfFp,
+					Bookmarks = xspfBookmarks
 				});
 			}
 			return new PlaylistLoadResult(entries, truncated);
@@ -238,6 +267,10 @@ namespace MediaPlayer
 					truncated = true;
 					break;
 				}
+				var sanitizedBookmarks = SanitizeBookmarkEntries(entry.Bookmarks);
+				var sanitizedFp = sanitizedBookmarks != null && !string.IsNullOrWhiteSpace(entry.ContentFingerprint)
+					? entry.ContentFingerprint.Trim()
+					: null;
 				entries.Add(new PlaylistEntry
 				{
 					FilePath = path,
@@ -247,7 +280,9 @@ namespace MediaPlayer
 					Genre = entry.Genre ?? string.Empty,
 					Comment = entry.Comment ?? string.Empty,
 					DurationMs = Math.Clamp(entry.DurationMs, 0, VideoFileInfo.MaxSafeDurationMs),
-					Metadata = entry.Metadata is { Count: > 0 } ? new Dictionary<string, string>(entry.Metadata) : null
+					Metadata = entry.Metadata is { Count: > 0 } ? new Dictionary<string, string>(entry.Metadata) : null,
+					ContentFingerprint = sanitizedFp,
+					Bookmarks = sanitizedBookmarks
 				});
 			}
 			return new PlaylistLoadResult(entries, truncated);
@@ -266,9 +301,12 @@ namespace MediaPlayer
 			return sb.ToString();
 		}
 
-		internal static XDocument BuildXspf(IReadOnlyList<VideoFileInfo> files)
+		internal static XDocument BuildXspf(
+			IReadOnlyList<VideoFileInfo> files,
+			IReadOnlyDictionary<string, PlaylistFileBookmarks>? bookmarksByPath = null)
 		{
 			var ns = XspfNamespace;
+			var mpNs = MediaPlayerXspfNamespace;
 			return new XDocument(
 				new XDeclaration("1.0", "utf-8", null),
 				new XElement(ns + "playlist",
@@ -280,14 +318,95 @@ namespace MediaPlayer
 								? uri.AbsoluteUri
 								: file.FilePath;
 							var title = string.IsNullOrWhiteSpace(file.Title) ? file.Filename : file.Title;
+							XElement? extensionEl = null;
+							if (bookmarksByPath != null &&
+								bookmarksByPath.TryGetValue(file.FilePath, out var bmGroup) &&
+								bmGroup.Bookmarks.Count > 0)
+							{
+								var fp = string.IsNullOrWhiteSpace(bmGroup.ContentFingerprint) ? null : XmlSafe(bmGroup.ContentFingerprint.Trim());
+								var bookmarksEl = new XElement(mpNs + "bookmarks",
+									new XAttribute(XNamespace.Xmlns + "mp", MediaPlayerXspfExtensionApp),
+									fp != null ? new XAttribute("fingerprint", fp) : null,
+									bmGroup.Bookmarks.Select(bm =>
+									{
+										long posMs = Math.Clamp(bm.PositionMs, 0L, VideoFileInfo.MaxSafeDurationMs);
+										var created = string.IsNullOrWhiteSpace(bm.CreatedUtc) ? null : XmlSafe(bm.CreatedUtc.Trim());
+										return new XElement(mpNs + "bookmark",
+											new XAttribute("positionMs", posMs.ToString(CultureInfo.InvariantCulture)),
+											created != null ? new XAttribute("createdUtc", created) : null,
+											XmlSafe(BookmarkHelper.SanitizeName(bm.Name, posMs)));
+									}));
+								extensionEl = new XElement(ns + "extension",
+									new XAttribute("application", MediaPlayerXspfExtensionApp),
+									bookmarksEl);
+							}
 							return new XElement(ns + "track",
 								new XElement(ns + "location", location),
 								new XElement(ns + "title", XmlSafe(title)),
 								string.IsNullOrWhiteSpace(file.Artist) ? null : new XElement(ns + "creator", XmlSafe(file.Artist)),
 								string.IsNullOrWhiteSpace(file.Album) ? null : new XElement(ns + "album", XmlSafe(file.Album)),
 								string.IsNullOrWhiteSpace(file.Comment) ? null : new XElement(ns + "annotation", XmlSafe(file.Comment)),
-								file.DurationMs > 0 ? new XElement(ns + "duration", file.DurationMs) : null);
+								file.DurationMs > 0 ? new XElement(ns + "duration", file.DurationMs) : null,
+								extensionEl);
 						}))));
+		}
+
+		private static (string? Fingerprint, List<PlaylistBookmarkEntry>? Bookmarks) ParseXspfBookmarks(XElement track, XNamespace xspfNs)
+		{
+			var mpNs = MediaPlayerXspfNamespace;
+			List<PlaylistBookmarkEntry>? bookmarks = null;
+			string? fingerprint = null;
+			foreach (var ext in track.Elements(xspfNs + "extension"))
+			{
+				if (!string.Equals((string?)ext.Attribute("application"), MediaPlayerXspfExtensionApp, StringComparison.Ordinal))
+				{
+					continue;
+				}
+				var group = ext.Element(mpNs + "bookmarks");
+				if (group == null) continue;
+				var rawFp = (string?)group.Attribute("fingerprint");
+				if (fingerprint == null && !string.IsNullOrWhiteSpace(rawFp))
+				{
+					fingerprint = rawFp.Trim();
+				}
+				foreach (var el in group.Elements(mpNs + "bookmark"))
+				{
+					var posRaw = (string?)el.Attribute("positionMs");
+					if (!long.TryParse(posRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rawPos))
+					{
+						continue;
+					}
+					long posMs = Math.Clamp(rawPos, 0L, VideoFileInfo.MaxSafeDurationMs);
+					var createdRaw = (string?)el.Attribute("createdUtc");
+					bookmarks ??= new List<PlaylistBookmarkEntry>();
+					bookmarks.Add(new PlaylistBookmarkEntry
+					{
+						Name = BookmarkHelper.SanitizeName(el.Value, posMs),
+						PositionMs = posMs,
+						CreatedUtc = string.IsNullOrWhiteSpace(createdRaw) ? null : createdRaw.Trim()
+					});
+				}
+			}
+			return bookmarks is { Count: > 0 } ? (fingerprint, bookmarks) : (null, null);
+		}
+
+		private static List<PlaylistBookmarkEntry>? SanitizeBookmarkEntries(List<PlaylistBookmarkEntry>? raw)
+		{
+			if (raw == null || raw.Count == 0) return null;
+			var result = new List<PlaylistBookmarkEntry>(raw.Count);
+			for (int i = 0; i < raw.Count; i++)
+			{
+				var item = raw[i];
+				if (item == null) continue;
+				long posMs = Math.Clamp(item.PositionMs, 0L, VideoFileInfo.MaxSafeDurationMs);
+				result.Add(new PlaylistBookmarkEntry
+				{
+					Name = BookmarkHelper.SanitizeName(item.Name, posMs),
+					PositionMs = posMs,
+					CreatedUtc = string.IsNullOrWhiteSpace(item.CreatedUtc) ? null : item.CreatedUtc.Trim()
+				});
+			}
+			return result.Count > 0 ? result : null;
 		}
 
 		/// <summary>Drops characters XML 1.0 cannot represent (control characters from tag metadata),
@@ -315,7 +434,8 @@ namespace MediaPlayer
 			IReadOnlyList<VideoFileInfo> files,
 			bool includeFaceMetadata = false,
 			bool indented = true,
-			bool includeMetadata = true) =>
+			bool includeMetadata = true,
+			IReadOnlyDictionary<string, PlaylistFileBookmarks>? bookmarksByPath = null) =>
 			JsonConvert.SerializeObject(files.Select(f =>
 			{
 				Dictionary<string, string>? exportedMeta = null;
@@ -328,6 +448,17 @@ namespace MediaPlayer
 							.ToDictionary(kv => kv.Key, kv => kv.Value);
 					if (filtered.Count > 0) exportedMeta = filtered;
 				}
+				string? exportedFp = null;
+				List<PlaylistBookmarkEntry>? exportedBookmarks = null;
+				if (bookmarksByPath != null &&
+					bookmarksByPath.TryGetValue(f.FilePath, out var bmGroup) &&
+					bmGroup.Bookmarks.Count > 0)
+				{
+					exportedBookmarks = SanitizeBookmarkEntries(bmGroup.Bookmarks);
+					exportedFp = exportedBookmarks != null && !string.IsNullOrWhiteSpace(bmGroup.ContentFingerprint)
+						? bmGroup.ContentFingerprint.Trim()
+						: null;
+				}
 				return new PlaylistEntry
 				{
 					FilePath = f.FilePath,
@@ -337,7 +468,9 @@ namespace MediaPlayer
 					Genre = f.Genre,
 					Comment = f.Comment,
 					DurationMs = f.DurationMs,
-					Metadata = exportedMeta
+					Metadata = exportedMeta,
+					ContentFingerprint = exportedFp,
+					Bookmarks = exportedBookmarks
 				};
 			}), indented ? Newtonsoft.Json.Formatting.Indented : Newtonsoft.Json.Formatting.None);
 

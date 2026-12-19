@@ -1136,31 +1136,77 @@ namespace MediaPlayer
 				Filter = PlaylistFiles.OpenDialogFilter
 			};
 			if (dialog.ShowDialog(this) != DialogResult.OK) return;
-			var filePath = dialog.FileName;
+			await LoadPlaylistFromFileAsync(dialog.FileName, showDialogs: true);
+		}
+
+		internal async Task<bool> LoadPlaylistFromFileAsync(string filePath, bool showDialogs = true)
+		{
 			try
 			{
 				var loadResult = await Task.Run(() => PlaylistFiles.LoadWithReport(filePath)).ConfigureAwait(true);
 				var entries = loadResult.Entries;
 				if (entries.Count == 0)
 				{
-					MessageBox.Show(this, $"\"{Path.GetFileName(filePath)}\" does not contain any local media files.",
-						"Open Playlist", MessageBoxButtons.OK, MessageBoxIcon.Information);
-					return;
+					if (showDialogs)
+					{
+						MessageBox.Show(this, $"\"{Path.GetFileName(filePath)}\" does not contain any local media files.",
+							"Open Playlist", MessageBoxButtons.OK, MessageBoxIcon.Information);
+					}
+					return false;
 				}
 				if (loadResult.Truncated)
 				{
 					var warn = $"\"{Path.GetFileName(filePath)}\" exceeded the {PlaylistFiles.MaxEntries:N0}-entry limit and was truncated to the first {PlaylistFiles.MaxEntries:N0} entries.";
 					SetStatus(warn);
-					MessageBox.Show(this, warn, "Open Playlist — Truncated", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+					if (showDialogs)
+					{
+						MessageBox.Show(this, warn, "Open Playlist — Truncated", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+					}
 				}
-				await ProcessPlaylistEntriesAsync(entries, replace: true);
+				await ImportPlaylistBookmarksAsync(entries).ConfigureAwait(true);
+				await ProcessPlaylistEntriesAsync(entries, replace: true).ConfigureAwait(true);
+				return true;
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException
 				or InvalidDataException or System.Xml.XmlException or Newtonsoft.Json.JsonException)
 			{
 				Logger.Log(Logger.Level.Warning, $"Load playlist failed: {ex.Message}");
-				MessageBox.Show(this, $"Couldn't open \"{Path.GetFileName(filePath)}\".{Environment.NewLine}{Environment.NewLine}{ex.Message}",
-					"Open Playlist", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				if (showDialogs)
+				{
+					MessageBox.Show(this, $"Couldn't open \"{Path.GetFileName(filePath)}\".{Environment.NewLine}{Environment.NewLine}{ex.Message}",
+						"Open Playlist", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				}
+				return false;
+			}
+		}
+
+		private async Task ImportPlaylistBookmarksAsync(IReadOnlyList<PlaylistEntry> entries)
+		{
+			if (_playlistDatabase == null || entries.Count == 0) return;
+			var items = new List<PlaylistDatabase.BookmarkImportItem>();
+			for (int i = 0; i < entries.Count; i++)
+			{
+				var entry = entries[i];
+				if (entry.Bookmarks is { Count: > 0 })
+				{
+					items.Add(new PlaylistDatabase.BookmarkImportItem(entry.FilePath, entry.ContentFingerprint, entry.Bookmarks));
+				}
+			}
+			if (items.Count == 0) return;
+
+			int imported = await _playlistDatabase.ImportBookmarksAsync(items).ConfigureAwait(true);
+			if (imported > 0)
+			{
+				Logger.Log(Logger.Level.Info, $"Imported {imported} bookmark(s) from playlist across {items.Count} file(s)");
+			}
+			var activePath = _activeMediaFilePath;
+			if (!string.IsNullOrWhiteSpace(activePath))
+			{
+				if (!string.IsNullOrWhiteSpace(_activeMediaFingerprint))
+				{
+					await _playlistDatabase.ReattachByFingerprintAsync(activePath, _activeMediaFingerprint).ConfigureAwait(true);
+				}
+				await RefreshActiveBookmarksAsync(activePath).ConfigureAwait(true);
 			}
 		}
 
@@ -1195,17 +1241,60 @@ namespace MediaPlayer
 					MessageBoxDefaultButton.Button2);
 				includeFaceMetadata = answer == DialogResult.Yes;
 			}
+			await SavePlaylistToFileAsync(filePath, includeFaceMetadata, showDialogs: true);
+		}
+
+		internal async Task SavePlaylistToFileAsync(string filePath, bool includeFaceMetadata = false, bool showDialogs = false)
+		{
+			var snapshot = GetPlaylistSnapshot();
+			if (snapshot.Count == 0)
+			{
+				SetStatus("The playlist is empty; nothing to save.");
+				return;
+			}
 			try
 			{
-				await Task.Run(() => PlaylistFiles.Save(filePath, snapshot, includeFaceMetadata)).ConfigureAwait(true);
+				Dictionary<string, PlaylistFileBookmarks>? bookmarksByPath = null;
+				var ext = Path.GetExtension(filePath).ToLowerInvariant();
+				if (_playlistDatabase != null && ext is ".json" or ".xspf")
+				{
+					bookmarksByPath = await _playlistDatabase
+						.GetBookmarksForFilesAsync(snapshot.Select(f => f.FilePath))
+						.ConfigureAwait(true);
+				}
+				await Task.Run(() =>
+				{
+					if (bookmarksByPath != null)
+					{
+						foreach (var kv in bookmarksByPath)
+						{
+							if (string.IsNullOrWhiteSpace(kv.Value.ContentFingerprint))
+							{
+								var fp = ContentFingerprintHelper.ComputeForFile(kv.Key);
+								if (!string.IsNullOrWhiteSpace(fp))
+								{
+									kv.Value.ContentFingerprint = fp;
+								}
+							}
+						}
+					}
+					PlaylistFiles.Save(filePath, snapshot, includeFaceMetadata, bookmarksByPath);
+				}).ConfigureAwait(true);
 				Logger.Log(Logger.Level.Info, $"Playlist saved: {filePath} ({snapshot.Count} items, includeFaceMetadata={includeFaceMetadata})");
 				SetStatus($"Saved {snapshot.Count:N0} items to {Path.GetFileName(filePath)}");
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
 			{
 				Logger.Log(Logger.Level.Warning, $"Save playlist failed: {ex.Message}");
-				MessageBox.Show(this, $"Couldn't save the playlist.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
-					"Save Playlist", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				if (showDialogs)
+				{
+					MessageBox.Show(this, $"Couldn't save the playlist.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
+						"Save Playlist", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				}
+				else
+				{
+					throw;
+				}
 			}
 		}
 

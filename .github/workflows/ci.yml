@@ -221,6 +221,14 @@ jobs:
           dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release `
             --filter "FullyQualifiedName~BuiltExecutable_StartsReachesReadyAndShutsDownCleanly"
 
+      - name: Verify v1.9.0 imports 1.10.0 XSPF with bookmark extensions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          pwsh -NoProfile -File tools/Test-XspfCompatWith190.ps1 -Repository '${{ github.repository }}' -Configuration Release
+
       - name: Ensure FFmpeg and run clean-profile UI Automation check
         shell: pwsh
         run: |
