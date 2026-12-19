@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Screen-reader accessible bookmarks (`PlaybackEffectsAndResume.cs`, `SeekTrackBar.cs`, `MainForm.Playback.cs`, `docs/accessibility.md`, `tools/Test-CleanProfileUia.ps1`):**
+  - Exposes the nearest bookmark's name and timestamp alongside playback time in `SeekTrackBar.AccessibleDescription` and UIA `HelpText` (via `QueryAccessibilityHelp`), preserving the native `Slider` role, `ValuePattern`, and `UIA_CHECKED=18` / `UIA_EXCLUDED=4` counts.
+  - Raises UIA notifications (`RaiseAutomationNotification`) announcing `"Bookmark: <name> (<time>)"` after `F2` / `Shift+F2` jumps (and `"No next/previous bookmark"` / `"No bookmarks for this video"` boundary notices).
+  - Removed the temporary seek-bar bookmark ticks entry from `docs/accessibility.md` `Known Limits`, added unit/STA tests, and extended UI Automation Session 4 (`SEEK_BM_UIA_OK=True`) to name bookmarks, press `Shift+F2` and `F2`, and read each jumped bookmark's name directly from the `Seek` slider's UIA `HelpText`.
+
 ## [1.9.2] - 2026-12-19
 
 Maintenance release containing documentation and release-record corrections, independent copied-file bookmarks, strengthened verification tests, and High Contrast seek-bar marker contrast enforcement. Supersedes unpublished tag `v1.9.1`, which was blocked prior to release creation by `Test-ReleaseNotesText.ps1` and left untouched. No new features or dependencies.

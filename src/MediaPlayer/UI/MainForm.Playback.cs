@@ -984,9 +984,7 @@ namespace MediaPlayer
 
 		private void UpdateSeekBarAccessibleValue(long timeMs, long lengthMs)
 		{
-			var formatted = $"{VideoFileInfo.FormatTime(timeMs)} / {VideoFileInfo.FormatTime(lengthMs)}";
-			_seekBar.AccessibleTimeValue = formatted;
-			_seekBar.AccessibleDescription = formatted;
+			_seekBar.SetAccessiblePlaybackPosition(timeMs, lengthMs);
 		}
 
 		private void UpdatePlaybackUi()
@@ -1949,6 +1947,13 @@ namespace MediaPlayer
 				backend.Time = targetMs;
 				_lastKnownPositionMs = targetMs;
 				UpdatePlaybackUi();
+				long announceLength = length > 0 ? length : _lastKnownDurationMs;
+				var announceText = BookmarkHelper.FormatNavigationAnnouncement(bookmark);
+				UiHelpers.SafeInvoke(this, () =>
+				{
+					_seekBar.SetAccessiblePlaybackPosition(targetMs, announceLength);
+					_seekBar.AnnounceAccessibilityMessage(announceText);
+				});
 				SetStatus($"Jumped to bookmark: {bookmark.Name} ({VideoFileInfo.FormatTime(targetMs)})");
 				await Task.CompletedTask;
 			});
@@ -1962,14 +1967,18 @@ namespace MediaPlayer
 			}
 			if (_activeFileBookmarks.Count == 0)
 			{
-				SetStatus("No bookmarks for this video");
+				const string msg = "No bookmarks for this video";
+				SetStatus(msg);
+				UiHelpers.SafeInvoke(this, () => _seekBar?.AnnounceAccessibilityMessage(msg));
 				return;
 			}
 			long currentMs = Math.Max(0L, ReportedPlaybackTimeMsForTests);
 			var target = BookmarkHelper.FindAdjacent(_activeFileBookmarks, currentMs, forward);
 			if (target == null)
 			{
-				SetStatus(forward ? "No next bookmark" : "No previous bookmark");
+				var msg = forward ? "No next bookmark" : "No previous bookmark";
+				SetStatus(msg);
+				UiHelpers.SafeInvoke(this, () => _seekBar?.AnnounceAccessibilityMessage(msg));
 				return;
 			}
 			await JumpToBookmarkAsync(target).ConfigureAwait(true);

@@ -519,7 +519,7 @@ namespace MediaPlayer.Tests
 				File.WriteAllText(sampleUiaLog, @"2026-12-19 02:00:01.000 [UIA] S1_PASS=True EXIT=0 USER_VER=7 SETTINGS_VER=9 RESUME=True CONSENT=False FACE_ON=False MODELS_COUNT=0 UIA_CHECKED=18 UIA_EXCLUDED=4 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 PIC_SOUND_UIA=22 PIC_SOUND_FOCUS=22 PIC_SOUND_TAB_160=True PLAYBACK_SUBMENUS_OK=True SEEK_SLIDER=True SEEK_PATTERNS=ValuePatternIdentifiers.Pattern
 2026-12-19 02:00:02.000 [UIA] S2_PASS=True EXIT=0 UIA_CHECKED=18 UIA_EXCLUDED=4 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18
 2026-12-19 02:00:03.000 [UIA] S3_HC_PASS=True EXIT=0 UIA_CHECKED=18 UIA_EXCLUDED=4 UIA_UNNAMED=0 SEEK_SLIDER=True FOCUS_VERIFIED=18 FOCUS_TOTAL=18
-2026-12-19 02:00:04.000 [UIA] S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=18 UIA_EXCLUDED=4 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 CHAPTERS_COUNT=3 CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True
+2026-12-19 02:00:04.000 [UIA] S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=18 UIA_EXCLUDED=4 UIA_UNNAMED=0 FOCUS_VERIFIED=18 FOCUS_TOTAL=18 CHAPTERS_COUNT=3 CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True
 2026-12-19 02:00:04.001 [UIA] ALL_UIA_CHECKS_PASSED=True
 ");
 
@@ -563,7 +563,7 @@ namespace MediaPlayer.Tests
 				Assert.Contains("with focused-item assertions", notes);
 				Assert.Contains("delay (`G`/`H`/`Shift+D`), A-B repeat (`Shift+A`/`Shift+B`/`Shift+C`), and frame step (`E`) keyboard shortcuts verified", notes);
 				Assert.Contains("deinterlace cycle (`D`) verified", notes);
-				Assert.Contains("bookmarks workflow (`Ctrl+D`, `Bookmarks` submenu, `Shift+F2`/`F2` navigation, `Ctrl+Shift+B`) verified", notes);
+				Assert.Contains("bookmarks workflow (`Ctrl+D`, `Bookmarks` submenu, `Shift+F2`/`F2` navigation with `Seek` slider UIA bookmark description, `Ctrl+Shift+B`) verified", notes);
 				Assert.Contains("SHA-256 verification against `SHA256SUMS.txt`", notes);
 				Assert.DoesNotContain("1.7.0 shortcuts verified", notes);
 			}

@@ -902,5 +902,125 @@ namespace MediaPlayer.Tests
 				SafeDeleteDir(dir);
 			}
 		}
+
+		[Fact]
+		public void BookmarkHelper_FindNearest_ReturnsClosestAndBreaksTiesEarlier()
+		{
+			Assert.Null(BookmarkHelper.FindNearest(null, 5_000));
+			Assert.Null(BookmarkHelper.FindNearest(Array.Empty<VideoBookmark>(), 5_000));
+
+			var marks = new[]
+			{
+				new VideoBookmark(1, @"C:\v.mkv", "Second", 20_000, ""),
+				new VideoBookmark(2, @"C:\v.mkv", "First", 10_000, ""),
+				new VideoBookmark(3, @"C:\v.mkv", "Third", 40_000, "")
+			};
+
+			Assert.Equal("First", BookmarkHelper.FindNearest(marks, 0)?.Name);
+			Assert.Equal("First", BookmarkHelper.FindNearest(marks, 10_000)?.Name);
+			// Exact midpoint between 10s and 20s breaks tie to earlier bookmark.
+			Assert.Equal("First", BookmarkHelper.FindNearest(marks, 15_000)?.Name);
+			Assert.Equal("Second", BookmarkHelper.FindNearest(marks, 15_001)?.Name);
+			Assert.Equal("Third", BookmarkHelper.FindNearest(marks, 90_000)?.Name);
+		}
+
+		[Fact]
+		public void SeekTrackBar_AccessibleDescriptionAndHelp_ExposeNearestBookmarkAndClearCleanly()
+		{
+			StaTestHelper.Run(() =>
+			{
+				using var host = new Form { Width = 360, Height = 90, StartPosition = FormStartPosition.Manual, Left = -2000, Top = -2000 };
+				using var bar = new SeekTrackBar { Left = 8, Top = 8, Width = 320, Height = 40, AccessibleName = "Seek" };
+				host.Controls.Add(bar);
+				host.Show();
+				Application.DoEvents();
+
+				bar.SetAccessiblePlaybackPosition(12_000, 60_000);
+				Assert.Equal("00:12 / 01:00", bar.AccessibleDescription);
+				Assert.Equal("00:12 / 01:00", bar.AccessibilityObject.Description);
+				Assert.Equal("00:12 / 01:00", bar.AccessibilityObject.Help);
+
+				var marks = new[]
+				{
+					new VideoBookmark(1, @"C:\v.mkv", "Intro Scene", 10_000, ""),
+					new VideoBookmark(2, @"C:\v.mkv", "Big Finale", 50_000, "")
+				};
+				bar.SetBookmarkMarkers(marks, 60_000);
+				Assert.Equal("00:12 / 01:00; Nearest bookmark: Intro Scene (00:10)", bar.AccessibleDescription);
+				Assert.Equal(bar.AccessibleDescription, bar.AccessibilityObject.Description);
+				Assert.Equal(bar.AccessibleDescription, bar.AccessibilityObject.Help);
+
+				bar.SetAccessiblePlaybackPosition(42_000, 60_000);
+				Assert.Equal("00:42 / 01:00; Nearest bookmark: Big Finale (00:50)", bar.AccessibleDescription);
+				Assert.Equal(bar.AccessibleDescription, bar.AccessibilityObject.Help);
+
+				bar.SetBookmarkMarkers(Array.Empty<VideoBookmark>(), 0);
+				Assert.Equal("00:42 / 01:00", bar.AccessibleDescription);
+				Assert.Equal("00:42 / 01:00", bar.AccessibilityObject.Description);
+				Assert.Equal("00:42 / 01:00", bar.AccessibilityObject.Help);
+
+				host.Close();
+			});
+		}
+
+		[Fact]
+		public void MainForm_BookmarkNavigation_UpdatesSeekAccessibleDescriptionAndAnnouncesBookmarkName()
+		{
+			var dir = CreateTempDir("bm_a11y");
+			var dbPath = Path.Combine(dir, "playlist.db");
+			var mediaPath = Path.Combine(dir, "clip.mkv");
+			File.WriteAllBytes(mediaPath, new byte[256]);
+			try
+			{
+				using var scope = AppPaths.OverrideDataDirectoryForTests(dir);
+				using var db = new PlaylistDatabase(dbPath);
+				StaTestHelper.Run(() =>
+				{
+					using var backend = new FakePlaybackBackend { Length = 60_000, Time = 0 };
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+					form.AttachPlaylistDatabaseForTests(db);
+					form.SkipFileExistenceCheckForTests = true;
+					form.Show();
+					try
+					{
+						form.SetPlaylistForTests(new[] { new VideoFileInfo { FilePath = mediaPath, Filename = "clip.mkv", Directory = dir, DurationMs = 60_000 } });
+						StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+
+						Assert.NotNull(StaTestHelper.WaitPumping(form.AddBookmarkForTestsAsync("Opening Scene", 5_000)));
+						Assert.NotNull(StaTestHelper.WaitPumping(form.AddBookmarkForTestsAsync("Big Reveal", 30_000)));
+
+						int beforeCount = form.SeekBarForTests.AccessibilityAnnouncementCountForTests;
+						StaTestHelper.WaitPumping(form.NextBookmarkForTestsAsync());
+						Assert.Contains("Opening Scene", form.SeekBarForTests.AccessibleDescription ?? string.Empty, StringComparison.Ordinal);
+						Assert.Contains("Opening Scene", form.SeekBarForTests.AccessibilityObject.Help ?? string.Empty, StringComparison.Ordinal);
+						Assert.Equal("Bookmark: Opening Scene (00:05)", form.SeekBarForTests.LastAccessibilityAnnouncementForTests);
+						Assert.Equal(beforeCount + 1, form.SeekBarForTests.AccessibilityAnnouncementCountForTests);
+
+						StaTestHelper.WaitPumping(form.NextBookmarkForTestsAsync());
+						Assert.Contains("Big Reveal", form.SeekBarForTests.AccessibleDescription ?? string.Empty, StringComparison.Ordinal);
+						Assert.Contains("Big Reveal", form.SeekBarForTests.AccessibilityObject.Help ?? string.Empty, StringComparison.Ordinal);
+						Assert.Equal("Bookmark: Big Reveal (00:30)", form.SeekBarForTests.LastAccessibilityAnnouncementForTests);
+
+						StaTestHelper.WaitPumping(form.NextBookmarkForTestsAsync());
+						Assert.Equal("No next bookmark", form.SeekBarForTests.LastAccessibilityAnnouncementForTests);
+
+						StaTestHelper.WaitPumping(form.PreviousBookmarkForTestsAsync());
+						Assert.Contains("Opening Scene", form.SeekBarForTests.AccessibleDescription ?? string.Empty, StringComparison.Ordinal);
+						Assert.Equal("Bookmark: Opening Scene (00:05)", form.SeekBarForTests.LastAccessibilityAnnouncementForTests);
+					}
+					finally
+					{
+						if (!form.IsDisposed) form.Close();
+						Application.DoEvents();
+					}
+				});
+			}
+			finally
+			{
+				SqliteConnection.ClearAllPools();
+				SafeDeleteDir(dir);
+			}
+		}
 	}
 }

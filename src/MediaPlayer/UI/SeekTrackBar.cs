@@ -4,15 +4,20 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using System.Windows.Forms.Automation;
 
 namespace MediaPlayer
 {
 	/// <summary>
 	/// Seek slider that preserves WinForms' native <see cref="TrackBar"/> UI Automation
 	/// <c>Slider</c> role and <c>ValuePattern</c>/<c>RangeValuePattern</c> while exposing a formatted
-	/// elapsed/duration time string (for example <c>01:25 / 05:00</c>) through <see cref="Control.AccessibleDescription"/>
-	/// (UIA <c>HelpText</c>), drawing theme-aware bookmark ticks along the track, and showing the
-	/// hovered bookmark's name and timestamp in a tooltip without adding child UIA controls.
+	/// elapsed/duration time string plus the nearest bookmark name/time (for example
+	/// <c>01:25 / 05:00; Nearest bookmark: Intro (01:25)</c>) through both
+	/// <see cref="Control.AccessibleDescription"/> (MSAA <c>accDescription</c>) and
+	/// <see cref="Control.QueryAccessibilityHelp"/> (UIA <c>HelpText</c>), drawing theme-aware
+	/// bookmark ticks along the track, showing the hovered bookmark's name and timestamp in a tooltip,
+	/// and raising UIA notifications via <see cref="AccessibleObject.RaiseAutomationNotification"/>
+	/// without adding child UIA controls.
 	/// </summary>
 	internal sealed class SeekTrackBar : TrackBar
 	{
@@ -26,6 +31,9 @@ namespace MediaPlayer
 		internal readonly record struct BookmarkMarker(long PositionMs, string Name);
 
 		private string _accessibleTimeValue = "00:00 / 00:00";
+		private long _currentPositionMs;
+		private string? _lastAnnouncementForTests;
+		private int _announcementCountForTests;
 		private ThemeColors? _theme;
 		private IReadOnlyList<BookmarkMarker> _bookmarkMarkers = Array.Empty<BookmarkMarker>();
 		private long _bookmarkDurationMs;
@@ -41,13 +49,16 @@ namespace MediaPlayer
 
 		public SeekTrackBar()
 		{
-			AccessibleDescription = _accessibleTimeValue;
+			QueryAccessibilityHelp += (_, e) => e.HelpString = AccessibleDescription ?? _accessibleTimeValue;
+			UpdateAccessibleDescription();
 		}
 
 		internal ThemeColors? AppliedThemeForTests => _theme;
 		internal int BookmarkMarkerCountForTests => _bookmarkMarkers.Count;
 		internal long BookmarkDurationMsForTests => _bookmarkDurationMs;
 		internal string? ActiveMarkerTooltipForTests => _lastMarkerTooltipText;
+		internal string? LastAccessibilityAnnouncementForTests => _lastAnnouncementForTests;
+		internal int AccessibilityAnnouncementCountForTests => _announcementCountForTests;
 
 		public void ApplyTheme(ThemeColors theme)
 		{
@@ -64,6 +75,7 @@ namespace MediaPlayer
 				_bookmarkMarkers = Array.Empty<BookmarkMarker>();
 				_bookmarkDurationMs = 0;
 				ClearMarkerTooltip();
+				UpdateAccessibleDescription();
 				if (hadMarkers) Invalidate();
 				return;
 			}
@@ -78,6 +90,7 @@ namespace MediaPlayer
 			_bookmarkMarkers = markers;
 			_bookmarkDurationMs = durationMs;
 			ClearMarkerTooltip();
+			UpdateAccessibleDescription();
 			Invalidate();
 		}
 
@@ -314,11 +327,64 @@ namespace MediaPlayer
 			set
 			{
 				var next = string.IsNullOrWhiteSpace(value) ? "00:00 / 00:00" : value;
-				if (string.Equals(_accessibleTimeValue, next, StringComparison.Ordinal))
+				if (!string.Equals(_accessibleTimeValue, next, StringComparison.Ordinal))
 				{
-					return;
+					_accessibleTimeValue = next;
 				}
-				_accessibleTimeValue = next;
+				UpdateAccessibleDescription();
+			}
+		}
+
+		public void SetAccessiblePlaybackPosition(long currentPositionMs, long durationMs)
+		{
+			_currentPositionMs = Math.Max(0L, currentPositionMs);
+			long clampedDuration = Math.Max(0L, durationMs);
+			_accessibleTimeValue = $"{VideoFileInfo.FormatTime(_currentPositionMs)} / {VideoFileInfo.FormatTime(clampedDuration)}";
+			UpdateAccessibleDescription();
+		}
+
+		public void AnnounceAccessibilityMessage(string? message)
+		{
+			if (string.IsNullOrWhiteSpace(message)) return;
+			_lastAnnouncementForTests = message;
+			_announcementCountForTests++;
+			if (IsHandleCreated)
+			{
+				AccessibilityObject.RaiseAutomationNotification(
+					AutomationNotificationKind.ActionCompleted,
+					AutomationNotificationProcessing.ImportantMostRecent,
+					message);
+			}
+		}
+
+		internal BookmarkMarker? FindNearestBookmarkMarker(long positionMs)
+		{
+			if (_bookmarkMarkers.Count == 0) return null;
+			long pos = Math.Max(0L, positionMs);
+			BookmarkMarker best = _bookmarkMarkers[0];
+			long bestDist = Math.Abs(best.PositionMs - pos);
+			for (int i = 1; i < _bookmarkMarkers.Count; i++)
+			{
+				var candidate = _bookmarkMarkers[i];
+				long dist = Math.Abs(candidate.PositionMs - pos);
+				if (dist < bestDist || (dist == bestDist && candidate.PositionMs < best.PositionMs))
+				{
+					best = candidate;
+					bestDist = dist;
+				}
+			}
+			return best;
+		}
+
+		private void UpdateAccessibleDescription()
+		{
+			string next = _accessibleTimeValue;
+			if (_bookmarkMarkers.Count > 0 && FindNearestBookmarkMarker(_currentPositionMs) is { } nearest)
+			{
+				next = $"{_accessibleTimeValue}; {BookmarkHelper.FormatNearestSummary(nearest.Name, nearest.PositionMs)}";
+			}
+			if (!string.Equals(AccessibleDescription, next, StringComparison.Ordinal))
+			{
 				AccessibleDescription = next;
 			}
 		}
