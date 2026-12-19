@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- **Documentation & changelog records (`docs/accessibility.md`, `CHANGELOG.md`, `tests/MediaPlayer.Tests/RobustnessAndAccessibilityTests.cs`):**
+  - Fixed the swapped `F2`/`Shift+F2` description in `docs/accessibility.md`, added `F2`/`Shift+F2` (and the `Files & playlists` row `Ctrl+O`, `Ctrl+Shift+O`, `Ctrl+L`, `Ctrl+S`) to the `Keyboard-Only Operation` table, added a temporary `Known Limits` note that seek-bar bookmark ticks show tooltips only on pointer hover and are not yet exposed to UI Automation, and added `KeyboardShortcuts_AllKeysAppearInAccessibilityDocTable` to enforce ongoing parity with `MainForm.KeyboardShortcuts`.
+  - Corrected the `1.8.1` heading date in `CHANGELOG.md` from `2026-12-18` to its UTC publication date `2026-12-19`.
+
+### Changed
+- **Release checksum verification & dynamic release-notes generation (`tools/Test-ReleaseZipChecksum.ps1`, `tools/Test-AllPublishedReleaseNotes.ps1`, `tools/Get-ReleaseNotes.ps1`, `tools/Test-CleanProfileUia.ps1`, `.github/workflows/release.yml`, `tests/MediaPlayer.Tests/ReleaseNotesScriptTests.cs`):**
+  - Added `tools/Test-ReleaseZipChecksum.ps1` and wired it into `release.yml` both before extraction and on a post-upload round-trip download from the published GitHub release, plus `dry_run_corrupt_zip` (verifying a corrupted zip fails the workflow) and unit self-tests running on every push.
+  - Added `tools/Test-AllPublishedReleaseNotes.ps1` and `dry_run_check_all_releases` in `release.yml` to run `Test-ReleaseNotesText.ps1` across every published GitHub release body (plus unit self-tests).
+  - Updated `tools/Get-ReleaseNotes.ps1` (and added `DEINTERLACE_KB_OK` / `BOOKMARKS_KB_OK` tokens in `tools/Test-CleanProfileUia.ps1` Session 4) so S1–S4 descriptions reflect the exact UI Automation steps that ran (removing the stale `"1.7.0 shortcuts verified"` text) and state `SHA-256 verification against SHA256SUMS.txt`.
+
 ## [1.9.0] - 2026-12-19
 
 ### Added
@@ -21,7 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Migrated `playlist.db` from `user_version = 6` to `7` (adding indexed `ContentFingerprint` columns to `PlaybackPositions` and `Bookmarks` while preserving existing rows).
   - `PlaylistDatabase.ReattachByFingerprintAsync` backfills fingerprints on legacy `v6` rows and, when a newly opened path has no saved position or bookmarks yet, reattaches rows from the most recent path sharing the same fingerprint without overwriting a path that already has its own entries or sharing entries between distinct equal-sized files.
 
-## [1.8.1] - 2026-12-18
+## [1.8.1] - 2026-12-19
 
 Maintenance release containing record corrections, deterministic UI Automation, strengthened effect-checking tests (and the bugs they uncovered), and playlist I/O / database mutation-score improvements. No new features or dependencies.
 

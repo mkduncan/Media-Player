@@ -111,6 +111,72 @@ namespace MediaPlayer.Tests
 			}
 		}
 
+		[Fact]
+		public void KeyboardShortcuts_AllKeysAppearInAccessibilityDocTable()
+		{
+			var shortcuts = MainForm.KeyboardShortcuts;
+			Assert.Equal(38, shortcuts.Count);
+
+			var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+			var docPath = Path.Combine(repoRoot, "docs", "accessibility.md");
+			var docText = File.ReadAllText(docPath);
+			Assert.DoesNotContain("`Shift+F2`/`F2` (next/previous", docText, StringComparison.OrdinalIgnoreCase);
+
+			var docLines = docText.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
+			int sectionStart = Array.FindIndex(docLines, l => l.Trim() == "## Keyboard-Only Operation");
+			Assert.True(sectionStart >= 0, "Could not locate '## Keyboard-Only Operation' section in docs/accessibility.md.");
+
+			int tableStart = Array.FindIndex(docLines, sectionStart, l => l.Trim() == "| Area | Keys | Behavior |");
+			Assert.True(tableStart >= 0, "Could not locate '| Area | Keys | Behavior |' table in docs/accessibility.md.");
+
+			var tableRows = new List<string[]>();
+			for (int i = tableStart + 2; i < docLines.Length; i++)
+			{
+				var line = docLines[i].Trim();
+				if (!line.StartsWith('|')) break;
+				var parts = line.Split('|', StringSplitOptions.RemoveEmptyEntries).Select(p => p.Trim()).ToArray();
+				if (parts.Length >= 3)
+				{
+					tableRows.Add(parts);
+				}
+			}
+
+			Assert.True(tableRows.Count >= 8, $"Expected at least 8 rows in docs/accessibility.md keyboard table, found {tableRows.Count}.");
+
+			var documentedKeyTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			foreach (var row in tableRows)
+			{
+				var keysCell = row[1];
+				foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(keysCell, "`([^`]+)`"))
+				{
+					var token = match.Groups[1].Value.Trim();
+					if (!string.IsNullOrEmpty(token))
+					{
+						documentedKeyTokens.Add(token);
+					}
+				}
+			}
+
+			Assert.True(documentedKeyTokens.Count >= 48, $"Expected at least 48 documented key tokens in docs/accessibility.md keyboard table, found {documentedKeyTokens.Count}.");
+
+			foreach (var shortcut in shortcuts)
+			{
+				var orParts = shortcut.Keys.Split(new[] { " or " }, StringSplitOptions.RemoveEmptyEntries);
+				var tokens = orParts
+					.SelectMany(p => p.Split('/', StringSplitOptions.RemoveEmptyEntries))
+					.Select(t => t.Trim())
+					.Where(t => t.Length > 0)
+					.ToList();
+				Assert.NotEmpty(tokens);
+				foreach (var token in tokens)
+				{
+					Assert.True(
+						documentedKeyTokens.Contains(token),
+						$"Key '{token}' from MainForm.KeyboardShortcuts ({shortcut.Group}: {shortcut.Action}) is missing from docs/accessibility.md ## Keyboard-Only Operation table.");
+				}
+			}
+		}
+
 		private static string NormalizeShortcutText(string text) =>
 			string.Join(" ", text.Replace("`", string.Empty, StringComparison.Ordinal)
 				.Split(' ', StringSplitOptions.RemoveEmptyEntries));
