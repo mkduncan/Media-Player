@@ -7,12 +7,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Fixed
+- **High-contrast bookmark marker contrast (`SeekTrackBar.cs`):** `ResolveMarkerColor` now verifies WCAG `>= 3.0:1` contrast against `ControlBackground` in High Contrast mode (preferring `SystemColors.Highlight`, falling back to `Foreground`, then `ThemeManager.EnsureContrast`), instead of only checking color inequality.
 - **Copied files keep independent bookmarks & resume positions (`PlaylistDatabase.cs`, `BookmarkMarkersAndFingerprint190Tests.cs`):** `ReattachByFingerprintAsync` now reattaches (moves) rows only when a previous path sharing the content fingerprint no longer exists on disk; when all matching paths still exist, it copies rows independently so a duplicate copy never steals the original's bookmarks or resume position.
 - **Documentation & changelog records (`docs/accessibility.md`, `CHANGELOG.md`, `tests/MediaPlayer.Tests/RobustnessAndAccessibilityTests.cs`):**
   - Fixed the swapped `F2`/`Shift+F2` description in `docs/accessibility.md`, added `F2`/`Shift+F2` (and the `Files & playlists` row `Ctrl+O`, `Ctrl+Shift+O`, `Ctrl+L`, `Ctrl+S`) to the `Keyboard-Only Operation` table, added a temporary `Known Limits` note that seek-bar bookmark ticks show tooltips only on pointer hover and are not yet exposed to UI Automation, and added `KeyboardShortcuts_AllKeysAppearInAccessibilityDocTable` to enforce ongoing parity with `MainForm.KeyboardShortcuts`.
   - Corrected the `1.8.1` heading date in `CHANGELOG.md` from `2026-12-18` to its UTC publication date `2026-12-19`.
 
 ### Changed
+- **Strengthened bookmark, resume, deinterlace-switching, and marker-contrast verification (`BookmarkMarkersAndFingerprint190Tests.cs`, `PlaybackAndBookmarks180Tests.cs`):**
+  - Narrowed the move/rename resume window to `±1 s` (using an all-intra `-g 1` test clip and comparing against the persisted resume position within `3.5 s` of playback start).
+  - Added `LibVlcPlayback_Deinterlace_CycleWithDKeyDuringPlayback_ReducesCombingAfterEverySwitch`, cycling `D` during live playback through every mode including both returns to `Auto` (verifying LibVLC engine restarts and combing `< Off` after each switch, and `Off` restoring combing `> 10.0`).
+  - Expanded `SeekTrackBar_DrawsBookmarkTicksInEveryThemeAndHighContrast_AndShowsTooltip` to 8 palettes (5 standard + 3 High Contrast, including a low-contrast `Highlight` fallback and `EnsureContrast` fallback) using an independent WCAG 2.2 luminance formula and checking rendered marker pixel contrast `>= 3.0:1`.
+  - Proved in CI revert-proof PR #54 (`b9fabab`, run `50468514643`) that all four checks fail independently when broken, including the bookmark frame assertion failing on `idx=40` while `backend.Time` reported `6000 ms`.
 - **Release checksum verification & dynamic release-notes generation (`tools/Test-ReleaseZipChecksum.ps1`, `tools/Test-AllPublishedReleaseNotes.ps1`, `tools/Get-ReleaseNotes.ps1`, `tools/Test-CleanProfileUia.ps1`, `.github/workflows/release.yml`, `tests/MediaPlayer.Tests/ReleaseNotesScriptTests.cs`):**
   - Added `tools/Test-ReleaseZipChecksum.ps1` and wired it into `release.yml` both before extraction and on a post-upload round-trip download from the published GitHub release, plus `dry_run_corrupt_zip` (verifying a corrupted zip fails the workflow) and unit self-tests running on every push.
   - Added `tools/Test-AllPublishedReleaseNotes.ps1` and `dry_run_check_all_releases` in `release.yml` to run `Test-ReleaseNotesText.ps1` across every published GitHub release body (plus unit self-tests).

@@ -384,6 +384,160 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public void LibVlcPlayback_Deinterlace_CycleWithDKeyDuringPlayback_ReducesCombingAfterEverySwitch()
+		{
+			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();
+			Assert.False(string.IsNullOrWhiteSpace(ffmpegExe), "ffmpeg.exe must be available on PATH.");
+
+			var dir = CreateTempDir("deint_cycle");
+			var clipPath = Path.Combine(dir, "interlaced_40s.mpg");
+			var dataDir = Path.Combine(dir, "data");
+			var snapDir = Path.Combine(dir, "snaps");
+			Directory.CreateDirectory(dataDir);
+			Directory.CreateDirectory(snapDir);
+			try
+			{
+				RunFfmpeg(ffmpegExe!,
+					"-y", "-hide_banner", "-loglevel", "error",
+					"-f", "lavfi", "-i", "color=c=black:s=160x120:r=50:d=40,geq=lum='if(between(X,mod(N*24,120),mod(N*24,120)+24),235,16)':cb=128:cr=128,interlace=scan=tff:lowpass=0,setfield=tff",
+					"-c:v", "mpeg2video", "-flags", "+ilme+ildct", "-q:v", "2", "-pix_fmt", "yuv420p",
+					clipPath);
+
+				using var scope = AppPaths.OverrideDataDirectoryForTests(dataDir);
+				StaTestHelper.Run(() =>
+				{
+					using var form = new MainForm();
+					form.Show();
+					try
+					{
+						Assert.True(WaitUntil(() => !form.IsDisposed && form.IsReady, 60_000));
+						form.SnapshotDirectoryForTests = snapDir;
+						form.SetDeinterlaceModeForTests(VideoDeinterlaceMode.Off);
+						form.SetPlaylistForTests(new[]
+						{
+							new VideoFileInfo { FilePath = clipPath, Filename = "interlaced_40s.mpg", Directory = dir, DurationMs = 40_000 }
+						});
+						StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+						var backend = form.PlaybackBackendForTests!;
+						backend.Volume = 0;
+						Assert.True(WaitUntil(() => backend.IsPlaying && backend.Time >= 500, 15_000));
+
+						double MeasureCurrentCombing(int settleMs)
+						{
+							var settleEnd = Environment.TickCount64 + settleMs;
+							while (Environment.TickCount64 < settleEnd)
+							{
+								Application.DoEvents();
+								Thread.Sleep(25);
+							}
+							var samples = new List<double>();
+							var dl = Environment.TickCount64 + 4_000;
+							while (samples.Count < 3 && Environment.TickCount64 < dl)
+							{
+								var p = StaTestHelper.WaitPumping(form.SaveStillFrameForTestsAsync());
+								if (!string.IsNullOrWhiteSpace(p) && File.Exists(p))
+								{
+									samples.Add(ComputeCombingMetric(p));
+								}
+								Thread.Sleep(120);
+							}
+							Assert.Equal(3, samples.Count);
+							return samples.Average();
+						}
+
+						void PressD(VideoDeinterlaceMode expectedMode)
+						{
+							var args = new KeyEventArgs(Keys.D);
+							form.InvokeKeyDownForTests(args);
+							Assert.True(args.Handled, $"Expected Keys.D to be handled switching to {expectedMode}.");
+							Assert.Equal(expectedMode, form.DeinterlaceModeForTests);
+						}
+
+						var report = new List<string>();
+						var failures = new List<string>();
+
+						double combingOff = MeasureCurrentCombing(300);
+						report.Add($"Off1={combingOff:F2}");
+						Assert.True(combingOff > 10.0, $"Expected visible combing when deinterlace is Off, got {combingOff:F2}.");
+
+						// 1. Off -> Auto (must restart LibVLC engine)
+						var beforeAuto1 = form.PlaybackBackendForTests;
+						PressD(VideoDeinterlaceMode.Auto);
+						bool restartedAuto1 = WaitUntil(() =>
+							form.PlaybackBackendForTests != beforeAuto1
+							&& form.PlaybackBackendForTests != null
+							&& form.PlaybackBackendForTests.IsPlaying
+							&& form.PlaybackBackendForTests.Time >= 500, 8_000);
+						if (!restartedAuto1) failures.Add("Auto1 did not restart LibVLC engine");
+						if (form.PlaybackBackendForTests != null) form.PlaybackBackendForTests.Volume = 0;
+						double combingAuto1 = MeasureCurrentCombing(400);
+						report.Add($"Auto1={combingAuto1:F2}");
+						if (!(combingAuto1 < combingOff)) failures.Add($"Auto1={combingAuto1:F2} >= Off1={combingOff:F2}");
+
+						// 2. Auto -> Blend
+						PressD(VideoDeinterlaceMode.Blend);
+						double combingBlend = MeasureCurrentCombing(500);
+						report.Add($"Blend={combingBlend:F2}");
+						if (!(combingBlend < combingOff && combingBlend < combingOff * 0.5))
+							failures.Add($"Blend={combingBlend:F2} >= 50% of Off1={combingOff:F2}");
+
+						// 3. Blend -> Bob
+						PressD(VideoDeinterlaceMode.Bob);
+						double combingBob = MeasureCurrentCombing(500);
+						report.Add($"Bob={combingBob:F2}");
+						if (!(combingBob < combingOff)) failures.Add($"Bob={combingBob:F2} >= Off1={combingOff:F2}");
+
+						// 4. Bob -> Yadif
+						PressD(VideoDeinterlaceMode.Yadif);
+						double combingYadif = MeasureCurrentCombing(500);
+						report.Add($"Yadif={combingYadif:F2}");
+						if (!(combingYadif < combingOff)) failures.Add($"Yadif={combingYadif:F2} >= Off1={combingOff:F2}");
+
+						// 5. Yadif -> Yadif 2x
+						PressD(VideoDeinterlaceMode.Yadif2x);
+						double combingYadif2x = MeasureCurrentCombing(500);
+						report.Add($"Yadif2x={combingYadif2x:F2}");
+						if (!(combingYadif2x < combingOff)) failures.Add($"Yadif2x={combingYadif2x:F2} >= Off1={combingOff:F2}");
+
+						// 6. Yadif 2x -> Off (must restore combing)
+						PressD(VideoDeinterlaceMode.Off);
+						double combingOff2 = MeasureCurrentCombing(500);
+						report.Add($"Off2={combingOff2:F2}");
+						if (!(combingOff2 > 10.0)) failures.Add($"Off2={combingOff2:F2} <= 10.0 (did not restore combing)");
+
+						// 7. Off -> Auto (restart #2)
+						var beforeAuto2 = form.PlaybackBackendForTests;
+						PressD(VideoDeinterlaceMode.Auto);
+						bool restartedAuto2 = WaitUntil(() =>
+							form.PlaybackBackendForTests != beforeAuto2
+							&& form.PlaybackBackendForTests != null
+							&& form.PlaybackBackendForTests.IsPlaying
+							&& form.PlaybackBackendForTests.Time >= 500, 8_000);
+						if (!restartedAuto2) failures.Add("Auto2 did not restart LibVLC engine");
+						if (form.PlaybackBackendForTests != null) form.PlaybackBackendForTests.Volume = 0;
+						double combingAuto2 = MeasureCurrentCombing(400);
+						report.Add($"Auto2={combingAuto2:F2}");
+						if (!(combingAuto2 < combingOff && combingAuto2 < combingOff2))
+							failures.Add($"Auto2={combingAuto2:F2} >= Off1={combingOff:F2} or Off2={combingOff2:F2}");
+
+						Assert.True(failures.Count == 0,
+							$"Live D-key deinterlace cycling failures: {string.Join("; ", failures)}. Sequence: {string.Join(", ", report)}");
+					}
+					finally
+					{
+						if (!form.IsDisposed) form.Close();
+						Application.DoEvents();
+					}
+				});
+			}
+			finally
+			{
+				SqliteConnection.ClearAllPools();
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
 		public void LibVlcPlayback_Bookmarks_PersistAcrossRestart_AndMatchFfmpegFrames()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();
