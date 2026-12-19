@@ -68,7 +68,6 @@ if ($published.Count -lt $MinExpectedCount) {
     throw "Expected at least $MinExpectedCount published releases, found $($published.Count)."
 }
 
-$pwshExe = (Get-Process -Id $PID).Path
 $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("AllReleaseNotes_" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
 
@@ -82,15 +81,14 @@ try {
         $body = if ($null -eq $rel.body) { '' } else { [string]$rel.body }
         [System.IO.File]::WriteAllText($notePath, $body, $utf8NoBom)
 
-        $out = & $pwshExe -NoProfile -ExecutionPolicy Bypass -File $validatorPath -Path $notePath 2>&1
-        $exit = $LASTEXITCODE
-        if ($exit -ne 0) {
-            $detail = (($out | Out-String) -replace '\r?\n', ' ').Trim()
+        try {
+            & $validatorPath -Path $notePath | Out-Null
+            Write-Host "  PASS $tag ($($body.Length) chars)"
+        }
+        catch {
+            $detail = ($_.Exception.Message -replace '\r?\n', ' ').Trim()
             Write-Host "  FAIL $tag : $detail"
             $failures.Add("${tag}: $detail")
-        }
-        else {
-            Write-Host "  PASS $tag ($($body.Length) chars)"
         }
     }
 }

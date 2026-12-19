@@ -27,6 +27,7 @@ Maintenance release containing documentation and release-record corrections, ind
   - Added `tools/Test-ReleaseZipChecksum.ps1` and wired it into `release.yml` both before extraction and on a post-upload round-trip download from the published GitHub release, plus `dry_run_corrupt_zip` (verifying a corrupted zip fails the workflow) and unit self-tests running on every push.
   - Added `tools/Test-AllPublishedReleaseNotes.ps1` and `dry_run_check_all_releases` in `release.yml` to run `Test-ReleaseNotesText.ps1` across every published GitHub release body (plus unit self-tests).
   - Updated `tools/Get-ReleaseNotes.ps1` (and added `DEINTERLACE_KB_OK` / `BOOKMARKS_KB_OK` tokens in `tools/Test-CleanProfileUia.ps1` Session 4) so S1–S4 descriptions reflect the exact UI Automation steps that ran (removing the stale `"1.7.0 shortcuts verified"` text) and state `SHA-256 verification against SHA256SUMS.txt`.
+  - Optimized `tools/Test-AllPublishedReleaseNotes.ps1` to invoke `Test-ReleaseNotesText.ps1` in-process and updated `ReleaseNotesScriptTests` to batch multi-case PowerShell assertions into one process per test (cutting cold process startups without removing any check or assertion).
 
 ## [1.9.0] - 2026-12-19
 

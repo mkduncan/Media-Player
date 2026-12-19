@@ -290,6 +290,11 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-19 | `7f35dd5` | CodeQL (PR #55) | https://github.com/mkduncan/Media-Player/actions/runs/50469524606 | 1/1 | `0` open alerts |
 | 2026-12-19 | `c7e0708` | CI (`main`, PR #55 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50471031470 | 3/3 | `609/609` passed (`0` skipped); `80.17%` lines (`16,190/20,193`) / `67.59%` branches (`6,785/10,037`); `windows-2025` 4-session UIA `PASS` (`S1`–`S4` all `C18/E4/U0/F18`, `DEINTERLACE_KB_OK=True`, `BOOKMARKS_KB_OK=True`, `BOOKMARK_NAV_KB_OK=True`); `0` advisories |
 | 2026-12-19 | `c7e0708` | CodeQL (`main`, PR #55 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50471031560 | 1/1 | `0` open alerts |
+| 2026-12-19 | `9efb482` | CI (PR #56, `release/1.9.1`) | https://github.com/mkduncan/Media-Player/actions/runs/50473190200 | 3/3 | `609/609` passed (`0` skipped); `80.17%` lines (`16,190/20,193`) / `67.59%` branches (`6,785/10,037`); `windows-2025` 4-session UIA `PASS` (`S1`–`S4` all `C18/E4/U0/F18`, `DEINTERLACE_KB_OK=True`, `BOOKMARKS_KB_OK=True`, `BOOKMARK_NAV_KB_OK=True`); `0` advisories |
+| 2026-12-19 | `9efb482` | CodeQL (PR #56) | https://github.com/mkduncan/Media-Player/actions/runs/50473190191 | 1/1 | `0` open alerts |
+| 2026-12-19 | `7c3c255` | CI (`main`, PR #56 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50475130784 | 3/3 | `609/609` passed (`0` skipped); `80.20%` lines (`16,195/20,193`) / `67.64%` branches (`6,790/10,037`); `windows-2025` 4-session UIA `PASS` (`S1`–`S4` all `C18/E4/U0/F18`, `DEINTERLACE_KB_OK=True`, `BOOKMARKS_KB_OK=True`, `BOOKMARK_NAV_KB_OK=True`); `0` advisories |
+| 2026-12-19 | `7c3c255` | CodeQL (`main`, PR #56 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50475130792 | 1/1 | `0` open alerts |
+| 2026-12-19 | `7c3c255` | Mutation testing (`workflow_dispatch`, cancelled) | https://github.com/mkduncan/Media-Player/actions/runs/50475134431 | 5/6 | `Mutation (extended columns)` cancelled at 40 m timeout (`10:24:28Z`–`11:04:35Z`) after PR #51 added cold `powershell.exe` spawns in `ReleaseNotesScriptTests` executed across ~126 static-constructor mutants in `PlaylistExtendedColumns.cs` (5/6 other jobs incl. `database & migrations` succeeded) |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -341,6 +346,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `fix/copy-keeps-own-bookmarks` | `e84012f` | #53 | `PlaylistDatabase.ReattachMissingRows` moves rows only when previous path is missing/non-local and copies rows independently when all matching paths exist, plus unit + `MainForm` tests, `README.md`, `CHANGELOG.md`, ledger; merged to `main` (`bf3ea89`); remote branch deleted |
 | `test/revert-proof-item3` | `b9fabab` | #54 | Throwaway revert-proof for Work Item 3 (CI `50468514643` failed all 4 target tests for intended reasons, `6/609` incl. 2 expected collateral); closed unmerged to keep `refs/pull/54/head`; remote branch deleted |
 | `test/prove-effects-1.9.1` | `7f35dd5` | #55 | Enforced WCAG `>= 3.0:1` contrast in `SeekTrackBar.ResolveMarkerColor` (High Contrast), strengthened marker contrast (8 palettes + pixel contrast + `EnsureContrast`), narrowed resume window to `±1 s` (`-g 1`), added live `D`-key deinterlace cycling test (both `Auto` restarts), updated docs & ledger; merged to `main` (`c7e0708`); remote branch deleted |
+| `release/1.9.1` | `9efb482` | #56 | `v1.9.1` release prep (`Directory.Build.props`, `README.md`, `CHANGELOG.md`, `docs/VERIFICATION.md`); merged to `main` (`7c3c255`); remote branch deleted *(tag deferred until mutation timeout fixed)* |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 
