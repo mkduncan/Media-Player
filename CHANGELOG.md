@@ -6,9 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [1.9.1] - 2026-12-19
+## [1.9.2] - 2026-12-19
 
-Maintenance release containing documentation and release-record corrections, independent copied-file bookmarks, strengthened verification tests, and High Contrast seek-bar marker contrast enforcement. No new features or dependencies.
+Maintenance release containing documentation and release-record corrections, independent copied-file bookmarks, strengthened verification tests, and High Contrast seek-bar marker contrast enforcement. Supersedes unpublished tag `v1.9.1`, which was blocked prior to release creation by `Test-ReleaseNotesText.ps1` and left untouched. No new features or dependencies.
 
 ### Fixed
 - **High-contrast bookmark marker contrast (`SeekTrackBar.cs`):** `ResolveMarkerColor` now verifies WCAG `>= 3.0:1` contrast against `ControlBackground` in High Contrast mode (preferring `SystemColors.Highlight`, falling back to `Foreground`, then `ThemeManager.EnsureContrast`), instead of only checking color inequality.
@@ -22,12 +22,17 @@ Maintenance release containing documentation and release-record corrections, ind
   - Narrowed the move/rename resume window to `±1 s` (using an all-intra `-g 1` test clip and comparing against the persisted resume position within `3.5 s` of playback start).
   - Added `LibVlcPlayback_Deinterlace_CycleWithDKeyDuringPlayback_ReducesCombingAfterEverySwitch`, cycling `D` during live playback through every mode including both returns to `Auto` (verifying LibVLC engine restarts and combing `< Off` after each switch, and `Off` restoring combing `> 10.0`).
   - Expanded `SeekTrackBar_DrawsBookmarkTicksInEveryThemeAndHighContrast_AndShowsTooltip` to 8 palettes (5 standard + 3 High Contrast, including a low-contrast `Highlight` fallback and `EnsureContrast` fallback) using an independent WCAG 2.2 luminance formula and checking rendered marker pixel contrast `>= 3.0:1`.
-  - Proved in CI revert-proof PR #54 (`b9fabab`, run `50468514643`) that all four checks fail independently when broken, including the bookmark frame assertion failing on `idx=40` while `backend.Time` reported `6000 ms`.
+  - Proved in CI revert-proof PR #54 (recorded in [docs/VERIFICATION.md](docs/VERIFICATION.md)) that all four checks fail independently when broken, including the bookmark frame assertion failing on `idx=40` while `backend.Time` reported `6000 ms`.
 - **Release checksum verification & dynamic release-notes generation (`tools/Test-ReleaseZipChecksum.ps1`, `tools/Test-AllPublishedReleaseNotes.ps1`, `tools/Get-ReleaseNotes.ps1`, `tools/Test-CleanProfileUia.ps1`, `.github/workflows/release.yml`, `tests/MediaPlayer.Tests/ReleaseNotesScriptTests.cs`):**
   - Added `tools/Test-ReleaseZipChecksum.ps1` and wired it into `release.yml` both before extraction and on a post-upload round-trip download from the published GitHub release, plus `dry_run_corrupt_zip` (verifying a corrupted zip fails the workflow) and unit self-tests running on every push.
   - Added `tools/Test-AllPublishedReleaseNotes.ps1` and `dry_run_check_all_releases` in `release.yml` to run `Test-ReleaseNotesText.ps1` across every published GitHub release body (plus unit self-tests).
   - Updated `tools/Get-ReleaseNotes.ps1` (and added `DEINTERLACE_KB_OK` / `BOOKMARKS_KB_OK` tokens in `tools/Test-CleanProfileUia.ps1` Session 4) so S1–S4 descriptions reflect the exact UI Automation steps that ran (removing the stale `"1.7.0 shortcuts verified"` text) and state `SHA-256 verification against SHA256SUMS.txt`.
   - Optimized `tools/Test-AllPublishedReleaseNotes.ps1` to invoke `Test-ReleaseNotesText.ps1` in-process and updated `ReleaseNotesScriptTests` to batch multi-case PowerShell assertions into one process per test (cutting cold process startups without removing any check or assertion).
+  - Added `CurrentVersionChangelogSection_IsCleanAndHasNoBareWorkflowRunIds` in `ReleaseNotesScriptTests` so PR CI catches control characters, mojibake markers, and bare workflow run IDs inside the current version's `CHANGELOG.md` section before tagging.
+
+## [1.9.1] - 2026-12-19 (unpublished tag)
+
+Tagged on `d1db215`, but `release.yml` stopped prior to GitHub Release creation when `Test-ReleaseNotesText.ps1` rejected a bare failing revert-proof run ID in the changelog text. Left untouched per release policy (no tag deletion or moves) and superseded by `1.9.2`.
 
 ## [1.9.0] - 2026-12-19
 
@@ -277,7 +282,8 @@ Initial public release of Media Player.
 - **Desktop integration, theming, and accessibility**: single-instance per-user named pipe forwarding, `MEDIAPLAYER_DATA_DIR` storage override, five themes (Dark, Light, Cyberpunk, Retro, Frost) with matching Windows title bars, menus, scroll bars, headers, and DPI-aware vector icons, full session persistence, keyboard context menus (`Shift+F10` / `Apps`), and accessible control names.
 - **Help, security, and release automation**: keyboard shortcuts dialog (`F1`) with all 19 shortcuts, Open Log Folder, About dialog with version and license notices, `SECURITY.md`, bundled `LICENSE` and `THIRD-PARTY-NOTICES.txt` (including full LGPL-2.1 and Apache-2.0 texts), self-contained single-file `win-x64` publish profile, CI vulnerability gate, and automated tagged GitHub releases with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.9.1...HEAD
+[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.9.2...HEAD
+[1.9.2]: https://github.com/mkduncan/Media-Player/compare/v1.9.1...v1.9.2
 [1.9.1]: https://github.com/mkduncan/Media-Player/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/mkduncan/Media-Player/compare/v1.8.1...v1.9.0
 [1.8.1]: https://github.com/mkduncan/Media-Player/compare/v1.8.0...v1.8.1
