@@ -12,7 +12,7 @@ namespace MediaPlayer
 {
 	public sealed class PlaylistDatabase : IDisposable
 	{
-		public const int CurrentSchemaVersion = 6;
+		public const int CurrentSchemaVersion = 7;
 
 		private readonly string _dbPath;
 		private SqliteConnection? _connection;
@@ -202,6 +202,12 @@ namespace MediaPlayer
 					);
 					CREATE INDEX IF NOT EXISTS idx_bookmarks_filepath ON Bookmarks(FilePath, PositionMs ASC);";
 				using (var posCmd = new SqliteCommand(createPlaybackPositions, _connection, txn)) posCmd.ExecuteNonQuery();
+				EnsureColumnExists("PlaybackPositions", "ContentFingerprint", "TEXT NOT NULL DEFAULT ''", txn);
+				EnsureColumnExists("Bookmarks", "ContentFingerprint", "TEXT NOT NULL DEFAULT ''", txn);
+				const string createFingerprintIndexes = @"
+					CREATE INDEX IF NOT EXISTS idx_playbackpos_fp ON PlaybackPositions(ContentFingerprint);
+					CREATE INDEX IF NOT EXISTS idx_bookmarks_fp ON Bookmarks(ContentFingerprint);";
+				using (var fpIdxCmd = new SqliteCommand(createFingerprintIndexes, _connection, txn)) fpIdxCmd.ExecuteNonQuery();
 
 				txn.Commit();
 			}
@@ -636,17 +642,17 @@ namespace MediaPlayer
 			}, CorruptionHandling.Recover);
 		}
 
-		public Task SavePlaybackPositionAsync(string filePath, long positionMs, long durationMs)
+		public Task SavePlaybackPositionAsync(string filePath, long positionMs, long durationMs, string? contentFingerprint = null)
 		{
 			if (string.IsNullOrWhiteSpace(filePath)) return Task.CompletedTask;
 			return RunLockedAsync("SavePlaybackPosition", false, _ =>
 			{
-				SavePlaybackPositionCore(filePath, positionMs, durationMs);
+				SavePlaybackPositionCore(filePath, positionMs, durationMs, contentFingerprint);
 				return true;
 			}, CorruptionHandling.Recover);
 		}
 
-		public void SavePlaybackPositionSync(string filePath, long positionMs, long durationMs)
+		public void SavePlaybackPositionSync(string filePath, long positionMs, long durationMs, string? contentFingerprint = null)
 		{
 			if (_disposed || string.IsNullOrWhiteSpace(filePath)) return;
 			bool acquired = false;
@@ -654,7 +660,7 @@ namespace MediaPlayer
 			{
 				acquired = _semaphore.Wait(TimeSpan.FromSeconds(2));
 				if (!acquired) return;
-				SavePlaybackPositionCore(filePath, positionMs, durationMs);
+				SavePlaybackPositionCore(filePath, positionMs, durationMs, contentFingerprint);
 			}
 			catch (SqliteException ex) when (IsCorruptionError(ex))
 			{
@@ -670,7 +676,7 @@ namespace MediaPlayer
 			}
 		}
 
-		private void SavePlaybackPositionCore(string filePath, long positionMs, long durationMs)
+		private void SavePlaybackPositionCore(string filePath, long positionMs, long durationMs, string? contentFingerprint)
 		{
 			long effectivePos = PlaybackResumePolicy.GetPositionToPersistMs(positionMs, durationMs);
 			if (effectivePos <= 0)
@@ -682,16 +688,21 @@ namespace MediaPlayer
 			}
 
 			using var cmd = new SqliteCommand(@"
-				INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc)
-				VALUES (@FilePath, @PositionMs, @DurationMs, @UpdatedUtc)
+				INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint)
+				VALUES (@FilePath, @PositionMs, @DurationMs, @UpdatedUtc, @Fp)
 				ON CONFLICT(FilePath) DO UPDATE SET
 					PositionMs = excluded.PositionMs,
 					DurationMs = excluded.DurationMs,
-					UpdatedUtc = excluded.UpdatedUtc;", _connection);
+					UpdatedUtc = excluded.UpdatedUtc,
+					ContentFingerprint = CASE
+						WHEN excluded.ContentFingerprint != '' THEN excluded.ContentFingerprint
+						ELSE PlaybackPositions.ContentFingerprint
+					END;", _connection);
 			cmd.Parameters.AddWithValue("@FilePath", filePath);
 			cmd.Parameters.AddWithValue("@PositionMs", effectivePos);
 			cmd.Parameters.AddWithValue("@DurationMs", Math.Max(0L, durationMs));
 			cmd.Parameters.AddWithValue("@UpdatedUtc", DateTime.UtcNow.ToString("O"));
+			cmd.Parameters.AddWithValue("@Fp", NormalizeFingerprint(contentFingerprint));
 			cmd.ExecuteNonQuery();
 		}
 
@@ -730,24 +741,88 @@ namespace MediaPlayer
 			}, CorruptionHandling.Recover);
 		}
 
-		public Task<VideoBookmark?> AddBookmarkAsync(string filePath, string? name, long positionMs)
+		public Task<VideoBookmark?> AddBookmarkAsync(string filePath, string? name, long positionMs, string? contentFingerprint = null)
 		{
 			if (string.IsNullOrWhiteSpace(filePath)) return Task.FromResult<VideoBookmark?>(null);
 			long clampedPos = Math.Max(0L, positionMs);
 			string cleanName = BookmarkHelper.SanitizeName(name, clampedPos);
 			string now = DateTime.UtcNow.ToString("O");
+			string fp = NormalizeFingerprint(contentFingerprint);
 			return RunLockedAsync<VideoBookmark?>("AddBookmark", null, conn =>
 			{
 				using var cmd = new SqliteCommand(
-					"INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc) VALUES (@FilePath, @Name, @PositionMs, @CreatedUtc); SELECT last_insert_rowid();",
+					"INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (@FilePath, @Name, @PositionMs, @CreatedUtc, @Fp); SELECT last_insert_rowid();",
 					conn);
 				cmd.Parameters.AddWithValue("@FilePath", filePath);
 				cmd.Parameters.AddWithValue("@Name", cleanName);
 				cmd.Parameters.AddWithValue("@PositionMs", clampedPos);
 				cmd.Parameters.AddWithValue("@CreatedUtc", now);
+				cmd.Parameters.AddWithValue("@Fp", fp);
 				long id = Convert.ToInt64(cmd.ExecuteScalar());
 				return new VideoBookmark(id, filePath, cleanName, clampedPos, now);
 			}, CorruptionHandling.Recover);
+		}
+
+		/// <summary>
+		/// Backfills <c>ContentFingerprint</c> on legacy schema-v6 rows for <paramref name="filePath"/> and,
+		/// when <paramref name="filePath"/> has no playback position or bookmarks yet, reattaches rows from
+		/// the most recent path sharing <paramref name="contentFingerprint"/>.
+		/// </summary>
+		public Task<bool> ReattachByFingerprintAsync(string filePath, string? contentFingerprint)
+		{
+			string fp = NormalizeFingerprint(contentFingerprint);
+			if (string.IsNullOrWhiteSpace(filePath) || fp.Length == 0) return Task.FromResult(false);
+			return RunLockedAsync("ReattachByFingerprint", false, conn =>
+			{
+				using var txn = conn.BeginTransaction();
+				using (var backfill = new SqliteCommand(@"
+					UPDATE PlaybackPositions SET ContentFingerprint = @Fp WHERE FilePath = @Path AND ContentFingerprint = '';
+					UPDATE Bookmarks SET ContentFingerprint = @Fp WHERE FilePath = @Path AND ContentFingerprint = '';", conn, txn))
+				{
+					backfill.Parameters.AddWithValue("@Fp", fp);
+					backfill.Parameters.AddWithValue("@Path", filePath);
+					backfill.ExecuteNonQuery();
+				}
+
+				bool reattached = ReattachMissingRows(conn, txn, isBookmarks: false, filePath, fp);
+				if (ReattachMissingRows(conn, txn, isBookmarks: true, filePath, fp))
+				{
+					reattached = true;
+				}
+				txn.Commit();
+				return reattached;
+			}, CorruptionHandling.Recover);
+		}
+
+		private static string NormalizeFingerprint(string? contentFingerprint) =>
+			string.IsNullOrWhiteSpace(contentFingerprint) ? string.Empty : contentFingerprint.Trim();
+
+		private static bool ReattachMissingRows(SqliteConnection conn, SqliteTransaction txn, bool isBookmarks, string newPath, string fp)
+		{
+			string existsSql = isBookmarks
+				? "SELECT 1 FROM Bookmarks WHERE FilePath = @Path LIMIT 1;"
+				: "SELECT 1 FROM PlaybackPositions WHERE FilePath = @Path LIMIT 1;";
+			using (var existsCmd = new SqliteCommand(existsSql, conn, txn))
+			{
+				existsCmd.Parameters.AddWithValue("@Path", newPath);
+				if (existsCmd.ExecuteScalar() != null) return false;
+			}
+
+			string findSql = isBookmarks
+				? "SELECT FilePath FROM Bookmarks WHERE ContentFingerprint = @Fp ORDER BY Id DESC LIMIT 1;"
+				: "SELECT FilePath FROM PlaybackPositions WHERE ContentFingerprint = @Fp ORDER BY UpdatedUtc DESC LIMIT 1;";
+			using var findCmd = new SqliteCommand(findSql, conn, txn);
+			findCmd.Parameters.AddWithValue("@Fp", fp);
+			if (findCmd.ExecuteScalar() is not string oldPath || oldPath.Length == 0) return false;
+
+			string moveSql = isBookmarks
+				? "UPDATE Bookmarks SET FilePath = @NewPath WHERE FilePath = @OldPath AND ContentFingerprint = @Fp;"
+				: "UPDATE PlaybackPositions SET FilePath = @NewPath WHERE FilePath = @OldPath AND ContentFingerprint = @Fp;";
+			using var moveCmd = new SqliteCommand(moveSql, conn, txn);
+			moveCmd.Parameters.AddWithValue("@NewPath", newPath);
+			moveCmd.Parameters.AddWithValue("@OldPath", oldPath);
+			moveCmd.Parameters.AddWithValue("@Fp", fp);
+			return moveCmd.ExecuteNonQuery() > 0;
 		}
 
 		public Task<bool> RenameBookmarkAsync(long bookmarkId, string? newName)

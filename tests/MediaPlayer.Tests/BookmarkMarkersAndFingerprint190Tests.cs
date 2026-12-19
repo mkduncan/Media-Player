@@ -1,0 +1,613 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Data.Sqlite;
+using Xunit;
+
+namespace MediaPlayer.Tests
+{
+	[Collection("DiskDatabase")]
+	public sealed class BookmarkMarkersAndFingerprint190Tests
+	{
+		private static string CreateTempDir(string prefix)
+		{
+			var dir = Path.Combine(Path.GetTempPath(), $"mp_190_{prefix}_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(dir);
+			return dir;
+		}
+
+		private static void SafeDeleteDir(string dir)
+		{
+			try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); } catch { }
+		}
+
+		private static bool WaitUntil(Func<bool> predicate, int timeoutMs)
+		{
+			var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+			while (DateTime.UtcNow < deadline)
+			{
+				if (predicate()) return true;
+				Application.DoEvents();
+				Thread.Sleep(25);
+			}
+			return predicate();
+		}
+
+		private static void RunFfmpeg(string ffmpegExe, params string[] args)
+		{
+			var psi = new ProcessStartInfo(ffmpegExe)
+			{
+				UseShellExecute = false,
+				RedirectStandardError = true,
+				RedirectStandardOutput = true,
+				CreateNoWindow = true
+			};
+			foreach (var a in args) psi.ArgumentList.Add(a);
+			using var proc = Process.Start(psi)!;
+			string stderr = proc.StandardError.ReadToEnd();
+			Assert.True(proc.WaitForExit(60_000), "ffmpeg timed out.");
+			Assert.True(proc.ExitCode == 0, $"ffmpeg exited with {proc.ExitCode}: {stderr}");
+		}
+
+		[Fact]
+		public async Task ContentFingerprintHelper_HandlesSmallLargeEqualSizeMovedEmptyMissingAndNonLocal()
+		{
+			Assert.Null(ContentFingerprintHelper.ComputeForFile(null));
+			Assert.Null(ContentFingerprintHelper.ComputeForFile("   "));
+			Assert.Null(ContentFingerprintHelper.ComputeForFile(@"\\server\share\video.mkv"));
+			Assert.Null(ContentFingerprintHelper.ComputeForFile("https://example.com/video.mkv"));
+			Assert.Null(ContentFingerprintHelper.ComputeForFile(Path.Combine(Path.GetTempPath(), $"missing_{Guid.NewGuid():N}.mkv")));
+
+			var dir = CreateTempDir("fp");
+			try
+			{
+				var emptyPath = Path.Combine(dir, "empty.bin");
+				File.WriteAllBytes(emptyPath, Array.Empty<byte>());
+				Assert.Null(ContentFingerprintHelper.ComputeForFile(emptyPath));
+
+				// File smaller than 64 KiB
+				var smallPath = Path.Combine(dir, "small.bin");
+				var smallBytes = new byte[1024];
+				new Random(1).NextBytes(smallBytes);
+				File.WriteAllBytes(smallPath, smallBytes);
+				string? smallFp = ContentFingerprintHelper.ComputeForFile(smallPath);
+				Assert.NotNull(smallFp);
+				Assert.StartsWith("v1:1024:", smallFp, StringComparison.Ordinal);
+
+				// Large file (> 128 KiB) moved & renamed retains identical fingerprint
+				int largeLen = (ContentFingerprintHelper.ChunkSizeBytes * 3) + 123;
+				var dataA = new byte[largeLen];
+				new Random(42).NextBytes(dataA);
+				var fileA = Path.Combine(dir, "a.bin");
+				File.WriteAllBytes(fileA, dataA);
+				string? fpA = await ContentFingerprintHelper.ComputeForFileAsync(fileA);
+				Assert.NotNull(fpA);
+				Assert.StartsWith($"v1:{largeLen}:", fpA, StringComparison.Ordinal);
+
+				var subDir = Path.Combine(dir, "nested");
+				Directory.CreateDirectory(subDir);
+				var movedA = Path.Combine(subDir, "a_renamed.bin");
+				File.Move(fileA, movedA);
+				Assert.Equal(fpA, ContentFingerprintHelper.ComputeForFile(movedA));
+
+				// Equal-sized file differing in first 64 KiB -> different fingerprint
+				var dataDiffHead = (byte[])dataA.Clone();
+				dataDiffHead[ContentFingerprintHelper.ChunkSizeBytes - 1] ^= 0xFF;
+				var fileDiffHead = Path.Combine(dir, "diff_head.bin");
+				File.WriteAllBytes(fileDiffHead, dataDiffHead);
+				Assert.NotEqual(fpA, ContentFingerprintHelper.ComputeForFile(fileDiffHead));
+
+				// Equal-sized file differing in last 64 KiB -> different fingerprint
+				var dataDiffTail = (byte[])dataA.Clone();
+				dataDiffTail[largeLen - ContentFingerprintHelper.ChunkSizeBytes] ^= 0xFF;
+				var fileDiffTail = Path.Combine(dir, "diff_tail.bin");
+				File.WriteAllBytes(fileDiffTail, dataDiffTail);
+				Assert.NotEqual(fpA, ContentFingerprintHelper.ComputeForFile(fileDiffTail));
+
+				// Different size -> different fingerprint
+				var dataLonger = new byte[largeLen + 1];
+				Array.Copy(dataA, dataLonger, largeLen);
+				var fileLonger = Path.Combine(dir, "longer.bin");
+				File.WriteAllBytes(fileLonger, dataLonger);
+				Assert.NotEqual(fpA, ContentFingerprintHelper.ComputeForFile(fileLonger));
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public async Task SchemaV6ToV7Migration_PreservesRows_BackfillsAndReattachesByFingerprint()
+		{
+			var dir = CreateTempDir("mig7");
+			var dbPath = Path.Combine(dir, "playlist.db");
+			try
+			{
+				// Create exact schema v6 database (no ContentFingerprint column).
+				using (var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
+				{
+					conn.Open();
+					using var cmd = conn.CreateCommand();
+					cmd.CommandText = @"
+						CREATE TABLE MediaFiles (FilePath TEXT PRIMARY KEY, Filename TEXT, Directory TEXT, DurationMs INTEGER, LastPlayed TEXT, FaceScanHash TEXT, FaceSubjectsSummary TEXT, Metadata TEXT, InPlaylist INTEGER NOT NULL DEFAULT 1);
+						CREATE TABLE FaceSubjects (SubjectKey TEXT PRIMARY KEY, DisplayName TEXT NOT NULL DEFAULT '', MergedIntoKey TEXT, EmbeddingBlob BLOB, EmbeddingDim INTEGER NOT NULL DEFAULT 0, SampleCount INTEGER NOT NULL DEFAULT 0, IsUserEdited INTEGER NOT NULL DEFAULT 0, AttributesSummary TEXT NOT NULL DEFAULT '', CreatedUtc TEXT NOT NULL, UpdatedUtc TEXT NOT NULL);
+						CREATE TABLE VideoFaceSubjects (FilePath TEXT NOT NULL, LocalSubjectId INTEGER NOT NULL, SubjectKey TEXT NOT NULL, DisplayName TEXT NOT NULL DEFAULT '', EmbeddingBlob BLOB, AppearanceCount INTEGER NOT NULL DEFAULT 0, ScreenTimeMs INTEGER NOT NULL DEFAULT 0, FirstSeenMs INTEGER NOT NULL DEFAULT 0, LastSeenMs INTEGER NOT NULL DEFAULT 0, EstimatedAge INTEGER, AgeMin INTEGER, AgeMax INTEGER, AgeBucket TEXT NOT NULL DEFAULT '', AgeConfidence REAL NOT NULL DEFAULT 0, AgeUncertain INTEGER NOT NULL DEFAULT 0, Gender TEXT NOT NULL DEFAULT '', GenderConfidence REAL NOT NULL DEFAULT 0, GenderUncertain INTEGER NOT NULL DEFAULT 0, Race TEXT NOT NULL DEFAULT '', RaceConfidence REAL NOT NULL DEFAULT 0, RaceUncertain INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (FilePath, LocalSubjectId));
+						CREATE TABLE PlaybackPositions (FilePath TEXT PRIMARY KEY, PositionMs INTEGER NOT NULL DEFAULT 0, DurationMs INTEGER NOT NULL DEFAULT 0, UpdatedUtc TEXT NOT NULL);
+						CREATE TABLE Bookmarks (Id INTEGER PRIMARY KEY AUTOINCREMENT, FilePath TEXT NOT NULL, Name TEXT NOT NULL, PositionMs INTEGER NOT NULL DEFAULT 0, CreatedUtc TEXT NOT NULL);
+						INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc) VALUES ('C:\v\legacy.mkv', 45000, 120000, '2026-12-18T00:00:00Z');
+						INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc) VALUES ('C:\v\legacy.mkv', 'LegacyMark', 15000, '2026-12-18T00:00:00Z');
+						PRAGMA user_version = 6;";
+					cmd.ExecuteNonQuery();
+				}
+
+				using var db = new PlaylistDatabase(dbPath);
+				Assert.Equal(7, PlaylistDatabase.CurrentSchemaVersion);
+				Assert.Equal(7, db.GetSchemaVersion());
+				Assert.Equal(45_000L, await db.GetPlaybackPositionAsync(@"C:\v\legacy.mkv"));
+				var legacyMarks = await db.GetBookmarksAsync(@"C:\v\legacy.mkv");
+				Assert.Single(legacyMarks);
+				Assert.Equal("LegacyMark", legacyMarks[0].Name);
+
+				// Guards for blank/null inputs and non-matching fingerprint
+				Assert.False(await db.ReattachByFingerprintAsync("", "v1:1:aa"));
+				Assert.False(await db.ReattachByFingerprintAsync(@"C:\v\x.mkv", null));
+				Assert.False(await db.ReattachByFingerprintAsync(@"C:\v\x.mkv", "   "));
+				Assert.False(await db.ReattachByFingerprintAsync(@"C:\v\x.mkv", "v1:1:unknown"));
+
+				// Backfill legacy empty ContentFingerprint on existing path (returns false since no path moved)
+				Assert.False(await db.ReattachByFingerprintAsync(@"C:\v\legacy.mkv", "  v1:999:legacyfp  "));
+
+				// Reattach legacy rows when file moves to new path (trimmed fingerprint)
+				Assert.True(await db.ReattachByFingerprintAsync(@"D:\moved\legacy2.mkv", "v1:999:legacyfp"));
+				Assert.Equal(45_000L, await db.GetPlaybackPositionAsync(@"D:\moved\legacy2.mkv"));
+				var movedMarks = await db.GetBookmarksAsync(@"D:\moved\legacy2.mkv");
+				Assert.Single(movedMarks);
+				Assert.Equal("LegacyMark", movedMarks[0].Name);
+				Assert.Equal(0L, await db.GetPlaybackPositionAsync(@"C:\v\legacy.mkv"));
+				Assert.Empty(await db.GetBookmarksAsync(@"C:\v\legacy.mkv"));
+
+				// Second call on already-present path does not move anything
+				Assert.False(await db.ReattachByFingerprintAsync(@"D:\moved\legacy2.mkv", "v1:999:legacyfp"));
+
+				// Saving position with empty fingerprint preserves existing fingerprint; saving with new replaces it
+				await db.SavePlaybackPositionAsync(@"D:\moved\legacy2.mkv", 50_000, 120_000, null);
+				Assert.True(await db.ReattachByFingerprintAsync(@"D:\moved\legacy3.mkv", "v1:999:legacyfp"));
+				Assert.Equal(50_000L, await db.GetPlaybackPositionAsync(@"D:\moved\legacy3.mkv"));
+
+				db.SavePlaybackPositionSync(@"D:\moved\legacy3.mkv", 55_000, 120_000, "v1:999:updatedfp");
+				Assert.True(await db.ReattachByFingerprintAsync(@"D:\moved\legacy4.mkv", "v1:999:updatedfp"));
+				Assert.Equal(55_000L, await db.GetPlaybackPositionAsync(@"D:\moved\legacy4.mkv"));
+
+				// Bookmark-only reattachment (no playback position) + unrelated fingerprint isolation
+				await db.AddBookmarkAsync(@"C:\v\onlybm.mkv", "Only", 12_000, "v1:500:bmfp");
+				await db.AddBookmarkAsync(@"C:\v\other.mkv", "Other", 22_000, "v1:500:otherfp");
+				Assert.True(await db.ReattachByFingerprintAsync(@"C:\v\onlybm_moved.mkv", "v1:500:bmfp"));
+				Assert.Single(await db.GetBookmarksAsync(@"C:\v\onlybm_moved.mkv"));
+				Assert.Equal("Other", (await db.GetBookmarksAsync(@"C:\v\other.mkv"))[0].Name);
+
+				// Position-only reattachment (no bookmarks) and error-log path on closed DB
+				await db.SavePlaybackPositionAsync(@"C:\v\onlypos.mkv", 33_000, 120_000, "v1:600:posfp");
+				Assert.True(await db.ReattachByFingerprintAsync(@"C:\v\onlypos_moved.mkv", "v1:600:posfp"));
+				Assert.Equal(33_000L, await db.GetPlaybackPositionAsync(@"C:\v\onlypos_moved.mkv"));
+				Assert.Empty(await db.GetBookmarksAsync(@"C:\v\onlypos_moved.mkv"));
+
+				// Path with its own existing bookmark is NOT overwritten by another path with same fingerprint
+				await db.AddBookmarkAsync(@"C:\v\own.mkv", "OwnMark", 8_000, "v1:500:bmfp");
+				Assert.False(await db.ReattachByFingerprintAsync(@"C:\v\own.mkv", "v1:500:bmfp"));
+				Assert.Single(await db.GetBookmarksAsync(@"C:\v\own.mkv"));
+				Assert.Equal("OwnMark", (await db.GetBookmarksAsync(@"C:\v\own.mkv"))[0].Name);
+
+				// Indexes exist
+				using (var checkConn = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
+				{
+					checkConn.Open();
+					using var idxCmd = checkConn.CreateCommand();
+					idxCmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_playbackpos_fp','idx_bookmarks_fp');";
+					Assert.Equal(2L, (long)idxCmd.ExecuteScalar()!);
+				}
+			}
+			finally
+			{
+				SqliteConnection.ClearAllPools();
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public void SeekTrackBar_DrawsBookmarkTicksInEveryThemeAndHighContrast_AndShowsTooltip()
+		{
+			var marks = new[]
+			{
+				new VideoBookmark(1, @"C:\v\a.mkv", "Intro", 20_000, "2026-12-18T00:00:00Z"),
+				new VideoBookmark(2, @"C:\v\a.mkv", "Climax", 80_000, "2026-12-18T00:00:00Z")
+			};
+
+			StaTestHelper.Run(() =>
+			{
+				var themes = Enum.GetValues<UITheme>()
+					.Select(t => ThemeManager.GetThemeColors(t))
+					.Append(ThemeManager.ResolveThemeColors(Enum.GetValues<UITheme>()[0], highContrast: true, new SystemColorPalette(
+						Window: Color.Black,
+						WindowText: Color.White,
+						Control: Color.Black,
+						ControlText: Color.White,
+						Highlight: Color.FromArgb(26, 235, 255),
+						HighlightText: Color.Black,
+						GrayText: Color.FromArgb(63, 242, 63),
+						HotTrack: Color.Yellow,
+						Menu: Color.Black,
+						MenuText: Color.White,
+						ButtonFace: Color.Black,
+						ButtonHighlight: Color.White)))
+					.ToList();
+
+				foreach (var theme in themes)
+				{
+					using var host = new Form { Size = new Size(460, 120), StartPosition = FormStartPosition.Manual, Location = new Point(-2000, -2000) };
+					using var bar = new SeekTrackBar
+					{
+						Minimum = 0,
+						Maximum = Constants.SeekBarMaxValue,
+						TickStyle = TickStyle.None,
+						Value = 0,
+						Location = new Point(10, 10),
+						Size = new Size(400, 36)
+					};
+					bar.ApplyTheme(theme);
+					host.Controls.Add(bar);
+					host.Show();
+					Application.DoEvents();
+
+					// No markers -> empty tooltip, null hit-test
+					Assert.Equal(0, bar.BookmarkMarkerCountForTests);
+					Assert.Null(bar.GetMarkerClientX(20_000));
+					Assert.Null(bar.HitTestBookmarkMarker(100));
+
+					using var withoutBmp = new Bitmap(bar.Width, bar.Height);
+					bar.DrawToBitmap(withoutBmp, new Rectangle(Point.Empty, bar.Size));
+
+					bar.SetBookmarkMarkers(marks, 100_000);
+					Application.DoEvents();
+					Assert.Equal(2, bar.BookmarkMarkerCountForTests);
+
+					int? x1 = bar.GetMarkerClientX(20_000);
+					int? x2 = bar.GetMarkerClientX(80_000);
+					Assert.True(x1.HasValue && x2.HasValue && x2.Value > x1.Value + 100);
+
+					// Marker contrast check for every standard theme
+					var markerColor = bar.ResolveMarkerColor();
+					if (!theme.IsHighContrast)
+					{
+						Assert.True(ThemeManager.ContrastRatio(markerColor, theme.ControlBackground) >= 3.0,
+							$"Marker color contrast below 3.0:1 for theme.");
+					}
+					else
+					{
+						Assert.Equal(theme.Highlight.ToArgb(), markerColor.ToArgb());
+					}
+
+					using var withBmp = new Bitmap(bar.Width, bar.Height);
+					bar.DrawToBitmap(withBmp, new Rectangle(Point.Empty, bar.Size));
+
+					// Verify pixels changed at both marker X columns
+					foreach (int mx in new[] { x1.Value, x2.Value })
+					{
+						int changedPixels = 0;
+						for (int dx = -2; dx <= 2; dx++)
+						{
+							int px = Math.Clamp(mx + dx, 0, bar.Width - 1);
+							for (int py = 0; py < bar.Height; py++)
+							{
+								if (withoutBmp.GetPixel(px, py).ToArgb() != withBmp.GetPixel(px, py).ToArgb())
+								{
+									changedPixels++;
+								}
+							}
+						}
+						Assert.True(changedPixels >= 4, $"Expected rendered bookmark tick pixels near x={mx}, found {changedPixels}.");
+					}
+
+					// Tooltip hit-test & hover clearing
+					var hit1 = bar.UpdateMarkerHoverForTests(x1.Value);
+					Assert.Equal("Intro (00:20)", hit1);
+					Assert.Equal("Intro (00:20)", bar.ActiveMarkerTooltipForTests);
+					Assert.Equal("Climax (01:20)", bar.UpdateMarkerHoverForTests(x2.Value));
+					Assert.Null(bar.UpdateMarkerHoverForTests((x1.Value + x2.Value) / 2));
+					Assert.Null(bar.ActiveMarkerTooltipForTests);
+
+					// Clearing markers works
+					bar.SetBookmarkMarkers(Array.Empty<VideoBookmark>(), 0);
+					Assert.Equal(0, bar.BookmarkMarkerCountForTests);
+					host.Close();
+				}
+			});
+		}
+
+		[Fact]
+		public void BookmarkNavigation_FindAdjacent_MenuItems_AndF2Keys_Work()
+		{
+			var marks = new[]
+			{
+				new VideoBookmark(1, @"C:\v\a.mkv", "One", 5_000, "2026-12-18T00:00:00Z"),
+				new VideoBookmark(2, @"C:\v\a.mkv", "Two", 15_000, "2026-12-18T00:00:00Z"),
+				new VideoBookmark(3, @"C:\v\a.mkv", "Three", 30_000, "2026-12-18T00:00:00Z")
+			};
+			Assert.Null(BookmarkHelper.FindAdjacent(null, 0, true));
+			Assert.Null(BookmarkHelper.FindAdjacent(Array.Empty<VideoBookmark>(), 0, false));
+			Assert.Equal("One", BookmarkHelper.FindAdjacent(marks, 0, true)?.Name);
+			Assert.Equal("Two", BookmarkHelper.FindAdjacent(marks, 5_000, true)?.Name);
+			Assert.Equal("Three", BookmarkHelper.FindAdjacent(marks, 15_200, true)?.Name);
+			Assert.Null(BookmarkHelper.FindAdjacent(marks, 30_000, true));
+			Assert.Equal("Two", BookmarkHelper.FindAdjacent(marks, 30_000, false)?.Name);
+			Assert.Equal("Two", BookmarkHelper.FindAdjacent(marks, 20_000, false)?.Name);
+			Assert.Equal("One", BookmarkHelper.FindAdjacent(marks, 15_200, false)?.Name);
+			Assert.Null(BookmarkHelper.FindAdjacent(marks, 5_000, false));
+			Assert.Null(BookmarkHelper.FindAdjacent(marks, 5_400, false));
+
+			Assert.Contains(MainForm.KeyboardShortcuts, s => s.Keys == "F2" && s.Action.Contains("Next bookmark", StringComparison.OrdinalIgnoreCase));
+			Assert.Contains(MainForm.KeyboardShortcuts, s => s.Keys == "Shift+F2" && s.Action.Contains("Previous bookmark", StringComparison.OrdinalIgnoreCase));
+
+			var dir = CreateTempDir("nav");
+			try
+			{
+				using var scope = AppPaths.OverrideDataDirectoryForTests(dir);
+				using var db = new PlaylistDatabase(Path.Combine(dir, "playlist.db"));
+				StaTestHelper.Run(() =>
+				{
+					using var backend = new FakePlaybackBackend { Length = 60_000 };
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+					form.AttachPlaylistDatabaseForTests(db);
+					form.SkipFileExistenceCheckForTests = true;
+					form.Show();
+					try
+					{
+						var clip = new VideoFileInfo { FilePath = @"C:\v\a.mkv", Filename = "a.mkv", Directory = @"C:\v", DurationMs = 60_000 };
+						form.SetPlaylistForTests(new[] { clip });
+						StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+						backend.Time = 0;
+
+						// Ensure menu items exist with accessible names
+						form.BookmarksMenuForTests.ShowDropDown();
+						var items = form.BookmarksMenuForTests.DropDownItems.OfType<ToolStripMenuItem>().ToList();
+						var nextItem = Assert.Single(items, i => i.AccessibleName == "Next Bookmark");
+						var prevItem = Assert.Single(items, i => i.AccessibleName == "Previous Bookmark");
+						Assert.False(nextItem.Enabled);
+						Assert.False(prevItem.Enabled);
+						form.BookmarksMenuForTests.HideDropDown();
+
+						// No bookmarks status
+						StaTestHelper.WaitPumping(form.NextBookmarkForTestsAsync());
+						Assert.Contains("No bookmarks", form.StatusLabelForTests.Text ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+						// Add bookmarks -> markers appear, menu enabled, F2/Shift+F2 navigate
+						Assert.NotNull(StaTestHelper.WaitPumping(form.AddBookmarkForTestsAsync("One", 5_000)));
+						Assert.NotNull(StaTestHelper.WaitPumping(form.AddBookmarkForTestsAsync("Two", 20_000)));
+						Assert.Equal(2, form.SeekBarForTests.BookmarkMarkerCountForTests);
+
+						form.BookmarksMenuForTests.ShowDropDown();
+						items = form.BookmarksMenuForTests.DropDownItems.OfType<ToolStripMenuItem>().ToList();
+						Assert.True(items.Single(i => i.AccessibleName == "Next Bookmark").Enabled);
+						Assert.True(items.Single(i => i.AccessibleName == "Previous Bookmark").Enabled);
+						form.BookmarksMenuForTests.HideDropDown();
+
+						var f2 = new KeyEventArgs(Keys.F2);
+						form.InvokeKeyDownForTests(f2);
+						Assert.True(f2.Handled);
+						Assert.True(WaitUntil(() => backend.Time == 5_000, 3_000));
+
+						StaTestHelper.WaitPumping(form.NextBookmarkForTestsAsync());
+						Assert.Equal(20_000, backend.Time);
+
+						StaTestHelper.WaitPumping(form.NextBookmarkForTestsAsync());
+						Assert.Contains("No next bookmark", form.StatusLabelForTests.Text ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+						var shiftF2 = new KeyEventArgs(Keys.Shift | Keys.F2);
+						form.InvokeKeyDownForTests(shiftF2);
+						Assert.True(shiftF2.Handled);
+						Assert.True(WaitUntil(() => backend.Time == 5_000, 3_000));
+
+						StaTestHelper.WaitPumping(form.PreviousBookmarkForTestsAsync());
+						Assert.Contains("No previous bookmark", form.StatusLabelForTests.Text ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+						// Stop clears markers
+						StaTestHelper.WaitPumping(form.StopPlaybackForTestsAsync());
+						Assert.Equal(0, form.SeekBarForTests.BookmarkMarkerCountForTests);
+					}
+					finally
+					{
+						if (!form.IsDisposed) form.Close();
+						Application.DoEvents();
+					}
+				});
+			}
+			finally
+			{
+				SqliteConnection.ClearAllPools();
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public async Task LibVlcPlayback_RenamedAndMovedClip_KeepsBookmarksAndResume_AndEqualSizeDifferentFileDoesNotShare()
+		{
+			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();
+			Assert.False(string.IsNullOrWhiteSpace(ffmpegExe), "ffmpeg.exe must be available on PATH.");
+
+			var dir = CreateTempDir("rename_live");
+			var dataDir = Path.Combine(dir, "data");
+			Directory.CreateDirectory(dataDir);
+			var origClip = Path.Combine(dir, "original.mkv");
+			var otherClip = Path.Combine(dir, "other_same_size.mkv");
+			try
+			{
+				RunFfmpeg(ffmpegExe!,
+					"-y", "-hide_banner", "-loglevel", "error",
+					"-f", "lavfi", "-i", "testsrc=size=320x240:rate=5:duration=20",
+					"-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+					"-c:v", "libx264", "-preset", "ultrafast", "-g", "5", "-b:v", "120k", "-pix_fmt", "yuv420p",
+					"-c:a", "aac", "-shortest",
+					origClip);
+				RunFfmpeg(ffmpegExe!,
+					"-y", "-hide_banner", "-loglevel", "error",
+					"-f", "lavfi", "-i", "smptebars=size=320x240:rate=5:duration=20",
+					"-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+					"-c:v", "libx264", "-preset", "ultrafast", "-g", "5", "-b:v", "120k", "-pix_fmt", "yuv420p",
+					"-c:a", "aac", "-shortest",
+					otherClip);
+
+				// Pad both with trailing zero bytes to an identical length > 128 KiB so both clips
+				// have exact equal byte size while differing in their first and last 64 KiB.
+				long targetLen = Math.Max(Math.Max(new FileInfo(origClip).Length, new FileInfo(otherClip).Length), 200_000L) + 16;
+				static void PadTo(string path, long len, byte fill)
+				{
+					long cur = new FileInfo(path).Length;
+					if (cur >= len) return;
+					using var fs = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.None);
+					var pad = new byte[len - cur];
+					if (fill != 0) Array.Fill(pad, fill);
+					fs.Write(pad, 0, pad.Length);
+				}
+				PadTo(origClip, targetLen, 0x00);
+				PadTo(otherClip, targetLen, 0x00);
+
+				Assert.Equal(targetLen, new FileInfo(origClip).Length);
+				Assert.Equal(targetLen, new FileInfo(otherClip).Length);
+
+				string? origFp = ContentFingerprintHelper.ComputeForFile(origClip);
+				string? otherFp = ContentFingerprintHelper.ComputeForFile(otherClip);
+				Assert.NotNull(origFp);
+				Assert.NotNull(otherFp);
+				Assert.NotEqual(origFp, otherFp);
+
+				using var scope = AppPaths.OverrideDataDirectoryForTests(dataDir);
+
+				// Session 1: play original clip, add 2 bookmarks, seek to 10 s, close so resume position persists.
+				StaTestHelper.Run(() =>
+				{
+					using var form = new MainForm();
+					form.Show();
+					try
+					{
+						Assert.True(WaitUntil(() => !form.IsDisposed && form.IsReady, 60_000));
+						form.SetPlaylistForTests(new[]
+						{
+							new VideoFileInfo { FilePath = origClip, Filename = "original.mkv", Directory = dir, DurationMs = 20_000 }
+						});
+						StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+						var backend = form.PlaybackBackendForTests!;
+						backend.Volume = 0;
+						Assert.True(WaitUntil(() => backend.IsPlaying, 15_000));
+
+						Assert.NotNull(StaTestHelper.WaitPumping(form.AddBookmarkForTestsAsync("Opening", 3_000)));
+						Assert.NotNull(StaTestHelper.WaitPumping(form.AddBookmarkForTestsAsync("Finale", 15_000)));
+
+						backend.Time = 10_000;
+						Assert.True(WaitUntil(() => backend.Time >= 8_500 && backend.Time <= 13_500, 5_000),
+							$"Failed to seek to 10 s before saving resume position (time={backend.Time}).");
+						Thread.Sleep(250);
+						Application.DoEvents();
+					}
+					finally
+					{
+						if (!form.IsDisposed) form.Close();
+						Application.DoEvents();
+					}
+				});
+
+				// Move and rename original clip into a new subfolder.
+				var movedDir = Path.Combine(dir, "relocated");
+				Directory.CreateDirectory(movedDir);
+				var movedClip = Path.Combine(movedDir, "renamed_video.mkv");
+				File.Move(origClip, movedClip);
+				Assert.Equal(origFp, ContentFingerprintHelper.ComputeForFile(movedClip));
+
+				// Session 2: open moved & renamed clip -> reattaches both bookmarks and resume position.
+				StaTestHelper.Run(() =>
+				{
+					using var form = new MainForm();
+					form.Show();
+					try
+					{
+						Assert.True(WaitUntil(() => !form.IsDisposed && form.IsReady, 60_000));
+						form.SetPlaylistForTests(new[]
+						{
+							new VideoFileInfo { FilePath = movedClip, Filename = "renamed_video.mkv", Directory = movedDir, DurationMs = 20_000 }
+						});
+						StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+						var backend = form.PlaybackBackendForTests!;
+						backend.Volume = 0;
+						Assert.True(WaitUntil(() => backend.IsPlaying && form.ActiveFileBookmarksForTests.Count == 2, 15_000),
+							$"Expected 2 reattached bookmarks after move/rename, got {form.ActiveFileBookmarksForTests.Count}.");
+
+						var marks = form.ActiveFileBookmarksForTests.ToList();
+						Assert.Equal("Opening", marks[0].Name);
+						Assert.Equal(3_000L, marks[0].PositionMs);
+						Assert.Equal("Finale", marks[1].Name);
+						Assert.Equal(15_000L, marks[1].PositionMs);
+						Assert.True(WaitUntil(() => form.SeekBarForTests.BookmarkMarkerCountForTests == 2, 5_000));
+
+						Assert.True(WaitUntil(() => backend.Time >= 7_000 && backend.Time <= 15_000, 8_000),
+							$"Expected resumed playback near 10 s after move/rename, got {backend.Time} ms.");
+					}
+					finally
+					{
+						if (!form.IsDisposed) form.Close();
+						Application.DoEvents();
+					}
+				});
+
+				// Session 3: equal-sized different clip shares neither bookmarks nor resume position.
+				StaTestHelper.Run(() =>
+				{
+					using var form = new MainForm();
+					form.Show();
+					try
+					{
+						Assert.True(WaitUntil(() => !form.IsDisposed && form.IsReady, 60_000));
+						form.SetPlaylistForTests(new[]
+						{
+							new VideoFileInfo { FilePath = otherClip, Filename = "other_same_size.mkv", Directory = dir, DurationMs = 20_000 }
+						});
+						StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+						var backend = form.PlaybackBackendForTests!;
+						backend.Volume = 0;
+						Assert.True(WaitUntil(() => backend.IsPlaying, 15_000));
+						Thread.Sleep(500);
+						Application.DoEvents();
+
+						Assert.Empty(form.ActiveFileBookmarksForTests);
+						Assert.Equal(0, form.SeekBarForTests.BookmarkMarkerCountForTests);
+						Assert.True(backend.Time < 5_000, $"Equal-sized different clip unexpectedly resumed at {backend.Time} ms.");
+					}
+					finally
+					{
+						if (!form.IsDisposed) form.Close();
+						Application.DoEvents();
+					}
+				});
+
+				// Confirm movedClip still has its rows in playlist.db and otherClip has none.
+				using (var db = new PlaylistDatabase(Path.Combine(dataDir, "playlist.db")))
+				{
+					var movedMarks = await db.GetBookmarksAsync(movedClip);
+					Assert.Equal(2, movedMarks.Count);
+					Assert.Empty(await db.GetBookmarksAsync(otherClip));
+					Assert.Equal(0L, await db.GetPlaybackPositionAsync(otherClip));
+				}
+			}
+			finally
+			{
+				SqliteConnection.ClearAllPools();
+				SafeDeleteDir(dir);
+			}
+		}
+	}
+}

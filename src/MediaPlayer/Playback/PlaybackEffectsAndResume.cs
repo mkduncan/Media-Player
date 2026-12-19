@@ -1,5 +1,10 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace MediaPlayer
 {
@@ -38,6 +43,109 @@ namespace MediaPlayer
 
 		public static string FormatMenuLabel(VideoBookmark bookmark) =>
 			$"{VideoFileInfo.FormatTime(Math.Max(0L, bookmark.PositionMs))} — {bookmark.Name}";
+
+		public static string FormatTooltipLabel(VideoBookmark bookmark) =>
+			$"{bookmark.Name} ({VideoFileInfo.FormatTime(Math.Max(0L, bookmark.PositionMs))})";
+
+		/// <summary>Returns the next or previous bookmark relative to <paramref name="currentPositionMs"/>,
+		/// skipping the bookmark the player is already sitting on within <paramref name="toleranceMs"/>.</summary>
+		public static VideoBookmark? FindAdjacent(
+			IReadOnlyList<VideoBookmark>? sortedBookmarks,
+			long currentPositionMs,
+			bool forward,
+			long toleranceMs = 500)
+		{
+			if (sortedBookmarks == null || sortedBookmarks.Count == 0) return null;
+			long tol = Math.Max(0L, toleranceMs);
+			if (forward)
+			{
+				long threshold = currentPositionMs > long.MaxValue - tol ? long.MaxValue : currentPositionMs + tol;
+				for (int i = 0; i < sortedBookmarks.Count; i++)
+				{
+					if (sortedBookmarks[i].PositionMs > threshold) return sortedBookmarks[i];
+				}
+				return null;
+			}
+
+			long backThreshold = currentPositionMs - tol;
+			for (int i = sortedBookmarks.Count - 1; i >= 0; i--)
+			{
+				if (sortedBookmarks[i].PositionMs < backThreshold) return sortedBookmarks[i];
+			}
+			return null;
+		}
+	}
+
+	/// <summary>
+	/// Computes a lightweight local-file content fingerprint from the exact file size plus
+	/// the SHA-256 digest of its first and last 64 KiB, allowing bookmarks and resume positions
+	/// to follow a moved or renamed video without hashing multi-gigabyte files.
+	/// </summary>
+	public static class ContentFingerprintHelper
+	{
+		public const int ChunkSizeBytes = 64 * 1024;
+
+		public static string? ComputeForFile(string? filePath)
+		{
+			if (string.IsNullOrWhiteSpace(filePath) || !PathValidator.TryGetLocalFilePath(filePath, out var normalized))
+			{
+				return null;
+			}
+
+			try
+			{
+				using var stream = new FileStream(
+					normalized,
+					FileMode.Open,
+					FileAccess.Read,
+					FileShare.ReadWrite | FileShare.Delete,
+					8192,
+					FileOptions.None);
+				long length = stream.Length;
+				if (length <= 0) return null;
+
+				int chunkLen = (int)Math.Min(ChunkSizeBytes, length);
+				var buffer = new byte[chunkLen];
+				using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+
+				Span<byte> lenBytes = stackalloc byte[8];
+				BinaryPrimitives.WriteInt64LittleEndian(lenBytes, length);
+				hasher.AppendData(lenBytes);
+
+				if (!TryReadChunk(stream, buffer, chunkLen)) return null;
+				hasher.AppendData(buffer, 0, chunkLen);
+
+				if (length > ChunkSizeBytes)
+				{
+					stream.Seek(length - chunkLen, SeekOrigin.Begin);
+					if (!TryReadChunk(stream, buffer, chunkLen)) return null;
+				}
+				hasher.AppendData(buffer, 0, chunkLen);
+
+				var hash = hasher.GetHashAndReset();
+				return $"v1:{length}:{Convert.ToHexString(hash).ToLowerInvariant()}";
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+			{
+				Logger.Log(Logger.Level.Debug, $"Content fingerprint skipped for '{normalized}': {ex.Message}");
+				return null;
+			}
+		}
+
+		public static Task<string?> ComputeForFileAsync(string? filePath, CancellationToken cancellationToken = default) =>
+			Task.Run(() => ComputeForFile(filePath), cancellationToken);
+
+		private static bool TryReadChunk(Stream stream, byte[] buffer, int count)
+		{
+			int offset = 0;
+			while (offset < count)
+			{
+				int read = stream.Read(buffer, offset, count - offset);
+				if (read <= 0) return false;
+				offset += read;
+			}
+			return true;
+		}
 	}
 
 	public sealed record EqualizerPresetInfo(uint Index, string Name, float PreampDb, float[] BandGainsDb);

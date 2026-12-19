@@ -4,6 +4,14 @@ This document records clean-profile UI-Automation-scripted and live-application 
 
 ---
 
+## Automated CI & Release Clean-Profile UI Automation Check (`windows-2025`, `v1.8.1` tag `06150bc`) — 2026-12-19
+
+- **Script:** [`tools/Test-CleanProfileUia.ps1`](../tools/Test-CleanProfileUia.ps1) executed inside `Publish and smoke-test win-x64` (`windows-2025`) of `v1.8.1` tagged-commit `main` push CI https://github.com/mkduncan/Media-Player/actions/runs/50415941640 (Job `155558574739`) and Release https://github.com/mkduncan/Media-Player/actions/runs/50420012360 (Job `155567671819`, against extracted `MediaPlayer-1.8.1-win-x64.zip`).
+- **Sessions 1–4:** All four sessions reported deterministic `UIA_CHECKED=18`, `UIA_EXCLUDED=4` (Sessions 2 and 4 stop playback and settle `Seek` at `0` before auditing), `UIA_UNNAMED=0`, `FOCUS_VERIFIED=18`, `FOCUS_TOTAL=18`, `USER_VER=6`, `SETTINGS_VER=9`, `PIC_SOUND_UIA=22`, `PIC_SOUND_FOCUS=22` (including `Tab` to `Crop preset`, `Zoom to fill`, and `Deinterlace mode`), matching the `10/10` dispatched CI determinism runs on PR #44 (`3ba8426`).
+- **Result:** **`ALL_UIA_CHECKS_PASSED=True`**.
+
+---
+
 ## Automated CI & Release Clean-Profile UI Automation Check (`windows-2025`, `v1.8.0` tag `a26a6ef`) — 2026-12-18
 
 - **Script:** [`tools/Test-CleanProfileUia.ps1`](../tools/Test-CleanProfileUia.ps1) executed inside `Publish and smoke-test win-x64` (`windows-2025`) of `v1.8.0` tagged-commit `main` push CI https://github.com/mkduncan/Media-Player/actions/runs/50320647818 (Job `155229603575`) and Release https://github.com/mkduncan/Media-Player/actions/runs/50327461706 (Job `155246029323`, against extracted `MediaPlayer-1.8.0-win-x64.zip`).
