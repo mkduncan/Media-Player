@@ -1816,7 +1816,7 @@ namespace MediaPlayer
 
 		private void SyncSeekBarBookmarkMarkers()
 		{
-			if (_seekBar == null) return;
+			if (_seekBar == null || _isStoppingMedia) return;
 			long dur = GetPlaybackLengthMs();
 			if (dur <= 0) dur = _lastKnownDurationMs;
 			_seekBar.SetBookmarkMarkers(_activeFileBookmarks, dur);

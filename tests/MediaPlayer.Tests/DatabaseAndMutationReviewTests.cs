@@ -1109,6 +1109,7 @@ namespace MediaPlayer.Tests
 					Assert.False(await errDb.RenameBookmarkAsync(1, "B2"));
 					Assert.False(await errDb.DeleteBookmarkAsync(1));
 					Assert.Equal(0, await errDb.ClearAllBookmarksAsync());
+					Assert.False(await errDb.ReattachByFingerprintAsync(@"C:\v\err.mkv", "v1:1:aa"));
 					Assert.Single(await errDb.ResolveAndSaveVideoSubjectsAsync(@"C:\v\z.mp4", new[] { new ClassifiedFaceSubject { SubjectId = 1 } }, false));
 					Assert.Empty(await errDb.GetVideoFaceSubjectsAsync(@"C:\v\z.mp4"));
 					Assert.Empty(await errDb.GetAllFaceSubjectsAsync());
@@ -1209,6 +1210,7 @@ namespace MediaPlayer.Tests
 					"RenameBookmark failed:",
 					"DeleteBookmark failed:",
 					"ClearAllBookmarks failed:",
+					"ReattachByFingerprint failed:",
 					"ResolveAndSaveVideoSubjects failed:",
 					"GetVideoFaceSubjects failed:",
 					"GetAllFaceSubjects failed:",

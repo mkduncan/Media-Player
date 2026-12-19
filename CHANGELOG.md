@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-19
+
+### Added
+- **Seek-bar bookmark markers & tooltips (`SeekTrackBar.cs`, `MainForm.Playback.cs`, `MainForm.Misc.cs`, zero new dependencies):**
+  - Draws theme-aware vertical tick markers on the native `Seek` trackbar (`WM_PAINT` / `WM_PRINTCLIENT`, aligned via `TBM_GETCHANNELRECT` / `TBM_GETTHUMBRECT`) without adding child UIA controls, keeping `UIA_CHECKED=18` and `UIA_EXCLUDED=4` unchanged.
+  - Enforces WCAG `>= 3.0:1` contrast against `ControlBackground` in every standard theme (via `ThemeManager.EnsureContrast`) and uses `SystemColors` `Highlight` (falling back to `Foreground`) in High Contrast mode.
+  - Displays a hover tooltip containing the bookmark's name and timestamp (hidden automatically during seek dragging); markers sync when bookmarks change, duration resolves, playback stops, or cache is cleared.
+- **Next / previous bookmark navigation (`PlaybackEffectsAndResume.cs`, `MainForm.Playback.cs`, `MainForm.Help.cs`):**
+  - Added **Next Bookmark** (`F2`) and **Previous Bookmark** (`Shift+F2`) inside **Playback > Bookmarks** with accessible names (enabled when active media has at least one bookmark), handled via `BookmarkHelper.FindAdjacent` (with 500 ms tolerance so stepping never stalls on the current bookmark), and listed in the `F1` Keyboard Shortcuts dialog and `README.md` (`38` shortcuts total).
+  - Updated `tools/Test-CleanProfileUia.ps1` Session 1 (`USER_VER=7`, `Next Bookmark` / `Previous Bookmark` disabled when idle) and Session 4 (adds two bookmarks at separate timestamps, verifies all four `Bookmarks` submenu items, and exercises `Shift+F2` and `F2` via keyboard while verifying the elapsed-time label updates to each bookmark).
+- **Bookmarks & resume positions that survive moves and renames (`ContentFingerprintHelper`, `PlaylistDatabase.cs`, `MainForm.Playback.cs`, `user_version = 7`):**
+  - Added `ContentFingerprintHelper` computing `v1:<size>:<sha256>` from the exact file byte length plus the SHA-256 digest of the first and last 64 KiB on a background thread (local paths only via `PathValidator`).
+  - Migrated `playlist.db` from `user_version = 6` to `7` (adding indexed `ContentFingerprint` columns to `PlaybackPositions` and `Bookmarks` while preserving existing rows).
+  - `PlaylistDatabase.ReattachByFingerprintAsync` backfills fingerprints on legacy `v6` rows and, when a newly opened path has no saved position or bookmarks yet, reattaches rows from the most recent path sharing the same fingerprint without overwriting a path that already has its own entries or sharing entries between distinct equal-sized files.
+
 ## [1.8.1] - 2026-12-18
 
 Maintenance release containing record corrections, deterministic UI Automation, strengthened effect-checking tests (and the bugs they uncovered), and playlist I/O / database mutation-score improvements. No new features or dependencies.
@@ -239,7 +254,8 @@ Initial public release of Media Player.
 - **Desktop integration, theming, and accessibility**: single-instance per-user named pipe forwarding, `MEDIAPLAYER_DATA_DIR` storage override, five themes (Dark, Light, Cyberpunk, Retro, Frost) with matching Windows title bars, menus, scroll bars, headers, and DPI-aware vector icons, full session persistence, keyboard context menus (`Shift+F10` / `Apps`), and accessible control names.
 - **Help, security, and release automation**: keyboard shortcuts dialog (`F1`) with all 19 shortcuts, Open Log Folder, About dialog with version and license notices, `SECURITY.md`, bundled `LICENSE` and `THIRD-PARTY-NOTICES.txt` (including full LGPL-2.1 and Apache-2.0 texts), self-contained single-file `win-x64` publish profile, CI vulnerability gate, and automated tagged GitHub releases with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.8.1...HEAD
+[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/mkduncan/Media-Player/compare/v1.8.1...v1.9.0
 [1.8.1]: https://github.com/mkduncan/Media-Player/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/mkduncan/Media-Player/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/mkduncan/Media-Player/compare/v1.7.0...v1.7.1

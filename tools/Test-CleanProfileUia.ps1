@@ -1188,7 +1188,7 @@ try {
     Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Timing & Delay' -ExpectedChildNames @('Subtitle Delay -50 ms', 'Subtitle Delay +50 ms', 'Audio Delay -50 ms', 'Audio Delay +50 ms', 'Reset Delays') -SessionLabel 'S1'
     Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Subtitles' -ExpectedChildNames @('Auto-Load Sidecar Subtitles') -ExpectedDisabledChildNames @('Load Subtitle File...') -SessionLabel 'S1'
     Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Deinterlace' -ExpectedChildNames @('Off', 'Auto', 'Blend', 'Bob', 'Yadif', 'Yadif 2x') -SessionLabel 'S1'
-    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Bookmarks' -ExpectedChildNames @() -ExpectedDisabledChildNames @('Add Bookmark...', 'Manage Bookmarks...') -SessionLabel 'S1'
+    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Bookmarks' -ExpectedChildNames @() -ExpectedDisabledChildNames @('Add Bookmark...', 'Manage Bookmarks...', 'Next Bookmark', 'Previous Bookmark') -SessionLabel 'S1'
 
     $playEl.SetFocus()
     $playFocusDeadline = (Get-Date).AddMilliseconds(1500)
@@ -1358,8 +1358,8 @@ try {
     }
 
     $userVer = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('PRAGMA user_version').fetchone()[0])")
-    if ($userVer -ne 6) {
-        throw "Expected playlist.db user_version == 6, got $userVer."
+    if ($userVer -ne 7) {
+        throw "Expected playlist.db user_version == 7, got $userVer."
     }
     $posTableExists = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM sqlite_master WHERE type=? AND name IN (?, ?)', ('table', 'PlaybackPositions', 'Bookmarks')).fetchone()[0])")
     if ($posTableExists -ne 2) {
@@ -1866,25 +1866,98 @@ function Set-SeekAtZeroStoppedForAudit {
     [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Deinterlace: Blend' -Context 'D deinterlace Blend')
     Write-UiaLog "[S4] Deinterlace keyboard shortcut (D) verified via status bar"
 
-    [UiaWin32Helper]::SendCtrlKey(0x44) # Ctrl+D -> Add Bookmark dialog
-    $addBmWin = $null
-    $addBmDl = [DateTime]::UtcNow.AddSeconds(8)
-    while ([DateTime]::UtcNow -lt $addBmDl) {
-        $addBmWin = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4.Id) |
-            Where-Object { $_.Hwnd -ne $hwnd4 -and $_.Title -eq 'Add Bookmark' } |
-            Select-Object -First 1
-        if ($addBmWin) { break }
+    # Helper to add a bookmark via Ctrl+D -> Enter and return elapsed seconds before opening dialog.
+    function Add-BookmarkByKeyboard {
+        param([string]$Label)
+        [void][UiaWin32Helper]::SetForegroundWindow($hwnd4)
+        $stopBtn4.SetFocus()
         Start-Sleep -Milliseconds 100
+        $sec = (Get-ElapsedSecondsFromUi -MainEl $main4).Elapsed
+        if ($sec -lt 0) { throw "[S4] Could not read elapsed time before adding bookmark '$Label'." }
+        [UiaWin32Helper]::SendCtrlKey(0x44) # Ctrl+D -> Add Bookmark dialog
+        $addWin = $null
+        $addDl = [DateTime]::UtcNow.AddSeconds(8)
+        while ([DateTime]::UtcNow -lt $addDl) {
+            $addWin = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4.Id) |
+                Where-Object { $_.Hwnd -ne $hwnd4 -and $_.Title -eq 'Add Bookmark' } |
+                Select-Object -First 1
+            if ($addWin) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $addWin) {
+            throw "[S4] Ctrl+D did not open 'Add Bookmark' dialog within 8s ($Label)."
+        }
+        Start-Sleep -Milliseconds 120
+        [void][UiaWin32Helper]::SetForegroundWindow($addWin.Hwnd)
+        [UiaWin32Helper]::SendKey(0x0D) # Enter -> accept default bookmark name
+        [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Added bookmark:' -Context "Ctrl+D save bookmark $Label")
+        Start-Sleep -Milliseconds 200
+        return $sec
     }
-    if (-not $addBmWin) {
-        throw "[S4] Ctrl+D did not open 'Add Bookmark' dialog within 8s."
+
+    # Jump to Chapter 1 (~0s) for bm1, then Chapter 2 (~8s) for bm2 so both bookmarks are
+    # separated by ~8s and never depend on arrow keys (which WinForms consumes on focused buttons).
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4)
+    $stopBtn4.SetFocus()
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendCtrlShiftKey(0x50) # Ctrl+Shift+P -> Chapter 1 (~0s)
+    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Chapter ' -Context 'Ctrl+Shift+P before bm1')
+    $c1Dl = [DateTime]::UtcNow.AddSeconds(6)
+    while ([DateTime]::UtcNow -lt $c1Dl) {
+        if ((Get-ElapsedSecondsFromUi -MainEl $main4).Elapsed -le 3) { break }
+        Start-Sleep -Milliseconds 150
     }
-    Start-Sleep -Milliseconds 120
-    [void][UiaWin32Helper]::SetForegroundWindow($addBmWin.Hwnd)
-    [UiaWin32Helper]::SendKey(0x0D) # Enter -> accept default bookmark name
-    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Added bookmark:' -Context 'Ctrl+D save bookmark')
-    Start-Sleep -Milliseconds 200
-    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd4 -PidVal $p4.Id -MainEl $main4 -SubmenuName 'Bookmarks' -ExpectedChildNames @('Add Bookmark...', 'Manage Bookmarks...') -SessionLabel 'S4'
+    $bm1Sec = Add-BookmarkByKeyboard -Label 'first'
+
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4)
+    $stopBtn4.SetFocus()
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendCtrlShiftKey(0x4E) # Ctrl+Shift+N -> Next Chapter
+    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Chapter ' -Context 'Ctrl+Shift+N before bm2')
+    $seekDl = [DateTime]::UtcNow.AddSeconds(6)
+    $bm2Ready = $bm1Sec
+    while ([DateTime]::UtcNow -lt $seekDl) {
+        $bm2Ready = (Get-ElapsedSecondsFromUi -MainEl $main4).Elapsed
+        if ($bm2Ready -ge ($bm1Sec + 4)) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if ($bm2Ready -lt ($bm1Sec + 4)) {
+        throw "[S4] Expected Chapter 2 jump to advance at least 4s before second bookmark (bm1=$bm1Sec, now=$bm2Ready)."
+    }
+    $bm2Sec = Add-BookmarkByKeyboard -Label 'second'
+
+    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd4 -PidVal $p4.Id -MainEl $main4 -SubmenuName 'Bookmarks' -ExpectedChildNames @('Add Bookmark...', 'Manage Bookmarks...', 'Next Bookmark', 'Previous Bookmark') -SessionLabel 'S4'
+
+    # Exercise Shift+F2 (Previous Bookmark) and F2 (Next Bookmark) by keyboard and check elapsed time label.
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4)
+    $stopBtn4.SetFocus()
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendShiftKey(0x71) # Shift+F2 -> Previous Bookmark
+    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Jumped to bookmark:' -Context 'Shift+F2 previous bookmark')
+    $prevDl = [DateTime]::UtcNow.AddSeconds(6)
+    $afterPrev = -1
+    while ([DateTime]::UtcNow -lt $prevDl) {
+        $afterPrev = (Get-ElapsedSecondsFromUi -MainEl $main4).Elapsed
+        if ($afterPrev -ge 0 -and [Math]::Abs($afterPrev - $bm1Sec) -le 2 -and $afterPrev -lt ($bm2Sec - 1)) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if ($afterPrev -lt 0 -or [Math]::Abs($afterPrev - $bm1Sec) -gt 2 -or $afterPrev -ge ($bm2Sec - 1)) {
+        throw "[S4] Shift+F2 did not jump elapsed time label near first bookmark (expected ~${bm1Sec}s, bm2=${bm2Sec}s, got ${afterPrev}s)."
+    }
+
+    [UiaWin32Helper]::SendKey(0x71) # F2 -> Next Bookmark
+    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Jumped to bookmark:' -Context 'F2 next bookmark')
+    $nextDl = [DateTime]::UtcNow.AddSeconds(6)
+    $afterNext = -1
+    while ([DateTime]::UtcNow -lt $nextDl) {
+        $afterNext = (Get-ElapsedSecondsFromUi -MainEl $main4).Elapsed
+        if ($afterNext -ge 0 -and [Math]::Abs($afterNext - $bm2Sec) -le 2 -and $afterNext -gt ($bm1Sec + 1)) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if ($afterNext -lt 0 -or [Math]::Abs($afterNext - $bm2Sec) -gt 2 -or $afterNext -le ($bm1Sec + 1)) {
+        throw "[S4] F2 did not jump elapsed time label near second bookmark (expected ~${bm2Sec}s, bm1=${bm1Sec}s, got ${afterNext}s)."
+    }
+    Write-UiaLog "[S4] Bookmark navigation shortcuts (Shift+F2 -> ${afterPrev}s, F2 -> ${afterNext}s; marks ${bm1Sec}s / ${bm2Sec}s) verified via keyboard and elapsed time label"
 
     [void][UiaWin32Helper]::SetForegroundWindow($hwnd4)
     $stopBtn4.SetFocus()
@@ -1906,10 +1979,10 @@ function Set-SeekAtZeroStoppedForAudit {
     [void][UiaWin32Helper]::SetForegroundWindow($mgrBmWin.Hwnd)
     [UiaWin32Helper]::SendKey(0x1B) # Esc -> close Manage Bookmarks
     Start-Sleep -Milliseconds 200
-    Write-UiaLog "[S4] Bookmarks keyboard flow (Ctrl+D, Bookmarks menu, Ctrl+Shift+B) verified"
+    Write-UiaLog "[S4] Bookmarks keyboard flow (Ctrl+D x2, Bookmarks menu, Shift+F2/F2, Ctrl+Shift+B) verified"
 
     Close-Cleanly -Proc $p4 -Hwnd $hwnd4
-    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True"
+    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True BOOKMARK_NAV_KB_OK=True"
     Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
 }
 catch {
