@@ -652,6 +652,10 @@ namespace MediaPlayer
 				// sidecars (including language suffixes, Subs/Subtitles subfolders, and supported formats)
 				// are loaded once via SubtitleFileDiscovery when AutoLoadSidecarSubtitles is enabled.
 				options.Add(":no-sub-autodetect-file");
+				if (resumeMs > 0 && _playbackBackend is LibVlcPlaybackBackend)
+				{
+					resumeMs = Math.Max(1L, resumeMs - 2_500L);
+				}
 				if (resumeMs > 0)
 				{
 					options.Add($":start-time={(resumeMs / 1000.0).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}");
