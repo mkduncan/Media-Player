@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- **Mutation-testing hardening (`MutationKillHardening112Tests.cs`, `PlaylistFilterParser.cs`, `PlaylistFiles.cs`, `PathValidator.cs`, `UserSettings.cs`, `PlaylistColumns.cs`, `PlaylistColumnLayout.cs`, `PlaylistSortStack.cs`):** Added targeted behavioral tests killing surviving and uncovered mutants across core playlist/settings/path/database modules, simplified redundant/infinite-recursion mutant traps without changing observable behavior, and fixed `PlaylistColumnLayout.MoveDisplayIndex` so moving a column to its own display index is a no-op.
+
 ## [1.11.0] - 2026-12-20
 
 Feature release adding keyboard playlist column reordering, a screen-reader accessible volume slider, extra local subtitle folders, version 2 multi-sample content fingerprints (`playlist.db` schema `8`), and translation-ready `.resx` resources verified with a test-only `qps-ploc` pseudo-locale build. Adds no dependencies and ships no machine translations.

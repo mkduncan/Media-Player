@@ -74,7 +74,6 @@ namespace MediaPlayer
 				if (!Path.IsPathFullyQualified(raw.Trim())) continue;
 				if (!PathValidator.TryGetLocalFilePath(raw, out var normalized)) continue;
 				var trimmed = Path.TrimEndingDirectorySeparator(normalized);
-				if (string.IsNullOrWhiteSpace(trimmed)) continue;
 				if (seen.Add(trimmed))
 				{
 					result.Add(trimmed);

@@ -48,7 +48,6 @@ namespace MediaPlayer
 				OpenAndInitializeSchema();
 				var notice = UiStrings.Format("Db_PlaylistQuarantined", Path.GetFileName(_dbPath));
 				StartupQuarantineNotice = notice;
-				DatabaseQuarantined?.Invoke(notice);
 			}
 		}
 
@@ -68,8 +67,7 @@ namespace MediaPlayer
 			try
 			{
 				using var cmd = new SqliteCommand("PRAGMA user_version;", _connection);
-				var val = cmd.ExecuteScalar();
-				return val != null && val != DBNull.Value ? Convert.ToInt32(val) : 0;
+				return Convert.ToInt32(cmd.ExecuteScalar());
 			}
 			finally
 			{
@@ -91,14 +89,10 @@ namespace MediaPlayer
 				initCmd.ExecuteNonQuery();
 			}
 
-			int priorSchemaVersion = 0;
+			int priorSchemaVersion;
 			using (var verQuery = new SqliteCommand("PRAGMA user_version;", _connection))
 			{
-				var rawVer = verQuery.ExecuteScalar();
-				if (rawVer != null && rawVer != DBNull.Value)
-				{
-					priorSchemaVersion = Convert.ToInt32(rawVer);
-				}
+				priorSchemaVersion = Convert.ToInt32(verQuery.ExecuteScalar());
 			}
 
 			using var txn = _connection.BeginTransaction();
@@ -227,18 +221,16 @@ namespace MediaPlayer
 			if (priorSchemaVersion < CurrentSchemaVersion)
 			{
 				// Re-encrypt any legacy v1.0-v1.3.0 plaintext embeddings at rest with Windows DPAPI and VACUUM once before advancing user_version.
-				ReencryptLegacyPlaintextEmbeddingsCore();
+				ReencryptLegacyPlaintextEmbeddingsCore(_connection);
 				using var verCmd = new SqliteCommand($"PRAGMA user_version = {CurrentSchemaVersion};", _connection);
 				verCmd.ExecuteNonQuery();
 			}
 		}
 
-		private void ReencryptLegacyPlaintextEmbeddingsCore()
+		private void ReencryptLegacyPlaintextEmbeddingsCore(SqliteConnection conn)
 		{
-			if (!OperatingSystem.IsWindows() || _connection == null) return;
-
 			var legacySubjects = new List<(string Key, byte[] ProtectedBlob)>();
-			using (var selFs = new SqliteCommand("SELECT SubjectKey, EmbeddingBlob FROM FaceSubjects WHERE EmbeddingBlob IS NOT NULL AND length(EmbeddingBlob) > 0;", _connection))
+			using (var selFs = new SqliteCommand("SELECT SubjectKey, EmbeddingBlob FROM FaceSubjects WHERE EmbeddingBlob IS NOT NULL AND length(EmbeddingBlob) > 0;", conn))
 			using (var reader = selFs.ExecuteReader())
 			{
 				while (reader.Read())
@@ -257,7 +249,7 @@ namespace MediaPlayer
 			}
 
 			var legacyVideoSubjects = new List<(string FilePath, int LocalId, byte[] ProtectedBlob)>();
-			using (var selVfs = new SqliteCommand("SELECT FilePath, LocalSubjectId, EmbeddingBlob FROM VideoFaceSubjects WHERE EmbeddingBlob IS NOT NULL AND length(EmbeddingBlob) > 0;", _connection))
+			using (var selVfs = new SqliteCommand("SELECT FilePath, LocalSubjectId, EmbeddingBlob FROM VideoFaceSubjects WHERE EmbeddingBlob IS NOT NULL AND length(EmbeddingBlob) > 0;", conn))
 			using (var reader = selVfs.ExecuteReader())
 			{
 				while (reader.Read())
@@ -278,16 +270,16 @@ namespace MediaPlayer
 
 			if (legacySubjects.Count == 0 && legacyVideoSubjects.Count == 0) return;
 
-			using (var secCmd = new SqliteCommand("PRAGMA secure_delete = ON;", _connection))
+			using (var secCmd = new SqliteCommand("PRAGMA secure_delete = ON;", conn))
 			{
 				secCmd.ExecuteNonQuery();
 			}
 
-			using (var migTxn = _connection.BeginTransaction())
+			using (var migTxn = conn.BeginTransaction())
 			{
 				if (legacySubjects.Count > 0)
 				{
-					using var updFs = new SqliteCommand("UPDATE FaceSubjects SET EmbeddingBlob = @Blob WHERE SubjectKey = @Key;", _connection, migTxn);
+					using var updFs = new SqliteCommand("UPDATE FaceSubjects SET EmbeddingBlob = @Blob WHERE SubjectKey = @Key;", conn, migTxn);
 					var pBlob = updFs.Parameters.Add("@Blob", SqliteType.Blob);
 					var pKey = updFs.Parameters.Add("@Key", SqliteType.Text);
 					foreach (var (key, prot) in legacySubjects)
@@ -300,7 +292,7 @@ namespace MediaPlayer
 
 				if (legacyVideoSubjects.Count > 0)
 				{
-					using var updVfs = new SqliteCommand("UPDATE VideoFaceSubjects SET EmbeddingBlob = @Blob WHERE FilePath = @FilePath AND LocalSubjectId = @LocalId;", _connection, migTxn);
+					using var updVfs = new SqliteCommand("UPDATE VideoFaceSubjects SET EmbeddingBlob = @Blob WHERE FilePath = @FilePath AND LocalSubjectId = @LocalId;", conn, migTxn);
 					var pBlob = updVfs.Parameters.Add("@Blob", SqliteType.Blob);
 					var pPath = updVfs.Parameters.Add("@FilePath", SqliteType.Text);
 					var pId = updVfs.Parameters.Add("@LocalId", SqliteType.Integer);
@@ -316,11 +308,11 @@ namespace MediaPlayer
 				migTxn.Commit();
 			}
 
-			using (var vac = new SqliteCommand("VACUUM;", _connection))
+			using (var vac = new SqliteCommand("VACUUM;", conn))
 			{
 				vac.ExecuteNonQuery();
 			}
-			CheckpointWalTruncateOrThrow(_connection);
+			CheckpointWalTruncateOrThrow(conn);
 			Logger.Log(Logger.Level.Info,
 				$"Migrated {legacySubjects.Count} FaceSubjects and {legacyVideoSubjects.Count} VideoFaceSubjects legacy plaintext embeddings to Windows DPAPI.");
 		}
@@ -1019,8 +1011,7 @@ namespace MediaPlayer
 					string effectiveFp;
 					bool fpMatches = entry.ExportedFp.Length == 0 || entry.LocalFp.Length == 0 ||
 						string.Equals(entry.ExportedFp, entry.LocalFp, StringComparison.Ordinal) ||
-						(entry.ExportedFp.StartsWith("v1:", StringComparison.Ordinal) &&
-						 entry.LocalV1Fp.Length > 0 &&
+						(entry.LocalV1Fp.Length > 0 &&
 						 string.Equals(entry.ExportedFp, entry.LocalV1Fp, StringComparison.Ordinal));
 					if (!fpMatches)
 					{

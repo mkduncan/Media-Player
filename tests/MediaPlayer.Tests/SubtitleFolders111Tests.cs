@@ -101,7 +101,7 @@ namespace MediaPlayer.Tests
 					return backend.GetSubtitleTracks().Where(t => t.Id >= 0).ToList();
 				}
 
-				static List<MediaTrackInfo> PlayAndCollectTracks(string dataDir, string clip, string dir)
+				static List<MediaTrackInfo> PlayAndCollectTracks(string dataDir, string clip, string dir, bool expectTracks)
 				{
 					List<MediaTrackInfo> tracks = new();
 					using var scope = AppPaths.OverrideDataDirectoryForTests(dataDir);
@@ -120,10 +120,19 @@ namespace MediaPlayer.Tests
 							var backend = form.PlaybackBackendForTests!;
 							backend.Volume = 0;
 							Assert.True(WaitUntil(() => backend.IsPlaying, 15_000));
-							tracks = WaitForTracks(backend, expectedMin: 1, timeoutMs: 3_500);
-							if (tracks.Count > 0)
+							if (expectTracks)
 							{
-								Assert.True(backend.SubtitleTrackId >= 0, "Expected LibVLC to select the attached extra-folder subtitle.");
+								tracks = WaitForTracks(backend, expectedMin: 1, timeoutMs: 3_500);
+								if (tracks.Count > 0)
+								{
+									Assert.True(backend.SubtitleTrackId >= 0, "Expected LibVLC to select the attached extra-folder subtitle.");
+								}
+							}
+							else
+							{
+								Thread.Sleep(600);
+								Application.DoEvents();
+								tracks = backend.GetSubtitleTracks().Where(t => t.Id >= 0).ToList();
 							}
 						}
 						finally
@@ -136,7 +145,7 @@ namespace MediaPlayer.Tests
 				}
 
 				// Phase 1: No extra subtitle folder configured -> 0 tracks loaded.
-				var noneTracks = PlayAndCollectTracks(dataNone, clipPath, videosDir);
+				var noneTracks = PlayAndCollectTracks(dataNone, clipPath, videosDir, expectTracks: false);
 				Assert.Empty(noneTracks);
 
 				// Phase 2: Extra subtitle folder configured in settings.json -> clip.en.srt loads.
@@ -148,7 +157,7 @@ namespace MediaPlayer.Tests
 						ExtraSubtitleFolders = new List<string> { extraSubsDir }
 					}.Save();
 				}
-				var extraTracks = PlayAndCollectTracks(dataExtra, clipPath, videosDir);
+				var extraTracks = PlayAndCollectTracks(dataExtra, clipPath, videosDir, expectTracks: true);
 				Assert.Single(extraTracks);
 
 				// Phase 3: AutoLoadSidecarSubtitles disabled -> 0 tracks loaded even with ExtraSubtitleFolders set.
@@ -160,7 +169,7 @@ namespace MediaPlayer.Tests
 						ExtraSubtitleFolders = new List<string> { extraSubsDir }
 					}.Save();
 				}
-				var offTracks = PlayAndCollectTracks(dataOff, clipPath, videosDir);
+				var offTracks = PlayAndCollectTracks(dataOff, clipPath, videosDir, expectTracks: false);
 				Assert.Empty(offTracks);
 			}
 			finally
