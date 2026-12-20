@@ -35,7 +35,7 @@ namespace MediaPlayer
 		private string? _lastAnnouncementForTests;
 		private int _announcementCountForTests;
 		private ThemeColors? _theme;
-		private IReadOnlyList<BookmarkMarker> _bookmarkMarkers = Array.Empty<BookmarkMarker>();
+		private IReadOnlyList<VideoBookmark> _bookmarks = Array.Empty<VideoBookmark>();
 		private long _bookmarkDurationMs;
 		private readonly ToolTip _markerToolTip = new()
 		{
@@ -54,7 +54,7 @@ namespace MediaPlayer
 		}
 
 		internal ThemeColors? AppliedThemeForTests => _theme;
-		internal int BookmarkMarkerCountForTests => _bookmarkMarkers.Count;
+		internal int BookmarkMarkerCountForTests => _bookmarks.Count;
 		internal long BookmarkDurationMsForTests => _bookmarkDurationMs;
 		internal string? ActiveMarkerTooltipForTests => _lastMarkerTooltipText;
 		internal string? LastAccessibilityAnnouncementForTests => _lastAnnouncementForTests;
@@ -71,8 +71,8 @@ namespace MediaPlayer
 		{
 			if (bookmarks == null || bookmarks.Count == 0 || durationMs <= 0)
 			{
-				bool hadMarkers = _bookmarkMarkers.Count > 0 || _bookmarkDurationMs != 0;
-				_bookmarkMarkers = Array.Empty<BookmarkMarker>();
+				bool hadMarkers = _bookmarks.Count > 0 || _bookmarkDurationMs != 0;
+				_bookmarks = Array.Empty<VideoBookmark>();
 				_bookmarkDurationMs = 0;
 				ClearMarkerTooltip();
 				UpdateAccessibleDescription();
@@ -80,14 +80,14 @@ namespace MediaPlayer
 				return;
 			}
 
-			var markers = new List<BookmarkMarker>(bookmarks.Count);
+			var clamped = new List<VideoBookmark>(bookmarks.Count);
 			for (int i = 0; i < bookmarks.Count; i++)
 			{
 				var bm = bookmarks[i];
-				markers.Add(new BookmarkMarker(Math.Clamp(bm.PositionMs, 0L, durationMs), bm.Name));
+				clamped.Add(bm with { PositionMs = Math.Clamp(bm.PositionMs, 0L, durationMs) });
 			}
-			markers.Sort(static (a, b) => a.PositionMs.CompareTo(b.PositionMs));
-			_bookmarkMarkers = markers;
+			clamped.Sort(static (a, b) => a.PositionMs.CompareTo(b.PositionMs));
+			_bookmarks = clamped;
 			_bookmarkDurationMs = durationMs;
 			ClearMarkerTooltip();
 			UpdateAccessibleDescription();
@@ -123,7 +123,7 @@ namespace MediaPlayer
 		internal BookmarkMarker? HitTestBookmarkMarker(int clientX, int tolerancePx = MarkerHitTolerancePx)
 		{
 			int idx = FindClosestMarkerIndex(clientX, tolerancePx);
-			return idx >= 0 ? _bookmarkMarkers[idx] : null;
+			return idx >= 0 ? new BookmarkMarker(_bookmarks[idx].PositionMs, _bookmarks[idx].Name) : null;
 		}
 
 		internal string? UpdateMarkerHoverForTests(int clientX, int clientY = 0) =>
@@ -141,7 +141,7 @@ namespace MediaPlayer
 		protected override void OnValueChanged(EventArgs e)
 		{
 			base.OnValueChanged(e);
-			if (_bookmarkMarkers.Count > 0 && IsHandleCreated)
+			if (_bookmarks.Count > 0 && IsHandleCreated)
 			{
 				Invalidate();
 			}
@@ -150,7 +150,7 @@ namespace MediaPlayer
 		protected override void OnResize(EventArgs e)
 		{
 			base.OnResize(e);
-			if (_bookmarkMarkers.Count > 0 && IsHandleCreated)
+			if (_bookmarks.Count > 0 && IsHandleCreated)
 			{
 				Invalidate();
 			}
@@ -182,7 +182,7 @@ namespace MediaPlayer
 		protected override void WndProc(ref Message m)
 		{
 			base.WndProc(ref m);
-			if (_bookmarkMarkers.Count == 0 || _bookmarkDurationMs <= 0 || Width <= 2 || Height <= 2)
+			if (_bookmarks.Count == 0 || _bookmarkDurationMs <= 0 || Width <= 2 || Height <= 2)
 			{
 				return;
 			}
@@ -216,9 +216,9 @@ namespace MediaPlayer
 			int tickHeight = Math.Max(4, tickBottom - tickTop + 1);
 			var color = ResolveMarkerColor();
 			using var brush = new SolidBrush(color);
-			for (int i = 0; i < _bookmarkMarkers.Count; i++)
+			for (int i = 0; i < _bookmarks.Count; i++)
 			{
-				var centerX = GetMarkerClientX(_bookmarkMarkers[i].PositionMs);
+				var centerX = GetMarkerClientX(_bookmarks[i].PositionMs);
 				if (!centerX.HasValue) continue;
 				int x = Math.Clamp(centerX.Value - (MarkerTickWidthPx / 2), 0, Math.Max(0, Width - MarkerTickWidthPx));
 				g.FillRectangle(brush, x, tickTop, MarkerTickWidthPx, tickHeight);
@@ -227,12 +227,12 @@ namespace MediaPlayer
 
 		private int FindClosestMarkerIndex(int clientX, int tolerancePx)
 		{
-			if (_bookmarkMarkers.Count == 0 || _bookmarkDurationMs <= 0) return -1;
+			if (_bookmarks.Count == 0 || _bookmarkDurationMs <= 0) return -1;
 			int bestIdx = -1;
 			int bestDist = Math.Max(0, tolerancePx) + 1;
-			for (int i = 0; i < _bookmarkMarkers.Count; i++)
+			for (int i = 0; i < _bookmarks.Count; i++)
 			{
-				var mx = GetMarkerClientX(_bookmarkMarkers[i].PositionMs);
+				var mx = GetMarkerClientX(_bookmarks[i].PositionMs);
 				if (!mx.HasValue) continue;
 				int dist = Math.Abs(clientX - mx.Value);
 				if (dist < bestDist)
@@ -253,7 +253,7 @@ namespace MediaPlayer
 				return null;
 			}
 
-			var marker = _bookmarkMarkers[idx];
+			var marker = _bookmarks[idx];
 			string text = $"{marker.Name} ({VideoFileInfo.FormatTime(marker.PositionMs)})";
 			if (idx != _hoveredMarkerIndex || !string.Equals(_lastMarkerTooltipText, text, StringComparison.Ordinal))
 			{
@@ -357,29 +357,10 @@ namespace MediaPlayer
 			}
 		}
 
-		internal BookmarkMarker? FindNearestBookmarkMarker(long positionMs)
-		{
-			if (_bookmarkMarkers.Count == 0) return null;
-			long pos = Math.Max(0L, positionMs);
-			BookmarkMarker best = _bookmarkMarkers[0];
-			long bestDist = Math.Abs(best.PositionMs - pos);
-			for (int i = 1; i < _bookmarkMarkers.Count; i++)
-			{
-				var candidate = _bookmarkMarkers[i];
-				long dist = Math.Abs(candidate.PositionMs - pos);
-				if (dist < bestDist || (dist == bestDist && candidate.PositionMs < best.PositionMs))
-				{
-					best = candidate;
-					bestDist = dist;
-				}
-			}
-			return best;
-		}
-
 		private void UpdateAccessibleDescription()
 		{
 			string next = _accessibleTimeValue;
-			if (_bookmarkMarkers.Count > 0 && FindNearestBookmarkMarker(_currentPositionMs) is { } nearest)
+			if (BookmarkHelper.FindNearest(_bookmarks, _currentPositionMs) is { } nearest)
 			{
 				next = $"{_accessibleTimeValue}; {BookmarkHelper.FormatNearestSummary(nearest.Name, nearest.PositionMs)}";
 			}
