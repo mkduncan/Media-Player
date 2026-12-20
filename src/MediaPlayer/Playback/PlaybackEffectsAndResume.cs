@@ -106,19 +106,21 @@ namespace MediaPlayer
 	}
 
 	/// <summary>
-	/// Computes a lightweight local-file content fingerprint from the exact file size plus
-	/// the SHA-256 digest of its first and last 64 KiB, allowing bookmarks and resume positions
-	/// to follow a moved or renamed video without hashing multi-gigabyte files.
+	/// Computes lightweight local-file content fingerprints from the exact file size plus
+	/// SHA-256 digests of 64 KiB samples. Version 2 (<c>v2:&lt;len&gt;:&lt;hex&gt;</c>) samples
+	/// start, 25%, 50%, 75%, and end to reduce collisions across files that share headers and
+	/// trailers; legacy version 1 (<c>v1:&lt;len&gt;:&lt;hex&gt;</c>) samples start and end so
+	/// pre-schema-8 database rows and v1.10.0 playlist exports can reattach and upgrade cleanly.
 	/// </summary>
 	public static class ContentFingerprintHelper
 	{
 		public const int ChunkSizeBytes = 64 * 1024;
 
-		public static string? ComputeForFile(string? filePath)
+		public static (string? Current, string? LegacyV1) ComputeFingerprintsForFile(string? filePath)
 		{
 			if (string.IsNullOrWhiteSpace(filePath) || !PathValidator.TryGetLocalFilePath(filePath, out var normalized))
 			{
-				return null;
+				return (null, null);
 			}
 
 			try
@@ -131,35 +133,65 @@ namespace MediaPlayer
 					8192,
 					FileOptions.None);
 				long length = stream.Length;
-				if (length <= 0) return null;
+				if (length <= 0) return (null, null);
 
 				int chunkLen = (int)Math.Min(ChunkSizeBytes, length);
+				long maxOffset = length - chunkLen;
 				var buffer = new byte[chunkLen];
-				using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+				using var hasherV2 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+				using var hasherV1 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
 				Span<byte> lenBytes = stackalloc byte[8];
 				BinaryPrimitives.WriteInt64LittleEndian(lenBytes, length);
-				hasher.AppendData(lenBytes);
+				hasherV2.AppendData(lenBytes);
+				hasherV1.AppendData(lenBytes);
 
-				if (!TryReadChunk(stream, buffer, chunkLen)) return null;
-				hasher.AppendData(buffer, 0, chunkLen);
+				if (!TryReadChunk(stream, buffer, chunkLen)) return (null, null);
+				hasherV2.AppendData(buffer, 0, chunkLen);
+				hasherV1.AppendData(buffer, 0, chunkLen);
 
 				if (length > ChunkSizeBytes)
 				{
-					stream.Seek(length - chunkLen, SeekOrigin.Begin);
-					if (!TryReadChunk(stream, buffer, chunkLen)) return null;
-				}
-				hasher.AppendData(buffer, 0, chunkLen);
+					long halfChunk = chunkLen / 2;
+					long quarterLen = length / 4;
+					long[] middleOffsets =
+					{
+						Math.Clamp(quarterLen - halfChunk, 0L, maxOffset),
+						Math.Clamp((length / 2) - halfChunk, 0L, maxOffset),
+						Math.Clamp((quarterLen * 3) - halfChunk, 0L, maxOffset)
+					};
+					foreach (var offset in middleOffsets)
+					{
+						stream.Seek(offset, SeekOrigin.Begin);
+						if (!TryReadChunk(stream, buffer, chunkLen)) return (null, null);
+						hasherV2.AppendData(buffer, 0, chunkLen);
+					}
 
-				var hash = hasher.GetHashAndReset();
-				return $"v1:{length}:{Convert.ToHexString(hash).ToLowerInvariant()}";
+					stream.Seek(maxOffset, SeekOrigin.Begin);
+					if (!TryReadChunk(stream, buffer, chunkLen)) return (null, null);
+					hasherV2.AppendData(buffer, 0, chunkLen);
+				}
+				hasherV1.AppendData(buffer, 0, chunkLen);
+
+				var hexV2 = Convert.ToHexString(hasherV2.GetHashAndReset()).ToLowerInvariant();
+				var hexV1 = Convert.ToHexString(hasherV1.GetHashAndReset()).ToLowerInvariant();
+				return ($"v2:{length}:{hexV2}", $"v1:{length}:{hexV1}");
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
 			{
 				Logger.Log(Logger.Level.Debug, $"Content fingerprint skipped for '{normalized}': {ex.Message}");
-				return null;
+				return (null, null);
 			}
 		}
+
+		public static Task<(string? Current, string? LegacyV1)> ComputeFingerprintsForFileAsync(string? filePath, CancellationToken cancellationToken = default) =>
+			Task.Run(() => ComputeFingerprintsForFile(filePath), cancellationToken);
+
+		public static string? ComputeForFile(string? filePath) =>
+			ComputeFingerprintsForFile(filePath).Current;
+
+		public static string? ComputeV1ForFile(string? filePath) =>
+			ComputeFingerprintsForFile(filePath).LegacyV1;
 
 		public static Task<string?> ComputeForFileAsync(string? filePath, CancellationToken cancellationToken = default) =>
 			Task.Run(() => ComputeForFile(filePath), cancellationToken);

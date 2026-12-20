@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Version 2 content fingerprint (`PlaybackEffectsAndResume.cs`, `PlaylistDatabase.cs`, `MainForm.Playback.cs`, `MainForm.Playlist.cs`, `tools/Test-CleanProfileUia.ps1`):**
+  - Added `v2:<size>:<sha256>` content fingerprints sampling 64 KiB at start, 25%, 50%, 75%, and end (single stream open alongside legacy `v1:` compatibility), bumped `playlist.db` to `user_version = 8`, and re-keyed existing empty or `v1:` bookmark/resume rows to `v2:` when their file is next opened without losing any rows (also matching `v1.10.0`-exported `v1:` fingerprints on import and upgrading exports to `v2:`).
+  - Added `FingerprintV2Schema8Tests` verifying middle-only differences keep separate bookmarks, identical copies keep their own independent bookmarks, and a `1.10.0` (`user_version = 7`) database opens with every bookmark intact and re-keys on next open.
 - **Extra local subtitle folders (`UserSettings.cs`, `PlaybackTools.cs`, `SubtitleFoldersForm.cs`, `MainForm.cs`, `MainForm.Settings.cs`, `MainForm.Playback.cs`, `MainForm.PlaybackTools.cs`):**
   - Added `ExtraSubtitleFolders` (`SettingsVersion = 10`, sanitized to local paths only with trailing-separator trimming and case-insensitive deduplication; `1.10.0` / `v9` settings files migrate without loss) and extended `SubtitleFileDiscovery.FindMatchingSidecars` to search configured extra folders after the video's folder and `Subs/`/`Subtitles/`.
   - Added **Playback > Subtitles > Extra Subtitle Folders...** launching the accessible, themed `SubtitleFoldersForm` dialog (`TabStop`, `AccessibleName`, `>= 4.5:1` contrast across all 5 themes and High Contrast), plus `SubtitleFolders111Tests` covering live LibVLC loading of `clip.en.srt` from a configured folder, full `v9 -> v10` migration, discovery priority/dedup/UNC rejection, and dialog accessibility.

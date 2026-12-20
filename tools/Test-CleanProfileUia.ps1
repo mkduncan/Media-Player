@@ -1787,8 +1787,8 @@ try {
     }
 
     $userVer = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('PRAGMA user_version').fetchone()[0])")
-    if ($userVer -ne 7) {
-        throw "Expected playlist.db user_version == 7, got $userVer."
+    if ($userVer -ne 8) {
+        throw "Expected playlist.db user_version == 8, got $userVer."
     }
     $posTableExists = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM sqlite_master WHERE type=? AND name IN (?, ?)', ('table', 'PlaybackPositions', 'Bookmarks')).fetchone()[0])")
     if ($posTableExists -ne 2) {

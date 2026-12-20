@@ -1204,7 +1204,7 @@ namespace MediaPlayer
 			{
 				if (!string.IsNullOrWhiteSpace(_activeMediaFingerprint))
 				{
-					await _playlistDatabase.ReattachByFingerprintAsync(activePath, _activeMediaFingerprint).ConfigureAwait(true);
+					await _playlistDatabase.ReattachByFingerprintAsync(activePath, _activeMediaFingerprint, _activeMediaLegacyFingerprint).ConfigureAwait(true);
 				}
 				await RefreshActiveBookmarksAsync(activePath).ConfigureAwait(true);
 			}
@@ -1268,7 +1268,8 @@ namespace MediaPlayer
 					{
 						foreach (var kv in bookmarksByPath)
 						{
-							if (string.IsNullOrWhiteSpace(kv.Value.ContentFingerprint))
+							if (string.IsNullOrWhiteSpace(kv.Value.ContentFingerprint) ||
+								kv.Value.ContentFingerprint.StartsWith("v1:", StringComparison.Ordinal))
 							{
 								var fp = ContentFingerprintHelper.ComputeForFile(kv.Key);
 								if (!string.IsNullOrWhiteSpace(fp))

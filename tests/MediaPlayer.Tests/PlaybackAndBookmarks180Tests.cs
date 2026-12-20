@@ -125,8 +125,8 @@ namespace MediaPlayer.Tests
 				}
 
 				using var db = new PlaylistDatabase(dbPath);
-				Assert.Equal(7, PlaylistDatabase.CurrentSchemaVersion);
-				Assert.Equal(7, db.GetSchemaVersion());
+				Assert.Equal(8, PlaylistDatabase.CurrentSchemaVersion);
+				Assert.Equal(8, db.GetSchemaVersion());
 				Assert.Single(await db.GetAllFilesAsync());
 				Assert.Equal(30_000L, await db.GetPlaybackPositionAsync(@"C:\v\movie.mkv"));
 
