@@ -12,7 +12,7 @@ namespace MediaPlayer
 {
 	public sealed class PlaylistDatabase : IDisposable
 	{
-		public const int CurrentSchemaVersion = 7;
+		public const int CurrentSchemaVersion = 8;
 
 		private readonly string _dbPath;
 		private SqliteConnection? _connection;
@@ -759,51 +759,68 @@ namespace MediaPlayer
 		}
 
 		/// <summary>
-		/// Backfills <c>ContentFingerprint</c> on legacy schema-v6 rows for <paramref name="filePath"/> and,
-		/// when <paramref name="filePath"/> has no playback position or bookmarks yet, reattaches (moves) rows
-		/// when a previous path sharing <paramref name="contentFingerprint"/> no longer exists on disk, or
-		/// copies rows from the most recent existing path when all matching paths still exist so a copied file
-		/// never steals the original's bookmarks or resume position.
+		/// Re-keys empty or legacy <c>v1:</c> <c>ContentFingerprint</c> values on rows for <paramref name="filePath"/>
+		/// to <paramref name="contentFingerprint"/> and, when <paramref name="filePath"/> has no playback position or
+		/// bookmarks yet, reattaches (moves) rows when a previous path sharing <paramref name="contentFingerprint"/>
+		/// (or <paramref name="legacyFingerprint"/>) no longer exists on disk, or copies rows from the most recent
+		/// existing path when all matching paths still exist so a copied file never steals the original's rows.
 		/// </summary>
-		public Task<bool> ReattachByFingerprintAsync(string filePath, string? contentFingerprint)
+		public Task<bool> ReattachByFingerprintAsync(string filePath, string? contentFingerprint, string? legacyFingerprint = null)
 		{
 			string fp = NormalizeFingerprint(contentFingerprint);
+			string legacyFp = NormalizeFingerprint(legacyFingerprint);
 			if (string.IsNullOrWhiteSpace(filePath) || fp.Length == 0) return Task.FromResult(false);
 			return RunLockedAsync("ReattachByFingerprint", false, conn =>
 			{
 				using var txn = conn.BeginTransaction();
 				using (var backfill = new SqliteCommand(@"
-					UPDATE PlaybackPositions SET ContentFingerprint = @Fp WHERE FilePath = @Path AND ContentFingerprint = '';
-					UPDATE Bookmarks SET ContentFingerprint = @Fp WHERE FilePath = @Path AND ContentFingerprint = '';", conn, txn))
+					UPDATE PlaybackPositions SET ContentFingerprint = @Fp WHERE FilePath = @Path AND ContentFingerprint <> @Fp;
+					UPDATE Bookmarks SET ContentFingerprint = @Fp WHERE FilePath = @Path AND ContentFingerprint <> @Fp;", conn, txn))
 				{
 					backfill.Parameters.AddWithValue("@Fp", fp);
 					backfill.Parameters.AddWithValue("@Path", filePath);
 					backfill.ExecuteNonQuery();
 				}
 
-				bool reattached = ReattachMissingRows(conn, txn, isBookmarks: false, filePath, fp);
-				if (ReattachMissingRows(conn, txn, isBookmarks: true, filePath, fp))
+				bool reattached = ReattachMissingRows(conn, txn, isBookmarks: false, filePath, matchFp: fp, targetFp: fp);
+				if (ReattachMissingRows(conn, txn, isBookmarks: true, filePath, matchFp: fp, targetFp: fp))
 				{
 					reattached = true;
 				}
-				if (ClaimParkedFingerprintBookmarks(conn, txn, filePath, fp))
+				if (ClaimParkedFingerprintBookmarks(conn, txn, filePath, matchFp: fp, targetFp: fp))
 				{
 					reattached = true;
+				}
+
+				if (legacyFp.Length > 0 && !string.Equals(legacyFp, fp, StringComparison.Ordinal))
+				{
+					if (ReattachMissingRows(conn, txn, isBookmarks: false, filePath, matchFp: legacyFp, targetFp: fp))
+					{
+						reattached = true;
+					}
+					if (ReattachMissingRows(conn, txn, isBookmarks: true, filePath, matchFp: legacyFp, targetFp: fp))
+					{
+						reattached = true;
+					}
+					if (ClaimParkedFingerprintBookmarks(conn, txn, filePath, matchFp: legacyFp, targetFp: fp))
+					{
+						reattached = true;
+					}
 				}
 				txn.Commit();
 				return reattached;
 			}, CorruptionHandling.Recover);
 		}
 
-		private static bool ClaimParkedFingerprintBookmarks(SqliteConnection conn, SqliteTransaction txn, string newPath, string fp)
+		private static bool ClaimParkedFingerprintBookmarks(SqliteConnection conn, SqliteTransaction txn, string newPath, string matchFp, string targetFp)
 		{
-			string parkedPath = $"fingerprint:{fp}";
+			string parkedPath = $"fingerprint:{matchFp}";
 			int changed;
 			using (var insertCmd = new SqliteCommand(@"
 				INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint)
-				SELECT @NewPath, p.Name, p.PositionMs, p.CreatedUtc, p.ContentFingerprint
+				SELECT @NewPath, p.Name, p.PositionMs, p.CreatedUtc, @TargetFp
 				FROM Bookmarks p
-				WHERE p.FilePath = @ParkedPath AND p.ContentFingerprint = @Fp
+				WHERE p.FilePath = @ParkedPath AND p.ContentFingerprint = @MatchFp
 				  AND NOT EXISTS (
 					SELECT 1 FROM Bookmarks e
 					WHERE e.FilePath = @NewPath AND e.PositionMs = p.PositionMs AND e.Name = p.Name
@@ -811,14 +828,15 @@ namespace MediaPlayer
 			{
 				insertCmd.Parameters.AddWithValue("@NewPath", newPath);
 				insertCmd.Parameters.AddWithValue("@ParkedPath", parkedPath);
-				insertCmd.Parameters.AddWithValue("@Fp", fp);
+				insertCmd.Parameters.AddWithValue("@MatchFp", matchFp);
+				insertCmd.Parameters.AddWithValue("@TargetFp", targetFp);
 				changed = insertCmd.ExecuteNonQuery();
 			}
 			using (var deleteCmd = new SqliteCommand(
-				"DELETE FROM Bookmarks WHERE FilePath = @ParkedPath AND ContentFingerprint = @Fp;", conn, txn))
+				"DELETE FROM Bookmarks WHERE FilePath = @ParkedPath AND ContentFingerprint = @MatchFp;", conn, txn))
 			{
 				deleteCmd.Parameters.AddWithValue("@ParkedPath", parkedPath);
-				deleteCmd.Parameters.AddWithValue("@Fp", fp);
+				deleteCmd.Parameters.AddWithValue("@MatchFp", matchFp);
 				if (deleteCmd.ExecuteNonQuery() > 0) changed = Math.Max(changed, 1);
 			}
 			return changed > 0;
@@ -827,7 +845,7 @@ namespace MediaPlayer
 		private static string NormalizeFingerprint(string? contentFingerprint) =>
 			string.IsNullOrWhiteSpace(contentFingerprint) ? string.Empty : contentFingerprint.Trim();
 
-		private static bool ReattachMissingRows(SqliteConnection conn, SqliteTransaction txn, bool isBookmarks, string newPath, string fp)
+		private static bool ReattachMissingRows(SqliteConnection conn, SqliteTransaction txn, bool isBookmarks, string newPath, string matchFp, string targetFp)
 		{
 			string existsSql = isBookmarks
 				? "SELECT 1 FROM Bookmarks WHERE FilePath = @Path LIMIT 1;"
@@ -839,13 +857,13 @@ namespace MediaPlayer
 			}
 
 			string findSql = isBookmarks
-				? "SELECT FilePath FROM Bookmarks WHERE ContentFingerprint = @Fp AND FilePath <> '' AND FilePath NOT LIKE 'fingerprint:%' GROUP BY FilePath ORDER BY MAX(Id) DESC;"
-				: "SELECT FilePath FROM PlaybackPositions WHERE ContentFingerprint = @Fp AND FilePath <> '' ORDER BY UpdatedUtc DESC;";
+				? "SELECT FilePath FROM Bookmarks WHERE ContentFingerprint = @MatchFp AND FilePath <> '' AND FilePath NOT LIKE 'fingerprint:%' GROUP BY FilePath ORDER BY MAX(Id) DESC;"
+				: "SELECT FilePath FROM PlaybackPositions WHERE ContentFingerprint = @MatchFp AND FilePath <> '' ORDER BY UpdatedUtc DESC;";
 			string? mostRecentExisting = null;
 			string? missingPath = null;
 			using (var findCmd = new SqliteCommand(findSql, conn, txn))
 			{
-				findCmd.Parameters.AddWithValue("@Fp", fp);
+				findCmd.Parameters.AddWithValue("@MatchFp", matchFp);
 				using var reader = findCmd.ExecuteReader();
 				while (reader.Read())
 				{
@@ -865,16 +883,17 @@ namespace MediaPlayer
 			bool moveRows = missingPath != null;
 			string sql = (isBookmarks, moveRows) switch
 			{
-				(true, true) => "UPDATE Bookmarks SET FilePath = @NewPath WHERE FilePath = @OldPath AND ContentFingerprint = @Fp;",
-				(false, true) => "UPDATE PlaybackPositions SET FilePath = @NewPath WHERE FilePath = @OldPath AND ContentFingerprint = @Fp;",
-				(true, false) => "INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) SELECT @NewPath, Name, PositionMs, CreatedUtc, ContentFingerprint FROM Bookmarks WHERE FilePath = @OldPath AND ContentFingerprint = @Fp ORDER BY Id ASC;",
-				(false, false) => "INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint) SELECT @NewPath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint FROM PlaybackPositions WHERE FilePath = @OldPath AND ContentFingerprint = @Fp;"
+				(true, true) => "UPDATE Bookmarks SET FilePath = @NewPath, ContentFingerprint = @TargetFp WHERE FilePath = @OldPath AND ContentFingerprint = @MatchFp;",
+				(false, true) => "UPDATE PlaybackPositions SET FilePath = @NewPath, ContentFingerprint = @TargetFp WHERE FilePath = @OldPath AND ContentFingerprint = @MatchFp;",
+				(true, false) => "INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) SELECT @NewPath, Name, PositionMs, CreatedUtc, @TargetFp FROM Bookmarks WHERE FilePath = @OldPath AND ContentFingerprint = @MatchFp ORDER BY Id ASC;",
+				(false, false) => "INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint) SELECT @NewPath, PositionMs, DurationMs, UpdatedUtc, @TargetFp FROM PlaybackPositions WHERE FilePath = @OldPath AND ContentFingerprint = @MatchFp;"
 			};
 
 			using var applyCmd = new SqliteCommand(sql, conn, txn);
 			applyCmd.Parameters.AddWithValue("@NewPath", newPath);
 			applyCmd.Parameters.AddWithValue("@OldPath", sourcePath);
-			applyCmd.Parameters.AddWithValue("@Fp", fp);
+			applyCmd.Parameters.AddWithValue("@MatchFp", matchFp);
+			applyCmd.Parameters.AddWithValue("@TargetFp", targetFp);
 			return applyCmd.ExecuteNonQuery() > 0;
 		}
 
@@ -933,14 +952,14 @@ namespace MediaPlayer
 
 		internal async Task<int> ImportBookmarksAsync(IEnumerable<BookmarkImportItem> items)
 		{
-			var prepared = new List<(string FilePath, string ExportedFp, string LocalFp, IReadOnlyList<PlaylistBookmarkEntry> Bookmarks)>();
+			var prepared = new List<(string FilePath, string ExportedFp, string LocalFp, string LocalV1Fp, IReadOnlyList<PlaylistBookmarkEntry> Bookmarks)>();
 			foreach (var item in items)
 			{
 				if (string.IsNullOrWhiteSpace(item.FilePath) || item.Bookmarks == null || item.Bookmarks.Count == 0)
 				{
 					continue;
 				}
-				prepared.Add((item.FilePath, NormalizeFingerprint(item.ContentFingerprint), string.Empty, item.Bookmarks));
+				prepared.Add((item.FilePath, NormalizeFingerprint(item.ContentFingerprint), string.Empty, string.Empty, item.Bookmarks));
 			}
 			if (prepared.Count == 0) return 0;
 
@@ -952,8 +971,8 @@ namespace MediaPlayer
 					var entry = prepared[i];
 					if (PathValidator.TryGetLocalFilePath(entry.FilePath, out var localPath) && File.Exists(localPath))
 					{
-						var localFp = NormalizeFingerprint(ContentFingerprintHelper.ComputeForFile(localPath));
-						prepared[i] = (entry.FilePath, entry.ExportedFp, localFp, entry.Bookmarks);
+						var (localCurrent, localLegacy) = ContentFingerprintHelper.ComputeFingerprintsForFile(localPath);
+						prepared[i] = (entry.FilePath, entry.ExportedFp, NormalizeFingerprint(localCurrent), NormalizeFingerprint(localLegacy), entry.Bookmarks);
 					}
 				}
 			}).ConfigureAwait(false);
@@ -997,8 +1016,12 @@ namespace MediaPlayer
 				{
 					string targetPath;
 					string effectiveFp;
-					if (entry.ExportedFp.Length > 0 && entry.LocalFp.Length > 0 &&
-						!string.Equals(entry.ExportedFp, entry.LocalFp, StringComparison.Ordinal))
+					bool fpMatches = entry.ExportedFp.Length == 0 || entry.LocalFp.Length == 0 ||
+						string.Equals(entry.ExportedFp, entry.LocalFp, StringComparison.Ordinal) ||
+						(entry.ExportedFp.StartsWith("v1:", StringComparison.Ordinal) &&
+						 entry.LocalV1Fp.Length > 0 &&
+						 string.Equals(entry.ExportedFp, entry.LocalV1Fp, StringComparison.Ordinal));
+					if (!fpMatches)
 					{
 						// Content at FilePath no longer matches exported fingerprint; park under fingerprint key
 						// so the actual file claims these bookmarks via ReattachByFingerprintAsync when opened.
@@ -1050,7 +1073,12 @@ namespace MediaPlayer
 
 						if (existingId.HasValue)
 						{
-							if (existingFp.Length == 0 && effectiveFp.Length > 0)
+							bool canBackfillOrUpgrade = effectiveFp.Length > 0 &&
+								(existingFp.Length == 0 ||
+								 (entry.LocalFp.Length > 0 &&
+								  existingFp.StartsWith("v1:", StringComparison.Ordinal) &&
+								  effectiveFp.StartsWith("v2:", StringComparison.Ordinal)));
+							if (canBackfillOrUpgrade)
 							{
 								bfFpParam.Value = effectiveFp;
 								bfIdParam.Value = existingId.Value;

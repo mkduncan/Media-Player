@@ -18,6 +18,7 @@ namespace MediaPlayer
 		private long _lastSeekApplyTick;
 		private volatile bool _isStoppingMedia;
 		private string? _activeMediaFingerprint;
+		private string? _activeMediaLegacyFingerprint;
 
 		/// <summary>Initializes the form's UI with an injected <see cref="IPlaybackBackend"/> for deterministic STA tests.</summary>
 		internal void InitializeForTestsWithBackend(IPlaybackBackend backend)
@@ -627,13 +628,14 @@ namespace MediaPlayer
 			try
 			{
 				string? contentFingerprint = null;
+				string? legacyFingerprint = null;
 				if (!SkipFileExistenceCheckForTests || System.IO.File.Exists(file.FilePath))
 				{
-					contentFingerprint = await ContentFingerprintHelper.ComputeForFileAsync(file.FilePath).ConfigureAwait(true);
+					(contentFingerprint, legacyFingerprint) = await ContentFingerprintHelper.ComputeFingerprintsForFileAsync(file.FilePath).ConfigureAwait(true);
 				}
 				if (_playlistDatabase != null && !string.IsNullOrEmpty(contentFingerprint))
 				{
-					await _playlistDatabase.ReattachByFingerprintAsync(file.FilePath, contentFingerprint).ConfigureAwait(true);
+					await _playlistDatabase.ReattachByFingerprintAsync(file.FilePath, contentFingerprint, legacyFingerprint).ConfigureAwait(true);
 				}
 
 				long resumeMs = 0;
@@ -683,6 +685,7 @@ namespace MediaPlayer
 
 				_activeMediaFilePath = file.FilePath;
 				_activeMediaFingerprint = contentFingerprint;
+				_activeMediaLegacyFingerprint = legacyFingerprint;
 				_attachedSidecarSubtitlePaths.Clear();
 				_pendingSidecarSubtitlePaths = _autoLoadSidecarSubtitles
 					? SubtitleFileDiscovery.FindMatchingSidecars(file.FilePath, _extraSubtitleFolders).ToList()
@@ -805,6 +808,7 @@ namespace MediaPlayer
 			long outgoingDur = backendLength > 0 ? backendLength : _lastKnownDurationMs;
 			_activeMediaFilePath = null;
 			_activeMediaFingerprint = null;
+			_activeMediaLegacyFingerprint = null;
 			_lastKnownPositionMs = 0;
 			_lastKnownDurationMs = 0;
 			Interlocked.Exchange(ref _pendingResumePositionMs, 0);

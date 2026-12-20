@@ -78,7 +78,7 @@ namespace MediaPlayer.Tests
 				File.WriteAllBytes(smallPath, smallBytes);
 				string? smallFp = ContentFingerprintHelper.ComputeForFile(smallPath);
 				Assert.NotNull(smallFp);
-				Assert.StartsWith("v1:1024:", smallFp, StringComparison.Ordinal);
+				Assert.StartsWith("v2:1024:", smallFp, StringComparison.Ordinal);
 
 				// Large file (> 128 KiB) moved & renamed retains identical fingerprint
 				int largeLen = (ContentFingerprintHelper.ChunkSizeBytes * 3) + 123;
@@ -88,7 +88,7 @@ namespace MediaPlayer.Tests
 				File.WriteAllBytes(fileA, dataA);
 				string? fpA = await ContentFingerprintHelper.ComputeForFileAsync(fileA);
 				Assert.NotNull(fpA);
-				Assert.StartsWith($"v1:{largeLen}:", fpA, StringComparison.Ordinal);
+				Assert.StartsWith($"v2:{largeLen}:", fpA, StringComparison.Ordinal);
 
 				var subDir = Path.Combine(dir, "nested");
 				Directory.CreateDirectory(subDir);
@@ -148,8 +148,8 @@ namespace MediaPlayer.Tests
 				}
 
 				using var db = new PlaylistDatabase(dbPath);
-				Assert.Equal(7, PlaylistDatabase.CurrentSchemaVersion);
-				Assert.Equal(7, db.GetSchemaVersion());
+				Assert.Equal(8, PlaylistDatabase.CurrentSchemaVersion);
+				Assert.Equal(8, db.GetSchemaVersion());
 				Assert.Equal(45_000L, await db.GetPlaybackPositionAsync(@"C:\v\legacy.mkv"));
 				var legacyMarks = await db.GetBookmarksAsync(@"C:\v\legacy.mkv");
 				Assert.Single(legacyMarks);
