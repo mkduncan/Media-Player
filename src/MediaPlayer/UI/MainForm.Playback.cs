@@ -1770,6 +1770,10 @@ namespace MediaPlayer
 				lock (_stateLock) index = _currentIndex;
 
 				await ReinitializeLibVlcEngineAsync().ConfigureAwait(true);
+				if (_playbackBackend is LibVlcPlaybackBackend noDeintBefore)
+				{
+					noDeintBefore.NativePlayer?.SetDeinterlace(null);
+				}
 				if (index >= 0 && hadMedia)
 				{
 					await PlayCurrentInternalAsync(index, allowResume: false).ConfigureAwait(true);
