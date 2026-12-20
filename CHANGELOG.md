@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-12-20
+
+Maintenance release containing database/playlist mutation-test hardening, strengthened resume, deinterlace, and bookmark-announcement checks, pre-publish draft release verification, post-publish release-notes verification, unified SeekTrackBar nearest-bookmark lookup, and record corrections. Changes no feature and adds no dependencies.
+
 ### Changed
 - **Mutation-testing hardening (`MutationKillHardening110Tests.cs`, `PlaylistDatabase.cs`, `docs/mutation-equivalents.md`):** Added targeted behavioral tests killing surviving and uncovered mutants across `PlaylistDatabase.cs` and playlist I/O, and removed dead/unreachable null-checks and an unused parameter in `PlaylistDatabase.cs` (recorded in [docs/VERIFICATION.md](docs/VERIFICATION.md)).
 - **Strengthened resume, deinterlace, and bookmark-announcement verification (`BookmarkMarkersAndFingerprint190Tests.cs`, `PlaybackAndBookmarks180Tests.cs`, `tools/Test-CleanProfileUia.ps1`, `tools/Get-ReleaseNotes.ps1`, `tests/MediaPlayer.Tests/ReleaseNotesScriptTests.cs`):**
@@ -309,7 +313,8 @@ Initial public release of Media Player.
 - **Desktop integration, theming, and accessibility**: single-instance per-user named pipe forwarding, `MEDIAPLAYER_DATA_DIR` storage override, five themes (Dark, Light, Cyberpunk, Retro, Frost) with matching Windows title bars, menus, scroll bars, headers, and DPI-aware vector icons, full session persistence, keyboard context menus (`Shift+F10` / `Apps`), and accessible control names.
 - **Help, security, and release automation**: keyboard shortcuts dialog (`F1`) with all 19 shortcuts, Open Log Folder, About dialog with version and license notices, `SECURITY.md`, bundled `LICENSE` and `THIRD-PARTY-NOTICES.txt` (including full LGPL-2.1 and Apache-2.0 texts), self-contained single-file `win-x64` publish profile, CI vulnerability gate, and automated tagged GitHub releases with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.10.0...HEAD
+[Unreleased]: https://github.com/mkduncan/Media-Player/compare/v1.10.1...HEAD
+[1.10.1]: https://github.com/mkduncan/Media-Player/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/mkduncan/Media-Player/compare/v1.9.2...v1.10.0
 [1.9.2]: https://github.com/mkduncan/Media-Player/compare/v1.9.1...v1.9.2
 [1.9.1]: https://github.com/mkduncan/Media-Player/compare/v1.9.0...v1.9.1
