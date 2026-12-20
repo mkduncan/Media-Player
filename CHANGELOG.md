@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-20
+
+Feature and hardening release adding a persistent setting to show or hide seek-bar bookmark ticks (verified visible without hovering at `>= 3.0:1` contrast via live UI Automation across a restart) and killing surviving and uncovered mutants across the 12 core non-UI source files (reaching `94.25%` killed in two `6/6` runs on `e54f6fa`). Adds no dependencies.
+
 ### Added
 - **Seek-bar bookmark ticks visibility setting (`UserSettings.cs`, `SeekTrackBar.cs`, `MainForm.cs`, `MainForm.Playback.cs`, `MainForm.Settings.cs`, `Resources/Strings.resx`, `tools/Test-CleanProfileUia.ps1`):**
   - Added `ShowSeekBarBookmarkTicks` (`bool`, default `true`, `SettingsVersion = 11`; `v1.11.0` / `v10` settings migrate without loss) and a persistent checked **Playback > Bookmarks > Show Seek Bar Bookmark Ticks** menu toggle so users can hide or show seek-bar bookmark ticks while keeping screen-reader nearest-bookmark descriptions and `F2`/`Shift+F2` announcements active.
