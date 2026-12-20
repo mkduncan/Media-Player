@@ -861,6 +861,101 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 				$"CHANGELOG.md [{version}] contains a bare workflow run ID; link docs/VERIFICATION.md instead so failing runs cannot block release.yml.");
 		}
 
+		[Fact]
+		public void ReleaseWorkflow_VerifiesDraftUploadBeforePublishing_AndHasNoCircularLocalChecksumCheck()
+		{
+			var repoRoot = FindRepoRoot();
+			var scriptPath = Path.Combine(repoRoot, "tools", "Invoke-DraftReleaseVerifyAndPublish.ps1");
+			var workflowPath = Path.Combine(repoRoot, ".github", "workflows", "release.yml");
+			Assert.True(File.Exists(scriptPath), $"Script not found at {scriptPath}");
+			Assert.True(File.Exists(workflowPath), $"Workflow not found at {workflowPath}");
+
+			var tempDir = Path.Combine(Path.GetTempPath(), $"DraftReleaseGuardTest_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				var dummyNotes = Path.Combine(tempDir, "notes.md");
+				var dummyZip = Path.Combine(tempDir, "dummy.zip");
+				var dummySums = Path.Combine(tempDir, "SHA256SUMS.txt");
+				File.WriteAllText(dummyNotes, "Test notes\n");
+				File.WriteAllBytes(dummyZip, new byte[] { 1, 2, 3, 4 });
+				File.WriteAllText(dummySums, "0000000000000000000000000000000000000000000000000000000000000000  dummy.zip\n");
+
+				var results = RunPowerShellBatch(tempDir, new List<(string Id, string ScriptPath, System.Collections.Generic.Dictionary<string, object> Params)>
+				{
+					("corrupt_without_dryrun", scriptPath, new()
+					{
+						["Repository"] = "mkduncan/Media-Player",
+						["TagName"] = "v0.0.0-test",
+						["TargetCommitish"] = "0000000",
+						["Title"] = "Test",
+						["NotesFile"] = dummyNotes,
+						["ZipPath"] = dummyZip,
+						["ChecksumsPath"] = dummySums,
+						["CorruptUpload"] = true
+					}),
+					("missing_zip", scriptPath, new()
+					{
+						["Repository"] = "mkduncan/Media-Player",
+						["TagName"] = "v0.0.0-test",
+						["TargetCommitish"] = "0000000",
+						["Title"] = "Test",
+						["NotesFile"] = dummyNotes,
+						["ZipPath"] = Path.Combine(tempDir, "missing.zip"),
+						["ChecksumsPath"] = dummySums,
+						["DryRun"] = true
+					}),
+					("missing_notes", scriptPath, new()
+					{
+						["Repository"] = "mkduncan/Media-Player",
+						["TagName"] = "v0.0.0-test",
+						["TargetCommitish"] = "0000000",
+						["Title"] = "Test",
+						["NotesFile"] = Path.Combine(tempDir, "missing.md"),
+						["ZipPath"] = dummyZip,
+						["ChecksumsPath"] = dummySums,
+						["DryRun"] = true
+					})
+				});
+
+				Assert.False(results["corrupt_without_dryrun"].Passed);
+				Assert.Contains("-CorruptUpload is only allowed with -DryRun", results["corrupt_without_dryrun"].Output);
+				Assert.False(results["missing_zip"].Passed);
+				Assert.Contains("Release archive not found", results["missing_zip"].Output);
+				Assert.False(results["missing_notes"].Passed);
+				Assert.Contains("Release notes file not found", results["missing_notes"].Output);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+
+			var yaml = File.ReadAllText(workflowPath, System.Text.Encoding.UTF8);
+			Assert.DoesNotContain("gh release create", yaml, StringComparison.Ordinal);
+
+			var dryRunMarker = "- name: Verify draft release upload, download, and checksum (dry run)";
+			var packageMarker = "- name: Package and smoke-test extracted release zip";
+			var nextAfterPackageMarker = "- name: Clean-profile UI Automation check (extracted release zip)";
+			var publishMarker = "- name: Create draft release, verify downloaded zip, and publish";
+
+			var dryRunIdx = yaml.IndexOf(dryRunMarker, StringComparison.Ordinal);
+			var packageIdx = yaml.IndexOf(packageMarker, StringComparison.Ordinal);
+			var afterPackageIdx = yaml.IndexOf(nextAfterPackageMarker, StringComparison.Ordinal);
+			var publishIdx = yaml.IndexOf(publishMarker, StringComparison.Ordinal);
+
+			Assert.True(dryRunIdx >= 0, "Missing dry-run draft release verification step in release.yml.");
+			Assert.True(packageIdx >= 0 && afterPackageIdx > packageIdx, "Could not locate Package and smoke-test step bounds in release.yml.");
+			Assert.True(publishIdx > afterPackageIdx, "Missing draft release verify/publish step in release.yml.");
+
+			var dryRunSection = yaml.Substring(dryRunIdx, packageIdx - dryRunIdx);
+			var packageSection = yaml.Substring(packageIdx, afterPackageIdx - packageIdx);
+			var publishSection = yaml.Substring(publishIdx);
+
+			Assert.Contains("tools/Invoke-DraftReleaseVerifyAndPublish.ps1", dryRunSection, StringComparison.Ordinal);
+			Assert.Contains("tools/Invoke-DraftReleaseVerifyAndPublish.ps1", publishSection, StringComparison.Ordinal);
+			Assert.DoesNotContain("Test-ReleaseZipChecksum.ps1", packageSection, StringComparison.Ordinal);
+		}
+
 		private static string FindRepoRoot()
 		{
 			var dir = new DirectoryInfo(AppContext.BaseDirectory);
