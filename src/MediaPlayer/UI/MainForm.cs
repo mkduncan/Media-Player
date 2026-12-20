@@ -10,6 +10,7 @@ using System.Windows.Forms;
 using LibVLCSharp.Shared;
 using LibVLCSharp.WinForms;
 using MediaPlayer.FaceAnalysis;
+using MediaPlayer.Resources;
 using Microsoft.Win32;
 using VlcMediaPlayer = LibVLCSharp.Shared.MediaPlayer;
 
@@ -202,7 +203,7 @@ namespace MediaPlayer
 		public MainForm(IReadOnlyList<string>? startupPaths = null)
 		{
 			if (startupPaths != null) _pendingExternalPaths.AddRange(startupPaths);
-			Text = Constants.AppName;
+			Text = UiStrings.Get("App_Name");
 			Icon = AppIcon.Get();
 			Size = new Size(1200, 800);
 			StartPosition = FormStartPosition.CenterScreen;
@@ -242,24 +243,24 @@ namespace MediaPlayer
 			catch (Exception ex) when (!_isClosing && !IsDisposed)
 			{
 				Logger.Log(Logger.Level.Critical, $"Initialization failed: {ex}");
-				MessageBox.Show(this, $"{Constants.AppName} couldn't start.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
-					Constants.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+				MessageBox.Show(this, UiStrings.Format("MainForm_InitFailed", UiStrings.Get("App_Name"), Environment.NewLine, ex.Message),
+					UiStrings.Get("App_Name"), MessageBoxButtons.OK, MessageBoxIcon.Error);
 				Close();
 			}
 		}
 
 		private async Task InitializeCoreAsync()
 		{
-			SetStatus("Initializing...");
+			SetStatus(UiStrings.Get("MainForm_StatusInitializing"));
 			var settings = await Task.Run(UserSettings.Load).ConfigureAwait(true);
 			_audioNormalization = settings.AudioNormalization;
 
-			SetStatus("Initializing VLC...");
+			SetStatus(UiStrings.Get("MainForm_StatusInitializingVlc"));
 			var vlcInitialized = await InitializeVlcAsync(settings.AudioNormalization);
 			if (!vlcInitialized)
 			{
-				MessageBox.Show(this, "The video engine (LibVLC) could not be started, so the player has to close. Details were written to the log.",
-					Constants.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+				MessageBox.Show(this, UiStrings.Get("MainForm_VlcInitFailed"),
+					UiStrings.Get("App_Name"), MessageBoxButtons.OK, MessageBoxIcon.Error);
 				Close();
 				return;
 			}
@@ -276,7 +277,7 @@ namespace MediaPlayer
 			await RestoreSavedPlaylistAsync();
 			// D-17: Surface any open-time quarantine notice AFTER "Ready" so startup does not overwrite it.
 			var startupQuarantineNotice = _playlistDatabase?.StartupQuarantineNotice;
-			SetStatus(string.IsNullOrWhiteSpace(startupQuarantineNotice) ? "Ready" : startupQuarantineNotice);
+			SetStatus(string.IsNullOrWhiteSpace(startupQuarantineNotice) ? UiStrings.Get("Common_Ready") : startupQuarantineNotice);
 			IsReady = true;
 			Logger.Log(Logger.Level.Info, "MainForm ready");
 			OpenPendingExternalPaths();
@@ -328,8 +329,8 @@ namespace MediaPlayer
 		private string? PromptForVlcPath()
 		{
 			var result = MessageBox.Show(
-				"VLC libraries were not found automatically. Would you like to locate them manually?",
-				"VLC Not Found",
+				UiStrings.Get("MainForm_VlcNotFoundPrompt"),
+				UiStrings.Get("MainForm_VlcNotFoundTitle"),
 				MessageBoxButtons.YesNo,
 				MessageBoxIcon.Question);
 			if (result != DialogResult.Yes)
@@ -337,7 +338,7 @@ namespace MediaPlayer
 				return null;
 			}
 
-			using var dialog = new FolderBrowserDialog { Description = "Select folder containing libvlc.dll" };
+			using var dialog = new FolderBrowserDialog { Description = UiStrings.Get("MainForm_VlcSelectFolder") };
 			if (dialog.ShowDialog(this) != DialogResult.OK)
 			{
 				return null;
@@ -366,8 +367,8 @@ namespace MediaPlayer
 			}
 
 			MessageBox.Show(
-				"The selected folder does not contain libvlc.dll.",
-				"Invalid VLC Folder",
+				UiStrings.Get("MainForm_VlcInvalidFolder"),
+				UiStrings.Get("MainForm_VlcInvalidFolderTitle"),
 				MessageBoxButtons.OK,
 				MessageBoxIcon.Warning);
 			return null;
@@ -397,7 +398,7 @@ namespace MediaPlayer
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Error, $"Database init failed: {ex.Message}");
-				SetStatus("Database unavailable");
+				SetStatus(UiStrings.Get("MainForm_DatabaseUnavailable"));
 				SetScanningEnabled(false);
 			}
 		}
@@ -440,161 +441,177 @@ namespace MediaPlayer
 			UiHelpers.SafeInvoke(this, ApplyTheme, "SystemPreferenceChanged");
 		}
 
-		private static readonly string[] PlaylistFilterFieldLabels =
+		private static string[] GetPlaylistFilterFieldLabels() => new[]
 		{
-			"All fields", "Display name", "Title", "Artist", "Album", "Genre", "Comment",
-			"Filename", "Directory", "File path", "Extension", "Format", "Video codec",
-			"Audio codec", "Resolution", "Embedded metadata",
-			"Face subjects", "Face age", "Face gender", "Face race/ethnicity"
+			UiStrings.Get("Filter_Field_All"),
+			UiStrings.Get("Filter_Field_DisplayName"),
+			UiStrings.Get("Filter_Field_Title"),
+			UiStrings.Get("Filter_Field_Artist"),
+			UiStrings.Get("Filter_Field_Album"),
+			UiStrings.Get("Filter_Field_Genre"),
+			UiStrings.Get("Filter_Field_Comment"),
+			UiStrings.Get("Filter_Field_Filename"),
+			UiStrings.Get("Filter_Field_Directory"),
+			UiStrings.Get("Filter_Field_FilePath"),
+			UiStrings.Get("Filter_Field_Extension"),
+			UiStrings.Get("Filter_Field_Format"),
+			UiStrings.Get("Filter_Field_VideoCodec"),
+			UiStrings.Get("Filter_Field_AudioCodec"),
+			UiStrings.Get("Filter_Field_Resolution"),
+			UiStrings.Get("Filter_Field_Metadata"),
+			UiStrings.Get("Filter_Field_FaceSubjects"),
+			UiStrings.Get("Filter_Field_FaceAge"),
+			UiStrings.Get("Filter_Field_FaceGender"),
+			UiStrings.Get("Filter_Field_FaceRace")
 		};
 
 		private void SetupMenu()
 		{
-			_menuStrip = new MenuStrip { AccessibleName = "Main menu" };
-			var fileMenu = new ToolStripMenuItem("&File");
-			_openFileMenuItem = new ToolStripMenuItem("Add Files...", null, async (_, __) => await OpenFileAsync())
+			_menuStrip = new MenuStrip { AccessibleName = UiStrings.Get("Menu_MainAccessibleName") };
+			var fileMenu = new ToolStripMenuItem(UiStrings.Get("Menu_File"));
+			_openFileMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_File_AddFiles"), null, async (_, __) => await OpenFileAsync())
 			{
 				ShortcutKeys = Keys.Control | Keys.O,
 			};
-			_openDirMenuItem = new ToolStripMenuItem("Add Folder...", null, async (_, __) => await OpenDirectoryAsync())
+			_openDirMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_File_AddFolder"), null, async (_, __) => await OpenDirectoryAsync())
 			{
 				ShortcutKeys = Keys.Control | Keys.Shift | Keys.O,
 			};
 			fileMenu.DropDownItems.Add(WithIcon(_openFileMenuItem, IconType.AddFiles));
 			fileMenu.DropDownItems.Add(WithIcon(_openDirMenuItem, IconType.AddFolder));
 			fileMenu.DropDownItems.Add(new ToolStripSeparator());
-			_loadPlaylistMenuItem = new ToolStripMenuItem("Open Playlist...", null, async (_, __) => await LoadPlaylistAsync())
+			_loadPlaylistMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_File_OpenPlaylist"), null, async (_, __) => await LoadPlaylistAsync())
 			{
 				ShortcutKeys = Keys.Control | Keys.L,
 			};
-			_savePlaylistMenuItem = new ToolStripMenuItem("Save Playlist...", null, async (_, __) => await SavePlaylistAsync())
+			_savePlaylistMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_File_SavePlaylist"), null, async (_, __) => await SavePlaylistAsync())
 			{
 				ShortcutKeys = Keys.Control | Keys.S,
 			};
 			fileMenu.DropDownItems.Add(WithIcon(_loadPlaylistMenuItem, IconType.OpenPlaylist));
 			fileMenu.DropDownItems.Add(WithIcon(_savePlaylistMenuItem, IconType.SavePlaylist));
-			fileMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Clear Playlist...", null, async (_, __) => await ConfirmAndClearPlaylistAsync()), IconType.Trash));
-			fileMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Open File Location", null, (_, __) => OpenPlaylistItemFileLocation()), IconType.Folder));
+			fileMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_File_ClearPlaylist"), null, async (_, __) => await ConfirmAndClearPlaylistAsync()), IconType.Trash));
+			fileMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_File_OpenFileLocation"), null, (_, __) => OpenPlaylistItemFileLocation()), IconType.Folder));
 			fileMenu.DropDownItems.Add(new ToolStripSeparator());
-			fileMenu.DropDownItems.Add(new ToolStripMenuItem("Exit", null, (_, __) => Close())
+			fileMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_File_Exit"), null, (_, __) => Close())
 			{
 				ShortcutKeys = Keys.Alt | Keys.F4,
 			});
 
-			var playbackMenu = new ToolStripMenuItem("&Playback");
+			var playbackMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Playback"));
 			playbackMenu.DropDownOpening += (_, __) => SyncChaptersMenuVisibility();
-			playbackMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Play/Pause", null, async (_, __) => await TogglePlayPauseAsync())
+			playbackMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_PlayPause"), null, async (_, __) => await TogglePlayPauseAsync())
 			{
 				ShortcutKeys = Keys.Control | Keys.P,
 			}, IconType.Play));
-			playbackMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Stop", null, async (_, __) => await StopPlaybackAsync())
+			playbackMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Stop"), null, async (_, __) => await StopPlaybackAsync())
 			{
 				ShortcutKeys = Keys.Control | Keys.Shift | Keys.S,
 			}, IconType.Stop));
-			playbackMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Next", null, async (_, __) => await PlayNextAsync())
+			playbackMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Next"), null, async (_, __) => await PlayNextAsync())
 			{
 				ShortcutKeys = Keys.Control | Keys.N,
 			}, IconType.Next));
-			playbackMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Previous", null, async (_, __) => await PlayPreviousAsync())
+			playbackMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Previous"), null, async (_, __) => await PlayPreviousAsync())
 			{
 				ShortcutKeys = Keys.Control | Keys.B,
 			}, IconType.Previous));
-			_frameStepMenuItem = new ToolStripMenuItem("Frame Step", null, async (_, __) => await StepFrameAsync())
+			_frameStepMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_FrameStep"), null, async (_, __) => await StepFrameAsync())
 			{
 				ShortcutKeyDisplayString = "E",
-				AccessibleName = "Frame Step"
+				AccessibleName = UiStrings.Get("Menu_Playback_FrameStep")
 			};
-			_saveStillFrameMenuItem = new ToolStripMenuItem("Save Still Frame", null, async (_, __) => await SaveStillFrameAsync())
+			_saveStillFrameMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_SaveStillFrame"), null, async (_, __) => await SaveStillFrameAsync())
 			{
 				ShortcutKeyDisplayString = "Shift+S",
-				AccessibleName = "Save Still Frame"
+				AccessibleName = UiStrings.Get("Menu_Playback_SaveStillFrame")
 			};
-			_setSnapshotFolderMenuItem = new ToolStripMenuItem("Set Still Frame Folder...", null, (_, __) => ChooseSnapshotDirectory())
+			_setSnapshotFolderMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_SetStillFrameFolder"), null, (_, __) => ChooseSnapshotDirectory())
 			{
-				AccessibleName = "Set Still Frame Folder..."
+				AccessibleName = UiStrings.Get("Menu_Playback_SetStillFrameFolder")
 			};
-			_abRepeatMenu = new ToolStripMenuItem("A-B Repeat")
+			_abRepeatMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_AbRepeat"))
 			{
-				AccessibleName = "A-B Repeat"
+				AccessibleName = UiStrings.Get("Menu_Playback_AbRepeat")
 			};
-			_abRepeatMenu.DropDownItems.Add(new ToolStripMenuItem("Mark A", null, (_, __) => MarkAbRepeatA())
+			_abRepeatMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_MarkA"), null, (_, __) => MarkAbRepeatA())
 			{
 				ShortcutKeyDisplayString = "Shift+A",
-				AccessibleName = "Mark A"
+				AccessibleName = UiStrings.Get("Menu_Playback_MarkA")
 			});
-			_abRepeatMenu.DropDownItems.Add(new ToolStripMenuItem("Mark B", null, (_, __) => MarkAbRepeatB())
+			_abRepeatMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_MarkB"), null, (_, __) => MarkAbRepeatB())
 			{
 				ShortcutKeyDisplayString = "Shift+B",
-				AccessibleName = "Mark B"
+				AccessibleName = UiStrings.Get("Menu_Playback_MarkB")
 			});
 			_abRepeatMenu.DropDownItems.Add(new ToolStripSeparator());
-			_abRepeatMenu.DropDownItems.Add(new ToolStripMenuItem("Clear A-B Repeat", null, (_, __) => ClearAbRepeat())
+			_abRepeatMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ClearAbRepeat"), null, (_, __) => ClearAbRepeat())
 			{
 				ShortcutKeyDisplayString = "Shift+C",
-				AccessibleName = "Clear A-B Repeat"
+				AccessibleName = UiStrings.Get("Menu_Playback_ClearAbRepeat")
 			});
-			_delayMenu = new ToolStripMenuItem("Timing && Delay")
+			_delayMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_TimingAndDelay"))
 			{
-				AccessibleName = "Timing & Delay"
+				AccessibleName = UiStrings.Get("Menu_Playback_TimingAndDelayAcc")
 			};
-			_delayMenu.DropDownItems.Add(new ToolStripMenuItem("Subtitle Delay -50 ms", null, (_, __) => AdjustSubtitleDelay(-1))
+			_delayMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_SubDelayMinus"), null, (_, __) => AdjustSubtitleDelay(-1))
 			{
 				ShortcutKeyDisplayString = "G",
-				AccessibleName = "Subtitle Delay -50 ms"
+				AccessibleName = UiStrings.Get("Menu_Playback_SubDelayMinus")
 			});
-			_delayMenu.DropDownItems.Add(new ToolStripMenuItem("Subtitle Delay +50 ms", null, (_, __) => AdjustSubtitleDelay(1))
+			_delayMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_SubDelayPlus"), null, (_, __) => AdjustSubtitleDelay(1))
 			{
 				ShortcutKeyDisplayString = "H",
-				AccessibleName = "Subtitle Delay +50 ms"
+				AccessibleName = UiStrings.Get("Menu_Playback_SubDelayPlus")
 			});
 			_delayMenu.DropDownItems.Add(new ToolStripSeparator());
-			_delayMenu.DropDownItems.Add(new ToolStripMenuItem("Audio Delay -50 ms", null, (_, __) => AdjustAudioDelay(-1))
+			_delayMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_AudioDelayMinus"), null, (_, __) => AdjustAudioDelay(-1))
 			{
 				ShortcutKeyDisplayString = "J",
-				AccessibleName = "Audio Delay -50 ms"
+				AccessibleName = UiStrings.Get("Menu_Playback_AudioDelayMinus")
 			});
-			_delayMenu.DropDownItems.Add(new ToolStripMenuItem("Audio Delay +50 ms", null, (_, __) => AdjustAudioDelay(1))
+			_delayMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_AudioDelayPlus"), null, (_, __) => AdjustAudioDelay(1))
 			{
 				ShortcutKeyDisplayString = "K",
-				AccessibleName = "Audio Delay +50 ms"
+				AccessibleName = UiStrings.Get("Menu_Playback_AudioDelayPlus")
 			});
 			_delayMenu.DropDownItems.Add(new ToolStripSeparator());
-			_delayMenu.DropDownItems.Add(new ToolStripMenuItem("Reset Delays", null, (_, __) => ResetDelays())
+			_delayMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ResetDelays"), null, (_, __) => ResetDelays())
 			{
 				ShortcutKeyDisplayString = "Shift+D",
-				AccessibleName = "Reset Delays"
+				AccessibleName = UiStrings.Get("Menu_Playback_ResetDelays")
 			});
-			_chaptersMenu = new ToolStripMenuItem("Chapters")
+			_chaptersMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Chapters"))
 			{
 				Visible = false,
-				AccessibleName = "Chapters"
+				AccessibleName = UiStrings.Get("Menu_Playback_Chapters")
 			};
-			_chaptersMenu.DropDownItems.Add(new ToolStripMenuItem("(No chapters)") { Enabled = false });
+			_chaptersMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoChapters")) { Enabled = false });
 			_chaptersMenu.DropDownOpening += (_, __) => PopulateChaptersMenu();
-			_bookmarksMenu = new ToolStripMenuItem("Bookmarks")
+			_bookmarksMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Bookmarks"))
 			{
-				AccessibleName = "Bookmarks"
+				AccessibleName = UiStrings.Get("Menu_Playback_Bookmarks")
 			};
-			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem("(No bookmarks)") { Enabled = false });
+			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoBookmarks")) { Enabled = false });
 			_bookmarksMenu.DropDownOpening += (_, __) => PopulateBookmarksMenu();
-			_deinterlaceMenu = new ToolStripMenuItem("Deinterlace")
+			_deinterlaceMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Deinterlace"))
 			{
-				AccessibleName = "Deinterlace"
+				AccessibleName = UiStrings.Get("Menu_Playback_Deinterlace")
 			};
-			_deinterlaceMenu.DropDownItems.Add(new ToolStripMenuItem("Off"));
+			_deinterlaceMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Common_Off")));
 			_deinterlaceMenu.DropDownOpening += (_, __) => PopulateDeinterlaceMenu();
-			var audioMenu = WithIcon(new ToolStripMenuItem("Audio Normalization"), IconType.AudioLevels);
-			_audioNormNoneItem = new ToolStripMenuItem("None", null, async (_, __) => await ApplyAudioNormalizationAsync(AudioNormalizationMode.None));
-			_audioNormPeakItem = new ToolStripMenuItem("Volume normalizer", null, async (_, __) => await ApplyAudioNormalizationAsync(AudioNormalizationMode.Peak));
-			_audioNormLoudnessItem = new ToolStripMenuItem("ReplayGain", null, async (_, __) => await ApplyAudioNormalizationAsync(AudioNormalizationMode.Loudness));
+			var audioMenu = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_AudioNormalization")), IconType.AudioLevels);
+			_audioNormNoneItem = new ToolStripMenuItem(UiStrings.Get("Common_None"), null, async (_, __) => await ApplyAudioNormalizationAsync(AudioNormalizationMode.None));
+			_audioNormPeakItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_VolumeNormalizer"), null, async (_, __) => await ApplyAudioNormalizationAsync(AudioNormalizationMode.Peak));
+			_audioNormLoudnessItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ReplayGain"), null, async (_, __) => await ApplyAudioNormalizationAsync(AudioNormalizationMode.Loudness));
 			audioMenu.DropDownItems.AddRange(new ToolStripItem[] { _audioNormNoneItem, _audioNormPeakItem, _audioNormLoudnessItem });
-			_subtitleTrackMenu = new ToolStripMenuItem("Subtitles");
-			_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem("(No active media)") { Enabled = false });
+			_subtitleTrackMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Subtitles"));
+			_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoActiveMedia")) { Enabled = false });
 			_subtitleTrackMenu.DropDownOpening += (_, __) => PopulateSubtitleTrackMenu();
-			_audioTrackMenu = new ToolStripMenuItem("Audio Track");
-			_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem("(No active media)") { Enabled = false });
+			_audioTrackMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_AudioTrack"));
+			_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoActiveMedia")) { Enabled = false });
 			_audioTrackMenu.DropDownOpening += (_, __) => PopulateAudioTrackMenu();
-			var rotationMenu = WithIcon(new ToolStripMenuItem("Rotation"), IconType.Rotate);
+			var rotationMenu = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Rotation")), IconType.Rotate);
 			_rotation0Item = new ToolStripMenuItem("0°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate0));
 			_rotation90Item = new ToolStripMenuItem("90°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate90));
 			_rotation180Item = new ToolStripMenuItem("180°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate180));
@@ -615,11 +632,11 @@ namespace MediaPlayer
 			playbackMenu.DropDownItems.Add(rotationMenu);
 			playbackMenu.DropDownItems.Add(_deinterlaceMenu);
 			playbackMenu.DropDownItems.Add(new ToolStripSeparator());
-			var speedMenu = WithIcon(new ToolStripMenuItem("Speed"), IconType.Speed);
+			var speedMenu = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Speed")), IconType.Speed);
 			foreach (var (label, rate) in new (string, float)[]
 			{
 				("0.25×", 0.25f), ("0.5×", 0.5f), ("0.75×", 0.75f),
-				("Normal", 1.0f), ("1.25×", 1.25f), ("1.5×", 1.5f),
+				(UiStrings.Get("Common_Normal"), 1.0f), ("1.25×", 1.25f), ("1.5×", 1.5f),
 				("2×", 2.0f), ("3×", 3.0f), ("4×", 4.0f)
 			})
 			{
@@ -628,13 +645,13 @@ namespace MediaPlayer
 				speedMenu.DropDownItems.Add(item);
 			}
 			playbackMenu.DropDownItems.Add(speedMenu);
-			_pictureAndSoundMenuItem = new ToolStripMenuItem("Picture && Sound...", null, (_, __) => BeginInvoke(ShowPictureAndSoundDialog))
+			_pictureAndSoundMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_PictureAndSound"), null, (_, __) => BeginInvoke(ShowPictureAndSoundDialog))
 			{
 				ShortcutKeys = Keys.Control | Keys.E,
-				AccessibleName = "Picture & Sound..."
+				AccessibleName = UiStrings.Get("Menu_Playback_PictureAndSoundAcc")
 			};
 			playbackMenu.DropDownItems.Add(_pictureAndSoundMenuItem);
-			_resumePlaybackMenuItem = new ToolStripMenuItem("Resume Playback", null, (_, __) =>
+			_resumePlaybackMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ResumePlayback"), null, (_, __) =>
 			{
 				_resumePlayback = _resumePlaybackMenuItem.Checked;
 				RequestSaveUserSettings();
@@ -642,9 +659,9 @@ namespace MediaPlayer
 			{
 				CheckOnClick = true,
 				Checked = true,
-				AccessibleName = "Resume Playback"
+				AccessibleName = UiStrings.Get("Menu_Playback_ResumePlayback")
 			};
-			_playOnAddMenuItem = new ToolStripMenuItem("Play When Adding Files", null, (_, __) =>
+			_playOnAddMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_PlayWhenAdding"), null, (_, __) =>
 			{
 				_playOnAdd = _playOnAddMenuItem.Checked;
 				RequestSaveUserSettings();
@@ -657,23 +674,23 @@ namespace MediaPlayer
 			playbackMenu.DropDownItems.Add(_resumePlaybackMenuItem);
 			playbackMenu.DropDownItems.Add(_playOnAddMenuItem);
 
-			var viewMenu = new ToolStripMenuItem("&View");
-			var playlistViewMenu = WithIcon(new ToolStripMenuItem("Playlist View"), IconType.PlaylistView);
-			_playlistViewDetailsItem = new ToolStripMenuItem("Details", null, (_, __) => SetPlaylistViewMode(PlaylistViewMode.Details));
-			_playlistViewThumbnailsItem = new ToolStripMenuItem("Thumbnails", null, (_, __) => SetPlaylistViewMode(PlaylistViewMode.Thumbnails));
-			_playlistViewHiddenItem = new ToolStripMenuItem("Hidden", null, (_, __) => SetPlaylistViewMode(PlaylistViewMode.Hidden));
+			var viewMenu = new ToolStripMenuItem(UiStrings.Get("Menu_View"));
+			var playlistViewMenu = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_View_PlaylistView")), IconType.PlaylistView);
+			_playlistViewDetailsItem = new ToolStripMenuItem(UiStrings.Get("Menu_View_Details"), null, (_, __) => SetPlaylistViewMode(PlaylistViewMode.Details));
+			_playlistViewThumbnailsItem = new ToolStripMenuItem(UiStrings.Get("Menu_View_Thumbnails"), null, (_, __) => SetPlaylistViewMode(PlaylistViewMode.Thumbnails));
+			_playlistViewHiddenItem = new ToolStripMenuItem(UiStrings.Get("Menu_View_Hidden"), null, (_, __) => SetPlaylistViewMode(PlaylistViewMode.Hidden));
 			playlistViewMenu.DropDownItems.AddRange(new ToolStripItem[] { _playlistViewDetailsItem, _playlistViewThumbnailsItem, _playlistViewHiddenItem });
-			_showExtendedColumnsMenuItem = new ToolStripMenuItem("Show All Metadata Columns", null, (_, __) => ToggleExtendedPlaylistColumns())
+			_showExtendedColumnsMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_View_ShowAllMetadataColumns"), null, (_, __) => ToggleExtendedPlaylistColumns())
 			{
 				CheckOnClick = true
 			};
-			_sortByMenu = new ToolStripMenuItem("Sort By");
-			_sortByMenu.DropDownItems.Add(new ToolStripMenuItem("(placeholder)"));
+			_sortByMenu = new ToolStripMenuItem(UiStrings.Get("Menu_View_SortBy"));
+			_sortByMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_View_Placeholder")));
 			_sortByMenu.DropDownOpening += (_, __) => PopulateSortBySubmenu(_sortByMenu);
-			_columnsMenu = new ToolStripMenuItem("Columns");
-			_columnsMenu.DropDownItems.Add(new ToolStripMenuItem("(placeholder)"));
+			_columnsMenu = new ToolStripMenuItem(UiStrings.Get("Menu_View_Columns"));
+			_columnsMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_View_Placeholder")));
 			_columnsMenu.DropDownOpening += (_, __) => PopulateColumnsSubmenu(_columnsMenu);
-			var displayMenu = WithIcon(new ToolStripMenuItem("Display Mode"), IconType.DisplayMode);
+			var displayMenu = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_View_DisplayMode")), IconType.DisplayMode);
 			_displayFitItem = new ToolStripMenuItem(DescribeDisplayMode(VideoDisplayMode.FitFrame), null, (_, __) => SetDisplayMode(VideoDisplayMode.FitFrame));
 			_displayStretchItem = new ToolStripMenuItem(DescribeDisplayMode(VideoDisplayMode.Stretch), null, (_, __) => SetDisplayMode(VideoDisplayMode.Stretch));
 			_displayNativeItem = new ToolStripMenuItem(DescribeDisplayMode(VideoDisplayMode.Native), null, (_, __) => SetDisplayMode(VideoDisplayMode.Native));
@@ -682,37 +699,37 @@ namespace MediaPlayer
 				ShortcutKeys = Keys.F11
 			};
 			displayMenu.DropDownItems.AddRange(new ToolStripItem[] { _displayFitItem, _displayStretchItem, _displayNativeItem, _displayFullscreenItem });
-			var themeMenu = WithIcon(new ToolStripMenuItem("Theme"), IconType.Theme);
+			var themeMenu = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_View_Theme")), IconType.Theme);
 			foreach (UITheme theme in Enum.GetValues(typeof(UITheme)))
 			{
 				var item = new ToolStripMenuItem(ThemeManager.DisplayName(theme), null, (_, __) => SetTheme(theme));
 				_themeMenuItems[theme] = item;
 				themeMenu.DropDownItems.Add(item);
 			}
-			_faceAnalysisEnableMenuItem = new ToolStripMenuItem("Enable Face Detection", null, (_, __) => ToggleFaceAnalysisEnabled())
+			_faceAnalysisEnableMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_View_EnableFaceDetection"), null, (_, __) => ToggleFaceAnalysisEnabled())
 			{
-				AccessibleName = "Enable Face Detection"
+				AccessibleName = UiStrings.Get("Menu_View_EnableFaceDetection")
 			};
-			_faceAnalysisShowBoxesMenuItem = new ToolStripMenuItem("Show Face Bounding Boxes", null, (_, __) => ToggleFaceAnalysisShowBoxes())
+			_faceAnalysisShowBoxesMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_View_ShowFaceBoxes"), null, (_, __) => ToggleFaceAnalysisShowBoxes())
 			{
 				Checked = true,
-				AccessibleName = "Show Face Bounding Boxes"
+				AccessibleName = UiStrings.Get("Menu_View_ShowFaceBoxes")
 			};
-			_faceAnalysisAgeGenderMenuItem = new ToolStripMenuItem("Estimate Age and Gender", null, (_, __) => ToggleFaceAnalysisEstimateAgeGender())
+			_faceAnalysisAgeGenderMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_View_EstimateAgeGender"), null, (_, __) => ToggleFaceAnalysisEstimateAgeGender())
 			{
-				AccessibleName = "Estimate Age and Gender"
+				AccessibleName = UiStrings.Get("Menu_View_EstimateAgeGender")
 			};
-			_faceAnalysisRaceMenuItem = new ToolStripMenuItem("Estimate Race / Ethnicity", null, (_, __) => ToggleFaceAnalysisEstimateRace())
+			_faceAnalysisRaceMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_View_EstimateRace"), null, (_, __) => ToggleFaceAnalysisEstimateRace())
 			{
-				AccessibleName = "Estimate Race and Ethnicity"
+				AccessibleName = UiStrings.Get("Menu_View_EstimateRaceAcc")
 			};
-			_faceAnalysisAutoScanMenuItem = new ToolStripMenuItem("Auto-Scan Added Videos for Faces", null, (_, __) => ToggleFaceAnalysisAutoScanPlaylist())
+			_faceAnalysisAutoScanMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_View_AutoScanFaces"), null, (_, __) => ToggleFaceAnalysisAutoScanPlaylist())
 			{
-				AccessibleName = "Auto-Scan Added Videos for Faces"
+				AccessibleName = UiStrings.Get("Menu_View_AutoScanFaces")
 			};
-			_faceAnalysisLinkAcrossVideosMenuItem = new ToolStripMenuItem("Link Face Subjects Across Videos", null, (_, __) => ToggleFaceAnalysisLinkAcrossVideos())
+			_faceAnalysisLinkAcrossVideosMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_View_LinkFaceSubjects"), null, (_, __) => ToggleFaceAnalysisLinkAcrossVideos())
 			{
-				AccessibleName = "Link Face Subjects Across Videos"
+				AccessibleName = UiStrings.Get("Menu_View_LinkFaceSubjects")
 			};
 			viewMenu.DropDownItems.AddRange(new ToolStripItem[] { playlistViewMenu, _sortByMenu, _columnsMenu, _showExtendedColumnsMenuItem, displayMenu });
 			viewMenu.DropDownItems.Add(new ToolStripSeparator());
@@ -725,23 +742,23 @@ namespace MediaPlayer
 			viewMenu.DropDownItems.Add(new ToolStripSeparator());
 			viewMenu.DropDownItems.Add(themeMenu);
 
-			var toolsMenu = new ToolStripMenuItem("&Tools");
-			_rescanMenuItem = WithIcon(new ToolStripMenuItem("Rescan Last Folder", null, async (_, __) => await RescanLastDirectoryAsync()), IconType.Refresh);
-			_scanPlaylistFacesMenuItem = WithIcon(new ToolStripMenuItem("Scan Playlist for Faces", null, (_, __) => StartPlaylistFaceScan())
+			var toolsMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Tools"));
+			_rescanMenuItem = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Tools_RescanLastFolder"), null, async (_, __) => await RescanLastDirectoryAsync()), IconType.Refresh);
+			_scanPlaylistFacesMenuItem = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Tools_ScanFaces"), null, (_, __) => StartPlaylistFaceScan())
 			{
-				AccessibleName = "Scan Playlist for Faces"
+				AccessibleName = UiStrings.Get("Menu_Tools_ScanFaces")
 			}, IconType.FaceScan);
-			_rescanPlaylistFacesMenuItem = WithIcon(new ToolStripMenuItem("Rescan Playlist for Faces", null, (_, __) => StartPlaylistFaceScan(forceRescan: true))
+			_rescanPlaylistFacesMenuItem = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Tools_RescanFaces"), null, (_, __) => StartPlaylistFaceScan(forceRescan: true))
 			{
-				AccessibleName = "Rescan Playlist for Faces"
+				AccessibleName = UiStrings.Get("Menu_Tools_RescanFaces")
 			}, IconType.FaceScan);
-			_manageFaceSubjectsMenuItem = WithIcon(new ToolStripMenuItem("Manage Face Subjects...", null, (_, __) => BeginInvoke(ShowManageFaceSubjectsDialog))
+			_manageFaceSubjectsMenuItem = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Tools_ManageFaceSubjects"), null, (_, __) => BeginInvoke(ShowManageFaceSubjectsDialog))
 			{
-				AccessibleName = "Manage Face Subjects"
+				AccessibleName = UiStrings.Get("Menu_Tools_ManageFaceSubjectsAcc")
 			}, IconType.FaceScan);
-			_clearFaceDataMenuItem = WithIcon(new ToolStripMenuItem("Clear Face Data...", null, (_, __) => BeginInvoke(() => _ = ClearAllFaceDataAsync(confirmPrompt: true)))
+			_clearFaceDataMenuItem = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Tools_ClearFaceData"), null, (_, __) => BeginInvoke(() => _ = ClearAllFaceDataAsync(confirmPrompt: true)))
 			{
-				AccessibleName = "Clear Face Data"
+				AccessibleName = UiStrings.Get("Menu_Tools_ClearFaceDataAcc")
 			}, IconType.Broom);
 			toolsMenu.DropDownItems.Add(_rescanMenuItem);
 			toolsMenu.DropDownItems.Add(_scanPlaylistFacesMenuItem);
@@ -749,10 +766,10 @@ namespace MediaPlayer
 			toolsMenu.DropDownItems.Add(_manageFaceSubjectsMenuItem);
 			toolsMenu.DropDownItems.Add(_clearFaceDataMenuItem);
 			toolsMenu.DropDownItems.Add(new ToolStripSeparator());
-			toolsMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Database Viewer...", null, (_, __) => BeginInvoke(ShowDatabaseViewer)), IconType.Database));
-			toolsMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Clean Cache...", null, async (_, __) => await CleanupCacheAsync()), IconType.Broom));
-			toolsMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Cache Statistics...", null, async (_, __) => await ShowCacheStatisticsAsync()), IconType.BarChart));
-			_cancelBackgroundWorkMenuItem = WithIcon(new ToolStripMenuItem("Cancel Background Task", null, (_, __) => CancelBackgroundWork())
+			toolsMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Tools_DatabaseViewer"), null, (_, __) => BeginInvoke(ShowDatabaseViewer)), IconType.Database));
+			toolsMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Tools_CleanCache"), null, async (_, __) => await CleanupCacheAsync()), IconType.Broom));
+			toolsMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Tools_CacheStatistics"), null, async (_, __) => await ShowCacheStatisticsAsync()), IconType.BarChart));
+			_cancelBackgroundWorkMenuItem = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Tools_CancelBackgroundTask"), null, (_, __) => CancelBackgroundWork())
 			{
 				Enabled = false
 			}, IconType.Cancel);
@@ -766,20 +783,29 @@ namespace MediaPlayer
 		private void SetupPlaylistFilterMenuItems()
 		{
 			_menuStrip.CanOverflow = true;
-			var filterInLabel = new ToolStripLabel("In") { Alignment = ToolStripItemAlignment.Right };
+			var filterInLabel = new ToolStripLabel(UiStrings.Get("Common_In")) { Alignment = ToolStripItemAlignment.Right };
+			var filterLabels = GetPlaylistFilterFieldLabels();
+			int defaultLabelWidth = TextRenderer.MeasureText(filterLabels[0], _menuStrip.Font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width + 32;
+			int fieldDropDownWidth = Math.Max(140, defaultLabelWidth);
+			foreach (var fl in filterLabels)
+			{
+				fieldDropDownWidth = Math.Max(fieldDropDownWidth, TextRenderer.MeasureText(fl, _menuStrip.Font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width + 32);
+			}
+			int stripWidth = Math.Clamp(defaultLabelWidth, 140, 185);
 			_filterFieldStrip = new ToolStripComboBox
 			{
 				Alignment = ToolStripItemAlignment.Right,
 				DropDownStyle = ComboBoxStyle.DropDownList,
 				FlatStyle = FlatStyle.Flat,
 				AutoSize = false,
-				Width = 140,
-				AccessibleName = "Metadata filter field"
+				Width = stripWidth,
+				DropDownWidth = Math.Max(stripWidth, fieldDropDownWidth),
+				AccessibleName = UiStrings.Get("Filter_FieldAccessibleName")
 			};
-			_filterFieldStrip.Items.AddRange(PlaylistFilterFieldLabels);
+			_filterFieldStrip.Items.AddRange(filterLabels);
 			_filterFieldStrip.SelectedIndex = 0;
 			_filterFieldStrip.Margin = new Padding(4, 2, 6, 2);
-			_filterFieldStrip.ComboBox.AccessibleName = "Metadata filter field";
+			_filterFieldStrip.ComboBox.AccessibleName = UiStrings.Get("Filter_FieldAccessibleName");
 			_filterFieldBorder = new WindowTheming.ThemedComboBoxBorder(
 				_filterFieldStrip.ComboBox,
 				WindowTheming.GetInputBorderColor(_themeColors));
@@ -797,21 +823,21 @@ namespace MediaPlayer
 				Width = 200,
 				BorderStyle = BorderStyle.FixedSingle,
 				Margin = new Padding(2, 2, 4, 2),
-				AccessibleName = "Playlist metadata filter"
+				AccessibleName = UiStrings.Get("Filter_SearchAccessibleName")
 			};
-			_filterSearchStrip.TextBox.AccessibleName = "Playlist metadata filter";
-			_filterSearchStrip.TextBox.PlaceholderText = "Filter (e.g. codec:h264, gender:female, age:25-40)";
+			_filterSearchStrip.TextBox.AccessibleName = UiStrings.Get("Filter_SearchAccessibleName");
+			_filterSearchStrip.TextBox.PlaceholderText = UiStrings.Get("Filter_SearchPlaceholder");
 			_filterSearchStrip.TextChanged += async (_, __) =>
 			{
 				RequestSaveUserSettings();
 				await SearchPlaylistAsync(_filterSearchStrip.Text);
 			};
 
-			_filterClearStrip = new ToolStripButton("Clear")
+			_filterClearStrip = new ToolStripButton(UiStrings.Get("Common_Clear"))
 			{
 				Alignment = ToolStripItemAlignment.Right,
 				DisplayStyle = ToolStripItemDisplayStyle.Text,
-				AccessibleName = "Clear playlist filter"
+				AccessibleName = UiStrings.Get("Filter_ClearAccessibleName")
 			};
 			_filterClearStrip.Click += async (_, __) =>
 			{
@@ -893,7 +919,7 @@ namespace MediaPlayer
 				}
 			};
 
-			var playlistPanel = new Panel { Dock = DockStyle.Fill, AccessibleName = "Playlist container" };
+			var playlistPanel = new Panel { Dock = DockStyle.Fill, AccessibleName = UiStrings.Get("Panel_PlaylistContainer") };
 			_playlistLayout = new TableLayoutPanel
 			{
 				Dock = DockStyle.Fill,
@@ -905,7 +931,7 @@ namespace MediaPlayer
 			_playlistLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 			_playlistLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
 
-			_progressBar = new ProgressBar { Dock = DockStyle.Fill, Height = 14, Visible = false, Margin = Padding.Empty, AccessibleName = "Background task progress" };
+			_progressBar = new ProgressBar { Dock = DockStyle.Fill, Height = 14, Visible = false, Margin = Padding.Empty, AccessibleName = UiStrings.Get("Control_ProgressBar") };
 
 			_playlistView = new PlaylistListView
 			{
@@ -917,8 +943,8 @@ namespace MediaPlayer
 				MultiSelect = false,
 				HideSelection = false,
 				AllowColumnReorder = true,
-				AccessibleName = "Playlist",
-				EmptyText = $"Your playlist is empty{Environment.NewLine}{Environment.NewLine}Drop videos, folders, or playlists here,{Environment.NewLine}or press Ctrl+O to add files."
+				AccessibleName = UiStrings.Get("Control_Playlist"),
+				EmptyText = UiStrings.Format("Playlist_EmptyText", Environment.NewLine)
 			};
 			ConfigurePlaylistColumns();
 			_playlistView.DoubleClick += async (_, __) =>
@@ -930,7 +956,7 @@ namespace MediaPlayer
 				catch (Exception ex)
 				{
 					Logger.Log(Logger.Level.Error, $"Double-click play error: {ex.Message}");
-					SetStatus("Error: Could not play selected video");
+					SetStatus(UiStrings.Get("Status_PlaySelectedError"));
 				}
 			};
 			_playlistView.ColumnClick += (_, e) => SortPlaylist(e.Column);
@@ -947,8 +973,8 @@ namespace MediaPlayer
 			playlistPanel.Controls.Add(_playlistLayout);
 			_splitContainer.Panel1.Controls.Add(playlistPanel);
 
-			_videoHostPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black, AccessibleName = "Video container" };
-			_videoView = new VideoView { Dock = DockStyle.Fill, BackColor = Color.Black, AccessibleName = "Video" };
+			_videoHostPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black, AccessibleName = UiStrings.Get("Panel_VideoContainer") };
+			_videoView = new VideoView { Dock = DockStyle.Fill, BackColor = Color.Black, AccessibleName = UiStrings.Get("Control_Video") };
 			_videoView.HandleCreated += (_, __) => Volatile.Write(ref _videoViewHandle, _videoView.Handle);
 			_videoView.HandleDestroyed += (_, __) => Volatile.Write(ref _videoViewHandle, IntPtr.Zero);
 			_videoView.SizeChanged += (_, __) =>
@@ -1022,7 +1048,7 @@ namespace MediaPlayer
 
 		private void SetupControlPanel()
 		{
-			_controlPanel = new Panel { Dock = DockStyle.Bottom, Height = 70, AccessibleName = "Playback controls" };
+			_controlPanel = new Panel { Dock = DockStyle.Bottom, Height = 70, AccessibleName = UiStrings.Get("Panel_PlaybackControls") };
 			var layout = new TableLayoutPanel
 			{
 				Dock = DockStyle.Fill,
@@ -1045,13 +1071,13 @@ namespace MediaPlayer
 			_seekDragToolTip = new ToolTip { AutoPopDelay = 60000, ShowAlways = true };
 			_volumeDragToolTip = new ToolTip { AutoPopDelay = 60000, ShowAlways = true };
 
-			_prevButton = CreateIconButton(IconType.Previous, async (_, __) => await PlayPreviousAsync(), "Previous", "Previous (P)");
-			_playPauseButton = CreateIconButton(IconType.Play, async (_, __) => await TogglePlayPauseAsync(), "Play", "Play (Space)", primary: true);
-			_stopButton = CreateIconButton(IconType.Stop, async (_, __) => await StopPlaybackAsync(), "Stop", "Stop (Ctrl+Shift+S)");
-			_nextButton = CreateIconButton(IconType.Next, async (_, __) => await PlayNextAsync(), "Next", "Next (N)");
-			_shuffleButton = CreateIconButton(IconType.Shuffle, (_, __) => CycleShuffleMode(), "Shuffle", "Shuffle: Off");
-			_loopButton = CreateIconButton(IconType.Repeat, (_, __) => CycleLoopMode(), "Repeat", "Repeat: Off");
-			_muteButton = CreateIconButton(IconType.VolumeHigh, (_, __) => ToggleMute(), "Mute", "Mute (M)");
+			_prevButton = CreateIconButton(IconType.Previous, async (_, __) => await PlayPreviousAsync(), UiStrings.Get("Transport_Previous"), UiStrings.Get("Transport_Tooltip_Previous"));
+			_playPauseButton = CreateIconButton(IconType.Play, async (_, __) => await TogglePlayPauseAsync(), UiStrings.Get("Transport_Play"), UiStrings.Get("Transport_Tooltip_Play"), primary: true);
+			_stopButton = CreateIconButton(IconType.Stop, async (_, __) => await StopPlaybackAsync(), UiStrings.Get("Transport_Stop"), UiStrings.Get("Transport_Tooltip_Stop"));
+			_nextButton = CreateIconButton(IconType.Next, async (_, __) => await PlayNextAsync(), UiStrings.Get("Transport_Next"), UiStrings.Get("Transport_Tooltip_Next"));
+			_shuffleButton = CreateIconButton(IconType.Shuffle, (_, __) => CycleShuffleMode(), UiStrings.Get("Transport_Shuffle"), UiStrings.Get("Transport_ShuffleOff"));
+			_loopButton = CreateIconButton(IconType.Repeat, (_, __) => CycleLoopMode(), UiStrings.Get("Transport_Repeat"), UiStrings.Get("Transport_RepeatOff"));
+			_muteButton = CreateIconButton(IconType.VolumeHigh, (_, __) => ToggleMute(), UiStrings.Get("Transport_Mute"), UiStrings.Get("Transport_Tooltip_Mute"));
 			_muteButton.MouseUp += MuteButton_MouseUp;
 			_muteButton.KeyUp += (_, e) => { if (IsContextMenuKey(e)) ShowMuteContextMenu(_muteButton, new Point(0, _muteButton.Height)); };
 			_shuffleButton.MouseUp += ShuffleButton_MouseUp;
@@ -1066,7 +1092,7 @@ namespace MediaPlayer
 				TickStyle = TickStyle.None,
 				Dock = DockStyle.Fill,
 				MinimumSize = new Size(120, 0),
-				AccessibleName = "Seek"
+				AccessibleName = UiStrings.Get("Control_Seek")
 			};
 			_seekBar.MouseDown += SeekBar_MouseDown;
 			_seekBar.MouseUp += SeekBar_MouseUp;
@@ -1079,14 +1105,14 @@ namespace MediaPlayer
 				Text = "00:00",
 				Dock = DockStyle.Fill,
 				TextAlign = ContentAlignment.MiddleCenter,
-				AccessibleName = "Elapsed time"
+				AccessibleName = UiStrings.Get("Control_ElapsedTime")
 			};
 			_durationLabel = new Label
 			{
 				Text = "00:00",
 				Dock = DockStyle.Fill,
 				TextAlign = ContentAlignment.MiddleCenter,
-				AccessibleName = "Total duration"
+				AccessibleName = UiStrings.Get("Control_TotalDuration")
 			};
 
 			_volumeBar = new VolumeTrackBar
@@ -1096,7 +1122,7 @@ namespace MediaPlayer
 				Value = Constants.DefaultVolumePercent,
 				TickStyle = TickStyle.None,
 				Dock = DockStyle.Fill,
-				AccessibleName = "Volume"
+				AccessibleName = UiStrings.Get("Control_Volume")
 			};
 			_volumeBar.SetAccessibleVolumeState(_volumeBar.Value, _isMuted);
 			_volumeBar.ValueChanged += VolumeBar_ValueChanged;
@@ -1147,15 +1173,18 @@ namespace MediaPlayer
 				Height = 32,
 				Padding = new Padding(8, 3, 8, 3),
 				Visible = false,
-				AccessibleName = "FFmpeg unavailable notice"
+				AccessibleName = UiStrings.Get("FfmpegNotice_AccessibleName")
 			};
 			_ffmpegNoticeDismissButton = new Button
 			{
 				Dock = DockStyle.Right,
-				Width = 76,
-				Text = "Dismiss",
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				MinimumSize = new Size(76, 0),
+				Padding = new Padding(8, 0, 8, 0),
+				Text = UiStrings.Get("FfmpegNotice_Dismiss"),
 				FlatStyle = FlatStyle.Flat,
-				AccessibleName = "Dismiss FFmpeg notice"
+				AccessibleName = UiStrings.Get("FfmpegNotice_DismissAcc")
 			};
 			_ffmpegNoticeDismissButton.Click += (_, __) => DismissFfmpegMissingNotice();
 			_ffmpegNoticeLabel = new Label
@@ -1163,8 +1192,8 @@ namespace MediaPlayer
 				Dock = DockStyle.Fill,
 				TextAlign = ContentAlignment.MiddleLeft,
 				AutoEllipsis = true,
-				Text = "FFmpeg was not found on PATH. Video metadata and thumbnails are unavailable — install FFmpeg (e.g. winget install Gyan.FFmpeg) and restart.",
-				AccessibleName = "FFmpeg notice details"
+				Text = UiStrings.Get("FfmpegNotice_Text"),
+				AccessibleName = UiStrings.Get("FfmpegNotice_DetailsAcc")
 			};
 			_ffmpegNoticeBar.Controls.Add(_ffmpegNoticeLabel);
 			_ffmpegNoticeBar.Controls.Add(_ffmpegNoticeDismissButton);
@@ -1181,23 +1210,23 @@ namespace MediaPlayer
 				TextAlign = ContentAlignment.MiddleLeft,
 				Padding = new Padding(8, 4, 8, 4),
 				AutoEllipsis = true,
-				Text = "No faces detected",
-				AccessibleName = "Face detection summary"
+				Text = UiStrings.Get("FaceSummary_NoFaces"),
+				AccessibleName = UiStrings.Get("FaceSummary_AccessibleName")
 			};
 			_faceAnalysisSummaryBar.Controls.Add(_faceAnalysisSummaryLabel);
 
-			_statusStrip = new StatusStrip { AccessibleName = "Status bar" };
+			_statusStrip = new StatusStrip { AccessibleName = UiStrings.Get("Control_StatusStrip") };
 			// Leave AccessibleName unset on ToolStripStatusLabel so UIA Name exposes the live Text
 			// to screen readers (setting AccessibleName to a static string masks Text in WinForms).
-			_statusLabel = new ToolStripStatusLabel("Ready")
+			_statusLabel = new ToolStripStatusLabel(UiStrings.Get("Common_Ready"))
 			{
-				AccessibleDescription = "Status",
+				AccessibleDescription = UiStrings.Get("Common_Status"),
 				Spring = true,
 				TextAlign = ContentAlignment.MiddleLeft
 			};
 			_playbackToolsStatusLabel = new ToolStripStatusLabel(string.Empty)
 			{
-				AccessibleDescription = "Playback delay and repeat status",
+				AccessibleDescription = UiStrings.Get("Control_PlaybackToolsStatusDesc"),
 				Visible = false
 			};
 			_statusStrip.Items.Add(_statusLabel);
@@ -1238,13 +1267,13 @@ namespace MediaPlayer
 	{
 		// Context menu for playlist
 		_playlistContextMenuStrip = new ContextMenuStrip();
-		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem("Play", null, async (_, __) => await PlaySelectedAsync()), IconType.Play));
-		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem("Remove from Playlist", null, async (_, __) => await RemoveSelectedFromPlaylistAsync()), IconType.RemoveFromList));
+		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Context_Play"), null, async (_, __) => await PlaySelectedAsync()), IconType.Play));
+		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Context_RemoveFromPlaylist"), null, async (_, __) => await RemoveSelectedFromPlaylistAsync()), IconType.RemoveFromList));
 		_playlistContextMenuStrip.Items.Add(new ToolStripSeparator());
-		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem("Clear Playlist...", null, async (_, __) => await ConfirmAndClearPlaylistAsync()), IconType.Trash));
+		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_File_ClearPlaylist"), null, async (_, __) => await ConfirmAndClearPlaylistAsync()), IconType.Trash));
 		_playlistContextMenuStrip.Items.Add(new ToolStripSeparator());
-			_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem("Scan Playlist for Faces", null, (_, __) => StartPlaylistFaceScan()), IconType.FaceScan));
-			_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem("Open File Location", null, (_, __) => OpenPlaylistItemFileLocation()), IconType.Folder));
+			_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Tools_ScanFaces"), null, (_, __) => StartPlaylistFaceScan()), IconType.FaceScan));
+			_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_File_OpenFileLocation"), null, (_, __) => OpenPlaylistItemFileLocation()), IconType.Folder));
 			BuildPlaylistColumnsContextMenu(_playlistContextMenuStrip);
 		
 		// Attach context menu to playlist view
@@ -1258,8 +1287,8 @@ namespace MediaPlayer
 	{
 		if (MessageBox.Show(
 			this,
-			"Remove all items from the current playlist?\n\nYour media files on disk and any saved face subjects (managed under Tools > Clear Face Data...) will not be deleted.",
-			"Clear Playlist",
+			UiStrings.Get("Dialog_ClearPlaylistPrompt"),
+			UiStrings.Get("Dialog_ClearPlaylistTitle"),
 			MessageBoxButtons.YesNo,
 			MessageBoxIcon.Question) == DialogResult.Yes)
 		{
@@ -1271,7 +1300,7 @@ namespace MediaPlayer
 	{
 		if (_playlistView.SelectedItems.Count == 0)
 		{
-			MessageBox.Show("Please select a video first.", "No Selection", MessageBoxButtons.OK, MessageBoxIcon.Information);
+			MessageBox.Show(UiStrings.Get("Dialog_SelectVideoFirst"), UiStrings.Get("Dialog_NoSelectionTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
 			return;
 		}
 
@@ -1292,13 +1321,13 @@ namespace MediaPlayer
 			}
 			else
 			{
-				MessageBox.Show("File not found or invalid path.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				MessageBox.Show(UiStrings.Get("Dialog_FileNotFound"), UiStrings.Get("Common_Error"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 			}
 		}
 		catch (Exception ex)
 		{
 			Logger.Log(Logger.Level.Error, $"Open file location failed: {ex.Message}");
-			MessageBox.Show($"Error opening file location: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+			MessageBox.Show(UiStrings.Format("Dialog_OpenFileLocError", ex.Message), UiStrings.Get("Common_Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
 		}
 	}
 
@@ -1726,7 +1755,7 @@ namespace MediaPlayer
 			RequestSaveUserSettings();
 			if (_themeColors.IsHighContrast)
 			{
-				SetStatus("Windows High Contrast is active; custom theme will apply when High Contrast is off");
+				SetStatus(UiStrings.Get("Status_HighContrastActive"));
 			}
 		}
 

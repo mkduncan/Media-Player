@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer
 {
@@ -57,144 +58,213 @@ namespace MediaPlayer
 			_onPictureChanged = onPictureChanged ?? (_ => { });
 			_onEqualizerChanged = onEqualizerChanged ?? (_ => { });
 
-			Text = "Picture & Sound";
-			AccessibleName = "Picture & Sound";
+			var title = UiStrings.Get("PicSound_Title");
+			Text = title;
+			AccessibleName = title;
 			FormBorderStyle = FormBorderStyle.FixedDialog;
 			MaximizeBox = false;
 			MinimizeBox = false;
 			ShowInTaskbar = false;
 			StartPosition = FormStartPosition.CenterParent;
-			ClientSize = new Size(760, 560);
 			KeyPreview = true;
+			Padding = new Padding(12);
 
+			var rootLayout = new TableLayoutPanel
+			{
+				Dock = DockStyle.Fill,
+				ColumnCount = 1,
+				RowCount = 3,
+				Margin = Padding.Empty,
+				Padding = Padding.Empty,
+				AutoSize = false
+			};
+			rootLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+			rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+			rootLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+			rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+			// --- Picture group ---
 			_pictureGroup = new GroupBox
 			{
-				Text = "Picture",
-				Location = new Point(14, 12),
-				Size = new Size(732, 208),
-				AccessibleName = "Picture"
+				Text = UiStrings.Get("PicSound_PictureGroup"),
+				AccessibleName = UiStrings.Get("PicSound_PictureGroup"),
+				Dock = DockStyle.Fill,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				Padding = new Padding(10, 6, 10, 10),
+				Margin = new Padding(0, 0, 0, 8)
 			};
 
-			(_brightnessBar, _brightnessValueLabel) = CreatePictureRow(_pictureGroup, "&Brightness:", "Brightness", 26, 0, 200, 100);
-			(_contrastBar, _contrastValueLabel) = CreatePictureRow(_pictureGroup, "&Contrast:", "Contrast", 60, 0, 200, 100);
-			(_saturationBar, _saturationValueLabel) = CreatePictureRow(_pictureGroup, "&Saturation:", "Saturation", 94, 0, 300, 100);
-			(_gammaBar, _gammaValueLabel) = CreatePictureRow(_pictureGroup, "&Gamma:", "Gamma", 128, 10, 300, 100);
+			var picLayout = new TableLayoutPanel
+			{
+				Dock = DockStyle.Fill,
+				ColumnCount = 3,
+				RowCount = 5,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				Margin = Padding.Empty
+			};
+			picLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+			picLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+			picLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+			(_brightnessBar, _brightnessValueLabel) = CreatePictureRow(picLayout, 0, UiStrings.Get("PicSound_BrightnessLabel"), UiStrings.Get("PicSound_BrightnessAcc"), 0, 200, 100);
+			(_contrastBar, _contrastValueLabel) = CreatePictureRow(picLayout, 1, UiStrings.Get("PicSound_ContrastLabel"), UiStrings.Get("PicSound_ContrastAcc"), 0, 200, 100);
+			(_saturationBar, _saturationValueLabel) = CreatePictureRow(picLayout, 2, UiStrings.Get("PicSound_SaturationLabel"), UiStrings.Get("PicSound_SaturationAcc"), 0, 300, 100);
+			(_gammaBar, _gammaValueLabel) = CreatePictureRow(picLayout, 3, UiStrings.Get("PicSound_GammaLabel"), UiStrings.Get("PicSound_GammaAcc"), 10, 300, 100);
+
+			var cropRow = new FlowLayoutPanel
+			{
+				Dock = DockStyle.Fill,
+				FlowDirection = FlowDirection.LeftToRight,
+				WrapContents = false,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				Margin = new Padding(0, 6, 0, 2)
+			};
 
 			var cropLabel = new Label
 			{
-				Text = "Cr&op:",
-				Location = new Point(14, 169),
-				Size = new Size(92, 22),
-				TextAlign = ContentAlignment.MiddleLeft
+				Text = UiStrings.Get("PicSound_CropLabel"),
+				AutoSize = true,
+				TextAlign = ContentAlignment.MiddleLeft,
+				Anchor = AnchorStyles.Left,
+				Margin = new Padding(0, 5, 6, 3)
 			};
 			_staticLabels.Add(cropLabel);
-			_pictureGroup.Controls.Add(cropLabel);
 
 			_cropComboBox = new ComboBox
 			{
 				DropDownStyle = ComboBoxStyle.DropDownList,
-				Location = new Point(110, 166),
-				Size = new Size(160, 24),
-				AccessibleName = "Crop preset",
-				TabStop = true
+				AccessibleName = UiStrings.Get("PicSound_CropAcc"),
+				TabStop = true,
+				Margin = new Padding(0, 2, 16, 2)
 			};
 			foreach (var cropPreset in VideoCropPresets.All)
 			{
 				_cropComboBox.Items.Add(VideoCropPresets.ToLabel(cropPreset));
 			}
+			_cropComboBox.Width = MeasureComboWidth(_cropComboBox, 130);
 			_cropComboBox.SelectedIndexChanged += (_, __) => OnPictureBarChanged();
-			_pictureGroup.Controls.Add(_cropComboBox);
 
 			_zoomToFillCheckBox = new CheckBox
 			{
-				Text = "&Zoom to fill",
-				AccessibleName = "Zoom to fill",
-				Location = new Point(296, 168),
+				Text = UiStrings.Get("PicSound_ZoomLabel"),
+				AccessibleName = UiStrings.Get("PicSound_ZoomAcc"),
 				AutoSize = true,
-				TabStop = true
+				TabStop = true,
+				Anchor = AnchorStyles.Left,
+				Margin = new Padding(0, 4, 18, 2)
 			};
 			_zoomToFillCheckBox.CheckedChanged += (_, __) => OnPictureBarChanged();
-			_pictureGroup.Controls.Add(_zoomToFillCheckBox);
 
 			var deinterlaceLabel = new Label
 			{
-				Text = "De&interlace:",
-				Location = new Point(414, 169),
-				Size = new Size(84, 22),
-				TextAlign = ContentAlignment.MiddleRight
+				Text = UiStrings.Get("PicSound_DeinterlaceLabel"),
+				AutoSize = true,
+				TextAlign = ContentAlignment.MiddleLeft,
+				Anchor = AnchorStyles.Left,
+				Margin = new Padding(0, 5, 6, 3)
 			};
 			_staticLabels.Add(deinterlaceLabel);
-			_pictureGroup.Controls.Add(deinterlaceLabel);
 
 			_deinterlaceComboBox = new ComboBox
 			{
 				DropDownStyle = ComboBoxStyle.DropDownList,
-				Location = new Point(502, 166),
-				Size = new Size(148, 24),
-				AccessibleName = "Deinterlace mode",
-				TabStop = true
+				AccessibleName = UiStrings.Get("PicSound_DeinterlaceAcc"),
+				TabStop = true,
+				Margin = new Padding(0, 2, 0, 2)
 			};
 			foreach (var mode in VideoDeinterlaceModes.All)
 			{
 				_deinterlaceComboBox.Items.Add(VideoDeinterlaceModes.ToLabel(mode));
 			}
+			_deinterlaceComboBox.Width = MeasureComboWidth(_deinterlaceComboBox, 140);
 			_deinterlaceComboBox.SelectedIndexChanged += (_, __) => OnPictureBarChanged();
-			_pictureGroup.Controls.Add(_deinterlaceComboBox);
 
+			cropRow.Controls.AddRange(new Control[] { cropLabel, _cropComboBox, _zoomToFillCheckBox, deinterlaceLabel, _deinterlaceComboBox });
+			picLayout.Controls.Add(cropRow, 0, 4);
+			picLayout.SetColumnSpan(cropRow, 3);
+			_pictureGroup.Controls.Add(picLayout);
+
+			// --- Equalizer group ---
 			_equalizerGroup = new GroupBox
 			{
-				Text = "10-Band Equalizer",
-				Location = new Point(14, 228),
-				Size = new Size(732, 276),
-				AccessibleName = "10-Band Equalizer"
+				Text = UiStrings.Get("PicSound_EqGroup"),
+				AccessibleName = UiStrings.Get("PicSound_EqGroup"),
+				Dock = DockStyle.Fill,
+				Padding = new Padding(10, 6, 10, 10),
+				Margin = new Padding(0, 0, 0, 8)
+			};
+
+			var eqRoot = new TableLayoutPanel
+			{
+				Dock = DockStyle.Fill,
+				ColumnCount = 1,
+				RowCount = 2,
+				Margin = Padding.Empty
+			};
+			eqRoot.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+			eqRoot.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+			eqRoot.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+			var eqTopRow = new FlowLayoutPanel
+			{
+				Dock = DockStyle.Fill,
+				FlowDirection = FlowDirection.LeftToRight,
+				WrapContents = false,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				Margin = new Padding(0, 2, 0, 8)
 			};
 
 			_eqEnabledCheckBox = new CheckBox
 			{
-				Text = "&Enable Equalizer",
-				AccessibleName = "Enable Equalizer",
-				Location = new Point(14, 24),
+				Text = UiStrings.Get("PicSound_EqEnableLabel"),
+				AccessibleName = UiStrings.Get("PicSound_EqEnableAcc"),
 				AutoSize = true,
-				TabStop = true
+				TabStop = true,
+				Anchor = AnchorStyles.Left,
+				Margin = new Padding(0, 4, 16, 2)
 			};
 			_eqEnabledCheckBox.CheckedChanged += (_, __) => OnEqualizerControlChanged(clearPreset: false);
-			_equalizerGroup.Controls.Add(_eqEnabledCheckBox);
 
 			var presetLabel = new Label
 			{
-				Text = "&Preset:",
-				Location = new Point(165, 27),
-				Size = new Size(56, 20),
-				TextAlign = ContentAlignment.MiddleRight
+				Text = UiStrings.Get("PicSound_PresetLabel"),
+				AutoSize = true,
+				TextAlign = ContentAlignment.MiddleLeft,
+				Anchor = AnchorStyles.Left,
+				Margin = new Padding(0, 5, 6, 3)
 			};
 			_staticLabels.Add(presetLabel);
-			_equalizerGroup.Controls.Add(presetLabel);
 
 			_presetComboBox = new ComboBox
 			{
 				DropDownStyle = ComboBoxStyle.DropDownList,
-				Location = new Point(226, 23),
-				Size = new Size(190, 24),
-				AccessibleName = "Equalizer preset",
-				TabStop = true
+				AccessibleName = UiStrings.Get("PicSound_PresetAcc"),
+				TabStop = true,
+				Margin = new Padding(0, 2, 16, 2)
 			};
-			_presetComboBox.Items.Add("Custom");
+			_presetComboBox.Items.Add(UiStrings.Get("PicSound_PresetCustom"));
 			foreach (var preset in _presets)
 			{
 				_presetComboBox.Items.Add(preset.Name);
 			}
+			int presetMeasuredWidth = MeasureComboWidth(_presetComboBox, 160);
+			_presetComboBox.Width = Math.Min(presetMeasuredWidth, 210);
+			_presetComboBox.DropDownWidth = presetMeasuredWidth;
 			_presetComboBox.SelectedIndexChanged += OnPresetSelectedIndexChanged;
-			_equalizerGroup.Controls.Add(_presetComboBox);
 
 			var preampTitle = new Label
 			{
-				Text = "Pre&amp:",
-				Location = new Point(430, 27),
-				Size = new Size(64, 20),
-				TextAlign = ContentAlignment.MiddleRight
+				Text = UiStrings.Get("PicSound_PreampLabel"),
+				AutoSize = true,
+				TextAlign = ContentAlignment.MiddleLeft,
+				Anchor = AnchorStyles.Left,
+				Margin = new Padding(0, 5, 6, 3)
 			};
 			_staticLabels.Add(preampTitle);
-			_equalizerGroup.Controls.Add(preampTitle);
 
 			_preampBar = new TrackBar
 			{
@@ -204,38 +274,51 @@ namespace MediaPlayer
 				SmallChange = 5,
 				LargeChange = 20,
 				AutoSize = false,
-				Location = new Point(498, 22),
-				Size = new Size(155, 28),
-				AccessibleName = "Equalizer preamp",
-				TabStop = true
+				Size = new Size(140, 28),
+				AccessibleName = UiStrings.Get("PicSound_PreampAcc"),
+				TabStop = true,
+				Margin = new Padding(0, 0, 6, 0)
 			};
 			_preampBar.ValueChanged += (_, __) => OnEqualizerControlChanged(clearPreset: true);
-			_equalizerGroup.Controls.Add(_preampBar);
 
 			_preampValueLabel = new Label
 			{
-				Location = new Point(656, 26),
-				Size = new Size(66, 20),
-				TextAlign = ContentAlignment.MiddleRight
+				AutoSize = false,
+				Size = new Size(70, 22),
+				TextAlign = ContentAlignment.MiddleRight,
+				Anchor = AnchorStyles.Left,
+				Margin = new Padding(0, 4, 0, 2)
 			};
-			_equalizerGroup.Controls.Add(_preampValueLabel);
 
-			int startX = 24;
-			int columnStep = 69;
+			eqTopRow.Controls.AddRange(new Control[] { _eqEnabledCheckBox, presetLabel, _presetComboBox, preampTitle, _preampBar, _preampValueLabel });
+
+			var bandsTable = new TableLayoutPanel
+			{
+				Dock = DockStyle.Fill,
+				ColumnCount = EqualizerSettings.BandCount,
+				RowCount = 3,
+				Margin = Padding.Empty
+			};
+			bandsTable.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+			bandsTable.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+			bandsTable.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
 			for (int i = 0; i < EqualizerSettings.BandCount; i++)
 			{
+				bandsTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / EqualizerSettings.BandCount));
 				string freqLabel = EqualizerSettings.StandardBandLabels[i];
-				int x = startX + i * columnStep;
 
 				var topLabel = new Label
 				{
 					Text = freqLabel,
-					Location = new Point(x, 62),
-					Size = new Size(62, 18),
-					TextAlign = ContentAlignment.MiddleCenter
+					Dock = DockStyle.Fill,
+					AutoSize = false,
+					Height = 20,
+					TextAlign = ContentAlignment.MiddleCenter,
+					Margin = Padding.Empty
 				};
 				_staticLabels.Add(topLabel);
-				_equalizerGroup.Controls.Add(topLabel);
+				bandsTable.Controls.Add(topLabel, i, 0);
 
 				var bar = new TrackBar
 				{
@@ -247,47 +330,80 @@ namespace MediaPlayer
 					SmallChange = 5,
 					LargeChange = 20,
 					AutoSize = false,
-					Location = new Point(x + 15, 82),
-					Size = new Size(34, 160),
-					AccessibleName = $"Equalizer {freqLabel}",
-					TabStop = true
+					Size = new Size(34, 150),
+					Anchor = AnchorStyles.Top | AnchorStyles.Bottom,
+					AccessibleName = UiStrings.Format("PicSound_EqBandAcc", freqLabel),
+					TabStop = true,
+					Margin = new Padding(0, 2, 0, 2)
 				};
 				bar.ValueChanged += (_, __) => OnEqualizerControlChanged(clearPreset: true);
 				_bandBars[i] = bar;
-				_equalizerGroup.Controls.Add(bar);
+				bandsTable.Controls.Add(bar, i, 1);
 
 				var dbLabel = new Label
 				{
-					Location = new Point(x, 245),
-					Size = new Size(62, 18),
-					TextAlign = ContentAlignment.MiddleCenter
+					Dock = DockStyle.Fill,
+					AutoSize = false,
+					Height = 20,
+					TextAlign = ContentAlignment.MiddleCenter,
+					Margin = Padding.Empty
 				};
 				_bandValueLabels[i] = dbLabel;
-				_equalizerGroup.Controls.Add(dbLabel);
+				bandsTable.Controls.Add(dbLabel, i, 2);
 			}
 
-			_resetButton = new Button
+			eqRoot.Controls.Add(eqTopRow, 0, 0);
+			eqRoot.Controls.Add(bandsTable, 0, 1);
+			_equalizerGroup.Controls.Add(eqRoot);
+
+			// --- Bottom button row ---
+			var buttonRow = new FlowLayoutPanel
 			{
-				Text = "&Reset",
-				AccessibleName = "Reset Picture and Sound",
-				Location = new Point(544, 516),
-				Size = new Size(96, 30),
-				FlatStyle = FlatStyle.Flat,
-				TabStop = true
+				Dock = DockStyle.Fill,
+				FlowDirection = FlowDirection.RightToLeft,
+				WrapContents = false,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				Margin = Padding.Empty,
+				Padding = new Padding(0, 2, 0, 0)
 			};
-			_resetButton.Click += (_, __) => ResetAll();
 
 			_closeButton = new Button
 			{
-				Text = "&Close",
-				AccessibleName = "Close",
-				Location = new Point(650, 516),
-				Size = new Size(96, 30),
+				Text = UiStrings.Get("Common_CloseMnemonic"),
+				AccessibleName = UiStrings.Get("Common_Close"),
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				MinimumSize = new Size(96, 30),
+				Padding = new Padding(10, 2, 10, 2),
 				FlatStyle = FlatStyle.Flat,
 				DialogResult = DialogResult.OK,
-				TabStop = true
+				TabStop = true,
+				Margin = new Padding(8, 0, 0, 0)
 			};
 			_closeButton.Click += (_, __) => Close();
+
+			_resetButton = new Button
+			{
+				Text = UiStrings.Get("Common_ResetMnemonic"),
+				AccessibleName = UiStrings.Get("PicSound_ResetAcc"),
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				MinimumSize = new Size(96, 30),
+				Padding = new Padding(10, 2, 10, 2),
+				FlatStyle = FlatStyle.Flat,
+				TabStop = true,
+				Margin = Padding.Empty
+			};
+			_resetButton.Click += (_, __) => ResetAll();
+
+			buttonRow.Controls.Add(_closeButton);
+			buttonRow.Controls.Add(_resetButton);
+
+			rootLayout.Controls.Add(_pictureGroup, 0, 0);
+			rootLayout.Controls.Add(_equalizerGroup, 0, 1);
+			rootLayout.Controls.Add(buttonRow, 0, 2);
+			Controls.Add(rootLayout);
 
 			AcceptButton = _closeButton;
 			CancelButton = _closeButton;
@@ -300,13 +416,34 @@ namespace MediaPlayer
 				}
 			};
 
-			Controls.Add(_pictureGroup);
-			Controls.Add(_equalizerGroup);
-			Controls.Add(_resetButton);
-			Controls.Add(_closeButton);
-
 			SyncControlsFromModels();
 			ApplyTheme(theme);
+
+			int requiredWidth = Math.Max(
+				780,
+				Math.Max(cropRow.GetPreferredSize(Size.Empty).Width, eqTopRow.GetPreferredSize(Size.Empty).Width) + 64);
+			int maxWorkingWidth = Math.Max(780, (Screen.PrimaryScreen?.WorkingArea.Width ?? 1280) - 48);
+			ClientSize = new Size(Math.Min(requiredWidth, maxWorkingWidth), 560);
+			// Re-ensure group header titles themselves fit
+			int titleMin = Math.Max(
+				TextRenderer.MeasureText(_pictureGroup.Text, _pictureGroup.Font).Width + 48,
+				TextRenderer.MeasureText(_equalizerGroup.Text, _equalizerGroup.Font).Width + 48);
+			if (ClientSize.Width < titleMin)
+			{
+				ClientSize = new Size(Math.Min(titleMin, maxWorkingWidth), ClientSize.Height);
+			}
+		}
+
+		private int MeasureComboWidth(ComboBox combo, int minWidth)
+		{
+			int maxW = minWidth;
+			foreach (var item in combo.Items)
+			{
+				var text = item?.ToString() ?? string.Empty;
+				var measured = TextRenderer.MeasureText(text, combo.Font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width + 36;
+				if (measured > maxW) maxW = measured;
+			}
+			return maxW;
 		}
 
 		internal TrackBar BrightnessBarForTests => _brightnessBar;
@@ -328,23 +465,26 @@ namespace MediaPlayer
 		public EqualizerSettings CurrentEqualizer => _equalizer.CloneSanitized();
 
 		private (TrackBar Bar, Label ValueLabel) CreatePictureRow(
-			GroupBox group,
+			TableLayoutPanel table,
+			int rowIndex,
 			string labelText,
 			string accessibleName,
-			int y,
 			int min,
 			int max,
 			int defaultValue)
 		{
+			table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
 			var label = new Label
 			{
 				Text = labelText,
-				Location = new Point(14, y + 3),
-				Size = new Size(92, 22),
-				TextAlign = ContentAlignment.MiddleLeft
+				AutoSize = true,
+				TextAlign = ContentAlignment.MiddleLeft,
+				Anchor = AnchorStyles.Left,
+				Margin = new Padding(0, 6, 8, 4)
 			};
 			_staticLabels.Add(label);
-			group.Controls.Add(label);
+			table.Controls.Add(label, 0, rowIndex);
 
 			var bar = new TrackBar
 			{
@@ -355,21 +495,24 @@ namespace MediaPlayer
 				SmallChange = 5,
 				LargeChange = 25,
 				AutoSize = false,
-				Location = new Point(110, y),
-				Size = new Size(540, 28),
+				Dock = DockStyle.Fill,
+				Height = 28,
 				AccessibleName = accessibleName,
-				TabStop = true
+				TabStop = true,
+				Margin = new Padding(0, 2, 8, 2)
 			};
 			bar.ValueChanged += (_, __) => OnPictureBarChanged();
-			group.Controls.Add(bar);
+			table.Controls.Add(bar, 1, rowIndex);
 
 			var valueLabel = new Label
 			{
-				Location = new Point(656, y + 3),
-				Size = new Size(64, 22),
-				TextAlign = ContentAlignment.MiddleRight
+				AutoSize = false,
+				Size = new Size(58, 22),
+				TextAlign = ContentAlignment.MiddleRight,
+				Anchor = AnchorStyles.Right,
+				Margin = new Padding(0, 6, 0, 4)
 			};
-			group.Controls.Add(valueLabel);
+			table.Controls.Add(valueLabel, 2, rowIndex);
 			return (bar, valueLabel);
 		}
 

@@ -112,6 +112,7 @@ function Get-UiaReleaseCheckLine([string]$LogPath) {
     $s2Line = $sessionLines | Where-Object { $_ -match '\bS2_PASS=True\b' } | Select-Object -First 1
     $s3Line = $sessionLines | Where-Object { $_ -match '\bS3_HC_PASS=True\b' } | Select-Object -First 1
     $s4Line = $sessionLines | Where-Object { $_ -match '\bS4_CHAP_PASS=True\b' } | Select-Object -First 1
+    $s5Line = $sessionLines | Where-Object { $_ -match '\bS5_PSEUDO_PASS=True\b' } | Select-Object -First 1
 
     $parts = New-Object System.Collections.Generic.List[string]
     if ($s1Line) {
@@ -178,6 +179,11 @@ function Get-UiaReleaseCheckLine([string]$LogPath) {
         }
         $s4Text = "chaptered clip session ($($s4Details -join ', '), $($s4['UIA_CHECKED']) focusable controls$s4Excluded, $($s4['UIA_UNNAMED']) unnamed, focus confirmed on $($s4['FOCUS_VERIFIED'])/$($s4['FOCUS_TOTAL']) controls)"
         $parts.Add($s4Text)
+    }
+    if ($s5Line) {
+        $s5 = Parse-UiaKvTokens $s5Line
+        $s5Text = "pseudo-locale session (``qps-ploc``, $($s5['MAIN_PSEUDO'])/$($s5['MAIN_UIA']) main-window controls, $($s5['PIC_SOUND_PSEUDO'])/$($s5['PIC_SOUND_UIA']) ``Picture & Sound`` controls, and $($s5['SHORTCUTS_PSEUDO']) shortcut descriptions pseudo-localized, $($s5['CLIPPED']) clipped, $($s5['OVERLAPPED']) overlapped)"
+        $parts.Add($s5Text)
     }
 
     $sessionWord = if ($sessionLines.Count -eq 1) { 'session' } else { 'sessions' }

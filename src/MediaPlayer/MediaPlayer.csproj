@@ -21,6 +21,38 @@
     <InternalsVisibleTo Include="FaceEval" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(PseudoLocale)' == 'true'">
+    <AssemblyMetadata Include="MediaPlayer.DefaultUiCulture" Value="qps-ploc" />
+  </ItemGroup>
+
+  <Target Name="CleanStalePseudoLocale"
+          BeforeTargets="PrepareForBuild"
+          Condition="'$(PseudoLocale)' != 'true'">
+    <RemoveDir Directories="$(IntermediateOutputPath)PseudoLocale;$(IntermediateOutputPath)qps-ploc;$(OutDir)qps-ploc" />
+  </Target>
+
+  <Target Name="GeneratePseudoLocaleResx"
+          BeforeTargets="AssignTargetPaths;PrepareResourceNames"
+          Condition="'$(PseudoLocale)' == 'true'"
+          Inputs="Resources\Strings.resx;..\..\tools\New-PseudoLocaleResx.ps1"
+          Outputs="$(IntermediateOutputPath)PseudoLocale\Strings.qps-ploc.resx">
+    <MakeDir Directories="$(IntermediateOutputPath)PseudoLocale" />
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\..\tools\New-PseudoLocaleResx.ps1&quot; -InputResx &quot;$(MSBuildProjectDirectory)\Resources\Strings.resx&quot; -OutputResx &quot;$(MSBuildProjectDirectory)\$(IntermediateOutputPath)PseudoLocale\Strings.qps-ploc.resx&quot;" />
+  </Target>
+
+  <Target Name="IncludePseudoLocaleResx"
+          DependsOnTargets="GeneratePseudoLocaleResx"
+          BeforeTargets="AssignTargetPaths;PrepareResourceNames"
+          Condition="'$(PseudoLocale)' == 'true'">
+    <ItemGroup>
+      <EmbeddedResource Remove="$(IntermediateOutputPath)PseudoLocale\Strings.qps-ploc.resx" />
+      <EmbeddedResource Include="$(IntermediateOutputPath)PseudoLocale\Strings.qps-ploc.resx"
+                        LogicalName="MediaPlayer.Resources.Strings.qps-ploc.resources"
+                        Culture="qps-ploc"
+                        WithCulture="true" />
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <EmbeddedResource Include="Assets\AppIcon.ico" LogicalName="MediaPlayer.AppIcon.ico" />
   </ItemGroup>

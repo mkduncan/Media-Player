@@ -14,6 +14,10 @@ param(
 
     [string]$CropFilter = 'crop=640:360:690:185,format=yuv420p',
 
+    [string]$PseudoLocaleExePath = '',
+
+    [switch]$PseudoLocaleOnly,
+
     [string]$LogFile = ''
 )
 
@@ -32,6 +36,12 @@ if ($PSVersionTable.PSEdition -ne 'Desktop') {
     if (-not [string]::IsNullOrWhiteSpace($PortraitSourcePath)) {
         $fwdArgs += @('-PortraitSourcePath', $PortraitSourcePath)
     }
+    if (-not [string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
+        $fwdArgs += @('-PseudoLocaleExePath', $PseudoLocaleExePath)
+    }
+    if ($PseudoLocaleOnly) {
+        $fwdArgs += '-PseudoLocaleOnly'
+    }
     if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
         $fwdArgs += @('-LogFile', $LogFile)
     }
@@ -41,6 +51,8 @@ if ($PSVersionTable.PSEdition -ne 'Desktop') {
 
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
 
 Add-Type -ReferencedAssemblies @('UIAutomationClient', 'UIAutomationTypes') -TypeDefinition @"
 using System;
@@ -478,17 +490,19 @@ $resolvedExe = (Resolve-Path $ExePath).Path
 if (-not (Test-Path $resolvedExe)) {
     throw "Executable not found: $ExePath"
 }
-if (-not (Test-Path $PortraitSourcePath)) {
-    throw "Portrait source image not found: $PortraitSourcePath"
-}
+if (-not $PseudoLocaleOnly) {
+    if (-not (Test-Path $PortraitSourcePath)) {
+        throw "Portrait source image not found: $PortraitSourcePath"
+    }
 
-$ffmpegCmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
-if (-not $ffmpegCmd) {
-    throw "ffmpeg.exe was not found on PATH; cannot generate synthetic UIA test video."
-}
-$pythonCmd = Get-Command python -ErrorAction SilentlyContinue
-if (-not $pythonCmd) {
-    throw "python.exe was not found on PATH; cannot inspect SQLite playlist.db."
+    $ffmpegCmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
+    if (-not $ffmpegCmd) {
+        throw "ffmpeg.exe was not found on PATH; cannot generate synthetic UIA test video."
+    }
+    $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $pythonCmd) {
+        throw "python.exe was not found on PATH; cannot inspect SQLite playlist.db."
+    }
 }
 
 $logLines = New-Object System.Collections.Generic.List[string]
@@ -779,7 +793,8 @@ function Get-MainWindowAudit {
         [System.Windows.Automation.TreeWalker]$Walker,
         [object[]]$InteractiveTypes,
         [string]$SessionLabel,
-        [int]$ExpectedExcludedCount = 4
+        [int]$ExpectedExcludedCount = 4,
+        [switch]$MatchSeekBySliderRole
     )
     $all = $MainEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
     $checked = 0
@@ -843,7 +858,12 @@ function Get-MainWindowAudit {
             $byName[$name] = New-Object System.Collections.Generic.List[System.Windows.Automation.AutomationElement]
         }
         $byName[$name].Add($el)
-        if ($name -eq 'Seek') {
+        $isSeekCandidate = if ($MatchSeekBySliderRole) {
+            $ct -eq [System.Windows.Automation.ControlType]::Slider -and ($el.GetSupportedPatterns() | Where-Object { $_.Id -eq [System.Windows.Automation.ValuePattern]::Pattern.Id })
+        } else {
+            $name -eq 'Seek'
+        }
+        if ($isSeekCandidate) {
             if ($ct -ne [System.Windows.Automation.ControlType]::Slider) {
                 throw "[$SessionLabel] Seek control has ControlType $($ct.ProgrammaticName), expected ControlType.Slider."
             }
@@ -1255,6 +1275,363 @@ function Get-PopupMenuItems {
     return $list
 }
 
+function Test-IsPseudoLocalized {
+    param([string]$Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
+    if (-not $Text.StartsWith('[') -or -not $Text.EndsWith(']')) { return $false }
+    return [regex]::IsMatch($Text, '[\u00C0-\u024F]')
+}
+
+function Remove-SingleMnemonic {
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return '' }
+    $sentinel = [string][char]1
+    return ([regex]::Replace($Text.Replace('&&', $sentinel), '&(.)', '$1')).Replace($sentinel, '&')
+}
+
+function Test-NoCaptionClipping {
+    param(
+        [System.Windows.Automation.AutomationElement]$RootEl,
+        [System.Windows.Automation.TreeWalker]$Walker,
+        [string]$ContextLabel
+    )
+    $font = New-Object System.Drawing.Font('Segoe UI', 9.0)
+    $clipped = New-Object System.Collections.Generic.List[string]
+    try {
+        $all = $RootEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+        $flags = [System.Windows.Forms.TextFormatFlags]::SingleLine -bor [System.Windows.Forms.TextFormatFlags]::NoPrefix
+        foreach ($el in $all) {
+            $ct = $el.Current.ControlType
+            if ($ct -notin @(
+                [System.Windows.Automation.ControlType]::Button,
+                [System.Windows.Automation.ControlType]::CheckBox,
+                [System.Windows.Automation.ControlType]::Text,
+                [System.Windows.Automation.ControlType]::Group
+            )) { continue }
+            $parent = $null
+            try { $parent = $Walker.GetParent($el) } catch { }
+            if ($parent -and $parent.Current.ControlType -in @([System.Windows.Automation.ControlType]::Slider, [System.Windows.Automation.ControlType]::ComboBox, [System.Windows.Automation.ControlType]::ScrollBar)) {
+                continue
+            }
+            $hwnd = [IntPtr]$el.Current.NativeWindowHandle
+            if ($hwnd -eq [IntPtr]::Zero) { continue }
+            $rawText = [UiaWin32Helper]::GetControlText($hwnd)
+            $caption = Remove-SingleMnemonic $rawText
+            if ([string]::IsNullOrWhiteSpace($caption)) { continue }
+            $rect = $el.Current.BoundingRectangle
+            if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0) { continue }
+            $sz = [System.Windows.Forms.TextRenderer]::MeasureText($caption, $font, [System.Drawing.Size]::Empty, $flags)
+            # CheckBox adds ~20 px glyph; Button has horizontal padding; Group has border margins
+            $availW = [double]$rect.Width
+            if ($ct -eq [System.Windows.Automation.ControlType]::CheckBox) { $availW -= 16 }
+            if ($sz.Width -gt ($availW + 2)) {
+                $clipped.Add("$ContextLabel::$($ct.ProgrammaticName) '$caption' ($($sz.Width)px > $([int]$availW)px)")
+            }
+        }
+    }
+    finally {
+        $font.Dispose()
+    }
+    return $clipped
+}
+
+function Invoke-PseudoLocaleSession {
+    param(
+        [string]$PseudoExe,
+        [string]$WorkRoot,
+        [object[]]$InteractiveTypes,
+        [System.Windows.Automation.TreeWalker]$Walker,
+        [System.Collections.Generic.List[System.Diagnostics.Process]]$SpawnedProcs
+    )
+    $resolvedPseudo = (Resolve-Path -LiteralPath $PseudoExe).Path
+    $s5Profile = Join-Path $WorkRoot 's5_pseudo_profile'
+    New-Item -ItemType Directory -Force -Path $s5Profile | Out-Null
+    Write-UiaLog "Starting Session 5 (pseudo-locale qps-ploc UIA + no-clipping check) with MEDIAPLAYER_DATA_DIR=$s5Profile"
+
+    $prevCultureEnv = [Environment]::GetEnvironmentVariable('MEDIAPLAYER_UI_CULTURE', 'Process')
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_UI_CULTURE', $null, 'Process')
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_FORCE_HIGH_CONTRAST', $null, 'Process')
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s5Profile, 'Process')
+
+    try {
+        $p5 = Start-Process -FilePath $resolvedPseudo -PassThru
+        $SpawnedProcs.Add($p5)
+
+        $hwnd5 = Wait-UntilReady -Proc $p5 -ProfileDir $s5Profile -TimeoutSeconds 60
+        $main5 = Get-MainAutomationElement -Hwnd $hwnd5 -ProcessId $p5.Id
+
+        if (-not (Test-IsPseudoLocalized ([string]$main5.Current.Name))) {
+            throw "[S5] Main window title is not pseudo-localized: '$($main5.Current.Name)'."
+        }
+
+        $s5Audit = Get-MainWindowAudit -MainEl $main5 -Walker $Walker -InteractiveTypes $InteractiveTypes -SessionLabel 'S5' -MatchSeekBySliderRole
+        $mainPseudoOk = 0
+        foreach ($entry in $s5Audit.Elements) {
+            if (-not (Test-IsPseudoLocalized $entry.Name)) {
+                throw "[S5] Main window control [$($entry.ControlType)] is NOT pseudo-localized: '$($entry.Name)'."
+            }
+            $mainPseudoOk++
+        }
+        $menuBar = $main5.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuBar)))
+        if ($menuBar -and -not (Test-IsPseudoLocalized ([string]$menuBar.Current.Name))) {
+            throw "[S5] MenuBar name is NOT pseudo-localized: '$($menuBar.Current.Name)'."
+        }
+        $clippedAll = New-Object System.Collections.Generic.List[string]
+        $overlappedAll = New-Object System.Collections.Generic.List[string]
+        foreach ($c in (Test-NoCaptionClipping -RootEl $main5 -Walker $Walker -ContextLabel 'Main')) { $clippedAll.Add($c) }
+
+        # Check MenuBar direct children (MenuItem / Button): bounds inside MenuBar, caption clipping, sibling overlap
+        if ($menuBar) {
+            $mbRect = $menuBar.Current.BoundingRectangle
+            $mbChildCond = New-Object System.Windows.Automation.OrCondition(
+                (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)),
+                (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
+            )
+            $mbChildren = @($menuBar.FindAll([System.Windows.Automation.TreeScope]::Children, $mbChildCond))
+            $mbFont = New-Object System.Drawing.Font('Segoe UI', 9.0)
+            $mbFlags = [System.Windows.Forms.TextFormatFlags]::SingleLine -bor [System.Windows.Forms.TextFormatFlags]::NoPrefix
+            try {
+                for ($i = 0; $i -lt $mbChildren.Count; $i++) {
+                    $ch = $mbChildren[$i]
+                    $chName = [string]$ch.Current.Name
+                    $chRect = $ch.Current.BoundingRectangle
+                    if ($chRect.IsEmpty -or $chRect.Width -le 0 -or $chRect.Height -le 0) {
+                        $clippedAll.Add("MenuBar::$chName has empty BoundingRectangle")
+                        continue
+                    }
+                    if (-not $mbRect.IsEmpty) {
+                        if ($chRect.Left -lt ($mbRect.Left - 2) -or $chRect.Right -gt ($mbRect.Right + 2) -or
+                            $chRect.Top -lt ($mbRect.Top - 2) -or $chRect.Bottom -gt ($mbRect.Bottom + 2)) {
+                            $clippedAll.Add("MenuBar::$chName overflows MenuBar (child=$($chRect.Left)..$($chRect.Right)x$($chRect.Top)..$($chRect.Bottom), bar=$($mbRect.Left)..$($mbRect.Right)x$($mbRect.Top)..$($mbRect.Bottom))")
+                        }
+                    }
+                    if ($ch.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem) {
+                        $caption = Remove-SingleMnemonic $chName
+                        if (-not [string]::IsNullOrWhiteSpace($caption)) {
+                            $sz = [System.Windows.Forms.TextRenderer]::MeasureText($caption, $mbFont, [System.Drawing.Size]::Empty, $mbFlags)
+                            if ($sz.Width -gt ($chRect.Width + 2)) {
+                                $clippedAll.Add("MenuBar::MenuItem '$caption' ($($sz.Width)px > $([int]$chRect.Width)px)")
+                            }
+                        }
+                    }
+                    for ($j = $i + 1; $j -lt $mbChildren.Count; $j++) {
+                        $cbRect = $mbChildren[$j].Current.BoundingRectangle
+                        if ($cbRect.IsEmpty) { continue }
+                        $ix = [Math]::Min($chRect.Right, $cbRect.Right) - [Math]::Max($chRect.Left, $cbRect.Left)
+                        $iy = [Math]::Min($chRect.Bottom, $cbRect.Bottom) - [Math]::Max($chRect.Top, $cbRect.Top)
+                        if ($ix -gt 1 -and $iy -gt 1) {
+                            $overlappedAll.Add("MenuBar: '$chName' overlaps '$($mbChildren[$j].Current.Name)' (${ix}x${iy})")
+                        }
+                    }
+                }
+            }
+            finally {
+                $mbFont.Dispose()
+            }
+        }
+
+        # Check MainForm non-MenuBar counted controls for pairwise bounding-rect overlap
+        $mainNonMenu = @($s5Audit.Elements | Where-Object { -not $_.IsMenuStripItem })
+        for ($i = 0; $i -lt $mainNonMenu.Count; $i++) {
+            $ra = $mainNonMenu[$i].Element.Current.BoundingRectangle
+            if ($ra.IsEmpty) { continue }
+            for ($j = $i + 1; $j -lt $mainNonMenu.Count; $j++) {
+                $rb = $mainNonMenu[$j].Element.Current.BoundingRectangle
+                if ($rb.IsEmpty) { continue }
+                $ix = [Math]::Min($ra.Right, $rb.Right) - [Math]::Max($ra.Left, $rb.Left)
+                $iy = [Math]::Min($ra.Bottom, $rb.Bottom) - [Math]::Max($ra.Top, $rb.Top)
+                if ($ix -gt 1 -and $iy -gt 1) {
+                    $overlappedAll.Add("Main: '$($mainNonMenu[$i].Name)' overlaps '$($mainNonMenu[$j].Name)' (${ix}x${iy})")
+                }
+            }
+        }
+        Write-UiaLog "[S5] Main window verified: title='$($main5.Current.Name)' $mainPseudoOk/$($s5Audit.Checked) controls pseudo-localized (excluded=$($s5Audit.ExcludedCount))"
+
+        # Open Picture & Sound via Ctrl+E
+        [void][UiaWin32Helper]::SetForegroundWindow($hwnd5)
+        Start-Sleep -Milliseconds 120
+        [UiaWin32Helper]::SendCtrlKey(0x45)
+        $picWin = $null
+        $picDl = [DateTime]::UtcNow.AddSeconds(10)
+        while ([DateTime]::UtcNow -lt $picDl) {
+            $picWin = [UiaWin32Helper]::GetVisibleWindowsForProcess($p5.Id) |
+                Where-Object { $_.Hwnd -ne $hwnd5 -and (Test-IsPseudoLocalized $_.Title) } |
+                Select-Object -First 1
+            if ($picWin) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $picWin) {
+            throw "[S5] Ctrl+E did not open pseudo-localized Picture & Sound dialog within 10s."
+        }
+        $picEl = [System.Windows.Automation.AutomationElement]::FromHandle($picWin.Hwnd)
+        $dlgTypes = $InteractiveTypes + @([System.Windows.Automation.ControlType]::CheckBox)
+        $picAll = $picEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+        $picControls = New-Object System.Collections.Generic.List[object]
+        $picUnnamed = 0
+        $picPseudoOk = 0
+        foreach ($el in $picAll) {
+            $ct = $el.Current.ControlType
+            if ($dlgTypes -notcontains $ct) { continue }
+            $parent = $null
+            try { $parent = $Walker.GetParent($el) } catch { }
+            if ($parent -and $parent.Current.ControlType -eq [System.Windows.Automation.ControlType]::ScrollBar) { continue }
+            if ($ct -eq [System.Windows.Automation.ControlType]::Button -and $parent -and $parent.Current.ControlType -in @([System.Windows.Automation.ControlType]::Slider, [System.Windows.Automation.ControlType]::ComboBox)) { continue }
+            if (-not $el.Current.IsKeyboardFocusable) { continue }
+            $name = [string]$el.Current.Name
+            if ([string]::IsNullOrWhiteSpace($name)) {
+                $picUnnamed++
+                continue
+            }
+            $picControls.Add($el)
+            if (-not (Test-IsPseudoLocalized $name)) {
+                throw "[S5] Picture & Sound control [$($ct.ProgrammaticName)] is NOT pseudo-localized: '$name'."
+            }
+            $picPseudoOk++
+        }
+        if ($picUnnamed -gt 0) {
+            throw "[S5] Picture & Sound has $picUnnamed unnamed control(s)."
+        }
+        if ($picControls.Count -ne 22) {
+            throw "[S5] Expected 22 focusable Picture & Sound controls, found $($picControls.Count)."
+        }
+        foreach ($c in (Test-NoCaptionClipping -RootEl $picEl -Walker $Walker -ContextLabel 'PicSound')) { $clippedAll.Add($c) }
+        # Check sibling overlaps among visible Picture & Sound leaf controls
+        for ($i = 0; $i -lt $picControls.Count; $i++) {
+            $ra = $picControls[$i].Current.BoundingRectangle
+            if ($ra.IsEmpty) { continue }
+            for ($j = $i + 1; $j -lt $picControls.Count; $j++) {
+                $rb = $picControls[$j].Current.BoundingRectangle
+                if ($rb.IsEmpty) { continue }
+                $ix = [Math]::Min($ra.Right, $rb.Right) - [Math]::Max($ra.Left, $rb.Left)
+                $iy = [Math]::Min($ra.Bottom, $rb.Bottom) - [Math]::Max($ra.Top, $rb.Top)
+                if ($ix -gt 1 -and $iy -gt 1) {
+                    $overlappedAll.Add("PicSound: '$($picControls[$i].Current.Name)' overlaps '$($picControls[$j].Current.Name)' (${ix}x${iy})")
+                }
+            }
+        }
+        [void][UiaWin32Helper]::SetForegroundWindow($picWin.Hwnd)
+        [UiaWin32Helper]::SendKey(0x1B)
+        Start-Sleep -Milliseconds 200
+        Write-UiaLog "[S5] Picture & Sound verified: title='$($picWin.Title)' $picPseudoOk/$($picControls.Count) controls pseudo-localized"
+
+        # Open Keyboard Shortcuts via F1
+        [void][UiaWin32Helper]::SetForegroundWindow($hwnd5)
+        Start-Sleep -Milliseconds 120
+        [UiaWin32Helper]::SendKey(0x70) # F1
+        $scWin = $null
+        $scDl = [DateTime]::UtcNow.AddSeconds(10)
+        while ([DateTime]::UtcNow -lt $scDl) {
+            $scWin = [UiaWin32Helper]::GetVisibleWindowsForProcess($p5.Id) |
+                Where-Object { $_.Hwnd -ne $hwnd5 -and $picWin.Hwnd -ne $_.Hwnd -and (Test-IsPseudoLocalized $_.Title) } |
+                Select-Object -First 1
+            if ($scWin) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $scWin) {
+            throw "[S5] F1 did not open pseudo-localized Keyboard Shortcuts dialog within 10s."
+        }
+        $scEl = [System.Windows.Automation.AutomationElement]::FromHandle($scWin.Hwnd)
+        foreach ($c in (Test-NoCaptionClipping -RootEl $scEl -Walker $Walker -ContextLabel 'Shortcuts')) { $clippedAll.Add($c) }
+        $scTable = $scEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Table)))
+        if (-not $scTable) {
+            throw "[S5] Keyboard Shortcuts ListView/Table not found."
+        }
+        $tablePat = $null
+        if (-not $scTable.TryGetCurrentPattern([System.Windows.Automation.TablePattern]::Pattern, [ref]$tablePat)) {
+            throw "[S5] Keyboard Shortcuts Table does not expose TablePattern."
+        }
+        $headers = @($tablePat.Current.GetColumnHeaders())
+        if ($headers.Count -ne 2) {
+            throw "[S5] Expected 2 columns in Keyboard Shortcuts, got $($headers.Count)."
+        }
+        $colWidths = @()
+        foreach ($h in $headers) {
+            if (-not (Test-IsPseudoLocalized ([string]$h.Current.Name))) {
+                throw "[S5] Keyboard Shortcuts column header not pseudo-localized: '$($h.Current.Name)'."
+            }
+            $colWidths += [double]$h.Current.BoundingRectangle.Width
+        }
+
+        $liCond = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::ListItem)
+        $txtCond = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::Text)
+        $rowItems = @($scTable.FindAll([System.Windows.Automation.TreeScope]::Children, $liCond))
+        $rowCount = $rowItems.Count
+        $scFont = New-Object System.Drawing.Font('Segoe UI', 9.0)
+        $scBoldFont = New-Object System.Drawing.Font('Segoe UI', 9.0, [System.Drawing.FontStyle]::Bold)
+        $scFlags = [System.Windows.Forms.TextFormatFlags]::SingleLine -bor [System.Windows.Forms.TextFormatFlags]::NoPrefix
+        $shortcutsPseudoOk = 0
+        $groupsPseudoOk = 0
+        try {
+            for ($hIdx = 0; $hIdx -lt $headers.Count; $hIdx++) {
+                $hText = [string]$headers[$hIdx].Current.Name
+                $hMeasured = [System.Windows.Forms.TextRenderer]::MeasureText($hText, $scFont, [System.Drawing.Size]::Empty, $scFlags).Width
+                if ($colWidths[$hIdx] -gt 0 -and $hMeasured -gt ($colWidths[$hIdx] + 2)) {
+                    $clippedAll.Add("Shortcuts header $hIdx '$hText' (${hMeasured}px > $([int]$colWidths[$hIdx])px)")
+                }
+            }
+            for ($r = 0; $r -lt $rowCount; $r++) {
+                $cells = @($rowItems[$r].FindAll([System.Windows.Automation.TreeScope]::Children, $txtCond))
+                if ($cells.Count -lt 2) {
+                    throw "[S5] Keyboard Shortcuts row $r exposed $($cells.Count) Text cell(s), expected 2 (name='$($rowItems[$r].Current.Name)')."
+                }
+                $cell0 = [string]$cells[0].Current.Name
+                $cell1 = [string]$cells[1].Current.Name
+                if ([string]::IsNullOrWhiteSpace($cell1)) {
+                    if (-not (Test-IsPseudoLocalized $cell0)) {
+                        throw "[S5] Keyboard Shortcuts group header row $r not pseudo-localized: '$cell0'."
+                    }
+                    $grpMeasured = [System.Windows.Forms.TextRenderer]::MeasureText($cell0, $scBoldFont, [System.Drawing.Size]::Empty, $scFlags).Width
+                    if ($colWidths[0] -gt 0 -and $grpMeasured -gt ($colWidths[0] + 2)) {
+                        $clippedAll.Add("Shortcuts group $r '$cell0' (${grpMeasured}px > $([int]$colWidths[0])px)")
+                    }
+                    $groupsPseudoOk++
+                }
+                else {
+                    if (-not (Test-IsPseudoLocalized $cell1)) {
+                        throw "[S5] Keyboard Shortcuts action row $r not pseudo-localized: '$cell1'."
+                    }
+                    $measured = [System.Windows.Forms.TextRenderer]::MeasureText($cell1, $scFont, [System.Drawing.Size]::Empty, $scFlags).Width
+                    if ($colWidths[1] -gt 0 -and $measured -gt ($colWidths[1] + 2)) {
+                        $clippedAll.Add("Shortcuts row $r '$cell1' (${measured}px > $([int]$colWidths[1])px)")
+                    }
+                    $shortcutsPseudoOk++
+                }
+            }
+        }
+        finally {
+            $scFont.Dispose()
+            $scBoldFont.Dispose()
+        }
+        if ($groupsPseudoOk -ne 5) {
+            throw "[S5] Expected 5 pseudo-localized shortcut group headers, found $groupsPseudoOk (rows=$rowCount)."
+        }
+        if ($shortcutsPseudoOk -ne 40) {
+            throw "[S5] Expected 40 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
+        }
+        [void][UiaWin32Helper]::SetForegroundWindow($scWin.Hwnd)
+        [UiaWin32Helper]::SendKey(0x1B)
+        Start-Sleep -Milliseconds 200
+        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/40 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
+
+        if ($clippedAll.Count -gt 0) {
+            throw "[S5] Found $($clippedAll.Count) clipped text control(s): $($clippedAll -join '; ')"
+        }
+        if ($overlappedAll.Count -gt 0) {
+            throw "[S5] Found $($overlappedAll.Count) overlapping control pair(s): $($overlappedAll -join '; ')"
+        }
+
+        Close-Cleanly -Proc $p5 -Hwnd $hwnd5
+        Write-UiaLog "S5_PSEUDO_PASS=True EXIT=0 MAIN_UIA=$($s5Audit.Checked) MAIN_PSEUDO=$mainPseudoOk PIC_SOUND_UIA=$($picControls.Count) PIC_SOUND_PSEUDO=$picPseudoOk SHORTCUTS_PSEUDO=$shortcutsPseudoOk CLIPPED=0 OVERLAPPED=0"
+    }
+    finally {
+        [Environment]::SetEnvironmentVariable('MEDIAPLAYER_UI_CULTURE', $prevCultureEnv, 'Process')
+    }
+}
+
 $workRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("mp_uia_" + [Guid]::NewGuid().ToString('N'))
 $s1Profile = Join-Path $workRoot 's1_profile'
 $s2Profile = Join-Path $workRoot 's2_profile'
@@ -1271,6 +1648,26 @@ New-Item -ItemType Directory -Force -Path $s1Profile, $s2Profile, $s3Profile, $s
 $prevDataDir = [Environment]::GetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', 'Process')
 $prevForceHc = [Environment]::GetEnvironmentVariable('MEDIAPLAYER_FORCE_HIGH_CONTRAST', 'Process')
 try {
+    if ($PseudoLocaleOnly) {
+        if ([string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
+            throw "-PseudoLocaleExePath is required when -PseudoLocaleOnly is specified."
+        }
+        $interactiveTypes = @(
+            [System.Windows.Automation.ControlType]::Button,
+            [System.Windows.Automation.ControlType]::Edit,
+            [System.Windows.Automation.ControlType]::ComboBox,
+            [System.Windows.Automation.ControlType]::Slider,
+            [System.Windows.Automation.ControlType]::List,
+            [System.Windows.Automation.ControlType]::DataGrid,
+            [System.Windows.Automation.ControlType]::Table,
+            [System.Windows.Automation.ControlType]::MenuBar,
+            [System.Windows.Automation.ControlType]::MenuItem
+        )
+        $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+        Invoke-PseudoLocaleSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs
+        Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
+        return
+    }
     Write-UiaLog "Generating 4s H.264 synthetic sample video from $PortraitSourcePath..."
     & $ffmpegCmd.Source -y -hide_banner -loglevel error -loop 1 -i $PortraitSourcePath -vf $CropFilter -t 4 -r 10 -c:v libx264 -pix_fmt yuv420p $sampleVideo
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $sampleVideo)) {
@@ -2513,6 +2910,10 @@ function Set-SeekAtZeroStoppedForAudit {
 
     Close-Cleanly -Proc $p4 -Hwnd $hwnd4
     Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True"
+
+    if (-not [string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
+        Invoke-PseudoLocaleSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs
+    }
     Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
 }
 catch {

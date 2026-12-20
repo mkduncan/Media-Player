@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer
 {
@@ -65,7 +66,7 @@ namespace MediaPlayer
 					await ProcessPlaylistEntriesAsync(entries, replace: false);
 					if (truncatedPlaylists > 0)
 					{
-						SetStatus($"Loaded playlist (stopped at {PlaylistFiles.MaxEntries:N0}-entry limit)");
+						SetStatus(UiStrings.Format("Status_LoadedPlaylistTruncated", PlaylistFiles.MaxEntries));
 					}
 				}
 
@@ -76,7 +77,7 @@ namespace MediaPlayer
 
 				if (entries.Count == 0 && folderPaths.Count == 0 && missingPaths > 0)
 				{
-					SetStatus("Folder or file not found");
+					SetStatus(UiStrings.Get("Status_FolderOrFileNotFound"));
 				}
 			}
 			catch (OperationCanceledException)
@@ -87,8 +88,8 @@ namespace MediaPlayer
 				or InvalidDataException or System.Xml.XmlException or Newtonsoft.Json.JsonException)
 			{
 				Logger.Log(Logger.Level.Warning, $"Adding files failed: {ex.Message}");
-				MessageBox.Show(this, $"Couldn't add the files.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
-					"Add Files", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				MessageBox.Show(this, UiStrings.Format("Dialog_AddFilesFailed", Environment.NewLine, ex.Message),
+					UiStrings.Get("Dialog_AddFilesTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 			}
 		}
 
@@ -172,20 +173,19 @@ namespace MediaPlayer
 			{
 				var usage = await GetCacheUsageAsync(_formCts.Token);
 				var removeInvalid = new TaskDialogCommandLinkButton(
-					"Remove invalid entries",
-					"Forget files that no longer exist and trim thumbnails to the size cap. Everything still valid is kept.");
+					UiStrings.Get("Cache_RemoveInvalidTitle"),
+					UiStrings.Get("Cache_RemoveInvalidDesc"));
 				var clearPositions = new TaskDialogCommandLinkButton(
-					"Clear saved playback positions and bookmarks",
-					"Forget saved resume positions and bookmarks for all videos.");
+					UiStrings.Get("Cache_ClearPositionsTitle"),
+					UiStrings.Get("Cache_ClearPositionsDesc"));
 				var deleteAll = new TaskDialogCommandLinkButton(
-					"Delete all cache data",
-					"Erase every cached scan result, thumbnail, saved resume position, and bookmark. Your playlist and settings are kept.");
+					UiStrings.Get("Cache_DeleteAllTitle"),
+					UiStrings.Get("Cache_DeleteAllDesc"));
 				var choice = TaskDialog.ShowDialog(this, new TaskDialogPage
 				{
-					Caption = "Clean Cache",
-					Heading = "How do you want to clean the cache?",
-					Text = $"Scan cache: {VideoFileInfo.FormatFileSize(usage.ScanBytes)}{Environment.NewLine}" +
-						$"Thumbnails: {usage.Thumbnails:N0} ({VideoFileInfo.FormatFileSize(usage.ThumbnailBytes)})",
+					Caption = UiStrings.Get("Cache_Title"),
+					Heading = UiStrings.Get("Cache_Heading"),
+					Text = UiStrings.Format("Cache_UsageText", VideoFileInfo.FormatFileSize(usage.ScanBytes), Environment.NewLine, usage.Thumbnails, VideoFileInfo.FormatFileSize(usage.ThumbnailBytes)),
 					Buttons = { removeInvalid, clearPositions, deleteAll, TaskDialogButton.Cancel },
 					DefaultButton = removeInvalid,
 					AllowCancel = true
@@ -199,10 +199,10 @@ namespace MediaPlayer
 				{
 					int cleared = await ClearStoredPlaybackPositionsCoreAsync();
 					var summary = cleared == 1
-						? "Cleared 1 saved playback position and all bookmarks."
-						: $"Cleared {cleared:N0} saved playback positions and all bookmarks.";
+						? UiStrings.Get("Cache_ClearedOne")
+						: UiStrings.Format("Cache_ClearedMany", cleared);
 					SetStatus(summary);
-					MessageBox.Show(this, summary, "Clean Cache", MessageBoxButtons.OK, MessageBoxIcon.Information);
+					MessageBox.Show(this, summary, UiStrings.Get("Cache_Title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
 				}
 				else if (choice == deleteAll && ConfirmDeleteAllCacheData(usage))
 				{
@@ -216,23 +216,20 @@ namespace MediaPlayer
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Error, $"Clean cache failed: {ex.Message}");
-				MessageBox.Show(this, $"Couldn't clean the cache.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
-					"Clean Cache", MessageBoxButtons.OK, MessageBoxIcon.Error);
+				MessageBox.Show(this, UiStrings.Format("Cache_CleanError", Environment.NewLine, ex.Message),
+					UiStrings.Get("Cache_Title"), MessageBoxButtons.OK, MessageBoxIcon.Error);
 			}
 		}
 
 		private bool ConfirmDeleteAllCacheData(CacheUsage usage)
 		{
-			var delete = new TaskDialogButton("Delete all");
+			var delete = new TaskDialogButton(UiStrings.Get("Cache_DeleteAllButton"));
 			var cancel = TaskDialogButton.Cancel;
 			var result = TaskDialog.ShowDialog(this, new TaskDialogPage
 			{
-				Caption = "Clean Cache",
-				Heading = "Delete all cache data?",
-				Text = $"This permanently deletes {VideoFileInfo.FormatFileSize(usage.TotalBytes)} of cached scan results and " +
-					"thumbnails for every drive. Folders will be fully rescanned and thumbnails rebuilt the next time " +
-					$"they are needed.{Environment.NewLine}{Environment.NewLine}" +
-					"Saved playback resume positions and bookmarks are also cleared; your playlist, settings and face-analysis models are kept.",
+				Caption = UiStrings.Get("Cache_Title"),
+				Heading = UiStrings.Get("Cache_ConfirmDeleteHeading"),
+				Text = UiStrings.Format("Cache_ConfirmDeleteText", VideoFileInfo.FormatFileSize(usage.TotalBytes), Environment.NewLine),
 				Icon = TaskDialogIcon.Warning,
 				Buttons = { delete, cancel },
 				DefaultButton = cancel,
@@ -265,12 +262,12 @@ namespace MediaPlayer
 
 				var pruned = _thumbnailCache != null ? await _thumbnailCache.PruneDiskCacheAsync(ct).ConfigureAwait(false) : 0;
 				var summary = pruned > 0
-					? $"Removed {removed:N0} entries for missing files and {pruned:N0} thumbnails over the size cap."
-					: $"Removed {removed:N0} entries for missing files.";
+					? UiStrings.Format("Cache_RemovedWithPruned", removed, pruned)
+					: UiStrings.Format("Cache_RemovedOnly", removed);
 				UiHelpers.SafeInvoke(this, () =>
 				{
 					SetStatus(summary);
-					MessageBox.Show(this, summary, "Clean Cache", MessageBoxButtons.OK, MessageBoxIcon.Information);
+					MessageBox.Show(this, summary, UiStrings.Get("Cache_Title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
 				}, "CleanupCacheComplete");
 			});
 		}
@@ -294,20 +291,20 @@ namespace MediaPlayer
 
 				var after = await GetCacheUsageAsync(ct).ConfigureAwait(false);
 				var freedBytes = Math.Max(0L, before.TotalBytes - after.TotalBytes);
-				var summary = $"Deleted all cache data and freed {VideoFileInfo.FormatFileSize(freedBytes)}.";
+				var summary = UiStrings.Format("Cache_DeletedAll", VideoFileInfo.FormatFileSize(freedBytes));
 				UiHelpers.SafeInvoke(this, () =>
 				{
 					SetStatus(summary);
 					if (failed == 0)
 					{
-						MessageBox.Show(this, summary, "Clean Cache", MessageBoxButtons.OK, MessageBoxIcon.Information);
+						MessageBox.Show(this, summary, UiStrings.Get("Cache_Title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
 					}
 					else
 					{
 						var files = failed == 1 ? "1 file was" : $"{failed:N0} files were";
 						MessageBox.Show(this,
-							$"{summary}{Environment.NewLine}{Environment.NewLine}{files} in use and could not be deleted. Run Clean Cache again to remove them.",
-							"Clean Cache", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+							UiStrings.Format("Cache_FilesInUse", summary, Environment.NewLine, files),
+							UiStrings.Get("Cache_Title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 					}
 				}, "CacheWipeComplete");
 			});
@@ -317,10 +314,10 @@ namespace MediaPlayer
 		{
 			if (string.IsNullOrWhiteSpace(_lastScannedDirectory) || !Directory.Exists(_lastScannedDirectory))
 			{
-				SetStatus("No previous directory to rescan");
+				SetStatus(UiStrings.Get("Status_NoPrevDirRescan"));
 				return;
 			}
-			SetStatus($"Rescanning {_lastScannedDirectory}...");
+			SetStatus(UiStrings.Format("Status_Rescanning", _lastScannedDirectory));
 			await ScanDirectoryAsync(_lastScannedDirectory);
 		}
 
@@ -372,12 +369,12 @@ namespace MediaPlayer
 					message.AppendLine($"  Thumbnails: {thumbCount:N0}");
 					message.AppendLine($"  Size: {VideoFileInfo.FormatFileSize(thumbBytes)} (cap {Constants.MaxThumbnailDiskCacheMegabytes} MB)");
 				}
-				MessageBox.Show(message.ToString(), "Cache Statistics", MessageBoxButtons.OK, MessageBoxIcon.Information);
+				MessageBox.Show(message.ToString(), UiStrings.Get("Cache_StatsTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
 			}
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Error, $"Cache stats failed: {ex.Message}");
-				MessageBox.Show($"Error retrieving cache statistics: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+				MessageBox.Show(UiStrings.Format("Cache_StatsError", ex.Message), UiStrings.Get("Common_Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
 			}
 		}
 
@@ -391,7 +388,7 @@ namespace MediaPlayer
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Error, $"Database viewer failed: {ex.Message}");
-				MessageBox.Show($"Error opening database viewer: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+				MessageBox.Show(UiStrings.Format("Cache_DbViewerError", ex.Message), UiStrings.Get("Common_Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
 			}
 		}
 

@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaPlayer.FaceAnalysis;
+using MediaPlayer.Resources;
 using Microsoft.Data.Sqlite;
 
 namespace MediaPlayer
@@ -45,7 +46,7 @@ namespace MediaPlayer
 				CloseConnection();
 				QuarantineCorruptDatabaseFiles(_dbPath);
 				OpenAndInitializeSchema();
-				var notice = $"Playlist database was corrupted and recreated ({Path.GetFileName(_dbPath)})";
+				var notice = UiStrings.Format("Db_PlaylistQuarantined", Path.GetFileName(_dbPath));
 				StartupQuarantineNotice = notice;
 				DatabaseQuarantined?.Invoke(notice);
 			}
@@ -57,7 +58,7 @@ namespace MediaPlayer
 			CloseConnection();
 			QuarantineCorruptDatabaseFiles(_dbPath);
 			OpenAndInitializeSchema();
-			DatabaseQuarantined?.Invoke($"Playlist database was corrupted and recreated ({Path.GetFileName(_dbPath)})");
+			DatabaseQuarantined?.Invoke(UiStrings.Format("Db_PlaylistQuarantined", Path.GetFileName(_dbPath)));
 		}
 
 		public int GetSchemaVersion()

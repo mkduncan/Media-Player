@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
+using MediaPlayer.Resources;
 using Microsoft.Win32;
 
 namespace MediaPlayer
@@ -15,60 +16,70 @@ namespace MediaPlayer
 	{
 		/// <summary>Every shortcut the player handles, as shown in Help > Keyboard Shortcuts. Keep in sync with
 		/// <see cref="OnMainFormKeyDown"/> and the menu ShortcutKeys.</summary>
-		internal static readonly IReadOnlyList<KeyboardShortcut> KeyboardShortcuts = new KeyboardShortcut[]
+		internal static IReadOnlyList<KeyboardShortcut> KeyboardShortcuts => BuildKeyboardShortcuts();
+
+		private static IReadOnlyList<KeyboardShortcut> BuildKeyboardShortcuts()
 		{
-			new("Playback", "Space  or  Ctrl+P", "Play / pause"),
-			new("Playback", "Ctrl+Shift+S", "Stop"),
-			new("Playback", "N  or  Ctrl+N", "Next"),
-			new("Playback", "P  or  Ctrl+B", "Previous"),
-			new("Playback", "Left / Right", "Seek 5 seconds"),
-			new("Playback", "Shift+Left / Shift+Right", "Seek 30 seconds"),
-			new("Playback", "[  /  ]", "Slower / faster"),
-			new("Playback", "Up / Down", "Volume (Ctrl+Up / Ctrl+Down in the playlist)"),
-			new("Playback", "M", "Mute"),
-			new("Playback", "Ctrl+Shift+N", "Next chapter"),
-			new("Playback", "Ctrl+Shift+P", "Previous chapter"),
-			new("Playback", "Ctrl+E", "Picture & Sound"),
-			new("Playback", "C", "Cycle crop preset"),
-			new("Playback", "Z", "Toggle zoom to fill"),
-			new("Playback", "D", "Cycle deinterlace mode"),
-			new("Playback", "E", "Step forward one frame (while paused)"),
-			new("Playback", "Shift+S", "Save still frame (PNG)"),
-			new("Playback", "Shift+A", "Mark A-B repeat start (A)"),
-			new("Playback", "Shift+B", "Mark A-B repeat end (B)"),
-			new("Playback", "Shift+C", "Clear A-B repeat"),
-			new("Playback", "Ctrl+Shift+T", "Load subtitle file"),
-			new("Playback", "G  /  H", "Subtitle delay -50 ms / +50 ms"),
-			new("Playback", "J  /  K", "Audio delay -50 ms / +50 ms"),
-			new("Playback", "Shift+D", "Reset subtitle and audio delays"),
-			new("Playback", "Ctrl+D", "Add bookmark"),
-			new("Playback", "Ctrl+Shift+B", "Manage bookmarks"),
-			new("Playback", "F2", "Next bookmark"),
-			new("Playback", "Shift+F2", "Previous bookmark"),
-			new("View", "F  or  F11", "Full screen"),
-			new("View", "Esc", "Leave full screen"),
-			new("Playlist", "Ctrl+F", "Focus playlist filter"),
-			new("Playlist", "Enter", "Play the selected file"),
-			new("Playlist", "Delete", "Remove the selected file"),
-			new("Playlist", "Ctrl+Shift+Left", "Move playlist column left"),
-			new("Playlist", "Ctrl+Shift+Right", "Move playlist column right"),
-			new("Files", "Ctrl+O", "Add files"),
-			new("Files", "Ctrl+Shift+O", "Add a folder"),
-			new("Files", "Ctrl+L", "Open a playlist"),
-			new("Files", "Ctrl+S", "Save the playlist"),
-			new("Help", "F1", "Keyboard shortcuts")
-		};
+			string grpPlayback = UiStrings.Get("Shortcut_Group_Playback");
+			string grpView = UiStrings.Get("Shortcut_Group_View");
+			string grpPlaylist = UiStrings.Get("Shortcut_Group_Playlist");
+			string grpFiles = UiStrings.Get("Shortcut_Group_Files");
+			string grpHelp = UiStrings.Get("Shortcut_Group_Help");
+			return new KeyboardShortcut[]
+			{
+				new(grpPlayback, "Space  or  Ctrl+P", UiStrings.Get("Shortcut_PlayPause")),
+				new(grpPlayback, "Ctrl+Shift+S", UiStrings.Get("Shortcut_Stop")),
+				new(grpPlayback, "N  or  Ctrl+N", UiStrings.Get("Shortcut_Next")),
+				new(grpPlayback, "P  or  Ctrl+B", UiStrings.Get("Shortcut_Previous")),
+				new(grpPlayback, "Left / Right", UiStrings.Get("Shortcut_Seek5s")),
+				new(grpPlayback, "Shift+Left / Shift+Right", UiStrings.Get("Shortcut_Seek30s")),
+				new(grpPlayback, "[  /  ]", UiStrings.Get("Shortcut_Speed")),
+				new(grpPlayback, "Up / Down", UiStrings.Get("Shortcut_Volume")),
+				new(grpPlayback, "M", UiStrings.Get("Shortcut_Mute")),
+				new(grpPlayback, "Ctrl+Shift+N", UiStrings.Get("Shortcut_NextChapter")),
+				new(grpPlayback, "Ctrl+Shift+P", UiStrings.Get("Shortcut_PrevChapter")),
+				new(grpPlayback, "Ctrl+E", UiStrings.Get("Shortcut_PictureAndSound")),
+				new(grpPlayback, "C", UiStrings.Get("Shortcut_CycleCrop")),
+				new(grpPlayback, "Z", UiStrings.Get("Shortcut_ZoomToFill")),
+				new(grpPlayback, "D", UiStrings.Get("Shortcut_CycleDeinterlace")),
+				new(grpPlayback, "E", UiStrings.Get("Shortcut_FrameStep")),
+				new(grpPlayback, "Shift+S", UiStrings.Get("Shortcut_SaveStillFrame")),
+				new(grpPlayback, "Shift+A", UiStrings.Get("Shortcut_MarkAbA")),
+				new(grpPlayback, "Shift+B", UiStrings.Get("Shortcut_MarkAbB")),
+				new(grpPlayback, "Shift+C", UiStrings.Get("Shortcut_ClearAb")),
+				new(grpPlayback, "Ctrl+Shift+T", UiStrings.Get("Shortcut_LoadSubtitle")),
+				new(grpPlayback, "G  /  H", UiStrings.Get("Shortcut_SubtitleDelay")),
+				new(grpPlayback, "J  /  K", UiStrings.Get("Shortcut_AudioDelay")),
+				new(grpPlayback, "Shift+D", UiStrings.Get("Shortcut_ResetDelays")),
+				new(grpPlayback, "Ctrl+D", UiStrings.Get("Shortcut_AddBookmark")),
+				new(grpPlayback, "Ctrl+Shift+B", UiStrings.Get("Shortcut_ManageBookmarks")),
+				new(grpPlayback, "F2", UiStrings.Get("Shortcut_NextBookmark")),
+				new(grpPlayback, "Shift+F2", UiStrings.Get("Shortcut_PrevBookmark")),
+				new(grpView, "F  or  F11", UiStrings.Get("Shortcut_Fullscreen")),
+				new(grpView, "Esc", UiStrings.Get("Shortcut_LeaveFullscreen")),
+				new(grpPlaylist, "Ctrl+F", UiStrings.Get("Shortcut_FocusFilter")),
+				new(grpPlaylist, "Enter", UiStrings.Get("Shortcut_PlaySelected")),
+				new(grpPlaylist, "Delete", UiStrings.Get("Shortcut_RemoveSelected")),
+				new(grpPlaylist, "Ctrl+Shift+Left", UiStrings.Get("Shortcut_MoveColLeft")),
+				new(grpPlaylist, "Ctrl+Shift+Right", UiStrings.Get("Shortcut_MoveColRight")),
+				new(grpFiles, "Ctrl+O", UiStrings.Get("Shortcut_AddFiles")),
+				new(grpFiles, "Ctrl+Shift+O", UiStrings.Get("Shortcut_AddFolder")),
+				new(grpFiles, "Ctrl+L", UiStrings.Get("Shortcut_OpenPlaylist")),
+				new(grpFiles, "Ctrl+S", UiStrings.Get("Shortcut_SavePlaylist")),
+				new(grpHelp, "F1", UiStrings.Get("Shortcut_HelpShortcuts"))
+			};
+		}
 
 		private ToolStripMenuItem BuildHelpMenu()
 		{
-			var helpMenu = new ToolStripMenuItem("&Help");
-			helpMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Keyboard Shortcuts...", null, (_, __) => BeginInvoke(ShowKeyboardShortcuts))
+			var helpMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Help"));
+			helpMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Help_KeyboardShortcuts"), null, (_, __) => BeginInvoke(ShowKeyboardShortcuts))
 			{
 				ShortcutKeys = Keys.F1
 			}, IconType.Keyboard));
-			helpMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem("Open Log Folder", null, (_, __) => OpenLogFolder()), IconType.Document));
+			helpMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Help_OpenLogFolder"), null, (_, __) => OpenLogFolder()), IconType.Document));
 			helpMenu.DropDownItems.Add(new ToolStripSeparator());
-			helpMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem($"About {Constants.AppName}...", null, (_, __) => ShowAbout()), IconType.Info));
+			helpMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Format("Menu_Help_About", UiStrings.Get("App_Name")), null, (_, __) => ShowAbout()), IconType.Info));
 			return helpMenu;
 		}
 
@@ -167,11 +178,13 @@ namespace MediaPlayer
 				HeaderStyle = ColumnHeaderStyle.Nonclickable,
 				BorderStyle = BorderStyle.None,
 				ShowGroups = false,
-				AccessibleName = "Keyboard shortcuts"
+				AccessibleName = UiStrings.Get("Shortcuts_ListAcc")
 			};
+			var shortcutsTitle = UiStrings.Get("Shortcuts_Title");
 			var dialog = new KeyboardShortcutsForm(list, theme)
 			{
-				Text = "Keyboard Shortcuts",
+				Text = shortcutsTitle,
+				AccessibleName = shortcutsTitle,
 				Icon = AppIcon.Get(),
 				FormBorderStyle = FormBorderStyle.FixedDialog,
 				StartPosition = FormStartPosition.CenterParent,
@@ -182,21 +195,24 @@ namespace MediaPlayer
 				ForeColor = theme.Foreground,
 				KeyPreview = true
 			};
-			dialog.ClientSize = new Size(dialog.LogicalToDeviceUnits(540), dialog.LogicalToDeviceUnits(640));
-
-			list.Columns.Add("Shortcut", dialog.LogicalToDeviceUnits(200));
-			list.Columns.Add("Action", dialog.LogicalToDeviceUnits(320));
 
 			// WinForms does not theme native ListViewGroup headers (leaving dark blue text on dark themes),
 			// so render groups as styled section rows with verified theme contrast.
 			var (groupFore, groupBack) = GetShortcutGroupHeaderColors(theme);
 			var groupFont = new Font(list.Font, FontStyle.Bold);
+			var shortcuts = KeyboardShortcuts;
+			var colShortcutHeader = UiStrings.Get("Shortcuts_ColShortcut");
+			var colActionHeader = UiStrings.Get("Shortcuts_ColAction");
+			const TextFormatFlags measureFlags = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+			int maxKeyWidth = TextRenderer.MeasureText(colShortcutHeader, list.Font, Size.Empty, measureFlags).Width;
+			int maxActionWidth = TextRenderer.MeasureText(colActionHeader, list.Font, Size.Empty, measureFlags).Width;
 			string? currentGroup = null;
-			foreach (var shortcut in KeyboardShortcuts)
+			foreach (var shortcut in shortcuts)
 			{
 				if (!string.Equals(currentGroup, shortcut.Group, StringComparison.Ordinal))
 				{
 					currentGroup = shortcut.Group;
+					maxKeyWidth = Math.Max(maxKeyWidth, TextRenderer.MeasureText(shortcut.Group, groupFont, Size.Empty, measureFlags).Width);
 					var headerItem = new ListViewItem(new[] { shortcut.Group, string.Empty })
 					{
 						Font = groupFont,
@@ -208,6 +224,8 @@ namespace MediaPlayer
 					list.Items.Add(headerItem);
 				}
 
+				maxKeyWidth = Math.Max(maxKeyWidth, TextRenderer.MeasureText(shortcut.Keys, list.Font, Size.Empty, measureFlags).Width);
+				maxActionWidth = Math.Max(maxActionWidth, TextRenderer.MeasureText(shortcut.Action, list.Font, Size.Empty, measureFlags).Width);
 				var item = new ListViewItem(new[] { shortcut.Keys, shortcut.Action })
 				{
 					ForeColor = theme.Foreground,
@@ -216,6 +234,16 @@ namespace MediaPlayer
 				};
 				list.Items.Add(item);
 			}
+
+			int colPadding = dialog.LogicalToDeviceUnits(28);
+			int shortcutColWidth = Math.Max(dialog.LogicalToDeviceUnits(200), maxKeyWidth + colPadding);
+			int actionColWidth = Math.Max(dialog.LogicalToDeviceUnits(320), maxActionWidth + colPadding);
+			list.Columns.Add(colShortcutHeader, shortcutColWidth);
+			list.Columns.Add(colActionHeader, actionColWidth);
+
+			int totalWidth = shortcutColWidth + actionColWidth + SystemInformation.VerticalScrollBarWidth + dialog.LogicalToDeviceUnits(12);
+			int maxWorkingWidth = Math.Max(dialog.LogicalToDeviceUnits(540), Screen.PrimaryScreen?.WorkingArea.Width - 64 ?? 1200);
+			dialog.ClientSize = new Size(Math.Min(totalWidth, maxWorkingWidth), dialog.LogicalToDeviceUnits(640));
 
 			list.ItemSelectionChanged += (_, e) =>
 			{
@@ -268,7 +296,7 @@ namespace MediaPlayer
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
 			{
 				Logger.Log(Logger.Level.Warning, $"Open log folder failed: {ex.Message}");
-				SetStatus("Couldn't open the log folder");
+				SetStatus(UiStrings.Get("Shortcuts_OpenLogError"));
 			}
 		}
 
@@ -283,14 +311,13 @@ namespace MediaPlayer
 			if (plus > 0) version = version[..plus];
 			var copyright = assembly.GetCustomAttribute<AssemblyCopyrightAttribute>()?.Copyright ?? string.Empty;
 
+			var appName = UiStrings.Get("App_Name");
 			var page = new TaskDialogPage
 			{
-				Caption = $"About {Constants.AppName}",
-				Heading = $"{Constants.AppName} {version}",
-				Text = $"A keyboard-friendly video player and library browser.{Environment.NewLine}{Environment.NewLine}" +
-					$"LibVLC {_libVLC?.Version ?? "not loaded"} (LGPL-2.1-or-later){Environment.NewLine}" +
-					$".NET {Environment.Version}",
-				Footnote = new TaskDialogFootnote($"{copyright} | MIT License (see LICENSE and THIRD-PARTY-NOTICES.txt)"),
+				Caption = UiStrings.Format("About_Caption", appName),
+				Heading = $"{appName} {version}",
+				Text = UiStrings.Format("About_Text", Environment.NewLine, _libVLC?.Version ?? UiStrings.Get("About_LibVlcNotLoaded"), Environment.Version),
+				Footnote = new TaskDialogFootnote(UiStrings.Format("About_Footnote", copyright)),
 				Buttons = { TaskDialogButton.OK }
 			};
 			TaskDialog.ShowDialog(this, page);

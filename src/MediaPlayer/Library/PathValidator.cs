@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer
 {
@@ -18,8 +19,8 @@ namespace MediaPlayer
 		};
 
 		/// <summary>Open-file dialog filter listing every extension the player accepts.</summary>
-		public static string VideoOpenDialogFilter { get; } =
-			$"Video files|{string.Join(';', AllowedExtensions.Order(StringComparer.OrdinalIgnoreCase).Select(e => "*" + e))}|All files|*.*";
+		public static string VideoOpenDialogFilter =>
+			$"{UiStrings.Get("Filter_VideoFiles")}|{string.Join(';', AllowedExtensions.Order(StringComparer.OrdinalIgnoreCase).Select(e => "*" + e))}|{UiStrings.Get("Filter_AllFiles")}|*.*";
 
 		public static bool IsVideoFile(string? extension)
 		{

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using MediaPlayer.FaceAnalysis;
+using MediaPlayer.Resources;
 using Microsoft.Win32;
 
 namespace MediaPlayer
@@ -87,22 +88,24 @@ namespace MediaPlayer
 
 		private void InitializeComponent()
 		{
-			Text = "Manage Face Subjects";
-			AccessibleName = "Manage Face Subjects";
+			var title = UiStrings.Get("Subjects_Title");
+			Text = title;
+			AccessibleName = title;
 			Icon = AppIcon.Get();
 			HandleCreated += (_, __) => WindowTheming.ApplyTitleBar(this, _theme);
-			Size = new Size(860, 520);
-			MinimumSize = new Size(640, 380);
+			Size = new Size(920, 520);
+			MinimumSize = new Size(680, 380);
 			StartPosition = FormStartPosition.CenterParent;
 			KeyPreview = true;
 
 			var introLabel = new Label
 			{
 				Dock = DockStyle.Top,
-				Height = 36,
-				Padding = new Padding(12, 10, 12, 4),
-				Text = "Select one subject to rename it, or select two or more subjects (Ctrl+Click) to merge them into the first selected subject.",
-				AccessibleName = "Face subjects instructions"
+				AutoSize = true,
+				MaximumSize = new Size(880, 0),
+				Padding = new Padding(12, 10, 12, 6),
+				Text = UiStrings.Get("Subjects_Instructions"),
+				AccessibleName = UiStrings.Get("Subjects_InstructionsAcc")
 			};
 
 			_listView = new ListView
@@ -113,90 +116,113 @@ namespace MediaPlayer
 				MultiSelect = true,
 				HideSelection = false,
 				BorderStyle = BorderStyle.FixedSingle,
-				AccessibleName = "Face subjects list"
+				AccessibleName = UiStrings.Get("Subjects_ListAcc")
 			};
-			_listView.Columns.Add("Name", 180);
-			_listView.Columns.Add("Attributes", 220);
-			_listView.Columns.Add("Videos", 65);
-			_listView.Columns.Add("Frames", 65);
-			_listView.Columns.Add("Screen Time", 90);
-			_listView.Columns.Add("Sample Video", 190);
+			_listView.Columns.Add(UiStrings.Get("Subjects_ColName"), 180);
+			_listView.Columns.Add(UiStrings.Get("Subjects_ColAttributes"), 220);
+			_listView.Columns.Add(UiStrings.Get("Subjects_ColVideos"), 75);
+			_listView.Columns.Add(UiStrings.Get("Subjects_ColFrames"), 75);
+			_listView.Columns.Add(UiStrings.Get("Subjects_ColScreenTime"), 105);
+			_listView.Columns.Add(UiStrings.Get("Subjects_ColSampleVideo"), 200);
 			_listView.SelectedIndexChanged += (_, __) => UpdateActionStates();
 
-			var bottomPanel = new Panel
+			var bottomPanel = new TableLayoutPanel
 			{
 				Dock = DockStyle.Bottom,
-				Height = 84,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				ColumnCount = 1,
+				RowCount = 2,
 				Padding = new Padding(12, 8, 12, 8)
+			};
+			bottomPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+			bottomPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+			bottomPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+			var actionRow = new FlowLayoutPanel
+			{
+				Dock = DockStyle.Fill,
+				FlowDirection = FlowDirection.LeftToRight,
+				WrapContents = true,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				Margin = Padding.Empty
 			};
 
 			var nameLabel = new Label
 			{
-				Text = "Subject &name:",
+				Text = UiStrings.Get("Subjects_NameLabel"),
 				AutoSize = true,
-				Location = new Point(12, 14),
-				AccessibleName = "Subject name label"
+				Anchor = AnchorStyles.Left,
+				Margin = new Padding(0, 5, 6, 3),
+				AccessibleName = UiStrings.Get("Subjects_NameLabelAcc")
 			};
 
 			_nameTextBox = new TextBox
 			{
-				Location = new Point(108, 11),
 				Width = 240,
-				PlaceholderText = "Enter a name...",
-				AccessibleName = "Subject name"
+				PlaceholderText = UiStrings.Get("Subjects_NamePlaceholder"),
+				AccessibleName = UiStrings.Get("Subjects_NameAcc"),
+				Margin = new Padding(0, 2, 8, 2)
 			};
 
 			_renameButton = new Button
 			{
-				Text = "&Rename",
-				Location = new Point(358, 10),
-				Width = 90,
-				Height = 26,
+				Text = UiStrings.Get("Common_RenameMnemonic"),
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				MinimumSize = new Size(90, 26),
+				Padding = new Padding(8, 0, 8, 0),
 				Enabled = false,
-				AccessibleName = "Rename selected subject"
+				AccessibleName = UiStrings.Get("Subjects_RenameAcc"),
+				Margin = new Padding(0, 1, 6, 1)
 			};
 			_renameButton.Click += async (_, __) => await RenameSelectedAsync();
 
 			_mergeButton = new Button
 			{
-				Text = "&Merge Selected",
-				Location = new Point(458, 10),
-				Width = 130,
-				Height = 26,
+				Text = UiStrings.Get("Subjects_MergeText"),
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				MinimumSize = new Size(130, 26),
+				Padding = new Padding(8, 0, 8, 0),
 				Enabled = false,
-				AccessibleName = "Merge selected subjects"
+				AccessibleName = UiStrings.Get("Subjects_MergeAcc"),
+				Margin = new Padding(0, 1, 6, 1)
 			};
 			_mergeButton.Click += async (_, __) => await MergeSelectedAsync();
 
 			_closeButton = new Button
 			{
-				Text = "Close",
+				Text = UiStrings.Get("Common_Close"),
 				DialogResult = DialogResult.Cancel,
-				Anchor = AnchorStyles.Top | AnchorStyles.Right,
-				Location = new Point(bottomPanel.Width - 96, 10),
-				Width = 84,
-				Height = 26,
-				AccessibleName = "Close manage face subjects"
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				MinimumSize = new Size(84, 26),
+				Padding = new Padding(8, 0, 8, 0),
+				AccessibleName = UiStrings.Get("Subjects_CloseAcc"),
+				Margin = new Padding(0, 1, 0, 1)
 			};
 			_closeButton.Click += (_, __) => Close();
 
 			_statusLabel = new Label
 			{
-				Location = new Point(12, 48),
 				AutoSize = true,
-				Text = "Loading subjects…",
-				AccessibleName = "Face subjects status"
+				Margin = new Padding(0, 6, 0, 2),
+				Text = UiStrings.Get("Subjects_Loading"),
+				AccessibleName = UiStrings.Get("Subjects_StatusAcc")
 			};
 
-			bottomPanel.Controls.AddRange(new Control[]
+			actionRow.Controls.AddRange(new Control[]
 			{
 				nameLabel,
 				_nameTextBox,
 				_renameButton,
 				_mergeButton,
-				_closeButton,
-				_statusLabel
+				_closeButton
 			});
+			bottomPanel.Controls.Add(actionRow, 0, 0);
+			bottomPanel.Controls.Add(_statusLabel, 0, 1);
 
 			Controls.Add(_listView);
 			Controls.Add(introLabel);
@@ -255,8 +281,8 @@ namespace MediaPlayer
 			}
 
 			_statusLabel.Text = _subjects.Count == 0
-				? "No scanned face subjects stored yet. Use Tools > Scan Playlist for Faces first."
-				: $"{_subjects.Count} stored {(_subjects.Count == 1 ? "subject" : "subjects")} (user names and merges survive re-scans).";
+				? UiStrings.Get("Subjects_NoneStored")
+				: UiStrings.Format("Subjects_CountStored", _subjects.Count, UiStrings.Get(_subjects.Count == 1 ? "Subjects_Singular" : "Subjects_Plural"));
 			UpdateActionStates();
 		}
 
@@ -287,8 +313,8 @@ namespace MediaPlayer
 
 			await ReloadSubjectsAsync();
 			_statusLabel.Text = string.IsNullOrWhiteSpace(newName)
-				? $"Cleared custom name for {subject.SubjectKey}."
-				: $"Renamed subject to '{newName}' ({affected.Count} {(affected.Count == 1 ? "video" : "videos")} updated).";
+				? UiStrings.Format("Subjects_ClearedName", subject.SubjectKey)
+				: UiStrings.Format("Subjects_Renamed", newName, affected.Count, UiStrings.Get(affected.Count == 1 ? "Face_VideoSingular" : "Face_VideoPlural"));
 		}
 
 		private async Task MergeSelectedAsync()
@@ -312,7 +338,7 @@ namespace MediaPlayer
 			}
 
 			await ReloadSubjectsAsync();
-			_statusLabel.Text = $"Merged {sources.Count} {(sources.Count == 1 ? "subject" : "subjects")} into '{target.EffectiveName}'.";
+			_statusLabel.Text = UiStrings.Format("Subjects_Merged", sources.Count, UiStrings.Get(sources.Count == 1 ? "Subjects_Singular" : "Subjects_Plural"), target.EffectiveName);
 		}
 	}
 }

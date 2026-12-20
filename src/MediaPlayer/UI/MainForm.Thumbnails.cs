@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer
 {
@@ -323,7 +324,7 @@ namespace MediaPlayer
 
 			if (!ct.IsCancellationRequested)
 			{
-				UiHelpers.SafeInvoke(this, () => SetStatus("Thumbnails ready"), "ThumbnailsReady");
+				UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get("Status_ThumbnailsReady")), "ThumbnailsReady");
 			}
 		}
 

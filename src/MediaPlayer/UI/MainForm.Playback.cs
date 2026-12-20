@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using LibVLCSharp.Shared;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer
 {
@@ -132,7 +133,7 @@ namespace MediaPlayer
 			bool hasMedia = backend != null && backend.HasMedia;
 			if (!hasMedia)
 			{
-				_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem("(No active media)") { Enabled = false });
+				_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoActiveMedia")) { Enabled = false });
 			}
 			else
 			{
@@ -140,14 +141,14 @@ namespace MediaPlayer
 				var currentId = backend.SubtitleTrackId;
 				if (tracks.Count == 0)
 				{
-					_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem("(No subtitle tracks)") { Enabled = false });
+					_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoSubtitleTracks")) { Enabled = false });
 				}
 				else
 				{
 					bool hasDisableEntry = tracks.Any(t => t.Id < 0);
 					if (!hasDisableEntry)
 					{
-						_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem("Disable", null, (_, __) => SelectSubtitleTrack(-1))
+						_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Common_Disable"), null, (_, __) => SelectSubtitleTrack(-1))
 						{
 							Checked = currentId < 0
 						});
@@ -166,17 +167,17 @@ namespace MediaPlayer
 			}
 
 			_subtitleTrackMenu.DropDownItems.Add(new ToolStripSeparator());
-			_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem("Load Subtitle File...", null, (_, __) => PromptLoadExternalSubtitle())
+			_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_LoadSubtitleFile"), null, (_, __) => PromptLoadExternalSubtitle())
 			{
 				Enabled = hasMedia,
 				ShortcutKeyDisplayString = "Ctrl+Shift+T",
-				AccessibleName = "Load Subtitle File..."
+				AccessibleName = UiStrings.Get("Menu_Playback_LoadSubtitleFile")
 			});
-			var autoLoadItem = new ToolStripMenuItem("Auto-Load Sidecar Subtitles")
+			var autoLoadItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_AutoLoadSidecar"))
 			{
 				CheckOnClick = true,
 				Checked = _autoLoadSidecarSubtitles,
-				AccessibleName = "Auto-Load Sidecar Subtitles"
+				AccessibleName = UiStrings.Get("Menu_Playback_AutoLoadSidecar")
 			};
 			autoLoadItem.Click += (_, __) =>
 			{
@@ -184,9 +185,9 @@ namespace MediaPlayer
 				RequestSaveUserSettings();
 			};
 			_subtitleTrackMenu.DropDownItems.Add(autoLoadItem);
-			_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem("Extra Subtitle Folders...", null, (_, __) => BeginInvoke(ShowExtraSubtitleFoldersDialog))
+			_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ExtraSubtitleFolders"), null, (_, __) => BeginInvoke(ShowExtraSubtitleFoldersDialog))
 			{
-				AccessibleName = "Extra Subtitle Folders..."
+				AccessibleName = UiStrings.Get("Menu_Playback_ExtraSubtitleFolders")
 			});
 		}
 
@@ -194,7 +195,7 @@ namespace MediaPlayer
 		{
 			if (_playbackBackend == null || !_playbackBackend.HasMedia) return;
 			_playbackBackend.SubtitleTrackId = trackId;
-			SetStatus(trackId < 0 ? "Subtitles: Off" : $"Subtitle track selected (#{trackId})");
+			SetStatus(trackId < 0 ? UiStrings.Get("Status_SubtitlesOff") : UiStrings.Format("Status_SubtitleTrackSelected", trackId));
 		}
 
 		private void PopulateAudioTrackMenu()
@@ -203,7 +204,7 @@ namespace MediaPlayer
 			var backend = _playbackBackend;
 			if (backend == null || !backend.HasMedia)
 			{
-				_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem("(No active media)") { Enabled = false });
+				_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoActiveMedia")) { Enabled = false });
 				return;
 			}
 
@@ -211,7 +212,7 @@ namespace MediaPlayer
 			var currentId = backend.AudioTrackId;
 			if (tracks.Count == 0)
 			{
-				_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem("(No audio tracks)") { Enabled = false });
+				_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoAudioTracks")) { Enabled = false });
 				return;
 			}
 
@@ -230,7 +231,7 @@ namespace MediaPlayer
 		{
 			if (_playbackBackend == null || !_playbackBackend.HasMedia) return;
 			_playbackBackend.AudioTrackId = trackId;
-			SetStatus(trackId < 0 ? "Audio track: Disabled" : $"Audio track selected (#{trackId})");
+			SetStatus(trackId < 0 ? UiStrings.Get("Status_AudioTrackDisabled") : UiStrings.Format("Status_AudioTrackSelected", trackId));
 		}
 
 		internal void SyncChaptersMenuVisibility()
@@ -247,19 +248,19 @@ namespace MediaPlayer
 			if (backend == null || !backend.HasMedia || backend.ChapterCount <= 0)
 			{
 				_chaptersMenu.Visible = false;
-				_chaptersMenu.DropDownItems.Add(new ToolStripMenuItem("(No chapters)") { Enabled = false });
+				_chaptersMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoChapters")) { Enabled = false });
 				return;
 			}
 
 			_chaptersMenu.Visible = true;
 			var chapters = backend.GetChapters();
 			var currentChapter = backend.Chapter;
-			_chaptersMenu.DropDownItems.Add(new ToolStripMenuItem("Next Chapter", null, async (_, __) => await NextChapterAsync())
+			_chaptersMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NextChapter"), null, async (_, __) => await NextChapterAsync())
 			{
 				ShortcutKeyDisplayString = "Ctrl+Shift+N",
 				Enabled = chapters.Count > 0 && currentChapter < chapters.Count - 1
 			});
-			_chaptersMenu.DropDownItems.Add(new ToolStripMenuItem("Previous Chapter", null, async (_, __) => await PreviousChapterAsync())
+			_chaptersMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_PreviousChapter"), null, async (_, __) => await PreviousChapterAsync())
 			{
 				ShortcutKeyDisplayString = "Ctrl+Shift+P",
 				Enabled = chapters.Count > 0 && currentChapter > 0
@@ -286,7 +287,7 @@ namespace MediaPlayer
 				{
 					SyncChaptersMenuVisibility();
 					UpdatePlaybackUi();
-					SetStatus($"Chapter {Math.Max(1, backend.Chapter + 1)} / {backend.ChapterCount}");
+					SetStatus(UiStrings.Format("Status_Chapter", Math.Max(1, backend.Chapter + 1), backend.ChapterCount));
 				}
 				await Task.CompletedTask;
 			});
@@ -300,7 +301,7 @@ namespace MediaPlayer
 				{
 					SyncChaptersMenuVisibility();
 					UpdatePlaybackUi();
-					SetStatus($"Chapter {Math.Max(1, backend.Chapter + 1)} / {backend.ChapterCount}");
+					SetStatus(UiStrings.Format("Status_Chapter", Math.Max(1, backend.Chapter + 1), backend.ChapterCount));
 				}
 				await Task.CompletedTask;
 			});
@@ -315,7 +316,7 @@ namespace MediaPlayer
 				backend.Chapter = chapterIndex;
 				SyncChaptersMenuVisibility();
 				UpdatePlaybackUi();
-				SetStatus($"Chapter {chapterIndex + 1} / {count}");
+				SetStatus(UiStrings.Format("Status_Chapter", chapterIndex + 1, count));
 				await Task.CompletedTask;
 			});
 
@@ -360,7 +361,7 @@ namespace MediaPlayer
 				{
 					_playbackBackend.Pause();
 					UpdatePlayerState(PlayerState.Paused);
-					SetStatus("Paused");
+					SetStatus(UiStrings.Get("Status_Paused"));
 					return;
 				}
 
@@ -378,7 +379,7 @@ namespace MediaPlayer
 				{
 					UpdatePlayerState(PlayerState.Playing);
 				}
-				SetStatus(result ? "Playing" : "Play failed");
+				SetStatus(result ? UiStrings.Get("Status_Playing") : UiStrings.Get("Status_PlayFailed"));
 			});
 		}
 
@@ -391,7 +392,7 @@ namespace MediaPlayer
 				_seekBar?.SetBookmarkMarkers(null, 0);
 				ResetPerFilePlaybackTools();
 				await StopAndDisposeCurrentMediaAsync();
-				SetStatus("Stopped");
+				SetStatus(UiStrings.Get("Status_Stopped"));
 			});
 		}
 
@@ -430,7 +431,7 @@ namespace MediaPlayer
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Error, $"Playback error: {ex.Message}");
-				SetStatus("Playback error");
+				SetStatus(UiStrings.Get("Status_PlaybackError"));
 			}
 			finally
 			{
@@ -496,7 +497,7 @@ namespace MediaPlayer
 				}
 				if (count == 0 || visibleIndices.Count == 0)
 				{
-					SetStatus("Playlist is empty");
+					SetStatus(UiStrings.Get("Status_PlaylistEmpty"));
 					return false;
 				}
 				if (index < 0 || index >= count)
@@ -512,7 +513,7 @@ namespace MediaPlayer
 				attempts++;
 			}
 
-			SetStatus("No playable media found");
+			SetStatus(UiStrings.Get("Status_NoPlayableMedia"));
 			return false;
 		}
 
@@ -529,14 +530,14 @@ namespace MediaPlayer
 			}
 			if (count == 0 || visibleCount == 0)
 			{
-				SetStatus("Playlist is empty");
+				SetStatus(UiStrings.Get("Status_PlaylistEmpty"));
 				return;
 			}
 
 			var nextIndex = GetNextIndex(currentIndex, forward: true, count);
 			if (nextIndex < 0)
 			{
-				SetStatus("End of playlist");
+				SetStatus(UiStrings.Get("Status_EndOfPlaylist"));
 				return;
 			}
 
@@ -558,7 +559,7 @@ namespace MediaPlayer
 			}
 			if (count == 0 || visibleIndices.Count == 0)
 			{
-				SetStatus("Playlist is empty");
+				SetStatus(UiStrings.Get("Status_PlaylistEmpty"));
 				return;
 			}
 
@@ -571,7 +572,7 @@ namespace MediaPlayer
 			var prevIndex = GetNextIndex(currentIndex, forward: false, count);
 			if (prevIndex < 0)
 			{
-				SetStatus("Start of playlist");
+				SetStatus(UiStrings.Get("Status_StartOfPlaylist"));
 				return;
 			}
 
@@ -620,7 +621,7 @@ namespace MediaPlayer
 			}
 			if (file == null || (!SkipFileExistenceCheckForTests && !System.IO.File.Exists(file.FilePath)))
 			{
-				SetStatus("File missing");
+				SetStatus(UiStrings.Get("Status_FileMissing"));
 				return false;
 			}
 
@@ -710,7 +711,9 @@ namespace MediaPlayer
 				TryApplyPendingResumePosition();
 				SyncChaptersMenuVisibility();
 				await RefreshActiveBookmarksAsync(file.FilePath).ConfigureAwait(true);
-				SetStatus(resumeMs > 0 ? $"Resuming {file.Filename} at {VideoFileInfo.FormatTime(resumeMs)}" : $"Playing: {file.Filename}");
+				SetStatus(resumeMs > 0
+					? UiStrings.Format("Status_Resuming", file.Filename, VideoFileInfo.FormatTime(resumeMs))
+					: UiStrings.Format("Status_PlayingFile", file.Filename));
 				UpdateWindowTitle();
 				ResetPlaybackUiCache();
 				HighlightCurrentPlayingItem(reveal: true);
@@ -918,9 +921,9 @@ namespace MediaPlayer
 		{
 			_currentPlayIcon = icon;
 			ApplyButtonIcon(_playPauseButton, icon);
-			var label = icon == IconType.Pause ? "Pause" : "Play";
+			var label = icon == IconType.Pause ? UiStrings.Get("Transport_Pause") : UiStrings.Get("Transport_Play");
 			_playPauseButton.AccessibleName = label;
-			_toolTip.SetToolTip(_playPauseButton, $"{label} (Space)");
+			_toolTip.SetToolTip(_playPauseButton, UiStrings.Format("Transport_Tooltip_PlayPauseFmt", label));
 		}
 
 		private long GetPlaybackLengthMs()
@@ -1364,14 +1367,14 @@ namespace MediaPlayer
 				_volumeBeforeMute = _volumeBar.Value;
 				_isMuted = true;
 				_playbackBackend.Volume = 0;
-				SetStatus("Muted");
+				SetStatus(UiStrings.Get("Transport_Muted"));
 			}
 			else
 			{
 				_isMuted = false;
 				_playbackBackend.Volume = _volumeBeforeMute;
 				_volumeBar.Value = Math.Max(_volumeBar.Minimum, Math.Min(_volumeBar.Maximum, _volumeBeforeMute));
-				SetStatus("Unmuted");
+				SetStatus(UiStrings.Get("Transport_Unmuted"));
 			}
 			_volumeBar.SetAccessibleVolumeState(_volumeBar.Value, _isMuted);
 			SyncMuteButtonImage();
@@ -1391,9 +1394,9 @@ namespace MediaPlayer
 			var icon = GetVolumeIconType(_isMuted, _volumeBar.Value);
 			_currentMuteIcon = icon;
 			ApplyButtonIcon(_muteButton, icon);
-			var label = _isMuted ? "Unmute" : "Mute";
+			var label = _isMuted ? UiStrings.Get("Transport_Unmute") : UiStrings.Get("Transport_Mute");
 			_muteButton.AccessibleName = label;
-			_toolTip.SetToolTip(_muteButton, $"{label} (M)");
+			_toolTip.SetToolTip(_muteButton, UiStrings.Format("Transport_Tooltip_MuteFmt", label));
 		}
 
 		private void CycleShuffleMode()
@@ -1428,23 +1431,23 @@ namespace MediaPlayer
 					_shuffledPosition = -1;
 				}
 			}
-			SetStatus($"Shuffle: {DescribeShuffleMode(mode)}");
+			SetStatus(UiStrings.Format("Transport_ShuffleStatus", DescribeShuffleMode(mode)));
 			UpdateShuffleButtonImage();
 			RequestSaveUserSettings();
 		}
 
 		internal static string DescribeShuffleMode(ShuffleMode mode) => mode switch
 		{
-			ShuffleMode.All => "Shuffle all",
-			ShuffleMode.Random => "Random",
-			_ => "Off"
+			ShuffleMode.All => UiStrings.Get("Transport_ShuffleAll"),
+			ShuffleMode.Random => UiStrings.Get("Transport_ShuffleRandom"),
+			_ => UiStrings.Get("Common_Off")
 		};
 
 		internal static string DescribeLoopMode(LoopMode mode) => mode switch
 		{
-			LoopMode.One => "Repeat one",
-			LoopMode.All => "Repeat all",
-			_ => "Off"
+			LoopMode.One => UiStrings.Get("Transport_RepeatOne"),
+			LoopMode.All => UiStrings.Get("Transport_RepeatAll"),
+			_ => UiStrings.Get("Common_Off")
 		};
 
 		/// <summary>Accent color for an active mode icon, adjusted to stay legible on the control bar.</summary>
@@ -1463,9 +1466,9 @@ namespace MediaPlayer
 			var on = mode != ShuffleMode.None;
 			_shuffleButton.ShowIndicator = on;
 			ApplyButtonIcon(_shuffleButton, GetShuffleIconType(mode), on ? ActiveModeColor : null);
-			var state = on ? DescribeShuffleMode(mode) : "Shuffle: Off";
+			var state = on ? DescribeShuffleMode(mode) : UiStrings.Get("Transport_ShuffleOff");
 			_shuffleButton.AccessibleDescription = state;
-			_toolTip.SetToolTip(_shuffleButton, $"{state}{Environment.NewLine}Click to change, right-click to choose");
+			_toolTip.SetToolTip(_shuffleButton, UiStrings.Format("Transport_Tooltip_ModeClickHint", state, Environment.NewLine));
 		}
 
 		internal static IconType GetLoopIconType(LoopMode mode) =>
@@ -1478,9 +1481,9 @@ namespace MediaPlayer
 			var on = mode != LoopMode.None;
 			_loopButton.ShowIndicator = on;
 			ApplyButtonIcon(_loopButton, GetLoopIconType(mode), on ? ActiveModeColor : null);
-			var state = on ? DescribeLoopMode(mode) : "Repeat: Off";
+			var state = on ? DescribeLoopMode(mode) : UiStrings.Get("Transport_RepeatOff");
 			_loopButton.AccessibleDescription = state;
-			_toolTip.SetToolTip(_loopButton, $"{state}{Environment.NewLine}Click to change, right-click to choose");
+			_toolTip.SetToolTip(_loopButton, UiStrings.Format("Transport_Tooltip_ModeClickHint", state, Environment.NewLine));
 		}
 
 		private void CycleLoopMode()
@@ -1504,7 +1507,7 @@ namespace MediaPlayer
 				_loopMode = mode;
 			}
 			SyncLoopButtonImage();
-			SetStatus($"Repeat: {DescribeLoopMode(mode)}");
+			SetStatus(UiStrings.Format("Transport_RepeatStatus", DescribeLoopMode(mode)));
 			RequestSaveUserSettings();
 		}
 
@@ -1530,8 +1533,8 @@ namespace MediaPlayer
 		{
 			ShowModeContextMenu(anchor, location, menu =>
 			{
-				AddCheckedMenuItem(menu, "Unmuted", !_isMuted, GetVolumeIconType(false, _isMuted ? _volumeBeforeMute : _volumeBar.Value), () => SetMuted(false));
-				AddCheckedMenuItem(menu, "Muted", _isMuted, IconType.Mute, () => SetMuted(true));
+				AddCheckedMenuItem(menu, UiStrings.Get("Transport_Unmuted"), !_isMuted, GetVolumeIconType(false, _isMuted ? _volumeBeforeMute : _volumeBar.Value), () => SetMuted(false));
+				AddCheckedMenuItem(menu, UiStrings.Get("Transport_Muted"), _isMuted, IconType.Mute, () => SetMuted(true));
 			});
 		}
 
@@ -1539,9 +1542,9 @@ namespace MediaPlayer
 		{
 			ShowModeContextMenu(anchor, location, menu =>
 			{
-				AddCheckedMenuItem(menu, "Off", _shuffleMode == ShuffleMode.None, null, () => SetShuffleMode(ShuffleMode.None));
-				AddCheckedMenuItem(menu, "Shuffle all", _shuffleMode == ShuffleMode.All, IconType.Shuffle, () => SetShuffleMode(ShuffleMode.All));
-				AddCheckedMenuItem(menu, "Random", _shuffleMode == ShuffleMode.Random, IconType.ShuffleRandom, () => SetShuffleMode(ShuffleMode.Random));
+				AddCheckedMenuItem(menu, UiStrings.Get("Common_Off"), _shuffleMode == ShuffleMode.None, null, () => SetShuffleMode(ShuffleMode.None));
+				AddCheckedMenuItem(menu, UiStrings.Get("Transport_ShuffleAll"), _shuffleMode == ShuffleMode.All, IconType.Shuffle, () => SetShuffleMode(ShuffleMode.All));
+				AddCheckedMenuItem(menu, UiStrings.Get("Transport_ShuffleRandom"), _shuffleMode == ShuffleMode.Random, IconType.ShuffleRandom, () => SetShuffleMode(ShuffleMode.Random));
 			});
 		}
 
@@ -1549,9 +1552,9 @@ namespace MediaPlayer
 		{
 			ShowModeContextMenu(anchor, location, menu =>
 			{
-				AddCheckedMenuItem(menu, "Off", _loopMode == LoopMode.None, null, () => SetLoopMode(LoopMode.None));
-				AddCheckedMenuItem(menu, "Repeat all", _loopMode == LoopMode.All, IconType.Repeat, () => SetLoopMode(LoopMode.All));
-				AddCheckedMenuItem(menu, "Repeat one", _loopMode == LoopMode.One, IconType.RepeatOne, () => SetLoopMode(LoopMode.One));
+				AddCheckedMenuItem(menu, UiStrings.Get("Common_Off"), _loopMode == LoopMode.None, null, () => SetLoopMode(LoopMode.None));
+				AddCheckedMenuItem(menu, UiStrings.Get("Transport_RepeatAll"), _loopMode == LoopMode.All, IconType.Repeat, () => SetLoopMode(LoopMode.All));
+				AddCheckedMenuItem(menu, UiStrings.Get("Transport_RepeatOne"), _loopMode == LoopMode.One, IconType.RepeatOne, () => SetLoopMode(LoopMode.One));
 			});
 		}
 
@@ -1594,7 +1597,7 @@ namespace MediaPlayer
 			{
 				_playbackBackend.SetRate(_playbackRate);
 			}
-			SetStatus($"Speed: {rate:0.##}×");
+			SetStatus(UiStrings.Format("Status_Speed", rate));
 			RequestSaveUserSettings();
 		}
 
@@ -1701,7 +1704,7 @@ namespace MediaPlayer
 			}
 			_pictureAdjustments.CropPreset = all[idx];
 			ApplyVideoScaling();
-			SetStatus($"Crop: {VideoCropPresets.ToLabel(_pictureAdjustments.CropPreset)}");
+			SetStatus(UiStrings.Format("Status_Crop", VideoCropPresets.ToLabel(_pictureAdjustments.CropPreset)));
 			RequestSaveUserSettings();
 		}
 
@@ -1709,7 +1712,7 @@ namespace MediaPlayer
 		{
 			_pictureAdjustments.ZoomToFill = !_pictureAdjustments.ZoomToFill;
 			ApplyVideoScaling();
-			SetStatus(_pictureAdjustments.ZoomToFill ? "Zoom to fill: On" : "Zoom to fill: Off");
+			SetStatus(UiStrings.Get(_pictureAdjustments.ZoomToFill ? "Status_ZoomOn" : "Status_ZoomOff"));
 			RequestSaveUserSettings();
 		}
 
@@ -1731,7 +1734,7 @@ namespace MediaPlayer
 			_pictureAdjustments.DeinterlaceMode = Enum.IsDefined(mode) ? mode : VideoDeinterlaceMode.Off;
 			_playbackBackend?.ApplyPictureAdjustments(_pictureAdjustments);
 			ScheduleDeinterlaceAutoResetIfNeeded();
-			SetStatus($"Deinterlace: {VideoDeinterlaceModes.ToLabel(_pictureAdjustments.DeinterlaceMode)}");
+			SetStatus(UiStrings.Format("Status_Deinterlace", VideoDeinterlaceModes.ToLabel(_pictureAdjustments.DeinterlaceMode)));
 			RequestSaveUserSettings();
 		}
 
@@ -1851,39 +1854,39 @@ namespace MediaPlayer
 			_bookmarksMenu.DropDownItems.Clear();
 			bool hasMedia = _playbackBackend != null && _playbackBackend.HasMedia && !string.IsNullOrWhiteSpace(_activeMediaFilePath);
 			bool hasBookmarks = hasMedia && _activeFileBookmarks.Count > 0;
-			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem("Add Bookmark...", null, async (_, __) => await PromptAddBookmarkAsync())
+			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_AddBookmark"), null, async (_, __) => await PromptAddBookmarkAsync())
 			{
 				Enabled = hasMedia,
 				ShortcutKeyDisplayString = "Ctrl+D",
-				AccessibleName = "Add Bookmark..."
+				AccessibleName = UiStrings.Get("Menu_Playback_AddBookmark")
 			});
-			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem("Manage Bookmarks...", null, (_, __) => ShowManageBookmarksDialog())
+			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ManageBookmarks"), null, (_, __) => ShowManageBookmarksDialog())
 			{
 				Enabled = hasMedia,
 				ShortcutKeyDisplayString = "Ctrl+Shift+B",
-				AccessibleName = "Manage Bookmarks..."
+				AccessibleName = UiStrings.Get("Menu_Playback_ManageBookmarks")
 			});
-			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem("Next Bookmark", null, async (_, __) => await JumpToAdjacentBookmarkAsync(forward: true))
+			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NextBookmark"), null, async (_, __) => await JumpToAdjacentBookmarkAsync(forward: true))
 			{
 				Enabled = hasBookmarks,
 				ShortcutKeyDisplayString = "F2",
-				AccessibleName = "Next Bookmark"
+				AccessibleName = UiStrings.Get("Menu_Playback_NextBookmark")
 			});
-			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem("Previous Bookmark", null, async (_, __) => await JumpToAdjacentBookmarkAsync(forward: false))
+			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_PreviousBookmark"), null, async (_, __) => await JumpToAdjacentBookmarkAsync(forward: false))
 			{
 				Enabled = hasBookmarks,
 				ShortcutKeyDisplayString = "Shift+F2",
-				AccessibleName = "Previous Bookmark"
+				AccessibleName = UiStrings.Get("Menu_Playback_PreviousBookmark")
 			});
 			_bookmarksMenu.DropDownItems.Add(new ToolStripSeparator());
 			if (!hasMedia)
 			{
-				_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem("(No active media)") { Enabled = false });
+				_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoActiveMedia")) { Enabled = false });
 				return;
 			}
 			if (_activeFileBookmarks.Count == 0)
 			{
-				_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem("(No bookmarks)") { Enabled = false });
+				_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoBookmarks")) { Enabled = false });
 				return;
 			}
 			foreach (var bm in _activeFileBookmarks)
@@ -1903,7 +1906,7 @@ namespace MediaPlayer
 			var filePath = _activeMediaFilePath;
 			if (backend == null || !backend.HasMedia || string.IsNullOrWhiteSpace(filePath) || _playlistDatabase == null)
 			{
-				SetStatus("Open a video before adding a bookmark");
+				SetStatus(UiStrings.Get("Status_OpenVideoBeforeBookmark"));
 				return;
 			}
 			long posMs = Math.Max(0L, ReportedPlaybackTimeMsForTests);
@@ -1921,7 +1924,7 @@ namespace MediaPlayer
 			if (added != null)
 			{
 				await RefreshActiveBookmarksAsync(filePath).ConfigureAwait(true);
-				SetStatus($"Added bookmark: {added.Name} ({VideoFileInfo.FormatTime(added.PositionMs)})");
+				SetStatus(UiStrings.Format("Status_AddedBookmark", added.Name, VideoFileInfo.FormatTime(added.PositionMs)));
 			}
 			return added;
 		}
@@ -1931,7 +1934,7 @@ namespace MediaPlayer
 			var filePath = _activeMediaFilePath;
 			if (_playbackBackend == null || !_playbackBackend.HasMedia || string.IsNullOrWhiteSpace(filePath) || _playlistDatabase == null)
 			{
-				SetStatus("Open a video before managing bookmarks");
+				SetStatus(UiStrings.Get("Status_OpenVideoBeforeManageBookmarks"));
 				return;
 			}
 			using var dialog = new ManageBookmarksForm(
@@ -1964,7 +1967,7 @@ namespace MediaPlayer
 					_seekBar.SetAccessiblePlaybackPosition(targetMs, announceLength);
 					_seekBar.AnnounceAccessibilityMessage(announceText);
 				});
-				SetStatus($"Jumped to bookmark: {bookmark.Name} ({VideoFileInfo.FormatTime(targetMs)})");
+				SetStatus(UiStrings.Format("Status_JumpedBookmark", bookmark.Name, VideoFileInfo.FormatTime(targetMs)));
 				await Task.CompletedTask;
 			});
 
@@ -1972,12 +1975,12 @@ namespace MediaPlayer
 		{
 			if (_playbackBackend == null || !_playbackBackend.HasMedia || string.IsNullOrWhiteSpace(_activeMediaFilePath))
 			{
-				SetStatus("Open a video before jumping to a bookmark");
+				SetStatus(UiStrings.Get("Status_OpenVideoBeforeJumpBookmark"));
 				return;
 			}
 			if (_activeFileBookmarks.Count == 0)
 			{
-				const string msg = "No bookmarks for this video";
+				var msg = UiStrings.Get("Status_NoBookmarksForVideo");
 				SetStatus(msg);
 				UiHelpers.SafeInvoke(this, () => _seekBar?.AnnounceAccessibilityMessage(msg));
 				return;
@@ -1986,7 +1989,7 @@ namespace MediaPlayer
 			var target = BookmarkHelper.FindAdjacent(_activeFileBookmarks, currentMs, forward);
 			if (target == null)
 			{
-				var msg = forward ? "No next bookmark" : "No previous bookmark";
+				var msg = UiStrings.Get(forward ? "Status_NoNextBookmark" : "Status_NoPrevBookmark");
 				SetStatus(msg);
 				UiHelpers.SafeInvoke(this, () => _seekBar?.AnnounceAccessibilityMessage(msg));
 				return;
@@ -1996,10 +1999,10 @@ namespace MediaPlayer
 
 		internal static string DescribeDisplayMode(VideoDisplayMode mode) => mode switch
 		{
-			VideoDisplayMode.FitFrame => "Fit to window",
-			VideoDisplayMode.Stretch => "Stretch to fill",
-			VideoDisplayMode.Native => "Original size",
-			VideoDisplayMode.Fullscreen => "Full screen",
+			VideoDisplayMode.FitFrame => UiStrings.Get("Display_FitFrame"),
+			VideoDisplayMode.Stretch => UiStrings.Get("Display_Stretch"),
+			VideoDisplayMode.Native => UiStrings.Get("Display_Native"),
+			VideoDisplayMode.Fullscreen => UiStrings.Get("Display_Fullscreen"),
 			_ => mode.ToString()
 		};
 

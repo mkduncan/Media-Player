@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer
 {
@@ -48,9 +49,9 @@ namespace MediaPlayer
 
 		public static string DescribeAudioNormalization(AudioNormalizationMode mode) => mode switch
 		{
-			AudioNormalizationMode.Peak => "Volume normalizer",
-			AudioNormalizationMode.Loudness => "ReplayGain",
-			_ => "None"
+			AudioNormalizationMode.Peak => UiStrings.Get("Menu_Playback_VolumeNormalizer"),
+			AudioNormalizationMode.Loudness => UiStrings.Get("Menu_Playback_ReplayGain"),
+			_ => UiStrings.Get("Common_None")
 		};
 
 		public static string[] GetVideoRotationOptions(VideoRotation rotation)

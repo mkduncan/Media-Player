@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using MediaPlayer.Resources;
 using Microsoft.Win32;
 
 namespace MediaPlayer
@@ -63,7 +64,9 @@ namespace MediaPlayer
 
 		private void InitializeComponent()
 		{
-			Text = "Database Viewer";
+			var title = UiStrings.Get("DbViewer_Title");
+			Text = title;
+			AccessibleName = title;
 			Icon = AppIcon.Get();
 			HandleCreated += (_, __) => WindowTheming.ApplyTitleBar(this, _theme);
 			Size = new Size(1200, 700);
@@ -74,15 +77,30 @@ namespace MediaPlayer
 			{
 				if (e.KeyCode == Keys.Escape) Close();
 			};
-			var topPanel = new Panel { Dock = DockStyle.Top, Height = 80, Padding = new Padding(10) };
-			var bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(10) };
-			_driveSelector = new ComboBox { Location = new Point(10, 10), Width = 200, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Drive" };
+			var topPanel = new TableLayoutPanel
+			{
+				Dock = DockStyle.Top,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				ColumnCount = 1,
+				RowCount = 2,
+				Padding = new Padding(10)
+			};
+			topPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+			topPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+			topPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+			var row1 = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty };
+			var row2 = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 4, 0, 0) };
+
+			var bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 36, Padding = new Padding(10, 4, 10, 4) };
+			_driveSelector = new ComboBox { Width = 200, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = UiStrings.Get("DbViewer_DriveAcc"), Margin = new Padding(0, 2, 8, 2) };
 			_driveSelector.SelectedIndexChanged += async (_, __) => await LoadDataAsync();
-			_tableSelector = new ComboBox { Location = new Point(220, 10), Width = 200, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Table" };
+			_tableSelector = new ComboBox { Width = 200, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = UiStrings.Get("DbViewer_TableAcc"), Margin = new Padding(0, 2, 8, 2) };
 			_tableSelector.Items.AddRange(new[] { "MediaCache", "DirectoryCache" });
 			_tableSelector.SelectedIndex = 0;
 			_tableSelector.SelectedIndexChanged += async (_, __) => await LoadDataAsync();
-			_searchBox = new TextBox { Location = new Point(10, 45), Width = 300, PlaceholderText = "Search...", AccessibleName = "Search cache" };
+			_searchBox = new TextBox { Width = 300, PlaceholderText = UiStrings.Get("DbViewer_SearchPlaceholder"), AccessibleName = UiStrings.Get("DbViewer_SearchAcc"), Margin = new Padding(0, 2, 8, 2) };
 			_searchBox.KeyDown += async (_, e) =>
 			{
 				if (e.KeyCode == Keys.Enter)
@@ -92,14 +110,17 @@ namespace MediaPlayer
 					await LoadDataAsync();
 				}
 			};
-			_searchButton = new Button { Location = new Point(320, 43), Width = 100, Text = "Search", AccessibleName = "Search" };
+			_searchButton = new Button { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, MinimumSize = new Size(100, 26), Padding = new Padding(8, 0, 8, 0), Text = UiStrings.Get("Common_Search"), AccessibleName = UiStrings.Get("Common_Search"), Margin = new Padding(0, 1, 8, 1) };
 			_searchButton.Click += async (_, __) => await LoadDataAsync();
-			_refreshButton = new Button { Location = new Point(430, 10), Width = 100, Text = "Refresh", AccessibleName = "Refresh" };
+			_refreshButton = new Button { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, MinimumSize = new Size(100, 26), Padding = new Padding(8, 0, 8, 0), Text = UiStrings.Get("Common_Refresh"), AccessibleName = UiStrings.Get("Common_Refresh"), Margin = new Padding(0, 1, 8, 1) };
 			_refreshButton.Click += async (_, __) => await LoadDataAsync();
-			_exportButton = new Button { Location = new Point(540, 10), Width = 100, Text = "Export CSV", AccessibleName = "Export CSV" };
+			_exportButton = new Button { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, MinimumSize = new Size(100, 26), Padding = new Padding(8, 0, 8, 0), Text = UiStrings.Get("DbViewer_ExportCsv"), AccessibleName = UiStrings.Get("DbViewer_ExportCsv"), Margin = new Padding(0, 1, 8, 1) };
 			_exportButton.Click += async (_, __) => await ExportToCsvAsync();
-			_statsLabel = new Label { Location = new Point(650, 12), Width = 500, Text = "Select a drive to view", AccessibleName = "Cache summary" };
-			topPanel.Controls.AddRange(new Control[] { _driveSelector, _tableSelector, _searchBox, _searchButton, _refreshButton, _exportButton, _statsLabel });
+			_statsLabel = new Label { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(8, 5, 0, 2), Text = UiStrings.Get("DbViewer_SelectDrive"), AccessibleName = UiStrings.Get("DbViewer_CacheSummaryAcc") };
+			row1.Controls.AddRange(new Control[] { _driveSelector, _tableSelector, _refreshButton, _exportButton, _statsLabel });
+			row2.Controls.AddRange(new Control[] { _searchBox, _searchButton });
+			topPanel.Controls.Add(row1, 0, 0);
+			topPanel.Controls.Add(row2, 0, 1);
 
 			_gridView = new DataGridView
 			{
@@ -110,9 +131,9 @@ namespace MediaPlayer
 				AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.AllCells,
 				SelectionMode = DataGridViewSelectionMode.FullRowSelect,
 				MultiSelect = false,
-				AccessibleName = "Cache records"
+				AccessibleName = UiStrings.Get("DbViewer_RecordsAcc")
 			};
-			_statusLabel = new Label { Dock = DockStyle.Fill, Text = "Ready", TextAlign = ContentAlignment.MiddleLeft, AccessibleName = "Status" };
+			_statusLabel = new Label { Dock = DockStyle.Fill, Text = UiStrings.Get("Common_Ready"), TextAlign = ContentAlignment.MiddleLeft, AccessibleName = UiStrings.Get("Common_Status") };
 			bottomPanel.Controls.Add(_statusLabel);
 			Controls.Add(_gridView);
 			Controls.Add(topPanel);
@@ -235,7 +256,7 @@ namespace MediaPlayer
 			var currentVersion = Interlocked.Increment(ref _loadVersion);
 			var token = _loadCts.Token;
 
-			SetStatus("Loading...");
+			SetStatus(UiStrings.Get("DbViewer_Loading"));
 			// Every await resumes on the UI thread (ConfigureAwait(true)); the queries themselves run on the
 			// database's own worker, so the grid and labels are only ever touched from the UI thread.
 			bool IsStale() => currentVersion != Volatile.Read(ref _loadVersion) || token.IsCancellationRequested || IsDisposed;
@@ -252,22 +273,22 @@ namespace MediaPlayer
 				{
 					var stats = await diskDb.GetCacheStatsAsync().ConfigureAwait(true);
 					if (IsStale()) return;
-					_statsLabel.Text = $"Files: {stats.validFiles:N0} | Dirs: {stats.directories:N0} | Size: {VideoFileInfo.FormatFileSize(stats.totalSize)}";
+					_statsLabel.Text = UiStrings.Format("DbViewer_MediaStats", stats.validFiles, stats.directories, VideoFileInfo.FormatFileSize(stats.totalSize));
 				}
 				else
 				{
 					var stats = await diskDb.GetTableStatsAsync(table).ConfigureAwait(true);
 					if (IsStale()) return;
-					_statsLabel.Text = $"{stats.label} rows: {stats.rows:N0}";
+					_statsLabel.Text = UiStrings.Format("DbViewer_TableStats", stats.label, stats.rows);
 				}
-				SetStatus($"{data.Rows.Count:N0} rows");
+				SetStatus(UiStrings.Format("DbViewer_RowCount", data.Rows.Count));
 			}
 			catch (Exception ex) when (!IsDisposed)
 			{
 				Logger.Log(Logger.Level.Warning, $"Database viewer load failed: {ex.Message}");
-				SetStatus("Couldn't load data");
-				MessageBox.Show(this, $"Couldn't load the table.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
-					"Database Viewer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				SetStatus(UiStrings.Get("DbViewer_LoadFailed"));
+				MessageBox.Show(this, UiStrings.Format("DbViewer_LoadFailedBody", Environment.NewLine, ex.Message),
+					UiStrings.Get("DbViewer_Title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 			}
 		}
 
@@ -278,23 +299,23 @@ namespace MediaPlayer
 			{
 				using var dialog = new SaveFileDialog
 				{
-					Filter = "CSV File (*.csv)|*.csv",
+					Filter = $"{UiStrings.Get("Filter_CsvFile")} (*.csv)|*.csv",
 					FileName = $"database_export_{DateTime.Now:yyyyMMdd_HHmmss}.csv"
 				};
 				if (dialog.ShowDialog(this) != DialogResult.OK) return;
-				SetStatus("Exporting...");
+				SetStatus(UiStrings.Get("DbViewer_Exporting"));
 				var diskDb = PersistentDiskDatabase.GetForDisk(driveItem.Drive.RootDirectory.FullName);
 				var table = _tableSelector.SelectedItem?.ToString() ?? "MediaCache";
 				var search = _searchBox.Text?.Trim() ?? "";
 				await diskDb.ExportTableAsync(table, search, dialog.FileName, CancellationToken.None).ConfigureAwait(true);
-				SetStatus($"Exported to {Path.GetFileName(dialog.FileName)}");
+				SetStatus(UiStrings.Format("DbViewer_Exported", Path.GetFileName(dialog.FileName)));
 			}
 			catch (Exception ex) when (!IsDisposed)
 			{
 				Logger.Log(Logger.Level.Warning, $"Database export failed: {ex.Message}");
-				SetStatus("Export failed");
-				MessageBox.Show(this, $"Couldn't export the table.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
-					"Export", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				SetStatus(UiStrings.Get("DbViewer_ExportFailed"));
+				MessageBox.Show(this, UiStrings.Format("DbViewer_ExportFailedBody", Environment.NewLine, ex.Message),
+					UiStrings.Get("DbViewer_ExportTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 			}
 		}
 

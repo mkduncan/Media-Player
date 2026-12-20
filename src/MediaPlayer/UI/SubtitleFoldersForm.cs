@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
+using MediaPlayer.Resources;
 using Microsoft.Win32;
 
 namespace MediaPlayer
@@ -85,12 +86,13 @@ namespace MediaPlayer
 
 		private void InitializeComponent()
 		{
-			Text = "Extra Subtitle Folders";
-			AccessibleName = "Extra Subtitle Folders";
+			var title = UiStrings.Get("SubFolders_Title");
+			Text = title;
+			AccessibleName = title;
 			Icon = AppIcon.Get();
 			HandleCreated += (_, __) => WindowTheming.ApplyTitleBar(this, _theme);
-			Size = new Size(580, 360);
-			MinimumSize = new Size(460, 280);
+			Size = new Size(640, 380);
+			MinimumSize = new Size(480, 280);
 			StartPosition = FormStartPosition.CenterParent;
 			FormBorderStyle = FormBorderStyle.Sizable;
 			MinimizeBox = false;
@@ -102,9 +104,10 @@ namespace MediaPlayer
 			_instructionLabel = new Label
 			{
 				Dock = DockStyle.Top,
-				AutoSize = false,
-				Height = 36,
-				Text = "Additional local folders searched for matching sidecar subtitles when Auto-Load Sidecar Subtitles is enabled:"
+				AutoSize = true,
+				MaximumSize = new Size(600, 0),
+				Padding = new Padding(0, 0, 0, 8),
+				Text = UiStrings.Get("SubFolders_Instruction")
 			};
 
 			_foldersList = new ListBox
@@ -112,82 +115,99 @@ namespace MediaPlayer
 				Dock = DockStyle.Fill,
 				IntegralHeight = false,
 				BorderStyle = BorderStyle.FixedSingle,
-				AccessibleName = "Extra subtitle folders",
+				AccessibleName = UiStrings.Get("SubFolders_ListAcc"),
 				TabStop = true
 			};
 			_foldersList.SelectedIndexChanged += (_, __) => UpdateActionStates();
 
-			var bottomPanel = new Panel
+			var bottomPanel = new TableLayoutPanel
 			{
 				Dock = DockStyle.Bottom,
-				Height = 76,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				ColumnCount = 1,
+				RowCount = 2,
 				Padding = new Padding(0, 8, 0, 0)
 			};
+			bottomPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+			bottomPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+			bottomPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
 			_statusLabel = new Label
 			{
-				Dock = DockStyle.Top,
-				Height = 22,
+				Dock = DockStyle.Fill,
+				AutoSize = true,
+				Margin = new Padding(0, 0, 0, 6),
 				TextAlign = ContentAlignment.MiddleLeft,
 				Text = string.Empty
 			};
 
 			var buttonRow = new FlowLayoutPanel
 			{
-				Dock = DockStyle.Bottom,
-				Height = 38,
+				Dock = DockStyle.Fill,
 				FlowDirection = FlowDirection.LeftToRight,
-				WrapContents = false
+				WrapContents = true,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				Margin = Padding.Empty
 			};
 
 			_addButton = new Button
 			{
-				Text = "Add Folder...",
+				Text = UiStrings.Get("SubFolders_AddFolder"),
 				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
 				MinimumSize = new Size(108, 30),
+				Padding = new Padding(8, 0, 8, 0),
 				FlatStyle = FlatStyle.Flat,
-				AccessibleName = "Add subtitle folder",
+				AccessibleName = UiStrings.Get("SubFolders_AddAcc"),
 				TabStop = true
 			};
 			_addButton.Click += (_, __) => PromptAddFolder();
 
 			_removeButton = new Button
 			{
-				Text = "Remove",
+				Text = UiStrings.Get("Common_Remove"),
 				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
 				MinimumSize = new Size(92, 30),
+				Padding = new Padding(8, 0, 8, 0),
 				FlatStyle = FlatStyle.Flat,
-				AccessibleName = "Remove selected subtitle folder",
+				AccessibleName = UiStrings.Get("SubFolders_RemoveAcc"),
 				TabStop = true
 			};
 			_removeButton.Click += (_, __) => RemoveSelected();
 
 			_okButton = new Button
 			{
-				Text = "OK",
+				Text = UiStrings.Get("Common_OK"),
 				DialogResult = DialogResult.OK,
 				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
 				MinimumSize = new Size(84, 30),
+				Padding = new Padding(8, 0, 8, 0),
 				FlatStyle = FlatStyle.Flat,
-				AccessibleName = "Save extra subtitle folders",
-				Margin = new Padding(90, 3, 6, 3),
+				AccessibleName = UiStrings.Get("SubFolders_SaveAcc"),
+				Margin = new Padding(24, 3, 6, 3),
 				TabStop = true
 			};
 
 			_cancelButton = new Button
 			{
-				Text = "Cancel",
+				Text = UiStrings.Get("Common_Cancel"),
 				DialogResult = DialogResult.Cancel,
 				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
 				MinimumSize = new Size(84, 30),
+				Padding = new Padding(8, 0, 8, 0),
 				FlatStyle = FlatStyle.Flat,
-				AccessibleName = "Cancel",
+				AccessibleName = UiStrings.Get("Common_Cancel"),
 				TabStop = true
 			};
 
 			buttonRow.Controls.AddRange(new Control[] { _addButton, _removeButton, _okButton, _cancelButton });
-			bottomPanel.Controls.Add(_statusLabel);
-			bottomPanel.Controls.Add(buttonRow);
+			bottomPanel.Controls.Add(_statusLabel, 0, 0);
+			bottomPanel.Controls.Add(buttonRow, 0, 1);
 
 			Controls.Add(_foldersList);
 			Controls.Add(_instructionLabel);
@@ -201,7 +221,7 @@ namespace MediaPlayer
 		{
 			using var dialog = new FolderBrowserDialog
 			{
-				Description = "Select a local folder to search for matching subtitle files",
+				Description = UiStrings.Get("SubFolders_BrowseDesc"),
 				UseDescriptionForTitle = true,
 				ShowNewFolderButton = false
 			};
@@ -213,26 +233,26 @@ namespace MediaPlayer
 		{
 			if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path.Trim()) || !PathValidator.TryGetLocalFilePath(path, out var normalized))
 			{
-				_statusLabel.Text = "Only local folders are supported (network, UNC, and device paths are rejected).";
+				_statusLabel.Text = UiStrings.Get("SubFolders_LocalOnly");
 				return false;
 			}
 			var trimmed = Path.TrimEndingDirectorySeparator(normalized);
 			if (string.IsNullOrWhiteSpace(trimmed))
 			{
-				_statusLabel.Text = "Invalid folder path.";
+				_statusLabel.Text = UiStrings.Get("SubFolders_InvalidPath");
 				return false;
 			}
 			foreach (var item in _foldersList.Items)
 			{
 				if (string.Equals(item?.ToString(), trimmed, StringComparison.OrdinalIgnoreCase))
 				{
-					_statusLabel.Text = "That folder is already in the list.";
+					_statusLabel.Text = UiStrings.Get("SubFolders_Duplicate");
 					return false;
 				}
 			}
 			_foldersList.Items.Add(trimmed);
 			_foldersList.SelectedIndex = _foldersList.Items.Count - 1;
-			_statusLabel.Text = $"Added: {trimmed}";
+			_statusLabel.Text = UiStrings.Format("SubFolders_Added", trimmed);
 			UpdateActionStates();
 			return true;
 		}
@@ -247,7 +267,7 @@ namespace MediaPlayer
 			{
 				_foldersList.SelectedIndex = Math.Min(idx, _foldersList.Items.Count - 1);
 			}
-			_statusLabel.Text = string.IsNullOrWhiteSpace(removed) ? string.Empty : $"Removed: {removed}";
+			_statusLabel.Text = string.IsNullOrWhiteSpace(removed) ? string.Empty : UiStrings.Format("SubFolders_Removed", removed);
 			UpdateActionStates();
 			return true;
 		}
