@@ -127,7 +127,8 @@ function Get-UiaReleaseCheckLine([string]$LogPath) {
         $picFocus = $s1['PIC_SOUND_FOCUS']
         $picTabNote = if ($s1['PIC_SOUND_TAB_160'] -eq 'True') { ' (Tab order verified)' } else { '' }
         $pbMenuNote = if ($s1['PLAYBACK_SUBMENUS_OK'] -eq 'True') { '`Playback` menu and submenus verified by keyboard' } else { '`Playback` menu & submenus' }
-        $s1Text = "clean first run (schema v$userVer / settings v$settingsVer, $checked named focusable main-window controls$s1Excluded, $unnamed unnamed, focus confirmed on $focusVer/$focusTot counted controls, ``Seek`` UIA ``Slider``/``ValuePattern``, $pbMenuNote, ``Ctrl+E`` ``Picture & Sound`` dialog with $picUia named focusable controls and focus confirmed on $picFocus/$picUia$picTabNote, ``Esc`` close)"
+        $colReorderNote = if ($s1['COL_REORDER_KB_OK'] -eq 'True') { ', keyboard column reorder & restart persistence' } else { '' }
+        $s1Text = "clean first run (schema v$userVer / settings v$settingsVer, $checked named focusable main-window controls$s1Excluded, $unnamed unnamed, focus confirmed on $focusVer/$focusTot counted controls, ``Seek`` UIA ``Slider``/``ValuePattern``, $pbMenuNote, ``Ctrl+E`` ``Picture & Sound`` dialog with $picUia named focusable controls and focus confirmed on $picFocus/$picUia$picTabNote, ``Esc`` close$colReorderNote)"
         $parts.Add($s1Text)
     }
     if ($s2Line) {

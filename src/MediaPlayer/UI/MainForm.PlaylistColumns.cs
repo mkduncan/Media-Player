@@ -1,14 +1,20 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
+using System.Windows.Forms.Automation;
 
 namespace MediaPlayer
 {
 	public sealed partial class MainForm
 	{
+		private string? _activeReorderColumnKey;
+
 		internal ToolStripMenuItem SortByMenuForTests => _sortByMenu;
 		internal ToolStripMenuItem ColumnsMenuForTests => _columnsMenu;
+		internal string? ActiveReorderColumnKeyForTests => _activeReorderColumnKey;
+		internal IReadOnlyList<string> VisibleColumnKeysForTests => _columnLayout.GetOrderedVisibleKeys(_showExtendedPlaylistColumns);
 		internal string? PrimarySortColumnKeyForTests
 		{
 			get
@@ -94,13 +100,33 @@ namespace MediaPlayer
 				menu.Close();
 			}));
 			menu.Items.Add(new ToolStripSeparator());
+			var visibleCount = _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns).Count;
+			menu.Items.Add(new ToolStripMenuItem("Move Column Left", null, (_, __) =>
+			{
+				MovePlaylistColumn(spec.Key, -1);
+				menu.Close();
+			})
+			{
+				Enabled = displayColumn > 0,
+				ShortcutKeyDisplayString = "Ctrl+Shift+Left"
+			});
+			menu.Items.Add(new ToolStripMenuItem("Move Column Right", null, (_, __) =>
+			{
+				MovePlaylistColumn(spec.Key, 1);
+				menu.Close();
+			})
+			{
+				Enabled = displayColumn < visibleCount - 1,
+				ShortcutKeyDisplayString = "Ctrl+Shift+Right"
+			});
+			menu.Items.Add(new ToolStripSeparator());
 			menu.Items.Add(new ToolStripMenuItem("Hide This Column", null, (_, __) =>
 			{
 				HidePlaylistColumn(spec.Key);
 				menu.Close();
 			})
 			{
-				Enabled = _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns).Count > 1
+				Enabled = visibleCount > 1
 			});
 			menu.Items.Add(new ToolStripSeparator());
 
@@ -129,10 +155,96 @@ namespace MediaPlayer
 			return menu;
 		}
 
+		private string? ResolveActiveReorderColumnKey()
+		{
+			if (_playlistViewMode != PlaylistViewMode.Details) return null;
+			var visibleSpecs = _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns);
+			if (visibleSpecs.Count < 2) return null;
+			if (!string.IsNullOrWhiteSpace(_activeReorderColumnKey) &&
+				visibleSpecs.Any(s => string.Equals(s.Key, _activeReorderColumnKey, StringComparison.OrdinalIgnoreCase)))
+			{
+				return _activeReorderColumnKey;
+			}
+			string? primaryKey;
+			lock (_stateLock)
+			{
+				primaryKey = _sortStack.Entries.Count > 0 ? _sortStack.Entries[0].ColumnKey : null;
+			}
+			if (!string.IsNullOrWhiteSpace(primaryKey) &&
+				visibleSpecs.Any(s => string.Equals(s.Key, primaryKey, StringComparison.OrdinalIgnoreCase)))
+			{
+				return primaryKey;
+			}
+			return visibleSpecs[0].Key;
+		}
+
+		private bool MovePlaylistColumn(string key, int delta)
+		{
+			if (_playlistViewMode != PlaylistViewMode.Details)
+			{
+				SetStatus("Switch to Details view to reorder columns");
+				return false;
+			}
+			var specIndex = PlaylistColumns.IndexOfKey(key, _showExtendedPlaylistColumns);
+			if (specIndex < 0) return false;
+			var spec = PlaylistColumns.GetSpecs(_showExtendedPlaylistColumns)[specIndex];
+			if (!_columnLayout.MoveColumnByKey(key, delta, _showExtendedPlaylistColumns))
+			{
+				if (_columnLayout.DisplayIndexFromSpec(specIndex, _showExtendedPlaylistColumns) >= 0)
+				{
+					_activeReorderColumnKey = spec.Key;
+					var edgeMessage = $"Column '{spec.Header}' is already at the {(delta < 0 ? "left" : "right")} edge";
+					SetStatus(edgeMessage);
+					if (_playlistView.IsHandleCreated)
+					{
+						_playlistView.AccessibilityObject.RaiseAutomationNotification(
+							AutomationNotificationKind.ActionCompleted,
+							AutomationNotificationProcessing.ImportantMostRecent,
+							edgeMessage);
+					}
+				}
+				return false;
+			}
+
+			_activeReorderColumnKey = spec.Key;
+			ConfigurePlaylistColumns();
+			_ = RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true);
+			RequestSaveUserSettings();
+
+			var newPos = _columnLayout.DisplayIndexFromSpec(specIndex, _showExtendedPlaylistColumns) + 1;
+			var total = _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns).Count;
+			var direction = delta < 0 ? "left" : "right";
+			var message = $"Moved column '{spec.Header}' {direction} to position {newPos} of {total}";
+			SetStatus(message);
+			if (_playlistView.IsHandleCreated)
+			{
+				_playlistView.AccessibilityObject.RaiseAutomationNotification(
+					AutomationNotificationKind.ActionCompleted,
+					AutomationNotificationProcessing.ImportantMostRecent,
+					message);
+			}
+			return true;
+		}
+
+		private void MoveActivePlaylistColumn(int delta)
+		{
+			if (_playlistViewMode != PlaylistViewMode.Details)
+			{
+				SetStatus("Switch to Details view to reorder columns");
+				return;
+			}
+			var key = ResolveActiveReorderColumnKey();
+			if (key != null) MovePlaylistColumn(key, delta);
+		}
+
 		private void HidePlaylistColumn(string key)
 		{
 			// Hiding the last visible column would leave an empty, unusable header.
 			if (_columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns).Count <= 1) return;
+			if (string.Equals(_activeReorderColumnKey, key, StringComparison.OrdinalIgnoreCase))
+			{
+				_activeReorderColumnKey = null;
+			}
 			_columnLayout.HideColumn(key);
 			ConfigurePlaylistColumns();
 			_ = RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true);
@@ -161,7 +273,37 @@ namespace MediaPlayer
 		private void PopulateColumnsSubmenu(ToolStripMenuItem columnsMenu)
 		{
 			columnsMenu.DropDownItems.Clear();
-			var visibleCount = _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns).Count;
+			var visibleSpecs = _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns);
+			var visibleCount = visibleSpecs.Count;
+			var canReorder = _playlistViewMode == PlaylistViewMode.Details && visibleCount > 1;
+
+			var moveLeftMenu = new ToolStripMenuItem("Move Column Left")
+			{
+				Enabled = canReorder,
+				ShortcutKeyDisplayString = "Ctrl+Shift+Left"
+			};
+			var moveRightMenu = new ToolStripMenuItem("Move Column Right")
+			{
+				Enabled = canReorder,
+				ShortcutKeyDisplayString = "Ctrl+Shift+Right"
+			};
+			for (int i = 0; i < visibleSpecs.Count; i++)
+			{
+				var capturedKey = visibleSpecs[i].Key;
+				var header = visibleSpecs[i].Header;
+				moveLeftMenu.DropDownItems.Add(new ToolStripMenuItem(header, null, (_, __) => MovePlaylistColumn(capturedKey, -1))
+				{
+					Enabled = canReorder && i > 0
+				});
+				moveRightMenu.DropDownItems.Add(new ToolStripMenuItem(header, null, (_, __) => MovePlaylistColumn(capturedKey, 1))
+				{
+					Enabled = canReorder && i < visibleCount - 1
+				});
+			}
+			columnsMenu.DropDownItems.Add(moveLeftMenu);
+			columnsMenu.DropDownItems.Add(moveRightMenu);
+			columnsMenu.DropDownItems.Add(new ToolStripSeparator());
+
 			foreach (var spec in PlaylistColumns.GetSpecs(_showExtendedPlaylistColumns))
 			{
 				var capturedKey = spec.Key;
@@ -179,6 +321,7 @@ namespace MediaPlayer
 			columnsMenu.DropDownItems.Add(new ToolStripSeparator());
 			columnsMenu.DropDownItems.Add(new ToolStripMenuItem("Reset Columns to Default", null, (_, __) =>
 			{
+				_activeReorderColumnKey = null;
 				_columnLayout.Reset(_showExtendedPlaylistColumns);
 				ConfigurePlaylistColumns();
 				_ = RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true);

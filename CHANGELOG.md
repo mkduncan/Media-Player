@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Keyboard playlist column reordering (`PlaylistColumnLayout.cs`, `MainForm.PlaylistColumns.cs`, `MainForm.cs`, `MainForm.Playback.cs`, `MainForm.Help.cs`, `docs/accessibility.md`, `tools/Test-CleanProfileUia.ps1`):**
+  - Added **Move Column Left** and **Move Column Right** submenus at the top of **View > Columns** and matching items in the column header context menu (persisted across restarts and announcing moves/edges via the status bar and UIA notifications).
+  - Added `Ctrl+Shift+Left` / `Ctrl+Shift+Right` shortcuts (routed through `ProcessCmdKey` so they work from transport buttons and the playlist while deferring inside text/dropdown editors), listed in `Help > Keyboard Shortcuts...` (`F1`, now `40` shortcuts), `README.md`, and `docs/accessibility.md`; removed the pointer-only column-reordering entry from `docs/accessibility.md` `Known Limits`.
+  - Extended Session 1 of `tools/Test-CleanProfileUia.ps1` (`COL_REORDER_KB_OK=True`) to move `Duration` two places right using only the keyboard, relaunch with the same profile, and verify the reordered columns survive restart.
+
 ## [1.10.1] - 2026-12-20
 
 Maintenance release containing database/playlist mutation-test hardening, strengthened resume, deinterlace, and bookmark-announcement checks, pre-publish draft release verification, post-publish release-notes verification, unified SeekTrackBar nearest-bookmark lookup, and record corrections. Changes no feature and adds no dependencies.

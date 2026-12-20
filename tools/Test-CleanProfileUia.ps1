@@ -507,7 +507,7 @@ function Invoke-SqliteQueryJson([string]$DbPath, [string]$PythonCode) {
     }
 }
 
-function Wait-UntilReady([System.Diagnostics.Process]$Proc, [string]$ProfileDir, [int]$TimeoutSeconds = 60) {
+function Wait-UntilReady([System.Diagnostics.Process]$Proc, [string]$ProfileDir, [int]$TimeoutSeconds = 60, [int]$MinReadyCount = 1) {
     $logPath = Join-Path $ProfileDir 'Logs\app.log'
     $dbPath = Join-Path $ProfileDir 'playlist.db'
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
@@ -525,7 +525,7 @@ function Wait-UntilReady([System.Diagnostics.Process]$Proc, [string]$ProfileDir,
                 try {
                     $sr = New-Object System.IO.StreamReader($fs)
                     $txt = $sr.ReadToEnd()
-                    $ready = $txt.Contains('MainForm ready')
+                    $ready = ([regex]::Matches($txt, 'MainForm ready')).Count -ge $MinReadyCount
                 }
                 finally {
                     $fs.Dispose()
@@ -1176,6 +1176,51 @@ function Test-PlaybackSubmenuByKeyboard {
     Start-Sleep -Milliseconds 60
 }
 
+function Get-PlaylistColumnHeaderNames {
+    param([System.Windows.Automation.AutomationElement]$MainEl)
+    $listCond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::List)
+    $listEl = $null
+    foreach ($cand in $MainEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, $listCond)) {
+        if ([string]$cand.Current.Name -eq 'Playlist') {
+            $listEl = $cand
+            break
+        }
+    }
+    if (-not $listEl) {
+        throw "Could not find 'Playlist' List element in UIA tree."
+    }
+    $headerCond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Header)
+    $headerEl = $listEl.FindFirst([System.Windows.Automation.TreeScope]::Children, $headerCond)
+    if (-not $headerEl) {
+        throw "Could not find Header child inside 'Playlist' List element."
+    }
+    $itemCond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::HeaderItem)
+    $items = @($headerEl.FindAll([System.Windows.Automation.TreeScope]::Children, $itemCond))
+    if ($items.Count -lt 4) {
+        throw "Expected at least 4 HeaderItem elements in Playlist header, found $($items.Count)."
+    }
+    $ordered = $items | ForEach-Object {
+        $rect = $_.Current.BoundingRectangle
+        [pscustomobject]@{
+            Name = [string]$_.Current.Name
+            Left = $rect.Left
+            Width = $rect.Width
+        }
+    }
+    for ($i = 1; $i -lt 4; $i++) {
+        if ($ordered[$i].Width -gt 0 -and $ordered[$i - 1].Width -gt 0 -and $ordered[$i].Left -le $ordered[$i - 1].Left) {
+            throw "Playlist header bounding rectangles are not strictly increasing at index $i ('$($ordered[$i - 1].Name)' Left=$($ordered[$i - 1].Left), '$($ordered[$i].Name)' Left=$($ordered[$i].Left))."
+        }
+    }
+    return @($ordered | ForEach-Object { $_.Name })
+}
+
 function Get-PopupMenuItems {
     param([IntPtr]$MainHwnd, [int]$ProcessId, [System.Collections.Generic.HashSet[IntPtr]]$ExcludeHwnds)
     $cond = New-Object System.Windows.Automation.PropertyCondition(
@@ -1494,6 +1539,175 @@ try {
         throw "Picture & Sound dialog did not close cleanly after Esc within 10s."
     }
 
+    # Verify keyboard column reordering: move 'Duration' right two places (1 via View > Columns > Move Column Right, 1 via Ctrl+Shift+Right), then verify persistence across restart.
+    $initialHeaders = Get-PlaylistColumnHeaderNames -MainEl $main1
+    $expectedInitial = @('Display Name', 'Duration', 'Resolution', 'Has Audio')
+    if (($initialHeaders[0..3] -join '|') -ne ($expectedInitial -join '|')) {
+        throw "[S1] Unexpected initial playlist column headers: '$($initialHeaders[0..3] -join ', ')' (expected '$($expectedInitial -join ', ')')."
+    }
+    Write-UiaLog "[S1] Initial playlist columns: $($initialHeaders[0..3] -join ', ')"
+
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd1)
+    $playEl.SetFocus()
+    $playFocusDeadline = (Get-Date).AddMilliseconds(1500)
+    $playFocused = $null
+    while ((Get-Date) -lt $playFocusDeadline) {
+        $playFocused = Test-FocusInSubtree -Target $playEl -ControlWalker $walker -ProcessId $p1.Id -ExpectedName 'Play'
+        if ($playFocused) { break }
+        Start-Sleep -Milliseconds 25
+    }
+    if (-not $playFocused) {
+        throw "[S1] Failed to focus 'Play' button before Alt+V column reorder."
+    }
+    [UiaWin32Helper]::SendKey(0x1B)
+    Start-Sleep -Milliseconds 60
+    [UiaWin32Helper]::SendAltKey(0x56) # Alt+V -> View menu
+
+    $viewPopup = $null
+    $vDl = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $vDl) {
+        $popups = Get-PopupMenuItems -MainHwnd $hwnd1 -ProcessId $p1.Id -ExcludeHwnds $null
+        $viewPopup = $popups | Where-Object { $_.Names -contains 'Columns' } | Select-Object -First 1
+        if ($viewPopup) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $viewPopup) {
+        throw "[S1] Alt+V did not open View dropdown containing 'Columns'."
+    }
+    $colsIdx = -1
+    for ($i = 0; $i -lt $viewPopup.Names.Count; $i++) {
+        if ($viewPopup.Names[$i] -eq 'Columns') { $colsIdx = $i; break }
+    }
+    for ($k = 0; $k -lt 20; $k++) {
+        if ($viewPopup.Elements[$colsIdx].Current.HasKeyboardFocus) { break }
+        [UiaWin32Helper]::SendKey(0x28) # VK_DOWN
+        Start-Sleep -Milliseconds 45
+    }
+    Assert-MenuItemFocused -TargetEl $viewPopup.Elements[$colsIdx] -ExpectedName 'Columns' -ProcessId $p1.Id -SessionLabel 'S1' -ActionLabel 'Right arrow'
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendKey(0x27) # VK_RIGHT
+
+    $exclCols = New-Object 'System.Collections.Generic.HashSet[IntPtr]'
+    [void]$exclCols.Add($viewPopup.Hwnd)
+    $colsPopup = $null
+    $cDl = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $cDl) {
+        $popups = @(Get-PopupMenuItems -MainHwnd $hwnd1 -ProcessId $p1.Id -ExcludeHwnds $exclCols)
+        $colsPopup = $popups | Where-Object { $_.Names -contains 'Move Column Right' -and $_.Names -contains 'Move Column Left' } | Select-Object -First 1
+        if ($colsPopup) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $colsPopup) {
+        throw "[S1] Right arrow on 'View > Columns' did not open submenu containing 'Move Column Left' and 'Move Column Right'."
+    }
+    foreach ($reqMoveName in @('Move Column Left', 'Move Column Right')) {
+        $mIdx = $colsPopup.Names.IndexOf($reqMoveName)
+        if ($mIdx -lt 0 -or -not $colsPopup.Elements[$mIdx].Current.IsEnabled -or -not $colsPopup.Elements[$mIdx].Current.IsKeyboardFocusable) {
+            throw "[S1] 'View > Columns > $reqMoveName' missing, disabled, or not keyboard focusable."
+        }
+    }
+
+    $mrIdx = $colsPopup.Names.IndexOf('Move Column Right')
+    for ($k = 0; $k -lt 10; $k++) {
+        if ($colsPopup.Elements[$mrIdx].Current.HasKeyboardFocus) { break }
+        [UiaWin32Helper]::SendKey(0x28) # VK_DOWN
+        Start-Sleep -Milliseconds 45
+    }
+    Assert-MenuItemFocused -TargetEl $colsPopup.Elements[$mrIdx] -ExpectedName 'Move Column Right' -ProcessId $p1.Id -SessionLabel 'S1' -ActionLabel 'Right arrow'
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendKey(0x27) # VK_RIGHT
+
+    $exclMove = New-Object 'System.Collections.Generic.HashSet[IntPtr]'
+    [void]$exclMove.Add($viewPopup.Hwnd)
+    [void]$exclMove.Add($colsPopup.Hwnd)
+    $mrPopup = $null
+    $mrDl = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $mrDl) {
+        $popups = @(Get-PopupMenuItems -MainHwnd $hwnd1 -ProcessId $p1.Id -ExcludeHwnds $exclMove)
+        $mrPopup = $popups | Where-Object { $_.Names -contains 'Duration' -and $_.Names -contains 'Display Name' -and $_.Names -contains 'Probe Error' } | Select-Object -First 1
+        if ($mrPopup) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $mrPopup) {
+        throw "[S1] Right arrow on 'View > Columns > Move Column Right' did not open column submenu."
+    }
+    foreach ($enCol in @('Display Name', 'Duration')) {
+        $ecIdx = $mrPopup.Names.IndexOf($enCol)
+        if ($ecIdx -lt 0 -or -not $mrPopup.Elements[$ecIdx].Current.IsEnabled -or -not $mrPopup.Elements[$ecIdx].Current.IsKeyboardFocusable) {
+            throw "[S1] 'Move Column Right > $enCol' should be enabled and focusable."
+        }
+    }
+    $probeIdx = $mrPopup.Names.IndexOf('Probe Error')
+    if ($probeIdx -lt 0 -or $mrPopup.Elements[$probeIdx].Current.IsEnabled) {
+        throw "[S1] 'Move Column Right > Probe Error' (rightmost) should be disabled."
+    }
+
+    $durIdx = $mrPopup.Names.IndexOf('Duration')
+    for ($k = 0; $k -lt 10; $k++) {
+        if ($mrPopup.Elements[$durIdx].Current.HasKeyboardFocus) { break }
+        [UiaWin32Helper]::SendKey(0x28) # VK_DOWN
+        Start-Sleep -Milliseconds 45
+    }
+    Assert-MenuItemFocused -TargetEl $mrPopup.Elements[$durIdx] -ExpectedName 'Duration' -ProcessId $p1.Id -SessionLabel 'S1' -ActionLabel 'Enter'
+    [UiaWin32Helper]::SendKey(0x0D) # VK_RETURN
+
+    $expectedAfter1 = @('Display Name', 'Resolution', 'Duration', 'Has Audio')
+    $after1Headers = $null
+    $h1Dl = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $h1Dl) {
+        try {
+            $cand = Get-PlaylistColumnHeaderNames -MainEl $main1
+            if (($cand[0..3] -join '|') -eq ($expectedAfter1 -join '|')) {
+                $after1Headers = $cand
+                break
+            }
+            $after1Headers = $cand
+        }
+        catch { }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $after1Headers -or ($after1Headers[0..3] -join '|') -ne ($expectedAfter1 -join '|')) {
+        $got = if ($after1Headers) { $after1Headers[0..3] -join ', ' } else { '<none>' }
+        throw "[S1] After 'Move Column Right > Duration', expected '$($expectedAfter1 -join ', ')', got '$got'."
+    }
+    Write-UiaLog "[S1] Columns after menu move 1: $($after1Headers[0..3] -join ', ')"
+
+    Start-Sleep -Milliseconds 150
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd1)
+    $playEl.SetFocus()
+    $playFocusDeadline = (Get-Date).AddMilliseconds(1500)
+    $playFocused = $null
+    while ((Get-Date) -lt $playFocusDeadline) {
+        $playFocused = Test-FocusInSubtree -Target $playEl -ControlWalker $walker -ProcessId $p1.Id -ExpectedName 'Play'
+        if ($playFocused) { break }
+        Start-Sleep -Milliseconds 25
+    }
+    if (-not $playFocused) {
+        throw "[S1] Failed to focus 'Play' button before Ctrl+Shift+Right."
+    }
+    [UiaWin32Helper]::SendCtrlShiftKey(0x27) # Ctrl+Shift+Right
+
+    $expectedAfter2 = @('Display Name', 'Resolution', 'Has Audio', 'Duration')
+    $after2Headers = $null
+    $h2Dl = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $h2Dl) {
+        try {
+            $cand = Get-PlaylistColumnHeaderNames -MainEl $main1
+            if (($cand[0..3] -join '|') -eq ($expectedAfter2 -join '|')) {
+                $after2Headers = $cand
+                break
+            }
+            $after2Headers = $cand
+        }
+        catch { }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $after2Headers -or ($after2Headers[0..3] -join '|') -ne ($expectedAfter2 -join '|')) {
+        $got = if ($after2Headers) { $after2Headers[0..3] -join ', ' } else { '<none>' }
+        throw "[S1] After Ctrl+Shift+Right, expected '$($expectedAfter2 -join ', ')', got '$got'."
+    }
+    Write-UiaLog "[S1] Columns after Ctrl+Shift+Right move 2: $($after2Headers[0..3] -join ', ')"
+
     Close-Cleanly -Proc $p1 -Hwnd $hwnd1
 
     $s1DbPath = Join-Path $s1Profile 'playlist.db'
@@ -1522,13 +1736,31 @@ try {
     if ($s1Settings.FaceAnalysisEnabled -ne $false -or $s1Settings.FaceAnalysisConsentAccepted -ne $false) {
         throw "Expected FaceAnalysisEnabled=false and FaceAnalysisConsentAccepted=false on fresh first run."
     }
+    $expectedSavedKeys = @('displayName', 'resolution', 'hasAudio', 'duration')
+    $actualSavedKeys = @($s1Settings.PlaylistColumnOrderKeys)
+    if ($actualSavedKeys.Count -lt 4 -or ($actualSavedKeys[0..3] -join '|') -ne ($expectedSavedKeys -join '|')) {
+        throw "[S1] Persisted PlaylistColumnOrderKeys mismatch: expected '$($expectedSavedKeys -join ', ')', got '$($actualSavedKeys[0..3] -join ', ')'."
+    }
+
+    # Relaunch with the same profile and verify reordered columns survive restart
+    Write-UiaLog "[S1] Relaunching with same profile to verify column order persistence..."
+    $p1b = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p1b)
+    $hwnd1b = Wait-UntilReady -Proc $p1b -ProfileDir $s1Profile -TimeoutSeconds 60 -MinReadyCount 2
+    $main1b = Get-MainAutomationElement -Hwnd $hwnd1b -ProcessId $p1b.Id
+    $restartedHeaders = Get-PlaylistColumnHeaderNames -MainEl $main1b
+    if (($restartedHeaders[0..3] -join '|') -ne ($expectedAfter2 -join '|')) {
+        throw "[S1] After restart, expected playlist columns '$($expectedAfter2 -join ', ')', got '$($restartedHeaders[0..3] -join ', ')'."
+    }
+    Write-UiaLog "[S1] Columns survived restart: $($restartedHeaders[0..3] -join ', ')"
+    Close-Cleanly -Proc $p1b -Hwnd $hwnd1b
 
     $modelsCount = if (Test-Path $s1ModelsDir) { (Get-ChildItem -Path $s1ModelsDir -File).Count } else { 0 }
     if ($modelsCount -ne 0) {
         throw "Expected 0 model downloads on first run without consent, found $modelsCount file(s)."
     }
 
-    Write-UiaLog "S1_PASS=True EXIT=0 USER_VER=$userVer SETTINGS_VER=$($s1Settings.SettingsVersion) RESUME=$($s1Settings.ResumePlayback) CONSENT=$($s1Settings.FaceAnalysisConsentAccepted) FACE_ON=$($s1Settings.FaceAnalysisEnabled) MODELS_COUNT=$modelsCount UIA_CHECKED=$checked UIA_EXCLUDED=$($s1Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s1Focus.Verified) FOCUS_TOTAL=$($s1Focus.Total) PIC_SOUND_UIA=$($requiredPicSoundControls.Count) PIC_SOUND_FOCUS=$picSoundFocusCount PIC_SOUND_TAB_160=True PLAYBACK_SUBMENUS_OK=True SEEK_SLIDER=$seekSliderFound SEEK_PATTERNS=$seekPatterns"
+    Write-UiaLog "S1_PASS=True EXIT=0 USER_VER=$userVer SETTINGS_VER=$($s1Settings.SettingsVersion) RESUME=$($s1Settings.ResumePlayback) CONSENT=$($s1Settings.FaceAnalysisConsentAccepted) FACE_ON=$($s1Settings.FaceAnalysisEnabled) MODELS_COUNT=$modelsCount UIA_CHECKED=$checked UIA_EXCLUDED=$($s1Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s1Focus.Verified) FOCUS_TOTAL=$($s1Focus.Total) PIC_SOUND_UIA=$($requiredPicSoundControls.Count) PIC_SOUND_FOCUS=$picSoundFocusCount PIC_SOUND_TAB_160=True PLAYBACK_SUBMENUS_OK=True COL_REORDER_KB_OK=True SEEK_SLIDER=$seekSliderFound SEEK_PATTERNS=$seekPatterns"
 
     # ================================================================
     # Session 2: Consent decline/accept, SFace-only default scan, DPAPI, Clear Playlist & Clear Face Data
