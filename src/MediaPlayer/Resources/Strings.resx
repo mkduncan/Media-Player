@@ -1,0 +1,691 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+
+  <!-- Common / App -->
+  <data name="App_Name" xml:space="preserve"><value>Media Player</value></data>
+  <data name="Common_OK" xml:space="preserve"><value>OK</value></data>
+  <data name="Common_OKMnemonic" xml:space="preserve"><value>&amp;OK</value></data>
+  <data name="Common_Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Common_CancelMnemonic" xml:space="preserve"><value>&amp;Cancel</value></data>
+  <data name="Common_Close" xml:space="preserve"><value>Close</value></data>
+  <data name="Common_CloseMnemonic" xml:space="preserve"><value>&amp;Close</value></data>
+  <data name="Common_None" xml:space="preserve"><value>None</value></data>
+  <data name="Common_Off" xml:space="preserve"><value>Off</value></data>
+  <data name="Common_Error" xml:space="preserve"><value>Error</value></data>
+  <data name="Common_Ready" xml:space="preserve"><value>Ready</value></data>
+  <data name="Common_Status" xml:space="preserve"><value>Status</value></data>
+  <data name="Common_Disable" xml:space="preserve"><value>Disable</value></data>
+  <data name="Common_Normal" xml:space="preserve"><value>Normal</value></data>
+  <data name="Common_Clear" xml:space="preserve"><value>Clear</value></data>
+  <data name="Common_In" xml:space="preserve"><value>In</value></data>
+  <data name="Common_Remove" xml:space="preserve"><value>Remove</value></data>
+  <data name="Common_Search" xml:space="preserve"><value>Search</value></data>
+  <data name="Common_Refresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="Common_ResetMnemonic" xml:space="preserve"><value>&amp;Reset</value></data>
+  <data name="Common_RenameMnemonic" xml:space="preserve"><value>&amp;Rename</value></data>
+  <data name="Common_DeleteMnemonic" xml:space="preserve"><value>&amp;Delete</value></data>
+  <data name="Common_JumpMnemonic" xml:space="preserve"><value>&amp;Jump</value></data>
+
+  <!-- Program startup / crash dialogs -->
+  <data name="Program_AlreadyRunning" xml:space="preserve"><value>{0} is already running.</value></data>
+  <data name="Program_UnexpectedCrash" xml:space="preserve"><value>{0} has to close because of an unexpected error.{1}{1}{2}</value></data>
+  <data name="Program_UnhandledUiError" xml:space="preserve"><value>Something went wrong, but you can keep using {0}.{1}{1}{2}{1}{1}Details were written to the log (Help &gt; Open Log Folder).</value></data>
+  <data name="MainForm_InitFailed" xml:space="preserve"><value>{0} couldn't start.{1}{1}{2}</value></data>
+  <data name="MainForm_StatusInitializing" xml:space="preserve"><value>Initializing...</value></data>
+  <data name="MainForm_StatusInitializingVlc" xml:space="preserve"><value>Initializing VLC...</value></data>
+  <data name="MainForm_VlcInitFailed" xml:space="preserve"><value>The video engine (LibVLC) could not be started, so the player has to close. Details were written to the log.</value></data>
+  <data name="MainForm_VlcNotFoundTitle" xml:space="preserve"><value>VLC Not Found</value></data>
+  <data name="MainForm_VlcNotFoundPrompt" xml:space="preserve"><value>VLC libraries were not found automatically. Would you like to locate them manually?</value></data>
+  <data name="MainForm_VlcSelectFolder" xml:space="preserve"><value>Select folder containing libvlc.dll</value></data>
+  <data name="MainForm_VlcInvalidFolderTitle" xml:space="preserve"><value>Invalid VLC Folder</value></data>
+  <data name="MainForm_VlcInvalidFolder" xml:space="preserve"><value>The selected folder does not contain libvlc.dll.</value></data>
+  <data name="MainForm_DatabaseUnavailable" xml:space="preserve"><value>Database unavailable</value></data>
+  <data name="MainForm_ScannerUnavailable" xml:space="preserve"><value>Scanner unavailable</value></data>
+  <data name="MainForm_BackgroundTaskCancelled" xml:space="preserve"><value>Background task cancelled</value></data>
+
+  <!-- Main menu bar -->
+  <data name="Menu_MainAccessibleName" xml:space="preserve"><value>Main menu</value></data>
+  <data name="Menu_File" xml:space="preserve"><value>&amp;File</value></data>
+  <data name="Menu_File_AddFiles" xml:space="preserve"><value>Add Files...</value></data>
+  <data name="Menu_File_AddFolder" xml:space="preserve"><value>Add Folder...</value></data>
+  <data name="Menu_File_OpenPlaylist" xml:space="preserve"><value>Open Playlist...</value></data>
+  <data name="Menu_File_SavePlaylist" xml:space="preserve"><value>Save Playlist...</value></data>
+  <data name="Menu_File_ClearPlaylist" xml:space="preserve"><value>Clear Playlist...</value></data>
+  <data name="Menu_File_OpenFileLocation" xml:space="preserve"><value>Open File Location</value></data>
+  <data name="Menu_File_Exit" xml:space="preserve"><value>Exit</value></data>
+
+  <data name="Menu_Playback" xml:space="preserve"><value>&amp;Playback</value></data>
+  <data name="Menu_Playback_PlayPause" xml:space="preserve"><value>Play/Pause</value></data>
+  <data name="Menu_Playback_Stop" xml:space="preserve"><value>Stop</value></data>
+  <data name="Menu_Playback_Next" xml:space="preserve"><value>Next</value></data>
+  <data name="Menu_Playback_Previous" xml:space="preserve"><value>Previous</value></data>
+  <data name="Menu_Playback_FrameStep" xml:space="preserve"><value>Frame Step</value></data>
+  <data name="Menu_Playback_SaveStillFrame" xml:space="preserve"><value>Save Still Frame</value></data>
+  <data name="Menu_Playback_SetStillFrameFolder" xml:space="preserve"><value>Set Still Frame Folder...</value></data>
+  <data name="Menu_Playback_AbRepeat" xml:space="preserve"><value>A-B Repeat</value></data>
+  <data name="Menu_Playback_MarkA" xml:space="preserve"><value>Mark A</value></data>
+  <data name="Menu_Playback_MarkB" xml:space="preserve"><value>Mark B</value></data>
+  <data name="Menu_Playback_ClearAbRepeat" xml:space="preserve"><value>Clear A-B Repeat</value></data>
+  <data name="Menu_Playback_TimingAndDelay" xml:space="preserve"><value>Timing &amp;&amp; Delay</value></data>
+  <data name="Menu_Playback_TimingAndDelayAcc" xml:space="preserve"><value>Timing &amp; Delay</value></data>
+  <data name="Menu_Playback_SubDelayMinus" xml:space="preserve"><value>Subtitle Delay -50 ms</value></data>
+  <data name="Menu_Playback_SubDelayPlus" xml:space="preserve"><value>Subtitle Delay +50 ms</value></data>
+  <data name="Menu_Playback_AudioDelayMinus" xml:space="preserve"><value>Audio Delay -50 ms</value></data>
+  <data name="Menu_Playback_AudioDelayPlus" xml:space="preserve"><value>Audio Delay +50 ms</value></data>
+  <data name="Menu_Playback_ResetDelays" xml:space="preserve"><value>Reset Delays</value></data>
+  <data name="Menu_Playback_Chapters" xml:space="preserve"><value>Chapters</value></data>
+  <data name="Menu_Playback_NoChapters" xml:space="preserve"><value>(No chapters)</value></data>
+  <data name="Menu_Playback_NextChapter" xml:space="preserve"><value>Next Chapter</value></data>
+  <data name="Menu_Playback_PreviousChapter" xml:space="preserve"><value>Previous Chapter</value></data>
+  <data name="Menu_Playback_Bookmarks" xml:space="preserve"><value>Bookmarks</value></data>
+  <data name="Menu_Playback_NoBookmarks" xml:space="preserve"><value>(No bookmarks)</value></data>
+  <data name="Menu_Playback_AddBookmark" xml:space="preserve"><value>Add Bookmark...</value></data>
+  <data name="Menu_Playback_ManageBookmarks" xml:space="preserve"><value>Manage Bookmarks...</value></data>
+  <data name="Menu_Playback_NextBookmark" xml:space="preserve"><value>Next Bookmark</value></data>
+  <data name="Menu_Playback_PreviousBookmark" xml:space="preserve"><value>Previous Bookmark</value></data>
+  <data name="Menu_Playback_Subtitles" xml:space="preserve"><value>Subtitles</value></data>
+  <data name="Menu_Playback_NoSubtitleTracks" xml:space="preserve"><value>(No subtitle tracks)</value></data>
+  <data name="Menu_Playback_LoadSubtitleFile" xml:space="preserve"><value>Load Subtitle File...</value></data>
+  <data name="Menu_Playback_AutoLoadSidecar" xml:space="preserve"><value>Auto-Load Sidecar Subtitles</value></data>
+  <data name="Menu_Playback_ExtraSubtitleFolders" xml:space="preserve"><value>Extra Subtitle Folders...</value></data>
+  <data name="Menu_Playback_AudioTrack" xml:space="preserve"><value>Audio Track</value></data>
+  <data name="Menu_Playback_NoAudioTracks" xml:space="preserve"><value>(No audio tracks)</value></data>
+  <data name="Menu_Playback_NoActiveMedia" xml:space="preserve"><value>(No active media)</value></data>
+  <data name="Menu_Playback_AudioNormalization" xml:space="preserve"><value>Audio Normalization</value></data>
+  <data name="Menu_Playback_VolumeNormalizer" xml:space="preserve"><value>Volume normalizer</value></data>
+  <data name="Menu_Playback_ReplayGain" xml:space="preserve"><value>ReplayGain</value></data>
+  <data name="Menu_Playback_Rotation" xml:space="preserve"><value>Rotation</value></data>
+  <data name="Menu_Playback_Deinterlace" xml:space="preserve"><value>Deinterlace</value></data>
+  <data name="Menu_Playback_Speed" xml:space="preserve"><value>Speed</value></data>
+  <data name="Menu_Playback_PictureAndSound" xml:space="preserve"><value>Picture &amp;&amp; Sound...</value></data>
+  <data name="Menu_Playback_PictureAndSoundAcc" xml:space="preserve"><value>Picture &amp; Sound...</value></data>
+  <data name="Menu_Playback_ResumePlayback" xml:space="preserve"><value>Resume Playback</value></data>
+  <data name="Menu_Playback_PlayWhenAdding" xml:space="preserve"><value>Play When Adding Files</value></data>
+
+  <data name="Menu_View" xml:space="preserve"><value>&amp;View</value></data>
+  <data name="Menu_View_PlaylistView" xml:space="preserve"><value>Playlist View</value></data>
+  <data name="Menu_View_Details" xml:space="preserve"><value>Details</value></data>
+  <data name="Menu_View_Thumbnails" xml:space="preserve"><value>Thumbnails</value></data>
+  <data name="Menu_View_Hidden" xml:space="preserve"><value>Hidden</value></data>
+  <data name="Menu_View_ShowAllMetadataColumns" xml:space="preserve"><value>Show All Metadata Columns</value></data>
+  <data name="Menu_View_SortBy" xml:space="preserve"><value>Sort By</value></data>
+  <data name="Menu_View_Columns" xml:space="preserve"><value>Columns</value></data>
+  <data name="Menu_View_DisplayMode" xml:space="preserve"><value>Display Mode</value></data>
+  <data name="Menu_View_Theme" xml:space="preserve"><value>Theme</value></data>
+  <data name="Menu_View_EnableFaceDetection" xml:space="preserve"><value>Enable Face Detection</value></data>
+  <data name="Menu_View_ShowFaceBoxes" xml:space="preserve"><value>Show Face Bounding Boxes</value></data>
+  <data name="Menu_View_EstimateAgeGender" xml:space="preserve"><value>Estimate Age and Gender</value></data>
+  <data name="Menu_View_EstimateRace" xml:space="preserve"><value>Estimate Race / Ethnicity</value></data>
+  <data name="Menu_View_EstimateRaceAcc" xml:space="preserve"><value>Estimate Race and Ethnicity</value></data>
+  <data name="Menu_View_AutoScanFaces" xml:space="preserve"><value>Auto-Scan Added Videos for Faces</value></data>
+  <data name="Menu_View_LinkFaceSubjects" xml:space="preserve"><value>Link Face Subjects Across Videos</value></data>
+  <data name="Menu_View_Placeholder" xml:space="preserve"><value>(placeholder)</value></data>
+
+  <data name="Menu_Tools" xml:space="preserve"><value>&amp;Tools</value></data>
+  <data name="Menu_Tools_RescanLastFolder" xml:space="preserve"><value>Rescan Last Folder</value></data>
+  <data name="Menu_Tools_ScanFaces" xml:space="preserve"><value>Scan Playlist for Faces</value></data>
+  <data name="Menu_Tools_RescanFaces" xml:space="preserve"><value>Rescan Playlist for Faces</value></data>
+  <data name="Menu_Tools_ManageFaceSubjects" xml:space="preserve"><value>Manage Face Subjects...</value></data>
+  <data name="Menu_Tools_ManageFaceSubjectsAcc" xml:space="preserve"><value>Manage Face Subjects</value></data>
+  <data name="Menu_Tools_ClearFaceData" xml:space="preserve"><value>Clear Face Data...</value></data>
+  <data name="Menu_Tools_ClearFaceDataAcc" xml:space="preserve"><value>Clear Face Data</value></data>
+  <data name="Menu_Tools_DatabaseViewer" xml:space="preserve"><value>Database Viewer...</value></data>
+  <data name="Menu_Tools_CleanCache" xml:space="preserve"><value>Clean Cache...</value></data>
+  <data name="Menu_Tools_CacheStatistics" xml:space="preserve"><value>Cache Statistics...</value></data>
+  <data name="Menu_Tools_CancelBackgroundTask" xml:space="preserve"><value>Cancel Background Task</value></data>
+
+  <data name="Menu_Help" xml:space="preserve"><value>&amp;Help</value></data>
+  <data name="Menu_Help_KeyboardShortcuts" xml:space="preserve"><value>Keyboard Shortcuts...</value></data>
+  <data name="Menu_Help_OpenLogFolder" xml:space="preserve"><value>Open Log Folder</value></data>
+  <data name="Menu_Help_About" xml:space="preserve"><value>About {0}...</value></data>
+
+  <!-- Context / Sort / Column menus -->
+  <data name="Context_Play" xml:space="preserve"><value>Play</value></data>
+  <data name="Context_RemoveFromPlaylist" xml:space="preserve"><value>Remove from Playlist</value></data>
+  <data name="Column_SortAscending" xml:space="preserve"><value>Sort Ascending</value></data>
+  <data name="Column_SortDescending" xml:space="preserve"><value>Sort Descending</value></data>
+  <data name="Column_SetSortLevelAsc" xml:space="preserve"><value>Set as Sort #{0} (Ascending)</value></data>
+  <data name="Column_SetSortLevelDesc" xml:space="preserve"><value>Set as Sort #{0} (Descending)</value></data>
+  <data name="Column_ClearAllSortLevels" xml:space="preserve"><value>Clear All Sort Levels</value></data>
+  <data name="Column_MoveLeft" xml:space="preserve"><value>Move Column Left</value></data>
+  <data name="Column_MoveRight" xml:space="preserve"><value>Move Column Right</value></data>
+  <data name="Column_HideThis" xml:space="preserve"><value>Hide This Column</value></data>
+  <data name="Column_ResetToDefault" xml:space="preserve"><value>Reset Columns to Default</value></data>
+  <data name="Column_SwitchToDetails" xml:space="preserve"><value>Switch to Details view to reorder columns</value></data>
+  <data name="Column_AlreadyAtEdge" xml:space="preserve"><value>Column '{0}' is already at the {1} edge</value></data>
+  <data name="Column_Moved" xml:space="preserve"><value>Moved column '{0}' {1} to position {2} of {3}</value></data>
+  <data name="Column_DirectionLeft" xml:space="preserve"><value>left</value></data>
+  <data name="Column_DirectionRight" xml:space="preserve"><value>right</value></data>
+
+  <!-- Playlist Filter Fields -->
+  <data name="Filter_FieldAccessibleName" xml:space="preserve"><value>Metadata filter field</value></data>
+  <data name="Filter_SearchAccessibleName" xml:space="preserve"><value>Playlist metadata filter</value></data>
+  <data name="Filter_SearchPlaceholder" xml:space="preserve"><value>Filter (e.g. codec:h264, gender:female, age:25-40)</value></data>
+  <data name="Filter_ClearAccessibleName" xml:space="preserve"><value>Clear playlist filter</value></data>
+  <data name="Filter_Field_All" xml:space="preserve"><value>All fields</value></data>
+  <data name="Filter_Field_DisplayName" xml:space="preserve"><value>Display name</value></data>
+  <data name="Filter_Field_Title" xml:space="preserve"><value>Title</value></data>
+  <data name="Filter_Field_Artist" xml:space="preserve"><value>Artist</value></data>
+  <data name="Filter_Field_Album" xml:space="preserve"><value>Album</value></data>
+  <data name="Filter_Field_Genre" xml:space="preserve"><value>Genre</value></data>
+  <data name="Filter_Field_Comment" xml:space="preserve"><value>Comment</value></data>
+  <data name="Filter_Field_Filename" xml:space="preserve"><value>Filename</value></data>
+  <data name="Filter_Field_Directory" xml:space="preserve"><value>Directory</value></data>
+  <data name="Filter_Field_FilePath" xml:space="preserve"><value>File path</value></data>
+  <data name="Filter_Field_Extension" xml:space="preserve"><value>Extension</value></data>
+  <data name="Filter_Field_Format" xml:space="preserve"><value>Format</value></data>
+  <data name="Filter_Field_VideoCodec" xml:space="preserve"><value>Video codec</value></data>
+  <data name="Filter_Field_AudioCodec" xml:space="preserve"><value>Audio codec</value></data>
+  <data name="Filter_Field_Resolution" xml:space="preserve"><value>Resolution</value></data>
+  <data name="Filter_Field_Metadata" xml:space="preserve"><value>Embedded metadata</value></data>
+  <data name="Filter_Field_FaceSubjects" xml:space="preserve"><value>Face subjects</value></data>
+  <data name="Filter_Field_FaceAge" xml:space="preserve"><value>Face age</value></data>
+  <data name="Filter_Field_FaceGender" xml:space="preserve"><value>Face gender</value></data>
+  <data name="Filter_Field_FaceRace" xml:space="preserve"><value>Face race/ethnicity</value></data>
+
+  <!-- Main window containers & transport controls -->
+  <data name="Panel_PlaylistContainer" xml:space="preserve"><value>Playlist container</value></data>
+  <data name="Panel_VideoContainer" xml:space="preserve"><value>Video container</value></data>
+  <data name="Panel_PlaybackControls" xml:space="preserve"><value>Playback controls</value></data>
+  <data name="Control_Playlist" xml:space="preserve"><value>Playlist</value></data>
+  <data name="Control_Video" xml:space="preserve"><value>Video</value></data>
+  <data name="Control_ProgressBar" xml:space="preserve"><value>Background task progress</value></data>
+  <data name="Control_Seek" xml:space="preserve"><value>Seek</value></data>
+  <data name="Control_Volume" xml:space="preserve"><value>Volume</value></data>
+  <data name="Control_ElapsedTime" xml:space="preserve"><value>Elapsed time</value></data>
+  <data name="Control_TotalDuration" xml:space="preserve"><value>Total duration</value></data>
+  <data name="Control_StatusStrip" xml:space="preserve"><value>Status bar</value></data>
+  <data name="Control_PlaybackToolsStatusDesc" xml:space="preserve"><value>Playback delay and repeat status</value></data>
+  <data name="Playlist_EmptyText" xml:space="preserve"><value>Your playlist is empty{0}{0}Drop videos, folders, or playlists here,{0}or press Ctrl+O to add files.</value></data>
+
+  <data name="Transport_Play" xml:space="preserve"><value>Play</value></data>
+  <data name="Transport_Pause" xml:space="preserve"><value>Pause</value></data>
+  <data name="Transport_Stop" xml:space="preserve"><value>Stop</value></data>
+  <data name="Transport_Next" xml:space="preserve"><value>Next</value></data>
+  <data name="Transport_Previous" xml:space="preserve"><value>Previous</value></data>
+  <data name="Transport_Mute" xml:space="preserve"><value>Mute</value></data>
+  <data name="Transport_Unmute" xml:space="preserve"><value>Unmute</value></data>
+  <data name="Transport_Shuffle" xml:space="preserve"><value>Shuffle</value></data>
+  <data name="Transport_Repeat" xml:space="preserve"><value>Repeat</value></data>
+  <data name="Transport_Tooltip_Previous" xml:space="preserve"><value>Previous (P)</value></data>
+  <data name="Transport_Tooltip_Play" xml:space="preserve"><value>Play (Space)</value></data>
+  <data name="Transport_Tooltip_Stop" xml:space="preserve"><value>Stop (Ctrl+Shift+S)</value></data>
+  <data name="Transport_Tooltip_Next" xml:space="preserve"><value>Next (N)</value></data>
+  <data name="Transport_Tooltip_Mute" xml:space="preserve"><value>Mute (M)</value></data>
+  <data name="Transport_Tooltip_PlayPauseFmt" xml:space="preserve"><value>{0} (Space)</value></data>
+  <data name="Transport_Tooltip_MuteFmt" xml:space="preserve"><value>{0} (M)</value></data>
+  <data name="Transport_Tooltip_ModeClickHint" xml:space="preserve"><value>{0}{1}Click to change, right-click to choose</value></data>
+  <data name="Transport_ShuffleOff" xml:space="preserve"><value>Shuffle: Off</value></data>
+  <data name="Transport_ShuffleAll" xml:space="preserve"><value>Shuffle all</value></data>
+  <data name="Transport_ShuffleRandom" xml:space="preserve"><value>Random</value></data>
+  <data name="Transport_ShuffleStatus" xml:space="preserve"><value>Shuffle: {0}</value></data>
+  <data name="Transport_RepeatOff" xml:space="preserve"><value>Repeat: Off</value></data>
+  <data name="Transport_RepeatOne" xml:space="preserve"><value>Repeat one</value></data>
+  <data name="Transport_RepeatAll" xml:space="preserve"><value>Repeat all</value></data>
+  <data name="Transport_RepeatStatus" xml:space="preserve"><value>Repeat: {0}</value></data>
+  <data name="Transport_Muted" xml:space="preserve"><value>Muted</value></data>
+  <data name="Transport_Unmuted" xml:space="preserve"><value>Unmuted</value></data>
+  <data name="Volume_AccessibleState" xml:space="preserve"><value>Volume {0}%</value></data>
+
+  <!-- FFmpeg notice & face summary bar -->
+  <data name="FfmpegNotice_AccessibleName" xml:space="preserve"><value>FFmpeg unavailable notice</value></data>
+  <data name="FfmpegNotice_Dismiss" xml:space="preserve"><value>Dismiss</value></data>
+  <data name="FfmpegNotice_DismissAcc" xml:space="preserve"><value>Dismiss FFmpeg notice</value></data>
+  <data name="FfmpegNotice_DetailsAcc" xml:space="preserve"><value>FFmpeg notice details</value></data>
+  <data name="FfmpegNotice_Text" xml:space="preserve"><value>FFmpeg was not found on PATH. Video metadata and thumbnails are unavailable — install FFmpeg (e.g. winget install Gyan.FFmpeg) and restart.</value></data>
+  <data name="FaceSummary_AccessibleName" xml:space="preserve"><value>Face detection summary</value></data>
+  <data name="FaceSummary_NoFaces" xml:space="preserve"><value>No faces detected</value></data>
+
+  <!-- Display modes, themes, crop, deinterlace -->
+  <data name="Display_FitFrame" xml:space="preserve"><value>Fit to window</value></data>
+  <data name="Display_Stretch" xml:space="preserve"><value>Stretch to fill</value></data>
+  <data name="Display_Native" xml:space="preserve"><value>Original size</value></data>
+  <data name="Display_Fullscreen" xml:space="preserve"><value>Full screen</value></data>
+  <data name="Theme_Dark" xml:space="preserve"><value>Dark</value></data>
+  <data name="Theme_Light" xml:space="preserve"><value>Light</value></data>
+  <data name="Theme_Cyberpunk" xml:space="preserve"><value>Cyberpunk</value></data>
+  <data name="Theme_Retro" xml:space="preserve"><value>Retro</value></data>
+  <data name="Theme_Frost" xml:space="preserve"><value>Frost</value></data>
+  <data name="Deinterlace_Auto" xml:space="preserve"><value>Auto</value></data>
+  <data name="Deinterlace_Blend" xml:space="preserve"><value>Blend</value></data>
+  <data name="Deinterlace_Bob" xml:space="preserve"><value>Bob</value></data>
+  <data name="Deinterlace_Yadif" xml:space="preserve"><value>Yadif</value></data>
+  <data name="Deinterlace_Yadif2x" xml:space="preserve"><value>Yadif 2x</value></data>
+
+  <!-- Playback / Bookmark status messages -->
+  <data name="Status_Paused" xml:space="preserve"><value>Paused</value></data>
+  <data name="Status_Playing" xml:space="preserve"><value>Playing</value></data>
+  <data name="Status_PlayFailed" xml:space="preserve"><value>Play failed</value></data>
+  <data name="Status_PlaySelectedError" xml:space="preserve"><value>Error: Could not play selected video</value></data>
+  <data name="Status_ThumbnailsReady" xml:space="preserve"><value>Thumbnails ready</value></data>
+  <data name="Status_Stopped" xml:space="preserve"><value>Stopped</value></data>
+  <data name="Status_PlaybackError" xml:space="preserve"><value>Playback error</value></data>
+  <data name="Status_PlaylistEmpty" xml:space="preserve"><value>Playlist is empty</value></data>
+  <data name="Status_NoPlayableMedia" xml:space="preserve"><value>No playable media found</value></data>
+  <data name="Status_EndOfPlaylist" xml:space="preserve"><value>End of playlist</value></data>
+  <data name="Status_StartOfPlaylist" xml:space="preserve"><value>Start of playlist</value></data>
+  <data name="Status_FileMissing" xml:space="preserve"><value>File missing</value></data>
+  <data name="Status_Resuming" xml:space="preserve"><value>Resuming {0} at {1}</value></data>
+  <data name="Status_PlayingFile" xml:space="preserve"><value>Playing: {0}</value></data>
+  <data name="Status_Speed" xml:space="preserve"><value>Speed: {0:0.##}×</value></data>
+  <data name="Status_Crop" xml:space="preserve"><value>Crop: {0}</value></data>
+  <data name="Status_ZoomOn" xml:space="preserve"><value>Zoom to fill: On</value></data>
+  <data name="Status_ZoomOff" xml:space="preserve"><value>Zoom to fill: Off</value></data>
+  <data name="Status_Deinterlace" xml:space="preserve"><value>Deinterlace: {0}</value></data>
+  <data name="Status_AudioNorm" xml:space="preserve"><value>Audio normalization: {0}</value></data>
+  <data name="Status_Rotation" xml:space="preserve"><value>Rotation: {0}</value></data>
+  <data name="Status_SubtitlesOff" xml:space="preserve"><value>Subtitles: Off</value></data>
+  <data name="Status_SubtitleTrackSelected" xml:space="preserve"><value>Subtitle track selected (#{0})</value></data>
+  <data name="Status_AudioTrackDisabled" xml:space="preserve"><value>Audio track: Disabled</value></data>
+  <data name="Status_AudioTrackSelected" xml:space="preserve"><value>Audio track selected (#{0})</value></data>
+  <data name="Status_Chapter" xml:space="preserve"><value>Chapter {0} / {1}</value></data>
+  <data name="Status_RemovedFromPlaylist" xml:space="preserve"><value>Removed from playlist</value></data>
+  <data name="Status_HighContrastActive" xml:space="preserve"><value>Windows High Contrast is active; custom theme will apply when High Contrast is off</value></data>
+  <data name="Status_SteppedFrame" xml:space="preserve"><value>Stepped forward one frame</value></data>
+  <data name="Status_NoActiveVideoStill" xml:space="preserve"><value>No active video to save a still frame</value></data>
+  <data name="Status_StillFolderInvalid" xml:space="preserve"><value>Still frame folder is not a valid local path</value></data>
+  <data name="Status_StillFolderLocalOnly" xml:space="preserve"><value>Still frame folder must be a local drive path</value></data>
+  <data name="Status_StillFolderSet" xml:space="preserve"><value>Still frame folder: {0}</value></data>
+  <data name="Status_StillFolderCreateFailed" xml:space="preserve"><value>Could not create still frame folder</value></data>
+  <data name="Status_StillCaptureFailed" xml:space="preserve"><value>Could not capture still frame</value></data>
+  <data name="Status_StillTimeout" xml:space="preserve"><value>Timed out waiting for still frame</value></data>
+  <data name="Status_StillSaved" xml:space="preserve"><value>Saved still frame: {0}</value></data>
+  <data name="Status_StillSaveFailed" xml:space="preserve"><value>Failed to save still frame</value></data>
+  <data name="Status_AbRepeatASet" xml:space="preserve"><value>A-B repeat: A set at {0}</value></data>
+  <data name="Status_AbRepeatBAfterA" xml:space="preserve"><value>A-B repeat: point B must be after point A</value></data>
+  <data name="Status_AbRepeatMarkAFirst" xml:space="preserve"><value>A-B repeat: mark point A first</value></data>
+  <data name="Status_AbRepeatActive" xml:space="preserve"><value>A-B repeat: {0}</value></data>
+  <data name="Status_AbRepeatCleared" xml:space="preserve"><value>A-B repeat cleared</value></data>
+  <data name="Status_ExtraSubFoldersSaved" xml:space="preserve"><value>Extra subtitle folders saved ({0})</value></data>
+  <data name="Status_OpenVideoBeforeSub" xml:space="preserve"><value>Open a video before loading a subtitle file</value></data>
+  <data name="Status_LoadedSubtitle" xml:space="preserve"><value>Loaded subtitle: {0}</value></data>
+  <data name="Status_SubNoActiveMedia" xml:space="preserve"><value>No active media</value></data>
+  <data name="Status_SubUnsupported" xml:space="preserve"><value>Subtitle must be a supported local subtitle file</value></data>
+  <data name="Status_SubNotFound" xml:space="preserve"><value>Subtitle file not found</value></data>
+  <data name="Status_SubAttachFailed" xml:space="preserve"><value>Could not attach subtitle file</value></data>
+  <data name="Status_SubtitleDelay" xml:space="preserve"><value>Subtitle delay: {0:+0;-0;0} ms</value></data>
+  <data name="Status_AudioDelay" xml:space="preserve"><value>Audio delay: {0:+0;-0;0} ms</value></data>
+  <data name="Status_DelaysReset" xml:space="preserve"><value>Subtitle and audio delays reset</value></data>
+  <data name="Status_OpenVideoBeforeBookmark" xml:space="preserve"><value>Open a video before adding a bookmark</value></data>
+  <data name="Status_AddedBookmark" xml:space="preserve"><value>Added bookmark: {0} ({1})</value></data>
+  <data name="Status_OpenVideoBeforeManageBookmarks" xml:space="preserve"><value>Open a video before managing bookmarks</value></data>
+  <data name="Status_JumpedBookmark" xml:space="preserve"><value>Jumped to bookmark: {0} ({1})</value></data>
+  <data name="Status_OpenVideoBeforeJumpBookmark" xml:space="preserve"><value>Open a video before jumping to a bookmark</value></data>
+  <data name="Status_NoBookmarksForVideo" xml:space="preserve"><value>No bookmarks for this video</value></data>
+  <data name="Status_NoNextBookmark" xml:space="preserve"><value>No next bookmark</value></data>
+  <data name="Status_NoPrevBookmark" xml:space="preserve"><value>No previous bookmark</value></data>
+  <data name="Bookmark_DefaultName" xml:space="preserve"><value>Bookmark at {0}</value></data>
+  <data name="Bookmark_NearestSummary" xml:space="preserve"><value>Nearest bookmark: {0} ({1})</value></data>
+  <data name="Bookmark_NavAnnouncement" xml:space="preserve"><value>Bookmark: {0} ({1})</value></data>
+
+  <!-- Dialog filter labels (extensions remain invariant in code) -->
+  <data name="Filter_SubtitleFiles" xml:space="preserve"><value>Subtitle Files</value></data>
+  <data name="Filter_VideoFiles" xml:space="preserve"><value>Video files</value></data>
+  <data name="Filter_PlaylistsAll" xml:space="preserve"><value>Playlists</value></data>
+  <data name="Filter_PlaylistM3u8" xml:space="preserve"><value>M3U8 playlist, UTF-8</value></data>
+  <data name="Filter_PlaylistM3u" xml:space="preserve"><value>M3U playlist</value></data>
+  <data name="Filter_PlaylistXspf" xml:space="preserve"><value>XSPF playlist</value></data>
+  <data name="Filter_PlaylistJson" xml:space="preserve"><value>JSON playlist</value></data>
+  <data name="Filter_CsvFile" xml:space="preserve"><value>CSV File</value></data>
+  <data name="Filter_AllFiles" xml:space="preserve"><value>All files</value></data>
+  <data name="Dialog_LoadSubtitleTitle" xml:space="preserve"><value>Load Subtitle File</value></data>
+  <data name="Dialog_StillFolderDesc" xml:space="preserve"><value>Choose folder for saved still frames (PNG)</value></data>
+
+  <!-- Playlist dialogs & status -->
+  <data name="Dialog_AddFilesTitle" xml:space="preserve"><value>Add Files</value></data>
+  <data name="Dialog_AddFolderDesc" xml:space="preserve"><value>Choose a folder to add (subfolders are included)</value></data>
+  <data name="Dialog_ClearPlaylistTitle" xml:space="preserve"><value>Clear Playlist</value></data>
+  <data name="Dialog_ClearPlaylistPrompt" xml:space="preserve"><value>Remove all items from the current playlist?
+
+Your media files on disk and any saved face subjects (managed under Tools &gt; Clear Face Data...) will not be deleted.</value></data>
+  <data name="Dialog_NoSelectionTitle" xml:space="preserve"><value>No Selection</value></data>
+  <data name="Dialog_SelectVideoFirst" xml:space="preserve"><value>Please select a video first.</value></data>
+  <data name="Dialog_FileNotFound" xml:space="preserve"><value>File not found or invalid path.</value></data>
+  <data name="Dialog_OpenFileLocError" xml:space="preserve"><value>Error opening file location: {0}</value></data>
+  <data name="Dialog_AddFilesFailed" xml:space="preserve"><value>Couldn't add the files.{0}{0}{1}</value></data>
+  <data name="Status_LoadedPlaylistTruncated" xml:space="preserve"><value>Loaded playlist (stopped at {0:N0}-entry limit)</value></data>
+  <data name="Status_FolderOrFileNotFound" xml:space="preserve"><value>Folder or file not found</value></data>
+  <data name="Status_QueuedFiles" xml:space="preserve"><value>Queued {0:N0} {1} (scan in progress)...</value></data>
+  <data name="Status_FileSingular" xml:space="preserve"><value>file</value></data>
+  <data name="Status_FilePlural" xml:space="preserve"><value>files</value></data>
+  <data name="Status_NoValidMediaSelected" xml:space="preserve"><value>No valid media files selected</value></data>
+  <data name="Status_AddedFilesFailedDb" xml:space="preserve"><value>Added {0} files{1}; {2} failed to save to playlist DB — see logs</value></data>
+  <data name="Status_AddedFiles" xml:space="preserve"><value>Added {0} files{1}</value></data>
+  <data name="Status_FolderNotFound" xml:space="preserve"><value>Folder not found</value></data>
+  <data name="Status_DirNotSafe" xml:space="preserve"><value>Directory not safe to scan</value></data>
+  <data name="Status_ScanningDirectory" xml:space="preserve"><value>Scanning directory...</value></data>
+  <data name="Status_FolderAccessDenied" xml:space="preserve"><value>Folder cannot be read (access denied)</value></data>
+  <data name="Status_NoReadableMedia" xml:space="preserve"><value>No readable media files found ({0} unreadable {1} skipped)</value></data>
+  <data name="Status_SubfolderSingular" xml:space="preserve"><value>subfolder</value></data>
+  <data name="Status_SubfolderPlural" xml:space="preserve"><value>subfolders</value></data>
+  <data name="Status_NoSupportedMedia" xml:space="preserve"><value>No supported media files found in folder</value></data>
+  <data name="Dialog_OpenPlaylistTitle" xml:space="preserve"><value>Open Playlist</value></data>
+  <data name="Dialog_OpenPlaylistEmpty" xml:space="preserve"><value>"{0}" does not contain any local media files.</value></data>
+  <data name="Dialog_OpenPlaylistTruncatedTitle" xml:space="preserve"><value>Open Playlist — Truncated</value></data>
+  <data name="Dialog_OpenPlaylistTruncated" xml:space="preserve"><value>"{0}" exceeded the {1:N0}-entry limit and was truncated to the first {1:N0} entries.</value></data>
+  <data name="Dialog_OpenPlaylistError" xml:space="preserve"><value>Couldn't open "{0}".{1}{1}{2}</value></data>
+  <data name="Status_PlaylistEmptyNothingToSave" xml:space="preserve"><value>The playlist is empty; nothing to save.</value></data>
+  <data name="Dialog_SavePlaylistTitle" xml:space="preserve"><value>Save Playlist</value></data>
+  <data name="Dialog_ExportFaceMetaTitle" xml:space="preserve"><value>Export Face Metadata</value></data>
+  <data name="Dialog_ExportFaceMetaPrompt" xml:space="preserve"><value>Include face-analysis metadata tags (subject names and estimated age, gender, or race/ethnicity) in this exported JSON playlist?
+
+Choose No to export standard media metadata only.</value></data>
+  <data name="Status_SavedPlaylist" xml:space="preserve"><value>Saved {0:N0} items to {1}</value></data>
+  <data name="Dialog_SavePlaylistError" xml:space="preserve"><value>Couldn't save the playlist.{0}{0}{1}</value></data>
+  <data name="Status_NoPrevDirRescan" xml:space="preserve"><value>No previous directory to rescan</value></data>
+  <data name="Status_Rescanning" xml:space="preserve"><value>Rescanning {0}...</value></data>
+
+  <!-- Clean Cache / Cache Stats dialogs -->
+  <data name="Cache_Title" xml:space="preserve"><value>Clean Cache</value></data>
+  <data name="Cache_Heading" xml:space="preserve"><value>How do you want to clean the cache?</value></data>
+  <data name="Cache_RemoveInvalidTitle" xml:space="preserve"><value>Remove invalid entries</value></data>
+  <data name="Cache_RemoveInvalidDesc" xml:space="preserve"><value>Forget files that no longer exist and trim thumbnails to the size cap. Everything still valid is kept.</value></data>
+  <data name="Cache_ClearPositionsTitle" xml:space="preserve"><value>Clear saved playback positions and bookmarks</value></data>
+  <data name="Cache_ClearPositionsDesc" xml:space="preserve"><value>Forget saved resume positions and bookmarks for all videos.</value></data>
+  <data name="Cache_DeleteAllTitle" xml:space="preserve"><value>Delete all cache data</value></data>
+  <data name="Cache_DeleteAllDesc" xml:space="preserve"><value>Erase every cached scan result, thumbnail, saved resume position, and bookmark. Your playlist and settings are kept.</value></data>
+  <data name="Cache_UsageText" xml:space="preserve"><value>Scan cache: {0}{1}Thumbnails: {2:N0} ({3})</value></data>
+  <data name="Cache_ClearedOne" xml:space="preserve"><value>Cleared 1 saved playback position and all bookmarks.</value></data>
+  <data name="Cache_ClearedMany" xml:space="preserve"><value>Cleared {0:N0} saved playback positions and all bookmarks.</value></data>
+  <data name="Cache_CleanError" xml:space="preserve"><value>Couldn't clean the cache.{0}{0}{1}</value></data>
+  <data name="Cache_ConfirmDeleteHeading" xml:space="preserve"><value>Delete all cache data?</value></data>
+  <data name="Cache_ConfirmDeleteText" xml:space="preserve"><value>This permanently deletes {0} of cached scan results and thumbnails for every drive. Folders will be fully rescanned and thumbnails rebuilt the next time they are needed.{1}{1}Saved playback resume positions and bookmarks are also cleared; your playlist, settings and face-analysis models are kept.</value></data>
+  <data name="Cache_DeleteAllButton" xml:space="preserve"><value>Delete all</value></data>
+  <data name="Cache_RemovedWithPruned" xml:space="preserve"><value>Removed {0:N0} entries for missing files and {1:N0} thumbnails over the size cap.</value></data>
+  <data name="Cache_RemovedOnly" xml:space="preserve"><value>Removed {0:N0} entries for missing files.</value></data>
+  <data name="Cache_DeletedAll" xml:space="preserve"><value>Deleted all cache data and freed {0}.</value></data>
+  <data name="Cache_FilesInUse" xml:space="preserve"><value>{0}{1}{1}{2} in use and could not be deleted. Run Clean Cache again to remove them.</value></data>
+  <data name="Cache_StatsTitle" xml:space="preserve"><value>Cache Statistics</value></data>
+  <data name="Cache_StatsError" xml:space="preserve"><value>Error retrieving cache statistics: {0}</value></data>
+  <data name="Cache_DbViewerError" xml:space="preserve"><value>Error opening database viewer: {0}</value></data>
+
+  <!-- Face Analysis dialogs & status -->
+  <data name="Face_ConsentNotice" xml:space="preserve"><value>Optional on-device face analysis can detect faces, compute numeric face identity embeddings, and optionally estimate age, gender, and race/ethnicity.
+
+Storage &amp; Privacy:
+• All inference runs locally on this device; no frames or embeddings are uploaded.
+• Embeddings are encrypted at rest for your Windows user account (DPAPI) in playlist.db; subject names and attribute tags are stored locally under %LocalAppData%\MediaPlayer\.
+• You can erase stored face data at any time via Tools &gt; Clear Face Data... (overwriting freed database pages and truncating the WAL; manually exported JSON playlists and CSV files are not modified).
+
+Model Downloads &amp; Licences:
+• Models are downloaded on demand and verified by SHA-256.
+• OpenCV YuNet (MIT) and OpenCV SFace (Apache-2.0) are permissively licensed.
+• Optional InsightFace buffalo_l models are restricted to non-commercial research use; FairFace has no published upstream licence.
+
+Legal Responsibility:
+Inferring demographic attributes such as race or ethnicity from faces is restricted or regulated in some jurisdictions (including EU AI Act Article 5(1)(g) and Illinois BIPA). You are responsible for ensuring lawful use.
+
+Do you consent to enabling local face analysis and downloading the required verified ONNX models?</value></data>
+  <data name="Face_ConsentTitle" xml:space="preserve"><value>Face Analysis Notice — {0}</value></data>
+  <data name="Face_CancelledNoConsent" xml:space="preserve"><value>Face analysis cancelled (consent not granted)</value></data>
+  <data name="Face_Disabled" xml:space="preserve"><value>Face detection disabled</value></data>
+  <data name="Face_EnabledPreparing" xml:space="preserve"><value>Face detection enabled; preparing models…</value></data>
+  <data name="Face_AgeGenderDisabled" xml:space="preserve"><value>Age and gender estimation disabled</value></data>
+  <data name="Face_AgeGenderEnabled" xml:space="preserve"><value>Age and gender estimation enabled</value></data>
+  <data name="Face_RaceDisabled" xml:space="preserve"><value>Race/ethnicity estimation disabled</value></data>
+  <data name="Face_RaceEnabled" xml:space="preserve"><value>Race/ethnicity estimation enabled</value></data>
+  <data name="Face_AutoScanDisabled" xml:space="preserve"><value>Automatic playlist face scanning disabled</value></data>
+  <data name="Face_AutoScanEnabled" xml:space="preserve"><value>Automatic playlist face scanning enabled (already-scanned videos will be skipped)</value></data>
+  <data name="Face_LinkEnabled" xml:space="preserve"><value>Cross-video face subject linking enabled (opt-in)</value></data>
+  <data name="Face_LinkDisabled" xml:space="preserve"><value>Cross-video face subject linking disabled (subjects scoped per video)</value></data>
+  <data name="Face_DbNotReady" xml:space="preserve"><value>Playlist database is not ready yet</value></data>
+  <data name="Face_ClearConfirmTitle" xml:space="preserve"><value>Clear Face Data</value></data>
+  <data name="Face_ClearConfirmPrompt" xml:space="preserve"><value>Permanently erase all stored face subjects, custom names, encrypted embeddings, face metadata, quarantined corrupt database copies, and temporary snapshots from this device?
+
+Your video files, playlists, and non-face media metadata will not be touched.
+Note: Any playlists or CSV files you previously exported are not modified by this action.</value></data>
+  <data name="Face_Erasing" xml:space="preserve"><value>Erasing all stored face data…</value></data>
+  <data name="Face_ClearErrorSummary" xml:space="preserve"><value>Clear Face Data completed with {0} error(s): {1}</value></data>
+  <data name="Face_ClearErrorTitle" xml:space="preserve"><value>Clear Face Data — Error</value></data>
+  <data name="Face_ClearErrorBody" xml:space="preserve"><value>Some face data could not be erased:{0}{0}{1}</value></data>
+  <data name="Face_ClearDone" xml:space="preserve"><value>Erased all stored face data ({0} {1} cleaned)</value></data>
+  <data name="Face_VideoSingular" xml:space="preserve"><value>video</value></data>
+  <data name="Face_VideoPlural" xml:space="preserve"><value>videos</value></data>
+  <data name="Face_PlaylistEmpty" xml:space="preserve"><value>The playlist is empty; nothing to scan for faces</value></data>
+  <data name="Face_ScanAlreadyRunning" xml:space="preserve"><value>A playlist face scan is already in progress</value></data>
+  <data name="Face_PreparingScan" xml:space="preserve"><value>Preparing playlist face scan ({0})…</value></data>
+  <data name="Face_NoDetectorModel" xml:space="preserve"><value>Playlist face scan: face detector model could not be loaded (see log)</value></data>
+  <data name="Face_NoRecognitionModel" xml:space="preserve"><value>Playlist face scan: face recognition model could not be loaded (see log)</value></data>
+  <data name="Face_ScanCancelled" xml:space="preserve"><value>Playlist face scan cancelled</value></data>
+  <data name="Face_ScanRequiresFfmpeg" xml:space="preserve"><value>Playlist face scan requires FFmpeg on PATH to sample video frames</value></data>
+  <data name="Face_ScanFailed" xml:space="preserve"><value>Playlist face scan failed: {0}</value></data>
+  <data name="Face_ReadyWithWarnings" xml:space="preserve"><value>Face detection ready ({0} — see log)</value></data>
+  <data name="Face_Ready" xml:space="preserve"><value>Face detection ready</value></data>
+
+  <!-- Database quarantine notices -->
+  <data name="Db_PlaylistQuarantined" xml:space="preserve"><value>Playlist database was corrupted and recreated ({0})</value></data>
+  <data name="Db_DiskCacheQuarantined" xml:space="preserve"><value>Disk cache database was corrupted and recreated ({0})</value></data>
+
+  <!-- Playlist Column Headers & boolean cells -->
+  <data name="Col_Yes" xml:space="preserve"><value>Yes</value></data>
+  <data name="Col_No" xml:space="preserve"><value>No</value></data>
+  <data name="Col_displayName" xml:space="preserve"><value>Display Name</value></data>
+  <data name="Col_duration" xml:space="preserve"><value>Duration</value></data>
+  <data name="Col_durationMs" xml:space="preserve"><value>Duration (ms)</value></data>
+  <data name="Col_resolution" xml:space="preserve"><value>Resolution</value></data>
+  <data name="Col_width" xml:space="preserve"><value>Width</value></data>
+  <data name="Col_height" xml:space="preserve"><value>Height</value></data>
+  <data name="Col_hasVideo" xml:space="preserve"><value>Has Video</value></data>
+  <data name="Col_hasAudio" xml:space="preserve"><value>Has Audio</value></data>
+  <data name="Col_videoCodec" xml:space="preserve"><value>Video Codec</value></data>
+  <data name="Col_videoBitrate" xml:space="preserve"><value>Video Bitrate</value></data>
+  <data name="Col_audioCodec" xml:space="preserve"><value>Audio Codec</value></data>
+  <data name="Col_audioChannels" xml:space="preserve"><value>Audio Channels</value></data>
+  <data name="Col_audioSampleRate" xml:space="preserve"><value>Audio Sample Rate</value></data>
+  <data name="Col_audioBitrate" xml:space="preserve"><value>Audio Bitrate</value></data>
+  <data name="Col_fileSize" xml:space="preserve"><value>File Size</value></data>
+  <data name="Col_fileSizeBytes" xml:space="preserve"><value>File Size (bytes)</value></data>
+  <data name="Col_title" xml:space="preserve"><value>Title</value></data>
+  <data name="Col_artist" xml:space="preserve"><value>Artist</value></data>
+  <data name="Col_album" xml:space="preserve"><value>Album</value></data>
+  <data name="Col_genre" xml:space="preserve"><value>Genre</value></data>
+  <data name="Col_comment" xml:space="preserve"><value>Comment</value></data>
+  <data name="Col_frameRate" xml:space="preserve"><value>Frame Rate</value></data>
+  <data name="Col_aspectRatio" xml:space="preserve"><value>Aspect Ratio</value></data>
+  <data name="Col_pixelFormat" xml:space="preserve"><value>Pixel Format</value></data>
+  <data name="Col_format" xml:space="preserve"><value>Format</value></data>
+  <data name="Col_filename" xml:space="preserve"><value>Filename</value></data>
+  <data name="Col_extension" xml:space="preserve"><value>Extension</value></data>
+  <data name="Col_directory" xml:space="preserve"><value>Directory</value></data>
+  <data name="Col_filePath" xml:space="preserve"><value>File Path</value></data>
+  <data name="Col_createdUtc" xml:space="preserve"><value>Created (UTC)</value></data>
+  <data name="Col_modifiedUtc" xml:space="preserve"><value>Modified (UTC)</value></data>
+  <data name="Col_accessedUtc" xml:space="preserve"><value>Accessed (UTC)</value></data>
+  <data name="Col_fileHash" xml:space="preserve"><value>File Hash</value></data>
+  <data name="Col_thumbnailPath" xml:space="preserve"><value>Thumbnail Path</value></data>
+  <data name="Col_lastScannedUtc" xml:space="preserve"><value>Last Scanned (UTC)</value></data>
+  <data name="Col_scanCount" xml:space="preserve"><value>Scan Count</value></data>
+  <data name="Col_probeError" xml:space="preserve"><value>Probe Error</value></data>
+  <data name="Col_probeErrorMessage" xml:space="preserve"><value>Probe Error Message</value></data>
+  <data name="Col_faceSubjectsCount" xml:space="preserve"><value>Unique Subjects</value></data>
+  <data name="Col_faceSubjects" xml:space="preserve"><value>Face Subjects</value></data>
+  <data name="Col_faceScanHash" xml:space="preserve"><value>Face Scan Hash</value></data>
+  <data name="Col_metadata" xml:space="preserve"><value>Metadata</value></data>
+
+  <!-- Keyboard Shortcuts dialog & all 40 entries -->
+  <data name="Shortcuts_Title" xml:space="preserve"><value>Keyboard Shortcuts</value></data>
+  <data name="Shortcuts_ListAcc" xml:space="preserve"><value>Keyboard shortcuts</value></data>
+  <data name="Shortcuts_ColShortcut" xml:space="preserve"><value>Shortcut</value></data>
+  <data name="Shortcuts_ColAction" xml:space="preserve"><value>Action</value></data>
+  <data name="Shortcuts_OpenLogError" xml:space="preserve"><value>Couldn't open the log folder</value></data>
+  <data name="About_Caption" xml:space="preserve"><value>About {0}</value></data>
+  <data name="About_Text" xml:space="preserve"><value>A keyboard-friendly video player and library browser.{0}{0}LibVLC {1} (LGPL-2.1-or-later){0}.NET {2}</value></data>
+  <data name="About_LibVlcNotLoaded" xml:space="preserve"><value>not loaded</value></data>
+  <data name="About_Footnote" xml:space="preserve"><value>{0} | MIT License (see LICENSE and THIRD-PARTY-NOTICES.txt)</value></data>
+
+  <data name="Shortcut_Group_Playback" xml:space="preserve"><value>Playback</value></data>
+  <data name="Shortcut_Group_View" xml:space="preserve"><value>View</value></data>
+  <data name="Shortcut_Group_Playlist" xml:space="preserve"><value>Playlist</value></data>
+  <data name="Shortcut_Group_Files" xml:space="preserve"><value>Files</value></data>
+  <data name="Shortcut_Group_Help" xml:space="preserve"><value>Help</value></data>
+
+  <data name="Shortcut_PlayPause" xml:space="preserve"><value>Play / pause</value></data>
+  <data name="Shortcut_Stop" xml:space="preserve"><value>Stop</value></data>
+  <data name="Shortcut_Next" xml:space="preserve"><value>Next</value></data>
+  <data name="Shortcut_Previous" xml:space="preserve"><value>Previous</value></data>
+  <data name="Shortcut_Seek5s" xml:space="preserve"><value>Seek 5 seconds</value></data>
+  <data name="Shortcut_Seek30s" xml:space="preserve"><value>Seek 30 seconds</value></data>
+  <data name="Shortcut_Speed" xml:space="preserve"><value>Slower / faster</value></data>
+  <data name="Shortcut_Volume" xml:space="preserve"><value>Volume (Ctrl+Up / Ctrl+Down in the playlist)</value></data>
+  <data name="Shortcut_Mute" xml:space="preserve"><value>Mute</value></data>
+  <data name="Shortcut_NextChapter" xml:space="preserve"><value>Next chapter</value></data>
+  <data name="Shortcut_PrevChapter" xml:space="preserve"><value>Previous chapter</value></data>
+  <data name="Shortcut_PictureAndSound" xml:space="preserve"><value>Picture &amp; Sound</value></data>
+  <data name="Shortcut_CycleCrop" xml:space="preserve"><value>Cycle crop preset</value></data>
+  <data name="Shortcut_ZoomToFill" xml:space="preserve"><value>Toggle zoom to fill</value></data>
+  <data name="Shortcut_CycleDeinterlace" xml:space="preserve"><value>Cycle deinterlace mode</value></data>
+  <data name="Shortcut_FrameStep" xml:space="preserve"><value>Step forward one frame (while paused)</value></data>
+  <data name="Shortcut_SaveStillFrame" xml:space="preserve"><value>Save still frame (PNG)</value></data>
+  <data name="Shortcut_MarkAbA" xml:space="preserve"><value>Mark A-B repeat start (A)</value></data>
+  <data name="Shortcut_MarkAbB" xml:space="preserve"><value>Mark A-B repeat end (B)</value></data>
+  <data name="Shortcut_ClearAb" xml:space="preserve"><value>Clear A-B repeat</value></data>
+  <data name="Shortcut_LoadSubtitle" xml:space="preserve"><value>Load subtitle file</value></data>
+  <data name="Shortcut_SubtitleDelay" xml:space="preserve"><value>Subtitle delay -50 ms / +50 ms</value></data>
+  <data name="Shortcut_AudioDelay" xml:space="preserve"><value>Audio delay -50 ms / +50 ms</value></data>
+  <data name="Shortcut_ResetDelays" xml:space="preserve"><value>Reset subtitle and audio delays</value></data>
+  <data name="Shortcut_AddBookmark" xml:space="preserve"><value>Add bookmark</value></data>
+  <data name="Shortcut_ManageBookmarks" xml:space="preserve"><value>Manage bookmarks</value></data>
+  <data name="Shortcut_NextBookmark" xml:space="preserve"><value>Next bookmark</value></data>
+  <data name="Shortcut_PrevBookmark" xml:space="preserve"><value>Previous bookmark</value></data>
+  <data name="Shortcut_Fullscreen" xml:space="preserve"><value>Full screen</value></data>
+  <data name="Shortcut_LeaveFullscreen" xml:space="preserve"><value>Leave full screen</value></data>
+  <data name="Shortcut_FocusFilter" xml:space="preserve"><value>Focus playlist filter</value></data>
+  <data name="Shortcut_PlaySelected" xml:space="preserve"><value>Play the selected file</value></data>
+  <data name="Shortcut_RemoveSelected" xml:space="preserve"><value>Remove the selected file</value></data>
+  <data name="Shortcut_MoveColLeft" xml:space="preserve"><value>Move playlist column left</value></data>
+  <data name="Shortcut_MoveColRight" xml:space="preserve"><value>Move playlist column right</value></data>
+  <data name="Shortcut_AddFiles" xml:space="preserve"><value>Add files</value></data>
+  <data name="Shortcut_AddFolder" xml:space="preserve"><value>Add a folder</value></data>
+  <data name="Shortcut_OpenPlaylist" xml:space="preserve"><value>Open a playlist</value></data>
+  <data name="Shortcut_SavePlaylist" xml:space="preserve"><value>Save the playlist</value></data>
+  <data name="Shortcut_HelpShortcuts" xml:space="preserve"><value>Keyboard shortcuts</value></data>
+
+  <!-- Picture & Sound dialog -->
+  <data name="PicSound_Title" xml:space="preserve"><value>Picture &amp; Sound</value></data>
+  <data name="PicSound_PictureGroup" xml:space="preserve"><value>Picture</value></data>
+  <data name="PicSound_BrightnessLabel" xml:space="preserve"><value>&amp;Brightness:</value></data>
+  <data name="PicSound_BrightnessAcc" xml:space="preserve"><value>Brightness</value></data>
+  <data name="PicSound_ContrastLabel" xml:space="preserve"><value>&amp;Contrast:</value></data>
+  <data name="PicSound_ContrastAcc" xml:space="preserve"><value>Contrast</value></data>
+  <data name="PicSound_SaturationLabel" xml:space="preserve"><value>&amp;Saturation:</value></data>
+  <data name="PicSound_SaturationAcc" xml:space="preserve"><value>Saturation</value></data>
+  <data name="PicSound_GammaLabel" xml:space="preserve"><value>&amp;Gamma:</value></data>
+  <data name="PicSound_GammaAcc" xml:space="preserve"><value>Gamma</value></data>
+  <data name="PicSound_CropLabel" xml:space="preserve"><value>Cr&amp;op:</value></data>
+  <data name="PicSound_CropAcc" xml:space="preserve"><value>Crop preset</value></data>
+  <data name="PicSound_ZoomLabel" xml:space="preserve"><value>&amp;Zoom to fill</value></data>
+  <data name="PicSound_ZoomAcc" xml:space="preserve"><value>Zoom to fill</value></data>
+  <data name="PicSound_DeinterlaceLabel" xml:space="preserve"><value>De&amp;interlace:</value></data>
+  <data name="PicSound_DeinterlaceAcc" xml:space="preserve"><value>Deinterlace mode</value></data>
+  <data name="PicSound_EqGroup" xml:space="preserve"><value>10-Band Equalizer</value></data>
+  <data name="PicSound_EqEnableLabel" xml:space="preserve"><value>&amp;Enable Equalizer</value></data>
+  <data name="PicSound_EqEnableAcc" xml:space="preserve"><value>Enable Equalizer</value></data>
+  <data name="PicSound_PresetLabel" xml:space="preserve"><value>&amp;Preset:</value></data>
+  <data name="PicSound_PresetAcc" xml:space="preserve"><value>Equalizer preset</value></data>
+  <data name="PicSound_PresetCustom" xml:space="preserve"><value>Custom</value></data>
+  <data name="PicSound_PreampLabel" xml:space="preserve"><value>Pre&amp;amp:</value></data>
+  <data name="PicSound_PreampAcc" xml:space="preserve"><value>Equalizer preamp</value></data>
+  <data name="PicSound_EqBandAcc" xml:space="preserve"><value>Equalizer {0}</value></data>
+  <data name="PicSound_ResetAcc" xml:space="preserve"><value>Reset Picture and Sound</value></data>
+
+  <!-- Manage Bookmarks dialog -->
+  <data name="Bookmarks_Title" xml:space="preserve"><value>Manage Bookmarks</value></data>
+  <data name="Bookmarks_ListAcc" xml:space="preserve"><value>Bookmarks list</value></data>
+  <data name="Bookmarks_ColTime" xml:space="preserve"><value>Time</value></data>
+  <data name="Bookmarks_ColName" xml:space="preserve"><value>Name</value></data>
+  <data name="Bookmarks_NameLabel" xml:space="preserve"><value>Bookmark &amp;name:</value></data>
+  <data name="Bookmarks_NameLabelAcc" xml:space="preserve"><value>Bookmark name label</value></data>
+  <data name="Bookmarks_NamePlaceholder" xml:space="preserve"><value>Enter a bookmark name...</value></data>
+  <data name="Bookmarks_NameAcc" xml:space="preserve"><value>Bookmark name</value></data>
+  <data name="Bookmarks_JumpAcc" xml:space="preserve"><value>Jump to selected bookmark</value></data>
+  <data name="Bookmarks_RenameAcc" xml:space="preserve"><value>Rename selected bookmark</value></data>
+  <data name="Bookmarks_DeleteAcc" xml:space="preserve"><value>Delete selected bookmark</value></data>
+  <data name="Bookmarks_Loading" xml:space="preserve"><value>Loading bookmarks...</value></data>
+  <data name="Bookmarks_StatusAcc" xml:space="preserve"><value>Bookmarks status</value></data>
+  <data name="Bookmarks_NoneSaved" xml:space="preserve"><value>No bookmarks saved for this video.</value></data>
+  <data name="Bookmarks_CountSaved" xml:space="preserve"><value>{0} {1} saved.</value></data>
+  <data name="Bookmarks_Singular" xml:space="preserve"><value>bookmark</value></data>
+  <data name="Bookmarks_Plural" xml:space="preserve"><value>bookmarks</value></data>
+  <data name="Bookmarks_JumpedTo" xml:space="preserve"><value>Jumped to {0} ({1}).</value></data>
+  <data name="Bookmarks_Renamed" xml:space="preserve"><value>Bookmark renamed.</value></data>
+  <data name="Bookmarks_Deleted" xml:space="preserve"><value>Bookmark deleted.</value></data>
+  <data name="Bookmarks_AddTitle" xml:space="preserve"><value>Add Bookmark</value></data>
+
+  <!-- Manage Face Subjects dialog -->
+  <data name="Subjects_Title" xml:space="preserve"><value>Manage Face Subjects</value></data>
+  <data name="Subjects_Instructions" xml:space="preserve"><value>Select one subject to rename it, or select two or more subjects (Ctrl+Click) to merge them into the first selected subject.</value></data>
+  <data name="Subjects_InstructionsAcc" xml:space="preserve"><value>Face subjects instructions</value></data>
+  <data name="Subjects_ListAcc" xml:space="preserve"><value>Face subjects list</value></data>
+  <data name="Subjects_ColName" xml:space="preserve"><value>Name</value></data>
+  <data name="Subjects_ColAttributes" xml:space="preserve"><value>Attributes</value></data>
+  <data name="Subjects_ColVideos" xml:space="preserve"><value>Videos</value></data>
+  <data name="Subjects_ColFrames" xml:space="preserve"><value>Frames</value></data>
+  <data name="Subjects_ColScreenTime" xml:space="preserve"><value>Screen Time</value></data>
+  <data name="Subjects_ColSampleVideo" xml:space="preserve"><value>Sample Video</value></data>
+  <data name="Subjects_NameLabel" xml:space="preserve"><value>Subject &amp;name:</value></data>
+  <data name="Subjects_NameLabelAcc" xml:space="preserve"><value>Subject name label</value></data>
+  <data name="Subjects_NamePlaceholder" xml:space="preserve"><value>Enter a name...</value></data>
+  <data name="Subjects_NameAcc" xml:space="preserve"><value>Subject name</value></data>
+  <data name="Subjects_RenameAcc" xml:space="preserve"><value>Rename selected subject</value></data>
+  <data name="Subjects_MergeText" xml:space="preserve"><value>&amp;Merge Selected</value></data>
+  <data name="Subjects_MergeAcc" xml:space="preserve"><value>Merge selected subjects</value></data>
+  <data name="Subjects_CloseAcc" xml:space="preserve"><value>Close manage face subjects</value></data>
+  <data name="Subjects_Loading" xml:space="preserve"><value>Loading subjects…</value></data>
+  <data name="Subjects_StatusAcc" xml:space="preserve"><value>Face subjects status</value></data>
+  <data name="Subjects_NoneStored" xml:space="preserve"><value>No scanned face subjects stored yet. Use Tools &gt; Scan Playlist for Faces first.</value></data>
+  <data name="Subjects_CountStored" xml:space="preserve"><value>{0} stored {1} (user names and merges survive re-scans).</value></data>
+  <data name="Subjects_Singular" xml:space="preserve"><value>subject</value></data>
+  <data name="Subjects_Plural" xml:space="preserve"><value>subjects</value></data>
+  <data name="Subjects_ClearedName" xml:space="preserve"><value>Cleared custom name for {0}.</value></data>
+  <data name="Subjects_Renamed" xml:space="preserve"><value>Renamed subject to '{0}' ({1} {2} updated).</value></data>
+  <data name="Subjects_Merged" xml:space="preserve"><value>Merged {0} {1} into '{2}'.</value></data>
+
+  <!-- Extra Subtitle Folders dialog -->
+  <data name="SubFolders_Title" xml:space="preserve"><value>Extra Subtitle Folders</value></data>
+  <data name="SubFolders_Instruction" xml:space="preserve"><value>Additional local folders searched for matching sidecar subtitles when Auto-Load Sidecar Subtitles is enabled:</value></data>
+  <data name="SubFolders_ListAcc" xml:space="preserve"><value>Extra subtitle folders</value></data>
+  <data name="SubFolders_AddFolder" xml:space="preserve"><value>Add Folder...</value></data>
+  <data name="SubFolders_AddAcc" xml:space="preserve"><value>Add subtitle folder</value></data>
+  <data name="SubFolders_RemoveAcc" xml:space="preserve"><value>Remove selected subtitle folder</value></data>
+  <data name="SubFolders_SaveAcc" xml:space="preserve"><value>Save extra subtitle folders</value></data>
+  <data name="SubFolders_BrowseDesc" xml:space="preserve"><value>Select a local folder to search for matching subtitle files</value></data>
+  <data name="SubFolders_LocalOnly" xml:space="preserve"><value>Only local folders are supported (network, UNC, and device paths are rejected).</value></data>
+  <data name="SubFolders_InvalidPath" xml:space="preserve"><value>Invalid folder path.</value></data>
+  <data name="SubFolders_Duplicate" xml:space="preserve"><value>That folder is already in the list.</value></data>
+  <data name="SubFolders_Added" xml:space="preserve"><value>Added: {0}</value></data>
+  <data name="SubFolders_Removed" xml:space="preserve"><value>Removed: {0}</value></data>
+
+  <!-- Database Viewer dialog -->
+  <data name="DbViewer_Title" xml:space="preserve"><value>Database Viewer</value></data>
+  <data name="DbViewer_DriveAcc" xml:space="preserve"><value>Drive</value></data>
+  <data name="DbViewer_TableAcc" xml:space="preserve"><value>Table</value></data>
+  <data name="DbViewer_SearchPlaceholder" xml:space="preserve"><value>Search...</value></data>
+  <data name="DbViewer_SearchAcc" xml:space="preserve"><value>Search cache</value></data>
+  <data name="DbViewer_ExportCsv" xml:space="preserve"><value>Export CSV</value></data>
+  <data name="DbViewer_SelectDrive" xml:space="preserve"><value>Select a drive to view</value></data>
+  <data name="DbViewer_CacheSummaryAcc" xml:space="preserve"><value>Cache summary</value></data>
+  <data name="DbViewer_RecordsAcc" xml:space="preserve"><value>Cache records</value></data>
+  <data name="DbViewer_Loading" xml:space="preserve"><value>Loading...</value></data>
+  <data name="DbViewer_MediaStats" xml:space="preserve"><value>Files: {0:N0} | Dirs: {1:N0} | Size: {2}</value></data>
+  <data name="DbViewer_TableStats" xml:space="preserve"><value>{0} rows: {1:N0}</value></data>
+  <data name="DbViewer_RowCount" xml:space="preserve"><value>{0:N0} rows</value></data>
+  <data name="DbViewer_LoadFailed" xml:space="preserve"><value>Couldn't load data</value></data>
+  <data name="DbViewer_LoadFailedBody" xml:space="preserve"><value>Couldn't load the table.{0}{0}{1}</value></data>
+  <data name="DbViewer_Exporting" xml:space="preserve"><value>Exporting...</value></data>
+  <data name="DbViewer_Exported" xml:space="preserve"><value>Exported to {0}</value></data>
+  <data name="DbViewer_ExportFailed" xml:space="preserve"><value>Export failed</value></data>
+  <data name="DbViewer_ExportFailedBody" xml:space="preserve"><value>Couldn't export the table.{0}{0}{1}</value></data>
+  <data name="DbViewer_ExportTitle" xml:space="preserve"><value>Export</value></data>
+</root>

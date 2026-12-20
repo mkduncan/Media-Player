@@ -5,6 +5,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer
 {
@@ -17,7 +18,7 @@ namespace MediaPlayer
 		public const int MaxNameLength = 120;
 
 		public static string FormatDefaultName(long positionMs) =>
-			$"Bookmark at {VideoFileInfo.FormatTime(Math.Max(0L, positionMs))}";
+			UiStrings.Format("Bookmark_DefaultName", VideoFileInfo.FormatTime(Math.Max(0L, positionMs)));
 
 		public static string SanitizeName(string? name, long fallbackPositionMs)
 		{
@@ -48,10 +49,10 @@ namespace MediaPlayer
 			$"{bookmark.Name} ({VideoFileInfo.FormatTime(Math.Max(0L, bookmark.PositionMs))})";
 
 		public static string FormatNearestSummary(string name, long positionMs) =>
-			$"Nearest bookmark: {name} ({VideoFileInfo.FormatTime(Math.Max(0L, positionMs))})";
+			UiStrings.Format("Bookmark_NearestSummary", name, VideoFileInfo.FormatTime(Math.Max(0L, positionMs)));
 
 		public static string FormatNavigationAnnouncement(VideoBookmark bookmark) =>
-			$"Bookmark: {bookmark.Name} ({VideoFileInfo.FormatTime(Math.Max(0L, bookmark.PositionMs))})";
+			UiStrings.Format("Bookmark_NavAnnouncement", bookmark.Name, VideoFileInfo.FormatTime(Math.Max(0L, bookmark.PositionMs)));
 
 		/// <summary>Returns the bookmark closest to <paramref name="currentPositionMs"/>, breaking exact
 		/// ties in favor of the earlier timestamp.</summary>
@@ -261,7 +262,7 @@ namespace MediaPlayer
 			VideoCropPreset.Ratio4x3 => "4:3",
 			VideoCropPreset.Ratio185x100 => "1.85:1",
 			VideoCropPreset.Ratio235x100 => "2.35:1",
-			_ => "None"
+			_ => UiStrings.Get("Common_None")
 		};
 
 		/// <summary>Returns the integer-ratio geometry string accepted by LibVLC <c>libvlc_video_set_crop_geometry</c>, or <c>null</c> for <see cref="VideoCropPreset.None"/>.</summary>
@@ -300,12 +301,12 @@ namespace MediaPlayer
 
 		public static string ToLabel(VideoDeinterlaceMode mode) => mode switch
 		{
-			VideoDeinterlaceMode.Auto => "Auto",
-			VideoDeinterlaceMode.Blend => "Blend",
-			VideoDeinterlaceMode.Bob => "Bob",
-			VideoDeinterlaceMode.Yadif => "Yadif",
-			VideoDeinterlaceMode.Yadif2x => "Yadif 2x",
-			_ => "Off"
+			VideoDeinterlaceMode.Auto => UiStrings.Get("Deinterlace_Auto"),
+			VideoDeinterlaceMode.Blend => UiStrings.Get("Deinterlace_Blend"),
+			VideoDeinterlaceMode.Bob => UiStrings.Get("Deinterlace_Bob"),
+			VideoDeinterlaceMode.Yadif => UiStrings.Get("Deinterlace_Yadif"),
+			VideoDeinterlaceMode.Yadif2x => UiStrings.Get("Deinterlace_Yadif2x"),
+			_ => UiStrings.Get("Common_Off")
 		};
 
 		/// <summary>Returns the mode string accepted by LibVLC <c>libvlc_video_set_deinterlace</c>, or <c>null</c> for <see cref="VideoDeinterlaceMode.Off"/>.</summary>

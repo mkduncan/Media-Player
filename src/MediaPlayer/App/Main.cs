@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer
 {
@@ -19,6 +20,7 @@ namespace MediaPlayer
 		[STAThread]
 		public static void Main(string[] args)
 		{
+			UiLocalization.Initialize();
 			InitializeLogging();
 
 			var launchPaths = args.Where(a => !string.IsNullOrWhiteSpace(a)).ToArray();
@@ -43,8 +45,8 @@ namespace MediaPlayer
 				AllowSetForegroundWindow(AsfwAny);
 				if (!SingleInstanceChannel.TrySend(instanceName, launchPaths, TimeSpan.FromSeconds(3)))
 				{
-					MessageBox.Show($"{Constants.AppName} is already running.",
-						Constants.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+					MessageBox.Show(UiStrings.Format("Program_AlreadyRunning", UiStrings.Get("App_Name")),
+						UiStrings.Get("App_Name"), MessageBoxButtons.OK, MessageBoxIcon.Information);
 				}
 				Logger.Shutdown();
 				return;
@@ -72,8 +74,8 @@ namespace MediaPlayer
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Critical, $"Application crashed: {ex}");
-				MessageBox.Show($"{Constants.AppName} has to close because of an unexpected error.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
-					Constants.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+				MessageBox.Show(UiStrings.Format("Program_UnexpectedCrash", UiStrings.Get("App_Name"), Environment.NewLine, ex.Message),
+					UiStrings.Get("App_Name"), MessageBoxButtons.OK, MessageBoxIcon.Error);
 			}
 			finally
 			{
@@ -99,9 +101,8 @@ namespace MediaPlayer
 			try
 			{
 				MessageBox.Show(
-					$"Something went wrong, but you can keep using {Constants.AppName}.{Environment.NewLine}{Environment.NewLine}" +
-					$"{ex.Message}{Environment.NewLine}{Environment.NewLine}Details were written to the log (Help > Open Log Folder).",
-					Constants.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+					UiStrings.Format("Program_UnhandledUiError", UiStrings.Get("App_Name"), Environment.NewLine, ex.Message),
+					UiStrings.Get("App_Name"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 			}
 			finally
 			{

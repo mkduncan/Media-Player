@@ -1,5 +1,6 @@
 using System;
 using System.Windows.Forms;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer
 {
@@ -86,7 +87,7 @@ namespace MediaPlayer
 		private void CancelBackgroundWork()
 		{
 			_backgroundWork.CancelAll();
-			SetStatus("Background task cancelled");
+			SetStatus(UiStrings.Get("MainForm_BackgroundTaskCancelled"));
 		}
 	}
 }

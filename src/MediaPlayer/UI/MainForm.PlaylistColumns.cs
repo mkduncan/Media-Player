@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 using System.Windows.Forms.Automation;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer
 {
@@ -54,19 +55,19 @@ namespace MediaPlayer
 				{
 					Checked = primary != null && string.Equals(primary.Value.ColumnKey, capturedKey, StringComparison.OrdinalIgnoreCase)
 				};
-				colItem.DropDownItems.Add(new ToolStripMenuItem("Sort Ascending", null, (_, __) => SortPlaylistByKey(capturedKey, SortOrder.Ascending)));
-				colItem.DropDownItems.Add(new ToolStripMenuItem("Sort Descending", null, (_, __) => SortPlaylistByKey(capturedKey, SortOrder.Descending)));
+				colItem.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Column_SortAscending"), null, (_, __) => SortPlaylistByKey(capturedKey, SortOrder.Ascending)));
+				colItem.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Column_SortDescending"), null, (_, __) => SortPlaylistByKey(capturedKey, SortOrder.Descending)));
 				colItem.DropDownItems.Add(new ToolStripSeparator());
 				for (int level = 1; level <= PlaylistSortStack.MaxLevels; level++)
 				{
 					int capturedLevel = level;
-					colItem.DropDownItems.Add(new ToolStripMenuItem($"Set as Sort #{level} (Ascending)", null, (_, __) => SetSortLevel(capturedLevel, capturedKey, SortOrder.Ascending)));
-					colItem.DropDownItems.Add(new ToolStripMenuItem($"Set as Sort #{level} (Descending)", null, (_, __) => SetSortLevel(capturedLevel, capturedKey, SortOrder.Descending)));
+					colItem.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Format("Column_SetSortLevelAsc", level), null, (_, __) => SetSortLevel(capturedLevel, capturedKey, SortOrder.Ascending)));
+					colItem.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Format("Column_SetSortLevelDesc", level), null, (_, __) => SetSortLevel(capturedLevel, capturedKey, SortOrder.Descending)));
 				}
 				sortByMenu.DropDownItems.Add(colItem);
 			}
 			sortByMenu.DropDownItems.Add(new ToolStripSeparator());
-			sortByMenu.DropDownItems.Add(new ToolStripMenuItem("Clear All Sort Levels", null, (_, __) => ChangeSortStack(stack => stack.Clear())));
+			sortByMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Column_ClearAllSortLevels"), null, (_, __) => ChangeSortStack(stack => stack.Clear())));
 		}
 
 		internal ContextMenuStrip? BuildColumnHeaderContextMenuForTests(int displayColumn) =>
@@ -89,19 +90,19 @@ namespace MediaPlayer
 			var spec = specs[specIndex];
 
 			var menu = BuildThemedContextMenu();
-			menu.Items.Add(new ToolStripMenuItem("Sort Ascending", null, (_, __) =>
+			menu.Items.Add(new ToolStripMenuItem(UiStrings.Get("Column_SortAscending"), null, (_, __) =>
 			{
 				SortPlaylist(displayColumn, SortOrder.Ascending);
 				menu.Close();
 			}));
-			menu.Items.Add(new ToolStripMenuItem("Sort Descending", null, (_, __) =>
+			menu.Items.Add(new ToolStripMenuItem(UiStrings.Get("Column_SortDescending"), null, (_, __) =>
 			{
 				SortPlaylist(displayColumn, SortOrder.Descending);
 				menu.Close();
 			}));
 			menu.Items.Add(new ToolStripSeparator());
 			var visibleCount = _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns).Count;
-			menu.Items.Add(new ToolStripMenuItem("Move Column Left", null, (_, __) =>
+			menu.Items.Add(new ToolStripMenuItem(UiStrings.Get("Column_MoveLeft"), null, (_, __) =>
 			{
 				MovePlaylistColumn(spec.Key, -1);
 				menu.Close();
@@ -110,7 +111,7 @@ namespace MediaPlayer
 				Enabled = displayColumn > 0,
 				ShortcutKeyDisplayString = "Ctrl+Shift+Left"
 			});
-			menu.Items.Add(new ToolStripMenuItem("Move Column Right", null, (_, __) =>
+			menu.Items.Add(new ToolStripMenuItem(UiStrings.Get("Column_MoveRight"), null, (_, __) =>
 			{
 				MovePlaylistColumn(spec.Key, 1);
 				menu.Close();
@@ -120,7 +121,7 @@ namespace MediaPlayer
 				ShortcutKeyDisplayString = "Ctrl+Shift+Right"
 			});
 			menu.Items.Add(new ToolStripSeparator());
-			menu.Items.Add(new ToolStripMenuItem("Hide This Column", null, (_, __) =>
+			menu.Items.Add(new ToolStripMenuItem(UiStrings.Get("Column_HideThis"), null, (_, __) =>
 			{
 				HidePlaylistColumn(spec.Key);
 				menu.Close();
@@ -130,23 +131,23 @@ namespace MediaPlayer
 			});
 			menu.Items.Add(new ToolStripSeparator());
 
-			var sortByMenu = new ToolStripMenuItem("Sort By");
+			var sortByMenu = new ToolStripMenuItem(UiStrings.Get("Menu_View_SortBy"));
 			for (int level = 1; level <= PlaylistSortStack.MaxLevels; level++)
 			{
 				int capturedLevel = level;
-				sortByMenu.DropDownItems.Add(new ToolStripMenuItem($"Set as Sort #{level} (Ascending)", null, (_, __) =>
+				sortByMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Format("Column_SetSortLevelAsc", level), null, (_, __) =>
 				{
 					SetSortLevel(capturedLevel, spec.Key, SortOrder.Ascending);
 					menu.Close();
 				}));
-				sortByMenu.DropDownItems.Add(new ToolStripMenuItem($"Set as Sort #{level} (Descending)", null, (_, __) =>
+				sortByMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Format("Column_SetSortLevelDesc", level), null, (_, __) =>
 				{
 					SetSortLevel(capturedLevel, spec.Key, SortOrder.Descending);
 					menu.Close();
 				}));
 			}
 			sortByMenu.DropDownItems.Add(new ToolStripSeparator());
-			sortByMenu.DropDownItems.Add(new ToolStripMenuItem("Clear All Sort Levels", null, (_, __) =>
+			sortByMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Column_ClearAllSortLevels"), null, (_, __) =>
 			{
 				ChangeSortStack(stack => stack.Clear());
 				menu.Close();
@@ -182,7 +183,7 @@ namespace MediaPlayer
 		{
 			if (_playlistViewMode != PlaylistViewMode.Details)
 			{
-				SetStatus("Switch to Details view to reorder columns");
+				SetStatus(UiStrings.Get("Column_SwitchToDetails"));
 				return false;
 			}
 			var specIndex = PlaylistColumns.IndexOfKey(key, _showExtendedPlaylistColumns);
@@ -193,7 +194,7 @@ namespace MediaPlayer
 				if (_columnLayout.DisplayIndexFromSpec(specIndex, _showExtendedPlaylistColumns) >= 0)
 				{
 					_activeReorderColumnKey = spec.Key;
-					var edgeMessage = $"Column '{spec.Header}' is already at the {(delta < 0 ? "left" : "right")} edge";
+					var edgeMessage = UiStrings.Format("Column_AlreadyAtEdge", spec.Header, UiStrings.Get(delta < 0 ? "Column_DirectionLeft" : "Column_DirectionRight"));
 					SetStatus(edgeMessage);
 					if (_playlistView.IsHandleCreated)
 					{
@@ -213,8 +214,8 @@ namespace MediaPlayer
 
 			var newPos = _columnLayout.DisplayIndexFromSpec(specIndex, _showExtendedPlaylistColumns) + 1;
 			var total = _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns).Count;
-			var direction = delta < 0 ? "left" : "right";
-			var message = $"Moved column '{spec.Header}' {direction} to position {newPos} of {total}";
+			var direction = UiStrings.Get(delta < 0 ? "Column_DirectionLeft" : "Column_DirectionRight");
+			var message = UiStrings.Format("Column_Moved", spec.Header, direction, newPos, total);
 			SetStatus(message);
 			if (_playlistView.IsHandleCreated)
 			{
@@ -230,7 +231,7 @@ namespace MediaPlayer
 		{
 			if (_playlistViewMode != PlaylistViewMode.Details)
 			{
-				SetStatus("Switch to Details view to reorder columns");
+				SetStatus(UiStrings.Get("Column_SwitchToDetails"));
 				return;
 			}
 			var key = ResolveActiveReorderColumnKey();
@@ -261,10 +262,10 @@ namespace MediaPlayer
 
 		private void BuildPlaylistColumnsContextMenu(ContextMenuStrip menu)
 		{
-			var columnsMenu = new ToolStripMenuItem("Columns");
+			var columnsMenu = new ToolStripMenuItem(UiStrings.Get("Menu_View_Columns"));
 			// Built on every open: the column set changes with Extended Columns and the check state changes
 			// from the header menu, so a menu built once at startup would go stale.
-			columnsMenu.DropDownItems.Add(new ToolStripMenuItem("(placeholder)"));
+			columnsMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_View_Placeholder")));
 			columnsMenu.DropDownOpening += (_, __) => PopulateColumnsSubmenu(columnsMenu);
 			menu.Items.Add(new ToolStripSeparator());
 			menu.Items.Add(columnsMenu);
@@ -277,12 +278,12 @@ namespace MediaPlayer
 			var visibleCount = visibleSpecs.Count;
 			var canReorder = _playlistViewMode == PlaylistViewMode.Details && visibleCount > 1;
 
-			var moveLeftMenu = new ToolStripMenuItem("Move Column Left")
+			var moveLeftMenu = new ToolStripMenuItem(UiStrings.Get("Column_MoveLeft"))
 			{
 				Enabled = canReorder,
 				ShortcutKeyDisplayString = "Ctrl+Shift+Left"
 			};
-			var moveRightMenu = new ToolStripMenuItem("Move Column Right")
+			var moveRightMenu = new ToolStripMenuItem(UiStrings.Get("Column_MoveRight"))
 			{
 				Enabled = canReorder,
 				ShortcutKeyDisplayString = "Ctrl+Shift+Right"
@@ -319,7 +320,7 @@ namespace MediaPlayer
 				});
 			}
 			columnsMenu.DropDownItems.Add(new ToolStripSeparator());
-			columnsMenu.DropDownItems.Add(new ToolStripMenuItem("Reset Columns to Default", null, (_, __) =>
+			columnsMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Column_ResetToDefault"), null, (_, __) =>
 			{
 				_activeReorderColumnKey = null;
 				_columnLayout.Reset(_showExtendedPlaylistColumns);

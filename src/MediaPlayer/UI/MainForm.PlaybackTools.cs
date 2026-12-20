@@ -4,6 +4,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer
 {
@@ -42,7 +43,7 @@ namespace MediaPlayer
 		{
 			using var dialog = new FolderBrowserDialog
 			{
-				Description = "Choose folder for saved still frames (PNG)",
+				Description = UiStrings.Get("Dialog_StillFolderDesc"),
 				UseDescriptionForTitle = true,
 				ShowNewFolderButton = true
 			};
@@ -54,11 +55,11 @@ namespace MediaPlayer
 			if (dialog.ShowDialog(this) != DialogResult.OK) return;
 			if (!PathValidator.TryGetLocalFilePath(dialog.SelectedPath, out var normalized))
 			{
-				SetStatus("Still frame folder must be a local drive path");
+				SetStatus(UiStrings.Get("Status_StillFolderLocalOnly"));
 				return;
 			}
 			_snapshotDirectory = normalized;
-			SetStatus($"Still frame folder: {normalized}");
+			SetStatus(UiStrings.Format("Status_StillFolderSet", normalized));
 			RequestSaveUserSettings();
 		}
 
@@ -99,7 +100,7 @@ namespace MediaPlayer
 				}
 				UpdatePlayerState(PlayerState.Paused);
 				UpdatePlaybackUi();
-				SetStatus("Stepped forward one frame");
+				SetStatus(UiStrings.Get("Status_SteppedFrame"));
 				await Task.CompletedTask;
 			});
 
@@ -117,13 +118,13 @@ namespace MediaPlayer
 				var backend = _playbackBackend;
 				if (backend == null || !backend.HasMedia)
 				{
-					SetStatus("No active video to save a still frame");
+					SetStatus(UiStrings.Get("Status_NoActiveVideoStill"));
 					return;
 				}
 				var dir = GetEffectiveSnapshotDirectory();
 				if (!PathValidator.TryGetLocalFilePath(dir, out var safeDir))
 				{
-					SetStatus("Still frame folder is not a valid local path");
+					SetStatus(UiStrings.Get("Status_StillFolderInvalid"));
 					return;
 				}
 				try
@@ -133,7 +134,7 @@ namespace MediaPlayer
 				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 				{
 					Logger.Log(Logger.Level.Warning, $"Failed to create snapshot directory '{safeDir}': {ex.Message}");
-					SetStatus("Could not create still frame folder");
+					SetStatus(UiStrings.Get("Status_StillFolderCreateFailed"));
 					return;
 				}
 
@@ -146,24 +147,24 @@ namespace MediaPlayer
 					bool requested = await Task.Run(() => backend.TakeSnapshot(tempPath, 0, 0)).ConfigureAwait(true);
 					if (!requested)
 					{
-						SetStatus("Could not capture still frame");
+						SetStatus(UiStrings.Get("Status_StillCaptureFailed"));
 						return;
 					}
 
 					bool ready = await WaitForCompletedFileAsync(tempPath, TimeSpan.FromSeconds(3), _formCts.Token).ConfigureAwait(true);
 					if (!ready)
 					{
-						SetStatus("Timed out waiting for still frame");
+						SetStatus(UiStrings.Get("Status_StillTimeout"));
 						return;
 					}
 
 					savedPath = StillFrameNamer.CommitAtomicallyWithoutOverwrite(tempPath, safeDir, stem);
-					SetStatus($"Saved still frame: {Path.GetFileName(savedPath)}");
+					SetStatus(UiStrings.Format("Status_StillSaved", Path.GetFileName(savedPath)));
 				}
 				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 				{
 					Logger.Log(Logger.Level.Warning, $"Failed to save still frame: {ex.Message}");
-					SetStatus("Failed to save still frame");
+					SetStatus(UiStrings.Get("Status_StillSaveFailed"));
 				}
 				finally
 				{
@@ -210,7 +211,7 @@ namespace MediaPlayer
 			long timeMs = Math.Max(0L, backend.Time);
 			_abRepeatLoop.MarkA(timeMs);
 			UpdatePlaybackToolsStatusIndicator();
-			SetStatus($"A-B repeat: A set at {VideoFileInfo.FormatTime(timeMs)}");
+			SetStatus(UiStrings.Format("Status_AbRepeatASet", VideoFileInfo.FormatTime(timeMs)));
 		}
 
 		private void MarkAbRepeatB()
@@ -221,12 +222,12 @@ namespace MediaPlayer
 			if (!_abRepeatLoop.MarkB(timeMs))
 			{
 				SetStatus(_abRepeatLoop.PointAMs.HasValue
-					? "A-B repeat: point B must be after point A"
-					: "A-B repeat: mark point A first");
+					? UiStrings.Get("Status_AbRepeatBAfterA")
+					: UiStrings.Get("Status_AbRepeatMarkAFirst"));
 				return;
 			}
 			UpdatePlaybackToolsStatusIndicator();
-			SetStatus($"A-B repeat: {_abRepeatLoop.FormatIndicator()}");
+			SetStatus(UiStrings.Format("Status_AbRepeatActive", _abRepeatLoop.FormatIndicator()));
 		}
 
 		private void ClearAbRepeat()
@@ -234,7 +235,7 @@ namespace MediaPlayer
 			if (!_abRepeatLoop.PointAMs.HasValue && !_abRepeatLoop.PointBMs.HasValue) return;
 			_abRepeatLoop.Clear();
 			UpdatePlaybackToolsStatusIndicator();
-			SetStatus("A-B repeat cleared");
+			SetStatus(UiStrings.Get("Status_AbRepeatCleared"));
 		}
 
 		private void OnBackendTimeChangedUi(long timeMs)
@@ -262,7 +263,7 @@ namespace MediaPlayer
 			if (dialog.ShowDialog(this) != DialogResult.OK) return;
 			_extraSubtitleFolders = UserSettings.SanitizeExtraSubtitleFolders(dialog.Folders);
 			RequestSaveUserSettings();
-			SetStatus($"Extra subtitle folders saved ({_extraSubtitleFolders.Count})");
+			SetStatus(UiStrings.Format("Status_ExtraSubFoldersSaved", _extraSubtitleFolders.Count));
 		}
 
 		private void PromptLoadExternalSubtitle()
@@ -270,12 +271,12 @@ namespace MediaPlayer
 			var backend = _playbackBackend;
 			if (backend == null || !backend.HasMedia)
 			{
-				SetStatus("Open a video before loading a subtitle file");
+				SetStatus(UiStrings.Get("Status_OpenVideoBeforeSub"));
 				return;
 			}
 			using var dialog = new OpenFileDialog
 			{
-				Title = "Load Subtitle File",
+				Title = UiStrings.Get("Dialog_LoadSubtitleTitle"),
 				Filter = SubtitleFileDiscovery.BuildOpenFileDialogFilter(),
 				CheckFileExists = true,
 				Multiselect = false
@@ -291,7 +292,7 @@ namespace MediaPlayer
 			if (dialog.ShowDialog(this) != DialogResult.OK) return;
 			if (TryLoadExternalSubtitle(dialog.FileName, out var error))
 			{
-				SetStatus($"Loaded subtitle: {Path.GetFileName(dialog.FileName)}");
+				SetStatus(UiStrings.Format("Status_LoadedSubtitle", Path.GetFileName(dialog.FileName)));
 			}
 			else
 			{
@@ -305,22 +306,22 @@ namespace MediaPlayer
 			var backend = _playbackBackend;
 			if (backend == null || !backend.HasMedia)
 			{
-				error = "No active media";
+				error = UiStrings.Get("Status_SubNoActiveMedia");
 				return false;
 			}
 			if (!SubtitleFileDiscovery.TryValidateLocalSubtitlePath(filePath, out var normalized))
 			{
-				error = "Subtitle must be a supported local subtitle file";
+				error = UiStrings.Get("Status_SubUnsupported");
 				return false;
 			}
 			if (!File.Exists(normalized))
 			{
-				error = "Subtitle file not found";
+				error = UiStrings.Get("Status_SubNotFound");
 				return false;
 			}
 			if (!backend.AddSubtitleFile(normalized, select: true))
 			{
-				error = "Could not attach subtitle file";
+				error = UiStrings.Get("Status_SubAttachFailed");
 				return false;
 			}
 			_attachedSidecarSubtitlePaths.Add(normalized);
@@ -363,7 +364,7 @@ namespace MediaPlayer
 				_playbackBackend.SubtitleDelayUs = _subtitleDelayMs * 1000L;
 			}
 			UpdatePlaybackToolsStatusIndicator();
-			SetStatus($"Subtitle delay: {_subtitleDelayMs:+0;-0;0} ms");
+			SetStatus(UiStrings.Format("Status_SubtitleDelay", _subtitleDelayMs));
 		}
 
 		private void AdjustAudioDelay(int deltaSteps)
@@ -374,7 +375,7 @@ namespace MediaPlayer
 				_playbackBackend.AudioDelayUs = _audioDelayMs * 1000L;
 			}
 			UpdatePlaybackToolsStatusIndicator();
-			SetStatus($"Audio delay: {_audioDelayMs:+0;-0;0} ms");
+			SetStatus(UiStrings.Format("Status_AudioDelay", _audioDelayMs));
 		}
 
 		private void ResetDelays()
@@ -387,7 +388,7 @@ namespace MediaPlayer
 				_playbackBackend.AudioDelayUs = 0L;
 			}
 			UpdatePlaybackToolsStatusIndicator();
-			SetStatus("Subtitle and audio delays reset");
+			SetStatus(UiStrings.Get("Status_DelaysReset"));
 		}
 
 		private void ResetPerFilePlaybackTools()

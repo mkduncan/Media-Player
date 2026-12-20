@@ -55,4 +55,4 @@ Before publishing a public release on an interactive desktop with audio output, 
 
 ## Known Limits
 
-- **Live screen-reader audio pass pending:** Automated UI Automation tree verification confirms the exact names, roles, formatted `Seek` and `Volume` values/states, and invokable patterns Windows Narrator and NVDA consume, but live spoken announcement quality and reading cadence with Narrator/NVDA audio enabled have **not** yet been audited by ear.
+- **Live screen-reader audio pass pending:** Automated UI Automation tree verification confirms the exact names, roles, formatted `Seek` and `Volume` values/states, and invokable patterns Windows Narrator and NVDA consume, and Session 5 verifies pseudo-localized (`qps-ploc`, `-p:PseudoLocale=true` test build; never shipped) names across `MainForm` (`18/18`), `Picture & Sound` (`22/22`), and `Keyboard Shortcuts` (`40/40`) with zero clipped or overlapping controls, but live spoken announcement quality and reading cadence with Narrator/NVDA audio enabled have **not** yet been audited by ear.

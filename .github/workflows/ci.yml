@@ -211,7 +211,37 @@ jobs:
           cache-dependency-path: Directory.Packages.props
 
       - name: Publish self-contained single file
-        run: dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE." }
+          foreach ($forbidden in @(
+            'artifacts/publish/win-x64/qps-ploc',
+            'src/MediaPlayer/bin/Release/net10.0-windows10.0.17763.0/win-x64/qps-ploc',
+            'src/MediaPlayer/obj/Release/net10.0-windows10.0.17763.0/win-x64/qps-ploc'
+          )) {
+            if (Test-Path $forbidden) {
+              throw "Normal publish must not include qps-ploc pseudo-locale resources ($forbidden)."
+            }
+          }
+
+      - name: Publish pseudo-locale test build (qps-ploc, never shipped)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pseudoDir = Join-Path $PWD 'artifacts/publish/win-x64-pseudo'
+          if (Test-Path $pseudoDir) { Remove-Item $pseudoDir -Recurse -Force }
+          dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64 -p:PseudoLocale=true "-p:PublishDir=$pseudoDir/"
+          if ($LASTEXITCODE -ne 0) { throw "Pseudo-locale publish failed with exit code $LASTEXITCODE." }
+          $satDll = 'src/MediaPlayer/bin/Release/net10.0-windows10.0.17763.0/win-x64/qps-ploc/MediaPlayer.resources.dll'
+          if (-not (Test-Path $satDll)) {
+            throw "Pseudo-locale satellite assembly missing at $satDll."
+          }
+          $pseudoExe = Join-Path $pseudoDir 'MediaPlayer.exe'
+          if (-not (Test-Path $pseudoExe)) {
+            throw "Pseudo-locale single-file executable missing at $pseudoExe."
+          }
 
       - name: Smoke-test published single-file executable
         shell: pwsh
@@ -238,7 +268,8 @@ jobs:
             $env:PATH = "$env:PATH;C:\ProgramData\chocolatey\bin"
           }
           $exePath = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $exePath
+          $pseudoExePath = (Resolve-Path 'artifacts/publish/win-x64-pseudo/MediaPlayer.exe').Path
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $exePath -PseudoLocaleExePath $pseudoExePath
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

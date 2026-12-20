@@ -8,6 +8,7 @@ using System.Windows.Forms;
 using System.Globalization;
 using LibVLCSharp.Shared;
 using MediaPlayer.FaceAnalysis;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer
 {
@@ -85,7 +86,7 @@ namespace MediaPlayer
 		{
 			using var dialog = new OpenFileDialog
 			{
-				Title = "Add Files",
+				Title = UiStrings.Get("Dialog_AddFilesTitle"),
 				Filter = PathValidator.VideoOpenDialogFilter,
 				Multiselect = true
 			};
@@ -97,7 +98,7 @@ namespace MediaPlayer
 		{
 			using var dialog = new FolderBrowserDialog
 			{
-				Description = "Choose a folder to add (subfolders are included)",
+				Description = UiStrings.Get("Dialog_AddFolderDesc"),
 				UseDescriptionForTitle = true,
 				InitialDirectory = !string.IsNullOrWhiteSpace(_lastScannedDirectory) && Directory.Exists(_lastScannedDirectory)
 					? _lastScannedDirectory
@@ -149,7 +150,7 @@ namespace MediaPlayer
 		{
 			if (_scanner == null)
 			{
-				SetStatus("Scanner unavailable");
+				SetStatus(UiStrings.Get("MainForm_ScannerUnavailable"));
 				return;
 			}
 
@@ -163,7 +164,7 @@ namespace MediaPlayer
 					if (replace) _pendingPlaylistAdds.Clear();
 					_pendingPlaylistAdds.Enqueue((entryList, replace));
 				}
-				SetStatus($"Queued {entryList.Count:N0} {(entryList.Count == 1 ? "file" : "files")} (scan in progress)...");
+				SetStatus(UiStrings.Format("Status_QueuedFiles", entryList.Count, UiStrings.Get(entryList.Count == 1 ? "Status_FileSingular" : "Status_FilePlural")));
 				return;
 			}
 
@@ -188,7 +189,7 @@ namespace MediaPlayer
 
 				if (normalized.Count == 0)
 				{
-					SetStatus("No valid media files selected");
+					SetStatus(UiStrings.Get("Status_NoValidMediaSelected"));
 					ReleaseScanGateIfOpen();
 					_ = DrainPendingPlaylistAddsAsync();
 					return;
@@ -317,11 +318,11 @@ namespace MediaPlayer
 
 							if (upsertFailures > 0)
 							{
-								SetStatus($"Added {addedCount} files{skippedText}; {upsertFailures} failed to save to playlist DB — see logs");
+								SetStatus(UiStrings.Format("Status_AddedFilesFailedDb", addedCount, skippedText, upsertFailures));
 							}
 							else if (addedCount > 0 || skipped > 0)
 							{
-								SetStatus($"Added {addedCount} files{skippedText}");
+								SetStatus(UiStrings.Format("Status_AddedFiles", addedCount, skippedText));
 							}
 						}, "ScanCompleteUi");
 
@@ -356,24 +357,24 @@ namespace MediaPlayer
 				!string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory), _formCts.Token).ConfigureAwait(true);
 			if (!validDir)
 			{
-				SetStatus("Folder not found");
+				SetStatus(UiStrings.Get("Status_FolderNotFound"));
 				return;
 			}
 			var safeDir = await Task.Run(() => PathValidator.IsDirectorySafeToScan(directory), _formCts.Token).ConfigureAwait(true);
 			if (!safeDir)
 			{
-				SetStatus("Directory not safe to scan");
+				SetStatus(UiStrings.Get("Status_DirNotSafe"));
 				return;
 			}
 			_lastScannedDirectory = directory;
 			RequestSaveUserSettings();
 			if (_scanner == null)
 			{
-				SetStatus("Scanner unavailable");
+				SetStatus(UiStrings.Get("MainForm_ScannerUnavailable"));
 				return;
 			}
 
-			SetStatus("Scanning directory...");
+			SetStatus(UiStrings.Get("Status_ScanningDirectory"));
 			// D-18: Queue folder scans (cancelSameKindQueued: false) so adding a second folder never cancels an in-flight scan.
 			_backgroundWork.Enqueue(BackgroundWorkKind.MediaScan, async (progress, ct) =>
 			{
@@ -385,21 +386,21 @@ namespace MediaPlayer
 
 				if (scan.RootUnreadable)
 				{
-					UiHelpers.SafeInvoke(this, () => SetStatus("Folder cannot be read (access denied)"), "ScanRootUnreadable");
+					UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get("Status_FolderAccessDenied")), "ScanRootUnreadable");
 					return;
 				}
 
 				if (scan.Files.Count == 0 && scan.UnreadableDirectories > 0)
 				{
 					UiHelpers.SafeInvoke(this, () =>
-						SetStatus($"No readable media files found ({scan.UnreadableDirectories} unreadable subfolder{(scan.UnreadableDirectories == 1 ? string.Empty : "s")} skipped)"),
+						SetStatus(UiStrings.Format("Status_NoReadableMedia", scan.UnreadableDirectories, UiStrings.Get(scan.UnreadableDirectories == 1 ? "Status_SubfolderSingular" : "Status_SubfolderPlural"))),
 						"ScanEmptyUnreadable");
 					return;
 				}
 
 				if (scan.Files.Count == 0)
 				{
-					UiHelpers.SafeInvoke(this, () => SetStatus("No supported media files found in folder"), "ScanEmpty");
+					UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get("Status_NoSupportedMedia")), "ScanEmpty");
 					return;
 				}
 
@@ -1132,7 +1133,7 @@ namespace MediaPlayer
 		{
 			using var dialog = new OpenFileDialog
 			{
-				Title = "Open Playlist",
+				Title = UiStrings.Get("Dialog_OpenPlaylistTitle"),
 				Filter = PlaylistFiles.OpenDialogFilter
 			};
 			if (dialog.ShowDialog(this) != DialogResult.OK) return;
@@ -1149,18 +1150,18 @@ namespace MediaPlayer
 				{
 					if (showDialogs)
 					{
-						MessageBox.Show(this, $"\"{Path.GetFileName(filePath)}\" does not contain any local media files.",
-							"Open Playlist", MessageBoxButtons.OK, MessageBoxIcon.Information);
+						MessageBox.Show(this, UiStrings.Format("Dialog_OpenPlaylistEmpty", Path.GetFileName(filePath)),
+							UiStrings.Get("Dialog_OpenPlaylistTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
 					}
 					return false;
 				}
 				if (loadResult.Truncated)
 				{
-					var warn = $"\"{Path.GetFileName(filePath)}\" exceeded the {PlaylistFiles.MaxEntries:N0}-entry limit and was truncated to the first {PlaylistFiles.MaxEntries:N0} entries.";
+					var warn = UiStrings.Format("Dialog_OpenPlaylistTruncated", Path.GetFileName(filePath), PlaylistFiles.MaxEntries);
 					SetStatus(warn);
 					if (showDialogs)
 					{
-						MessageBox.Show(this, warn, "Open Playlist — Truncated", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+						MessageBox.Show(this, warn, UiStrings.Get("Dialog_OpenPlaylistTruncatedTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 					}
 				}
 				await ImportPlaylistBookmarksAsync(entries).ConfigureAwait(true);
@@ -1173,8 +1174,8 @@ namespace MediaPlayer
 				Logger.Log(Logger.Level.Warning, $"Load playlist failed: {ex.Message}");
 				if (showDialogs)
 				{
-					MessageBox.Show(this, $"Couldn't open \"{Path.GetFileName(filePath)}\".{Environment.NewLine}{Environment.NewLine}{ex.Message}",
-						"Open Playlist", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+					MessageBox.Show(this, UiStrings.Format("Dialog_OpenPlaylistError", Path.GetFileName(filePath), Environment.NewLine, ex.Message),
+						UiStrings.Get("Dialog_OpenPlaylistTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 				}
 				return false;
 			}
@@ -1215,12 +1216,12 @@ namespace MediaPlayer
 			var snapshot = GetPlaylistSnapshot();
 			if (snapshot.Count == 0)
 			{
-				SetStatus("The playlist is empty; nothing to save.");
+				SetStatus(UiStrings.Get("Status_PlaylistEmptyNothingToSave"));
 				return;
 			}
 			using var dialog = new SaveFileDialog
 			{
-				Title = "Save Playlist",
+				Title = UiStrings.Get("Dialog_SavePlaylistTitle"),
 				Filter = PlaylistFiles.SaveDialogFilter,
 				FileName = "Playlist",
 				AddExtension = true
@@ -1233,9 +1234,8 @@ namespace MediaPlayer
 			{
 				var answer = MessageBox.Show(
 					this,
-					"Include face-analysis metadata tags (subject names and estimated age, gender, or race/ethnicity) in this exported JSON playlist?\n\n" +
-					"Choose No to export standard media metadata only.",
-					"Export Face Metadata",
+					UiStrings.Get("Dialog_ExportFaceMetaPrompt"),
+					UiStrings.Get("Dialog_ExportFaceMetaTitle"),
 					MessageBoxButtons.YesNo,
 					MessageBoxIcon.Question,
 					MessageBoxDefaultButton.Button2);
@@ -1249,7 +1249,7 @@ namespace MediaPlayer
 			var snapshot = GetPlaylistSnapshot();
 			if (snapshot.Count == 0)
 			{
-				SetStatus("The playlist is empty; nothing to save.");
+				SetStatus(UiStrings.Get("Status_PlaylistEmptyNothingToSave"));
 				return;
 			}
 			try
@@ -1282,15 +1282,15 @@ namespace MediaPlayer
 					PlaylistFiles.Save(filePath, snapshot, includeFaceMetadata, bookmarksByPath);
 				}).ConfigureAwait(true);
 				Logger.Log(Logger.Level.Info, $"Playlist saved: {filePath} ({snapshot.Count} items, includeFaceMetadata={includeFaceMetadata})");
-				SetStatus($"Saved {snapshot.Count:N0} items to {Path.GetFileName(filePath)}");
+				SetStatus(UiStrings.Format("Status_SavedPlaylist", snapshot.Count, Path.GetFileName(filePath)));
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
 			{
 				Logger.Log(Logger.Level.Warning, $"Save playlist failed: {ex.Message}");
 				if (showDialogs)
 				{
-					MessageBox.Show(this, $"Couldn't save the playlist.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
-						"Save Playlist", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+					MessageBox.Show(this, UiStrings.Format("Dialog_SavePlaylistError", Environment.NewLine, ex.Message),
+						UiStrings.Get("Dialog_SavePlaylistTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 				}
 				else
 				{
@@ -1356,7 +1356,7 @@ namespace MediaPlayer
 				_playlistView.Items.Remove(item);
 				HighlightCurrentPlayingItem();
 			}, "RemoveSelectedFromPlaylist");
-			SetStatus("Removed from playlist");
+			SetStatus(UiStrings.Get("Status_RemovedFromPlaylist"));
 		}
 	}
 }

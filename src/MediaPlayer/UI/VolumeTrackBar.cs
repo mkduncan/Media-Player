@@ -1,5 +1,6 @@
 using System;
 using System.Windows.Forms;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer
 {
@@ -21,7 +22,7 @@ namespace MediaPlayer
 		}
 
 		public static string FormatAccessibleState(int volumePercent, bool isMuted) =>
-			isMuted ? "Muted" : $"Volume {Math.Clamp(volumePercent, 0, 100)}%";
+			isMuted ? UiStrings.Get("Transport_Muted") : UiStrings.Format("Volume_AccessibleState", Math.Clamp(volumePercent, 0, 100));
 
 		protected override void OnValueChanged(EventArgs e)
 		{

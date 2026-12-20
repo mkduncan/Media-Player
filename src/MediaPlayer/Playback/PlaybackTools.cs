@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer
 {
@@ -146,7 +147,7 @@ namespace MediaPlayer
 		public static string BuildOpenFileDialogFilter()
 		{
 			var patterns = string.Join(";", SupportedExtensions.Select(e => "*" + e));
-			return $"Subtitle Files ({patterns})|{patterns}";
+			return $"{UiStrings.Get("Filter_SubtitleFiles")} ({patterns})|{patterns}";
 		}
 
 		public static bool IsSupportedSubtitleExtension(string? path)

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using MediaPlayer.Resources;
 using Newtonsoft.Json;
 
 namespace MediaPlayer
@@ -48,12 +49,12 @@ namespace MediaPlayer
 		public const long MaxFileBytes = 16L * 1024 * 1024;
 		public const int MaxEntries = 100_000;
 
-		public const string OpenDialogFilter =
-			"Playlists (*.m3u8;*.m3u;*.xspf;*.json)|*.m3u8;*.m3u;*.xspf;*.json|" +
-			"M3U playlist (*.m3u8;*.m3u)|*.m3u8;*.m3u|XSPF playlist (*.xspf)|*.xspf|JSON playlist (*.json)|*.json";
+		public static string OpenDialogFilter =>
+			$"{UiStrings.Get("Filter_PlaylistsAll")} (*.m3u8;*.m3u;*.xspf;*.json)|*.m3u8;*.m3u;*.xspf;*.json|" +
+			$"{UiStrings.Get("Filter_PlaylistM3u")} (*.m3u8;*.m3u)|*.m3u8;*.m3u|{UiStrings.Get("Filter_PlaylistXspf")} (*.xspf)|*.xspf|{UiStrings.Get("Filter_PlaylistJson")} (*.json)|*.json";
 
-		public const string SaveDialogFilter =
-			"M3U8 playlist, UTF-8 (*.m3u8)|*.m3u8|M3U playlist (*.m3u)|*.m3u|XSPF playlist (*.xspf)|*.xspf|JSON playlist (*.json)|*.json";
+		public static string SaveDialogFilter =>
+			$"{UiStrings.Get("Filter_PlaylistM3u8")} (*.m3u8)|*.m3u8|{UiStrings.Get("Filter_PlaylistM3u")} (*.m3u)|*.m3u|{UiStrings.Get("Filter_PlaylistXspf")} (*.xspf)|*.xspf|{UiStrings.Get("Filter_PlaylistJson")} (*.json)|*.json";
 
 		private static readonly XNamespace XspfNamespace = "http://xspf.org/ns/0/";
 		internal const string MediaPlayerXspfExtensionApp = "https://github.com/mkduncan/Media-Player/ns/xspf/1";

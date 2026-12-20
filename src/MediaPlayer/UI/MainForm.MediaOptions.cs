@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer
 {
@@ -38,7 +39,7 @@ namespace MediaPlayer
 					}
 				}
 
-				SetStatus($"Audio normalization: {VlcMediaOptions.DescribeAudioNormalization(mode)}");
+				SetStatus(UiStrings.Format("Status_AudioNorm", VlcMediaOptions.DescribeAudioNormalization(mode)));
 				SyncMenuCheckedStates();
 				RequestSaveUserSettings();
 			});
@@ -56,7 +57,7 @@ namespace MediaPlayer
 
 				_videoRotation = rotation;
 				await ReloadCurrentMediaAsync();
-				SetStatus($"Rotation: {DescribeRotation(rotation)}");
+				SetStatus(UiStrings.Format("Status_Rotation", DescribeRotation(rotation)));
 				SyncMenuCheckedStates();
 				RequestSaveUserSettings();
 			});

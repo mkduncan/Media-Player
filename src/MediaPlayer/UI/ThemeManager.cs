@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Threading;
 using System.Windows.Forms;
+using MediaPlayer.Resources;
 using Microsoft.Win32;
 
 namespace MediaPlayer
@@ -157,11 +158,11 @@ namespace MediaPlayer
 		/// <summary>Name shown in View > Theme. The enum names are persisted in settings, so they stay put.</summary>
 		public static string DisplayName(UITheme theme) => theme switch
 		{
-			UITheme.ModernDark => "Dark",
-			UITheme.LightMinimal => "Light",
-			UITheme.Cyberpunk => "Cyberpunk",
-			UITheme.Retro => "Retro",
-			UITheme.GlassMorphism => "Frost",
+			UITheme.ModernDark => UiStrings.Get("Theme_Dark"),
+			UITheme.LightMinimal => UiStrings.Get("Theme_Light"),
+			UITheme.Cyberpunk => UiStrings.Get("Theme_Cyberpunk"),
+			UITheme.Retro => UiStrings.Get("Theme_Retro"),
+			UITheme.GlassMorphism => UiStrings.Get("Theme_Frost"),
 			_ => theme.ToString()
 		};
 

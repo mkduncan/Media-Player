@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using LibVLCSharp.Shared;
 using MediaPlayer.FaceAnalysis;
+using MediaPlayer.Resources;
 using VlcMediaPlayer = LibVLCSharp.Shared.MediaPlayer;
 
 namespace MediaPlayer
@@ -61,24 +62,7 @@ namespace MediaPlayer
 		internal BackgroundWorkCoordinator BackgroundWorkForTests => _backgroundWork;
 
 		internal static string BuildFaceConsentNoticeText() =>
-			"Optional on-device face analysis can detect faces, compute numeric face identity embeddings, " +
-			"and optionally estimate age, gender, and race/ethnicity.\n\n" +
-			"Storage & Privacy:\n" +
-			"• All inference runs locally on this device; no frames or embeddings are uploaded.\n" +
-			"• Embeddings are encrypted at rest for your Windows user account (DPAPI) in playlist.db; " +
-			"subject names and attribute tags are stored locally under %LocalAppData%\\MediaPlayer\\.\n" +
-			"• You can erase stored face data at any time via Tools > Clear Face Data... " +
-			"(overwriting freed database pages and truncating the WAL; manually exported JSON playlists and CSV files are not modified).\n\n" +
-			"Model Downloads & Licences:\n" +
-			"• Models are downloaded on demand and verified by SHA-256.\n" +
-			"• OpenCV YuNet (MIT) and OpenCV SFace (Apache-2.0) are permissively licensed.\n" +
-			"• Optional InsightFace buffalo_l models are restricted to non-commercial research use; " +
-			"FairFace has no published upstream licence.\n\n" +
-			"Legal Responsibility:\n" +
-			"Inferring demographic attributes such as race or ethnicity from faces is restricted or regulated " +
-			"in some jurisdictions (including EU AI Act Article 5(1)(g) and Illinois BIPA). " +
-			"You are responsible for ensuring lawful use.\n\n" +
-			"Do you consent to enabling local face analysis and downloading the required verified ONNX models?";
+			UiStrings.Get("Face_ConsentNotice");
 
 		internal bool EnsureFaceAnalysisConsent(string actionDescription)
 		{
@@ -95,7 +79,7 @@ namespace MediaPlayer
 				var result = MessageBox.Show(
 					this,
 					message,
-					$"Face Analysis Notice — {actionDescription}",
+					UiStrings.Format("Face_ConsentTitle", actionDescription),
 					MessageBoxButtons.YesNo,
 					MessageBoxIcon.Information,
 					MessageBoxDefaultButton.Button2);
@@ -104,7 +88,7 @@ namespace MediaPlayer
 
 			if (!accepted)
 			{
-				SetStatus("Face analysis cancelled (consent not granted)");
+				SetStatus(UiStrings.Get("Face_CancelledNoConsent"));
 				return false;
 			}
 
@@ -183,12 +167,12 @@ namespace MediaPlayer
 
 					_faceAnalysisSummaryBar.Visible = false;
 				}, "FaceAnalysisDisable");
-				SetStatus("Face detection disabled");
+				SetStatus(UiStrings.Get("Face_Disabled"));
 				return;
 			}
 
 			_faceAnalysisSummaryBar.Visible = true;
-			SetStatus("Face detection enabled; preparing models…");
+			SetStatus(UiStrings.Get("Face_EnabledPreparing"));
 			EnsureFaceModelsAndStartLoop();
 		}
 
@@ -208,11 +192,11 @@ namespace MediaPlayer
 			{
 				_facialAnalyzer?.UnloadGenderAgeModel();
 				_faceTrackAssigner?.Reset();
-				SetStatus("Age and gender estimation disabled");
+				SetStatus(UiStrings.Get("Face_AgeGenderDisabled"));
 				return;
 			}
 
-			SetStatus("Age and gender estimation enabled");
+			SetStatus(UiStrings.Get("Face_AgeGenderEnabled"));
 			if (_faceAnalysisEnabled && (_facialAnalyzer == null || !_facialAnalyzer.HasGenderAgeModel))
 			{
 				EnsureFaceModelsAndStartLoop();
@@ -235,11 +219,11 @@ namespace MediaPlayer
 			{
 				_facialAnalyzer?.UnloadEthnicityModel();
 				_faceTrackAssigner?.Reset();
-				SetStatus("Race/ethnicity estimation disabled");
+				SetStatus(UiStrings.Get("Face_RaceDisabled"));
 				return;
 			}
 
-			SetStatus("Race/ethnicity estimation enabled");
+			SetStatus(UiStrings.Get("Face_RaceEnabled"));
 			if (_faceAnalysisEnabled && (_facialAnalyzer == null || !_facialAnalyzer.HasEthnicityModel))
 			{
 				EnsureFaceModelsAndStartLoop();
@@ -260,11 +244,11 @@ namespace MediaPlayer
 
 			if (!_faceAnalysisAutoScanPlaylist)
 			{
-				SetStatus("Automatic playlist face scanning disabled");
+				SetStatus(UiStrings.Get("Face_AutoScanDisabled"));
 				return;
 			}
 
-			SetStatus("Automatic playlist face scanning enabled (already-scanned videos will be skipped)");
+			SetStatus(UiStrings.Get("Face_AutoScanEnabled"));
 			if (GetPlaylistSnapshot().Count > 0 && !_backgroundWork.IsBusy(BackgroundWorkKind.FaceScan))
 			{
 				StartPlaylistFaceScan(triggeredAutomatically: true);
@@ -277,8 +261,8 @@ namespace MediaPlayer
 			_faceAnalysisLinkAcrossVideosMenuItem.Checked = _faceAnalysisLinkAcrossVideos;
 			RequestSaveUserSettings();
 			SetStatus(_faceAnalysisLinkAcrossVideos
-				? "Cross-video face subject linking enabled (opt-in)"
-				: "Cross-video face subject linking disabled (subjects scoped per video)");
+				? UiStrings.Get("Face_LinkEnabled")
+				: UiStrings.Get("Face_LinkDisabled"));
 		}
 
 		internal Task RefreshVideosAfterSubjectEditForTestsAsync(PlaylistDatabase db, IReadOnlyList<string> paths)
@@ -294,7 +278,7 @@ namespace MediaPlayer
 		{
 			if (_playlistDatabase == null)
 			{
-				SetStatus("Playlist database is not ready yet");
+				SetStatus(UiStrings.Get("Face_DbNotReady"));
 				return;
 			}
 
@@ -347,11 +331,8 @@ namespace MediaPlayer
 			{
 				var confirm = MessageBox.Show(
 					this,
-					"Permanently erase all stored face subjects, custom names, encrypted embeddings, face metadata, " +
-					"quarantined corrupt database copies, and temporary snapshots from this device?\n\n" +
-					"Your video files, playlists, and non-face media metadata will not be touched.\n" +
-					"Note: Any playlists or CSV files you previously exported are not modified by this action.",
-					"Clear Face Data",
+					UiStrings.Get("Face_ClearConfirmPrompt"),
+					UiStrings.Get("Face_ClearConfirmTitle"),
 					MessageBoxButtons.YesNo,
 					MessageBoxIcon.Warning,
 					MessageBoxDefaultButton.Button2);
@@ -361,19 +342,19 @@ namespace MediaPlayer
 				}
 			}
 
-			SetStatus("Erasing all stored face data…");
+			SetStatus(UiStrings.Get("Face_Erasing"));
 			var (cleanedVideos, errors) = await ClearAllFaceDataCoreAsync().ConfigureAwait(false);
 
 			if (errors.Count > 0)
 			{
-				var summary = $"Clear Face Data completed with {errors.Count} error(s): {errors[0]}";
+				var summary = UiStrings.Format("Face_ClearErrorSummary", errors.Count, errors[0]);
 				await FinishPlaylistFaceScanUiAsync(summary, rowsChanged: cleanedVideos > 0).ConfigureAwait(false);
 				if (confirmPrompt)
 				{
 					UiHelpers.SafeInvoke(this, () => MessageBox.Show(
 						this,
-						$"Some face data could not be erased:{Environment.NewLine}{Environment.NewLine}{string.Join(Environment.NewLine, errors)}",
-						"Clear Face Data — Error",
+						UiStrings.Format("Face_ClearErrorBody", Environment.NewLine, string.Join(Environment.NewLine, errors)),
+						UiStrings.Get("Face_ClearErrorTitle"),
 						MessageBoxButtons.OK,
 						MessageBoxIcon.Error), "ClearFaceDataError");
 				}
@@ -381,7 +362,7 @@ namespace MediaPlayer
 			}
 
 			await FinishPlaylistFaceScanUiAsync(
-				$"Erased all stored face data ({cleanedVideos} {(cleanedVideos == 1 ? "video" : "videos")} cleaned)",
+				UiStrings.Format("Face_ClearDone", cleanedVideos, UiStrings.Get(cleanedVideos == 1 ? "Face_VideoSingular" : "Face_VideoPlural")),
 				rowsChanged: cleanedVideos > 0).ConfigureAwait(false);
 		}
 
@@ -506,7 +487,7 @@ namespace MediaPlayer
 			{
 				if (!triggeredAutomatically)
 				{
-					SetStatus("The playlist is empty; nothing to scan for faces");
+					SetStatus(UiStrings.Get("Face_PlaylistEmpty"));
 				}
 				return;
 			}
@@ -515,7 +496,7 @@ namespace MediaPlayer
 			{
 				if (!triggeredAutomatically)
 				{
-					SetStatus("A playlist face scan is already in progress");
+					SetStatus(UiStrings.Get("Face_ScanAlreadyRunning"));
 				}
 				return;
 			}
@@ -529,7 +510,7 @@ namespace MediaPlayer
 				DetectorModelName: FaceOnnxModelManager.GetPreferredCachedDetectorFileName(),
 				RecognitionModelName: FaceOnnxModelManager.GetPreferredCachedRecognitionFileName());
 
-			SetStatus($"Preparing playlist face scan ({options.DescribeEnabledModules()})…");
+			SetStatus(UiStrings.Format("Face_PreparingScan", options.DescribeEnabledModules()));
 
 			_backgroundWork.Enqueue(BackgroundWorkKind.FaceScan, async (progress, ct) =>
 			{
@@ -660,13 +641,13 @@ namespace MediaPlayer
 
 					if (!batchAnalyzer.HasWorkingDetector)
 					{
-						UiHelpers.SafeInvoke(this, () => SetStatus("Playlist face scan: face detector model could not be loaded (see log)"), "FaceScanNoDetector");
+						UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get("Face_NoDetectorModel")), "FaceScanNoDetector");
 						return;
 					}
 
 					if (!batchAnalyzer.HasRecognitionModel)
 					{
-						UiHelpers.SafeInvoke(this, () => SetStatus("Playlist face scan: face recognition model could not be loaded (see log)"), "FaceScanNoRecognition");
+						UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get("Face_NoRecognitionModel")), "FaceScanNoRecognition");
 						return;
 					}
 
@@ -719,17 +700,17 @@ namespace MediaPlayer
 				catch (OperationCanceledException)
 				{
 					await FlushScanRowUpdatesAsync().ConfigureAwait(false);
-					UiHelpers.SafeInvoke(this, () => SetStatus("Playlist face scan cancelled"), "FaceScanCancelled");
+					UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get("Face_ScanCancelled")), "FaceScanCancelled");
 					throw;
 				}
 				catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or FileNotFoundException)
 				{
-					UiHelpers.SafeInvoke(this, () => SetStatus("Playlist face scan requires FFmpeg on PATH to sample video frames"), "FaceScanNoFfmpeg");
+					UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get("Face_ScanRequiresFfmpeg")), "FaceScanNoFfmpeg");
 				}
 				catch (Exception ex)
 				{
 					Logger.Log(Logger.Level.Warning, $"Playlist face scan failed: {ex.Message}");
-					UiHelpers.SafeInvoke(this, () => SetStatus($"Playlist face scan failed: {ex.Message}"), "FaceScanFailed");
+					UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Format("Face_ScanFailed", ex.Message)), "FaceScanFailed");
 				}
 				finally
 				{
@@ -936,11 +917,11 @@ namespace MediaPlayer
 				if (warnings.Count > 0)
 				{
 					RequestSaveUserSettings();
-					SetStatus($"Face detection ready ({string.Join("; ", warnings)} — see log)");
+					SetStatus(UiStrings.Format("Face_ReadyWithWarnings", string.Join("; ", warnings)));
 				}
 				else
 				{
-					SetStatus("Face detection ready");
+					SetStatus(UiStrings.Get("Face_Ready"));
 				}
 				EnsureOverlayFormCreated();
 				bool show = _faceAnalysisEnabled && _faceAnalysisShowBoxes;
@@ -1482,7 +1463,7 @@ namespace MediaPlayer
 
 				if (_faceAnalysisSummaryLabel != null)
 				{
-					_faceAnalysisSummaryLabel.Text = "No faces detected";
+					_faceAnalysisSummaryLabel.Text = UiStrings.Get("FaceSummary_NoFaces");
 				}
 			}, "FaceAnalysisStopUi");
 		}

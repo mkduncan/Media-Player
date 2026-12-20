@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using MediaPlayer.Resources;
 using Microsoft.Win32;
 
 namespace MediaPlayer
@@ -86,12 +87,13 @@ namespace MediaPlayer
 
 		private void InitializeComponent()
 		{
-			Text = "Manage Bookmarks";
-			AccessibleName = "Manage Bookmarks";
+			var title = UiStrings.Get("Bookmarks_Title");
+			Text = title;
+			AccessibleName = title;
 			Icon = AppIcon.Get();
 			HandleCreated += (_, __) => WindowTheming.ApplyTitleBar(this, _theme);
-			Size = new Size(640, 400);
-			MinimumSize = new Size(520, 320);
+			Size = new Size(720, 420);
+			MinimumSize = new Size(560, 320);
 			StartPosition = FormStartPosition.CenterParent;
 			KeyPreview = true;
 
@@ -103,105 +105,131 @@ namespace MediaPlayer
 				MultiSelect = false,
 				HideSelection = false,
 				BorderStyle = BorderStyle.FixedSingle,
-				AccessibleName = "Bookmarks list",
+				AccessibleName = UiStrings.Get("Bookmarks_ListAcc"),
 				TabStop = true
 			};
-			_listView.Columns.Add("Time", 100);
-			_listView.Columns.Add("Name", 480);
+			_listView.Columns.Add(UiStrings.Get("Bookmarks_ColTime"), 100);
+			_listView.Columns.Add(UiStrings.Get("Bookmarks_ColName"), 560);
 			_listView.SelectedIndexChanged += (_, __) => UpdateActionStates();
 			_listView.ItemActivate += async (_, __) => await JumpSelectedAsync();
 
-			var bottomPanel = new Panel
+			var bottomPanel = new TableLayoutPanel
 			{
 				Dock = DockStyle.Bottom,
-				Height = 86,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				ColumnCount = 1,
+				RowCount = 2,
 				Padding = new Padding(12, 8, 12, 8)
+			};
+			bottomPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+			bottomPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+			bottomPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+			var actionRow = new FlowLayoutPanel
+			{
+				Dock = DockStyle.Fill,
+				FlowDirection = FlowDirection.LeftToRight,
+				WrapContents = true,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				Margin = Padding.Empty
 			};
 
 			var nameLabel = new Label
 			{
-				Text = "Bookmark &name:",
+				Text = UiStrings.Get("Bookmarks_NameLabel"),
 				AutoSize = true,
-				Location = new Point(12, 14),
-				AccessibleName = "Bookmark name label"
+				Anchor = AnchorStyles.Left,
+				Margin = new Padding(0, 5, 6, 3),
+				AccessibleName = UiStrings.Get("Bookmarks_NameLabelAcc")
 			};
 
 			_nameTextBox = new TextBox
 			{
-				Location = new Point(118, 11),
 				Width = 210,
 				MaxLength = BookmarkHelper.MaxNameLength,
-				PlaceholderText = "Enter a bookmark name...",
-				AccessibleName = "Bookmark name",
+				PlaceholderText = UiStrings.Get("Bookmarks_NamePlaceholder"),
+				AccessibleName = UiStrings.Get("Bookmarks_NameAcc"),
+				Margin = new Padding(0, 2, 8, 2),
 				TabStop = true
 			};
 
 			_jumpButton = new Button
 			{
-				Text = "&Jump",
-				Location = new Point(336, 10),
-				Width = 66,
-				Height = 26,
+				Text = UiStrings.Get("Common_JumpMnemonic"),
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				MinimumSize = new Size(68, 26),
+				Padding = new Padding(8, 0, 8, 0),
 				Enabled = false,
-				AccessibleName = "Jump to selected bookmark",
+				AccessibleName = UiStrings.Get("Bookmarks_JumpAcc"),
+				Margin = new Padding(0, 1, 6, 1),
 				TabStop = true
 			};
 			_jumpButton.Click += async (_, __) => await JumpSelectedAsync();
 
 			_renameButton = new Button
 			{
-				Text = "&Rename",
-				Location = new Point(408, 10),
-				Width = 72,
-				Height = 26,
+				Text = UiStrings.Get("Common_RenameMnemonic"),
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				MinimumSize = new Size(74, 26),
+				Padding = new Padding(8, 0, 8, 0),
 				Enabled = false,
-				AccessibleName = "Rename selected bookmark",
+				AccessibleName = UiStrings.Get("Bookmarks_RenameAcc"),
+				Margin = new Padding(0, 1, 6, 1),
 				TabStop = true
 			};
 			_renameButton.Click += async (_, __) => await RenameSelectedAsync();
 
 			_deleteButton = new Button
 			{
-				Text = "&Delete",
-				Location = new Point(486, 10),
-				Width = 66,
-				Height = 26,
+				Text = UiStrings.Get("Common_DeleteMnemonic"),
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				MinimumSize = new Size(68, 26),
+				Padding = new Padding(8, 0, 8, 0),
 				Enabled = false,
-				AccessibleName = "Delete selected bookmark",
+				AccessibleName = UiStrings.Get("Bookmarks_DeleteAcc"),
+				Margin = new Padding(0, 1, 6, 1),
 				TabStop = true
 			};
 			_deleteButton.Click += async (_, __) => await DeleteSelectedAsync();
 
 			_closeButton = new Button
 			{
-				Text = "&Close",
+				Text = UiStrings.Get("Common_CloseMnemonic"),
 				DialogResult = DialogResult.Cancel,
-				Location = new Point(558, 10),
-				Width = 60,
-				Height = 26,
-				AccessibleName = "Close",
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				MinimumSize = new Size(64, 26),
+				Padding = new Padding(8, 0, 8, 0),
+				AccessibleName = UiStrings.Get("Common_Close"),
+				Margin = new Padding(0, 1, 0, 1),
 				TabStop = true
 			};
 			_closeButton.Click += (_, __) => Close();
 
 			_statusLabel = new Label
 			{
-				Location = new Point(12, 50),
 				AutoSize = true,
-				Text = "Loading bookmarks...",
-				AccessibleName = "Bookmarks status"
+				Margin = new Padding(0, 6, 0, 2),
+				Text = UiStrings.Get("Bookmarks_Loading"),
+				AccessibleName = UiStrings.Get("Bookmarks_StatusAcc")
 			};
 
-			bottomPanel.Controls.AddRange(new Control[]
+			actionRow.Controls.AddRange(new Control[]
 			{
 				nameLabel,
 				_nameTextBox,
 				_jumpButton,
 				_renameButton,
 				_deleteButton,
-				_closeButton,
-				_statusLabel
+				_closeButton
 			});
+			bottomPanel.Controls.Add(actionRow, 0, 0);
+			bottomPanel.Controls.Add(_statusLabel, 0, 1);
 
 			Controls.Add(_listView);
 			Controls.Add(bottomPanel);
@@ -264,8 +292,8 @@ namespace MediaPlayer
 				_listView.EndUpdate();
 			}
 			_statusLabel.Text = _bookmarks.Count == 0
-				? "No bookmarks saved for this video."
-				: $"{_bookmarks.Count} {(_bookmarks.Count == 1 ? "bookmark" : "bookmarks")} saved.";
+				? UiStrings.Get("Bookmarks_NoneSaved")
+				: UiStrings.Format("Bookmarks_CountSaved", _bookmarks.Count, UiStrings.Get(_bookmarks.Count == 1 ? "Bookmarks_Singular" : "Bookmarks_Plural"));
 			UpdateActionStates();
 		}
 
@@ -290,7 +318,7 @@ namespace MediaPlayer
 			var selected = GetSelectedBookmark();
 			if (selected == null) return;
 			await _onJump(selected);
-			_statusLabel.Text = $"Jumped to {selected.Name} ({VideoFileInfo.FormatTime(selected.PositionMs)}).";
+			_statusLabel.Text = UiStrings.Format("Bookmarks_JumpedTo", selected.Name, VideoFileInfo.FormatTime(selected.PositionMs));
 		}
 
 		internal async Task RenameSelectedAsync()
@@ -301,7 +329,7 @@ namespace MediaPlayer
 			{
 				_onBookmarksChanged?.Invoke();
 				await ReloadBookmarksAsync();
-				_statusLabel.Text = "Bookmark renamed.";
+				_statusLabel.Text = UiStrings.Get("Bookmarks_Renamed");
 			}
 		}
 
@@ -313,43 +341,44 @@ namespace MediaPlayer
 			{
 				_onBookmarksChanged?.Invoke();
 				await ReloadBookmarksAsync();
-				_statusLabel.Text = "Bookmark deleted.";
+				_statusLabel.Text = UiStrings.Get("Bookmarks_Deleted");
 			}
 		}
 
 		internal static string? PromptBookmarkName(IWin32Window owner, string defaultName, ThemeColors theme)
 		{
+			var addTitle = UiStrings.Get("Bookmarks_AddTitle");
 			using var dlg = new Form
 			{
-				Text = "Add Bookmark",
-				AccessibleName = "Add Bookmark",
+				Text = addTitle,
+				AccessibleName = addTitle,
 				FormBorderStyle = FormBorderStyle.FixedDialog,
 				MaximizeBox = false,
 				MinimizeBox = false,
 				ShowInTaskbar = false,
 				StartPosition = FormStartPosition.CenterParent,
-				ClientSize = new Size(380, 112),
+				ClientSize = new Size(400, 120),
 				BackColor = theme.Background,
 				ForeColor = theme.Foreground,
-				KeyPreview = true
+				KeyPreview = true,
+				Padding = new Padding(12)
 			};
 			WindowTheming.ApplyTitleBar(dlg, theme);
 
 			var label = new Label
 			{
-				Text = "Bookmark &name:",
-				Location = new Point(14, 14),
+				Text = UiStrings.Get("Bookmarks_NameLabel"),
+				Dock = DockStyle.Top,
 				AutoSize = true,
 				BackColor = theme.Background,
 				ForeColor = theme.Foreground
 			};
 			var box = new TextBox
 			{
-				Location = new Point(14, 36),
-				Width = 352,
+				Dock = DockStyle.Top,
 				MaxLength = BookmarkHelper.MaxNameLength,
 				Text = defaultName,
-				AccessibleName = "Bookmark name",
+				AccessibleName = UiStrings.Get("Bookmarks_NameAcc"),
 				BackColor = theme.InputBackground,
 				ForeColor = theme.Foreground,
 				TabStop = true
@@ -357,34 +386,51 @@ namespace MediaPlayer
 			var border = theme.IsHighContrast
 				? theme.Border
 				: ThemeManager.Blend(theme.ControlBackground, theme.Foreground, 0.25f);
+			var btnRow = new FlowLayoutPanel
+			{
+				Dock = DockStyle.Bottom,
+				FlowDirection = FlowDirection.RightToLeft,
+				WrapContents = false,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink
+			};
 			var ok = new Button
 			{
-				Text = "&OK",
+				Text = UiStrings.Get("Common_OKMnemonic"),
 				DialogResult = DialogResult.OK,
-				Location = new Point(198, 72),
-				Size = new Size(80, 26),
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				MinimumSize = new Size(80, 26),
+				Padding = new Padding(8, 0, 8, 0),
 				FlatStyle = FlatStyle.Flat,
 				BackColor = theme.ControlBackground,
 				ForeColor = theme.ButtonForeground,
-				AccessibleName = "OK",
+				AccessibleName = UiStrings.Get("Common_OK"),
+				Margin = new Padding(8, 0, 0, 0),
 				TabStop = true
 			};
 			ok.FlatAppearance.BorderColor = border;
 			var cancel = new Button
 			{
-				Text = "&Cancel",
+				Text = UiStrings.Get("Common_CancelMnemonic"),
 				DialogResult = DialogResult.Cancel,
-				Location = new Point(286, 72),
-				Size = new Size(80, 26),
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				MinimumSize = new Size(80, 26),
+				Padding = new Padding(8, 0, 8, 0),
 				FlatStyle = FlatStyle.Flat,
 				BackColor = theme.ControlBackground,
 				ForeColor = theme.ButtonForeground,
-				AccessibleName = "Cancel",
+				AccessibleName = UiStrings.Get("Common_Cancel"),
 				TabStop = true
 			};
 			cancel.FlatAppearance.BorderColor = border;
+			btnRow.Controls.Add(cancel);
+			btnRow.Controls.Add(ok);
 
-			dlg.Controls.AddRange(new Control[] { label, box, ok, cancel });
+			dlg.Controls.Add(btnRow);
+			dlg.Controls.Add(box);
+			dlg.Controls.Add(label);
 			dlg.AcceptButton = ok;
 			dlg.CancelButton = cancel;
 			dlg.Shown += (_, __) => { box.Focus(); box.SelectAll(); };

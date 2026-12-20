@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data;
 using Microsoft.Data.Sqlite;
+using MediaPlayer.Resources;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -480,7 +481,7 @@ namespace MediaPlayer
 				_connection = null;
 				QuarantineCorruptFiles(_dbPath);
 				OpenAndInitializeDatabase(isNetwork);
-				var notice = $"Disk cache database was corrupted and recreated ({Path.GetFileName(_dbPath)})";
+				var notice = UiStrings.Format("Db_DiskCacheQuarantined", Path.GetFileName(_dbPath));
 				StartupQuarantineNotice = notice;
 				DatabaseQuarantined?.Invoke(notice);
 				AnyDatabaseQuarantined?.Invoke(notice);
@@ -1310,7 +1311,7 @@ namespace MediaPlayer
 						_connection = null;
 						QuarantineCorruptFiles(_dbPath);
 						OpenAndInitializeDatabase(_isNetwork);
-						var notice = $"Disk cache database was corrupted and recreated ({Path.GetFileName(_dbPath)})";
+						var notice = UiStrings.Format("Db_DiskCacheQuarantined", Path.GetFileName(_dbPath));
 						DatabaseQuarantined?.Invoke(notice);
 						AnyDatabaseQuarantined?.Invoke(notice);
 					}

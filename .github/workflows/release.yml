@@ -319,6 +319,15 @@ jobs:
               throw "Expected release asset missing from publish output: $requiredPath"
             }
           }
+          foreach ($forbidden in @(
+            'artifacts/publish/win-x64/qps-ploc',
+            'src/MediaPlayer/bin/Release/net10.0-windows10.0.17763.0/win-x64/qps-ploc',
+            'src/MediaPlayer/obj/Release/net10.0-windows10.0.17763.0/win-x64/qps-ploc'
+          )) {
+            if (Test-Path $forbidden) {
+              throw "Release publish must not include qps-ploc pseudo-locale resources ($forbidden)."
+            }
+          }
 
           $zipName = "MediaPlayer-$version-win-x64.zip"
           if (Test-Path $zipName) { Remove-Item $zipName -Force }
@@ -338,17 +347,32 @@ jobs:
             --filter "FullyQualifiedName~BuiltExecutable_StartsReachesReadyAndShutsDownCleanly"
           if ($LASTEXITCODE -ne 0) { throw "Published executable smoke test failed." }
 
+          $pseudoDir = Join-Path $PWD 'artifacts/publish/win-x64-pseudo'
+          if (Test-Path $pseudoDir) { Remove-Item $pseudoDir -Recurse -Force }
+          dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64 -p:Version=$version -p:PseudoLocale=true "-p:PublishDir=$pseudoDir/"
+          if ($LASTEXITCODE -ne 0) { throw "Pseudo-locale publish failed with exit code $LASTEXITCODE." }
+          $satDll = 'src/MediaPlayer/bin/Release/net10.0-windows10.0.17763.0/win-x64/qps-ploc/MediaPlayer.resources.dll'
+          if (-not (Test-Path $satDll)) {
+            throw "Pseudo-locale satellite assembly missing at $satDll."
+          }
+          $pseudoExe = Join-Path $pseudoDir 'MediaPlayer.exe'
+          if (-not (Test-Path $pseudoExe)) {
+            throw "Pseudo-locale single-file executable missing at $pseudoExe."
+          }
+
       - name: Clean-profile UI Automation check (extracted release zip)
         if: github.event_name == 'push'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $extractedExe = (Resolve-Path 'artifacts/extracted-release/MediaPlayer.exe').Path
+          $pseudoExe = (Resolve-Path 'artifacts/publish/win-x64-pseudo/MediaPlayer.exe').Path
           try {
-            powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $extractedExe -LogFile artifacts/uia-release.log
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $extractedExe -PseudoLocaleExePath $pseudoExe -LogFile artifacts/uia-release.log
           }
           finally {
             if (Test-Path 'artifacts/extracted-release') { Remove-Item 'artifacts/extracted-release' -Recurse -Force -ErrorAction SilentlyContinue }
+            if (Test-Path 'artifacts/publish/win-x64-pseudo') { Remove-Item 'artifacts/publish/win-x64-pseudo' -Recurse -Force -ErrorAction SilentlyContinue }
           }
 
       - name: Attest build provenance
