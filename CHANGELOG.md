@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-20
+
+Feature release adding keyboard playlist column reordering, a screen-reader accessible volume slider, extra local subtitle folders, version 2 multi-sample content fingerprints (`playlist.db` schema `8`), and translation-ready `.resx` resources verified with a test-only `qps-ploc` pseudo-locale build. Adds no dependencies and ships no machine translations.
+
 ### Added
 - **Translation-ready `.resx` resources and pseudo-locale test build (`Resources/Strings.resx`, `Resources/UiStrings.cs`, `Resources/PseudoLocalizer.cs`, `tools/New-PseudoLocaleResx.ps1`, `MediaPlayer.csproj`, `tools/Test-CleanProfileUia.ps1`):**
   - Moved all user-visible strings (menus, controls, status messages, dialogs, column headers, tooltips, `AccessibleName`s, and all 40 `Keyboard Shortcuts` entries) to neutral `en-US` `.resx` resources (`MediaPlayer.Resources.Strings`). No machine translations ship in release builds (normal publishes enforce zero `qps-ploc` output).
