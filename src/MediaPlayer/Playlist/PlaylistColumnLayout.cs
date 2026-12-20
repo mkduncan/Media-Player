@@ -157,6 +157,20 @@ namespace MediaPlayer
 			_displayOrder.Insert(Math.Min(insertAt, _displayOrder.Count), specIndex);
 		}
 
+		public bool MoveColumnByKey(string key, int delta, bool extended)
+		{
+			if (string.IsNullOrWhiteSpace(key) || delta == 0) return false;
+			var specIndex = PlaylistColumns.IndexOfKey(key, extended);
+			if (specIndex < 0) return false;
+			var oldDisplayIndex = DisplayIndexFromSpec(specIndex, extended);
+			if (oldDisplayIndex < 0) return false;
+			var visibleCount = GetVisibleSpecIndices(extended).Count;
+			var newDisplayIndex = oldDisplayIndex + delta;
+			if (newDisplayIndex < 0 || newDisplayIndex >= visibleCount) return false;
+			MoveDisplayIndex(oldDisplayIndex, newDisplayIndex, extended);
+			return true;
+		}
+
 		public void HideColumn(string key) => _hiddenKeys.Add(key);
 
 		public void ShowColumn(string key) => _hiddenKeys.Remove(key);

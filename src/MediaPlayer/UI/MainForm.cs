@@ -1637,12 +1637,42 @@ namespace MediaPlayer
 		internal void SimulateColumnWidthChangedForTests(int columnIndex) =>
 			OnPlaylistColumnWidthChanged(_playlistView, new ColumnWidthChangedEventArgs(columnIndex));
 
+		internal bool SimulateProcessCmdKeyForTests(Keys keyData)
+		{
+			var msg = default(Message);
+			return ProcessCmdKey(ref msg, keyData);
+		}
+
+		protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+		{
+			if (IsReady && !UiInputFocus.ShouldDeferToFocusedEditor(ActiveControl))
+			{
+				if (keyData == (Keys.Control | Keys.Shift | Keys.Left))
+				{
+					MoveActivePlaylistColumn(-1);
+					return true;
+				}
+				if (keyData == (Keys.Control | Keys.Shift | Keys.Right))
+				{
+					MoveActivePlaylistColumn(1);
+					return true;
+				}
+			}
+			return base.ProcessCmdKey(ref msg, keyData);
+		}
+
 		private void OnPlaylistColumnReordered(object? sender, ColumnReorderedEventArgs e)
 		{
 			if (e.OldDisplayIndex < 0 || e.NewDisplayIndex < 0 || e.OldDisplayIndex == e.NewDisplayIndex) return;
 			// The layout model owns column order. Cancel the native header move and rebuild the columns from
 			// the model, so column indices, display order, and row data can never drift apart.
 			e.Cancel = true;
+			var movedSpecIdx = _columnLayout.SpecIndexFromDisplay(e.OldDisplayIndex, _showExtendedPlaylistColumns);
+			var specs = PlaylistColumns.GetSpecs(_showExtendedPlaylistColumns);
+			if (movedSpecIdx >= 0 && movedSpecIdx < specs.Count)
+			{
+				_activeReorderColumnKey = specs[movedSpecIdx].Key;
+			}
 			_columnLayout.MoveDisplayIndex(e.OldDisplayIndex, e.NewDisplayIndex, _showExtendedPlaylistColumns);
 			BeginInvoke(() =>
 			{

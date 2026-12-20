@@ -51,7 +51,7 @@ A keyboard-friendly Windows (x64) desktop video player and media library browser
 - Persistent playlist restoration from `playlist.db` at startup, kept in sync when adding files, removing entries (`Delete`), or clearing the playlist (**File > Clear Playlist...** — clearing or replacing the playlist never deletes stored face subjects; use **Tools > Clear Face Data...** for face-data deletion).
 - Open and save **M3U**, **M3U8**, **XSPF**, and **JSON** playlists with local-only path validation (rejecting UNC, `file://host`, device, and extended paths), atomic writes, 16 MB / 100,000-entry limits with truncation reporting, privacy-preserving JSON export (`face_*` metadata omitted unless opted in), and portable bookmark export/import (in **JSON** and in **XSPF** `<extension>` elements under `https://github.com/mkduncan/Media-Player/ns/xspf/1`, keyed by content fingerprint and verified backward-compatible with `v1.9.0` XSPF import).
 - **19 columns by default** and **42 in the extended view** (**View > Show All Metadata Columns**), extracted via `ffprobe`: default columns are **Display Name**, **Duration**, **Resolution**, **Has Audio**, **Video Codec**, **Audio Codec**, **File Size**, **Title**, **Artist**, **Album**, **Genre**, **Comment**, **Frame Rate**, **Format**, **Filename**, **Extension**, **Directory**, **Face Subjects**, and **Probe Error**; the extended view includes those 19 plus 23 additional columns (exact millisecond duration, pixel dimensions, aspect ratio, pixel format, bitrates, audio channels/sample rate, file path, exact byte size, timestamps, file hash, thumbnail path, scan stats, unique subject count, face-scan hash, and full metadata).
-- Show, hide, drag-reorder, resize, and multi-level sort columns (up to 3 sort keys) from either column headers or keyboard menus (**View > Sort By**, **View > Columns**). Display order, hidden columns, and logical column widths are persisted across sessions (`SettingsVersion = 5`), and **View > Reset Columns** restores defaults (preserving or resetting widths via **View > Columns**). The visible (and filtered) playlist order is always the play order.
+- Show, hide, reorder (drag headers, **View > Columns > Move Column Left / Move Column Right**, column header context menu, or `Ctrl+Shift+Left` / `Ctrl+Shift+Right`), resize, and multi-level sort columns (up to 3 sort keys) from either column headers or keyboard menus (**View > Sort By**, **View > Columns**). Display order, hidden columns, and logical column widths are persisted across sessions (`SettingsVersion = 5`), and **View > Reset Columns** restores defaults (preserving or resetting widths via **View > Columns**). The visible (and filtered) playlist order is always the play order.
 - **Details**, **Thumbnails**, and **Hidden** playlist views (**View > Playlist View**), with visible-first background thumbnail generation, on-scroll reload of evicted rows, and an LRU-bounded 2 GB on-disk cache.
 - Built-in **Database Viewer** (**Tools > Database Viewer...**) with full metadata search (including indexed face-subject tags) and CSV export.
 
@@ -107,7 +107,7 @@ Press `Ctrl+F` to focus the filter input and choose a target column (or **All fi
 ![Media Player in Light theme showing themed title bar, crisp input borders, metadata columns, and live playback](docs/images/light-theme.png)
 
 ### Keyboard Shortcuts Reference (`F1`)
-![Keyboard Shortcuts dialog captured when 19 grouped keyboard bindings existed; the app dialog and table below list all 38](docs/images/keyboard-shortcuts.png)
+![Keyboard Shortcuts dialog captured when 19 grouped keyboard bindings existed; the app dialog and table below list all 40](docs/images/keyboard-shortcuts.png)
 
 ## Keyboard Shortcuts
 
@@ -148,6 +148,8 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playlist | `Ctrl+F` | Focus playlist filter |
 | Playlist | `Enter` | Play the selected file |
 | Playlist | `Delete` | Remove the selected file |
+| Playlist | `Ctrl+Shift+Left` | Move playlist column left |
+| Playlist | `Ctrl+Shift+Right` | Move playlist column right |
 | Files | `Ctrl+O` | Add files |
 | Files | `Ctrl+Shift+O` | Add a folder |
 | Files | `Ctrl+L` | Open a playlist |

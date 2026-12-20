@@ -2172,6 +2172,12 @@ namespace MediaPlayer
 				case Keys.Shift | Keys.Left:
 					SeekRelative(-30);
 					break;
+				case Keys.Control | Keys.Shift | Keys.Left:
+					MoveActivePlaylistColumn(-1);
+					break;
+				case Keys.Control | Keys.Shift | Keys.Right:
+					MoveActivePlaylistColumn(1);
+					break;
 				case Keys.Up when !playlistFocused:
 				case Keys.Control | Keys.Up:
 					ChangeVolume(5);

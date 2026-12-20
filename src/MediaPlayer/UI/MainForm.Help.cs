@@ -50,6 +50,8 @@ namespace MediaPlayer
 			new("Playlist", "Ctrl+F", "Focus playlist filter"),
 			new("Playlist", "Enter", "Play the selected file"),
 			new("Playlist", "Delete", "Remove the selected file"),
+			new("Playlist", "Ctrl+Shift+Left", "Move playlist column left"),
+			new("Playlist", "Ctrl+Shift+Right", "Move playlist column right"),
 			new("Files", "Ctrl+O", "Add files"),
 			new("Files", "Ctrl+Shift+O", "Add a folder"),
 			new("Files", "Ctrl+L", "Open a playlist"),
