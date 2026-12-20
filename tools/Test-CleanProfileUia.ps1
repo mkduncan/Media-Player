@@ -2196,8 +2196,11 @@ try {
     }
 
     $s1Settings = Get-Content -Path $s1SettingsPath -Encoding UTF8 | ConvertFrom-Json
-    if ([string]$s1Settings.SettingsVersion -ne '10') {
-        throw "Expected SettingsVersion == '10', got '$($s1Settings.SettingsVersion)'."
+    if ([string]$s1Settings.SettingsVersion -ne '11') {
+        throw "Expected SettingsVersion == '11', got '$($s1Settings.SettingsVersion)'."
+    }
+    if ($s1Settings.ShowSeekBarBookmarkTicks -ne $true) {
+        throw "Expected ShowSeekBarBookmarkTicks=true on fresh first run."
     }
     if ($s1Settings.ResumePlayback -ne $true) {
         throw "Expected ResumePlayback=true on fresh first run."
@@ -3051,13 +3054,28 @@ function Set-SeekAtZeroStoppedForAudit {
 
     function Ensure-SessionPaused {
         param([System.Windows.Automation.AutomationElement]$MainEl, [IntPtr]$Hwnd, [string]$Context)
-        $t0 = (Get-ElapsedSecondsFromUi -MainEl $MainEl).Elapsed
-        Start-Sleep -Milliseconds 600
-        $t1 = (Get-ElapsedSecondsFromUi -MainEl $MainEl).Elapsed
-        if ($t1 -ne $t0) {
+        for ($attempt = 1; $attempt -le 2; $attempt++) {
+            $t0 = (Get-ElapsedSecondsFromUi -MainEl $MainEl).Elapsed
+            Start-Sleep -Milliseconds 500
+            $t1 = (Get-ElapsedSecondsFromUi -MainEl $MainEl).Elapsed
+            if ($t1 -eq $t0) {
+                return
+            }
+            $stopEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Stop')))
+            if ($stopEl) {
+                [void][UiaWin32Helper]::SetForegroundWindow($Hwnd)
+                try { $stopEl.SetFocus() } catch { }
+                Start-Sleep -Milliseconds 60
+            }
             [void][UiaWin32Helper]::SetForegroundWindow($Hwnd)
             [UiaWin32Helper]::SendCtrlKey(0x50) # Ctrl+P -> pause
-            Start-Sleep -Milliseconds 350
+            Start-Sleep -Milliseconds 300
+        }
+        $tFinal0 = (Get-ElapsedSecondsFromUi -MainEl $MainEl).Elapsed
+        Start-Sleep -Milliseconds 500
+        $tFinal1 = (Get-ElapsedSecondsFromUi -MainEl $MainEl).Elapsed
+        if ($tFinal1 -ne $tFinal0) {
+            throw "[S4] Could not stabilize paused playback for $Context (elapsed moved ${tFinal0}s -> ${tFinal1}s)."
         }
     }
 
@@ -3089,7 +3107,7 @@ function Set-SeekAtZeroStoppedForAudit {
     [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4Profile, 'Process')
     $p4r = Start-Process -FilePath $resolvedExe -ArgumentList "`"$chapterVideo`"" -PassThru
     $spawnedProcs.Add($p4r)
-    $hwnd4r = Wait-UntilReady -Proc $p4r -ProfileDir $s4Profile -TimeoutSeconds 60
+    $hwnd4r = Wait-UntilReady -Proc $p4r -ProfileDir $s4Profile -TimeoutSeconds 60 -MinReadyCount 2
     $main4r = Get-MainAutomationElement -Hwnd $hwnd4r -ProcessId $p4r.Id
     $s4rBmDl = [DateTime]::UtcNow.AddSeconds(20)
     $s4rBmSeen = $false
