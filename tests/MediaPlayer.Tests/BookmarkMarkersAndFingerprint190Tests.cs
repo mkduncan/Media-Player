@@ -668,6 +668,11 @@ namespace MediaPlayer.Tests
 						}, 3_500);
 						Assert.True(resumedWithinOneSecond,
 							$"Expected resumed playback within +-1000 ms of 10000 ms (saved={savedResumeMs} ms) after move/rename, got first={firstObservedResumeMs} ms, last={observedResumeMs} ms.");
+						Assert.True(
+							firstObservedResumeMs > 0
+								&& Math.Abs(firstObservedResumeMs - 10_000) <= 1_000
+								&& Math.Abs(firstObservedResumeMs - savedResumeMs) <= 1_000,
+							$"Expected first observed resumed position within +-1000 ms of 10000 ms (saved={savedResumeMs} ms) after move/rename, got first={firstObservedResumeMs} ms, last={observedResumeMs} ms.");
 
 						Assert.True(WaitUntil(() => form.ActiveFileBookmarksForTests.Count == 2, 10_000),
 							$"Expected 2 reattached bookmarks after move/rename, got {form.ActiveFileBookmarksForTests.Count}.");

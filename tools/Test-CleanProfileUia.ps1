@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Runs a four-session clean-profile Windows UI Automation verification against a built MediaPlayer.exe
     (normal clean first run, consent/SFace/DPAPI/clear, a forced high-contrast session, and a three-chapter clip session).
@@ -44,11 +44,157 @@ Add-Type -AssemblyName UIAutomationTypes
 
 Add-Type -ReferencedAssemblies @('UIAutomationClient', 'UIAutomationTypes') -TypeDefinition @"
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Automation;
+
+[ComImport, Guid("C7CB2637-E6C2-4D0C-85DE-4948C02175C7"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IUIAutomationNotificationEventHandler
+{
+    [PreserveSig]
+    int HandleNotificationEvent(
+        IntPtr sender,
+        int notificationKind,
+        int notificationProcessing,
+        [MarshalAs(UnmanagedType.BStr)] string displayString,
+        [MarshalAs(UnmanagedType.BStr)] string activityId);
+}
+
+[ComVisible(true), ClassInterface(ClassInterfaceType.None)]
+public sealed class UiaNotificationEventHandler : IUIAutomationNotificationEventHandler
+{
+    public readonly ConcurrentQueue<string> Messages = new ConcurrentQueue<string>();
+
+    public int HandleNotificationEvent(
+        IntPtr sender,
+        int notificationKind,
+        int notificationProcessing,
+        string displayString,
+        string activityId)
+    {
+        Messages.Enqueue(displayString ?? string.Empty);
+        return 0;
+    }
+}
+
+public sealed class UiaNotificationListener : IDisposable
+{
+    private static readonly Guid CLSID_CUIAutomation8 = new Guid("E22AD333-B25F-460C-83D0-0581107395C9");
+    private static readonly Guid IID_IUIAutomation5 = new Guid("25F700C8-D816-4057-A9DC-3CBDEE77E256");
+    private const uint CLSCTX_INPROC_SERVER = 1;
+    private const int TreeScopeSubtree = 7;
+
+    [DllImport("ole32.dll")]
+    private static extern int CoCreateInstance(ref Guid rclsid, IntPtr pUnkOuter, uint dwClsContext, ref Guid riid, out IntPtr ppv);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int ElementFromHandleDelegate(IntPtr self, IntPtr hwnd, out IntPtr element);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int AddNotificationEventHandlerDelegate(IntPtr self, IntPtr element, int scope, IntPtr cacheRequest, IntPtr handler);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int RemoveNotificationEventHandlerDelegate(IntPtr self, IntPtr element, IntPtr handler);
+
+    private static T GetVtbl<T>(IntPtr comObj, int slot) where T : class
+    {
+        IntPtr vtbl = Marshal.ReadIntPtr(comObj);
+        IntPtr fnPtr = Marshal.ReadIntPtr(vtbl, slot * IntPtr.Size);
+        return (T)(object)Marshal.GetDelegateForFunctionPointer(fnPtr, typeof(T));
+    }
+
+    private readonly UiaNotificationEventHandler _handler = new UiaNotificationEventHandler();
+    private readonly ManualResetEventSlim _ready = new ManualResetEventSlim(false);
+    private readonly ManualResetEventSlim _stop = new ManualResetEventSlim(false);
+    private readonly Thread _thread;
+    private Exception _initError;
+
+    public UiaNotificationListener(IntPtr hwnd)
+    {
+        _thread = new Thread(() =>
+        {
+            IntPtr uia5 = IntPtr.Zero;
+            IntPtr element = IntPtr.Zero;
+            IntPtr handlerPtr = IntPtr.Zero;
+            try
+            {
+                Guid clsid = CLSID_CUIAutomation8;
+                Guid iid = IID_IUIAutomation5;
+                int hr = CoCreateInstance(ref clsid, IntPtr.Zero, CLSCTX_INPROC_SERVER, ref iid, out uia5);
+                if (hr != 0) throw new COMException("CoCreateInstance(CUIAutomation8/IUIAutomation5) failed", hr);
+                hr = GetVtbl<ElementFromHandleDelegate>(uia5, 6)(uia5, hwnd, out element);
+                if (hr != 0) throw new COMException("IUIAutomation5.ElementFromHandle failed", hr);
+                handlerPtr = Marshal.GetComInterfaceForObject(_handler, typeof(IUIAutomationNotificationEventHandler));
+                hr = GetVtbl<AddNotificationEventHandlerDelegate>(uia5, 68)(uia5, element, TreeScopeSubtree, IntPtr.Zero, handlerPtr);
+                if (hr != 0) throw new COMException("IUIAutomation5.AddNotificationEventHandler failed", hr);
+            }
+            catch (Exception ex)
+            {
+                _initError = ex;
+            }
+            finally
+            {
+                _ready.Set();
+            }
+
+            if (_initError == null)
+            {
+                // Keep the MTA thread alive so COM preserves the event handler registration until Dispose().
+                _stop.Wait();
+                try
+                {
+                    GetVtbl<RemoveNotificationEventHandlerDelegate>(uia5, 69)(uia5, element, handlerPtr);
+                }
+                catch { }
+            }
+
+            if (handlerPtr != IntPtr.Zero) Marshal.Release(handlerPtr);
+            if (element != IntPtr.Zero) Marshal.Release(element);
+            if (uia5 != IntPtr.Zero) Marshal.Release(uia5);
+        });
+        _thread.SetApartmentState(ApartmentState.MTA);
+        _thread.IsBackground = true;
+        _thread.Start();
+        _ready.Wait();
+        if (_initError != null)
+        {
+            _stop.Set();
+            _thread.Join(3000);
+            _ready.Dispose();
+            _stop.Dispose();
+            throw _initError;
+        }
+    }
+
+    public void Clear()
+    {
+        string ignored;
+        while (_handler.Messages.TryDequeue(out ignored)) { }
+    }
+
+    public string[] DrainMessages()
+    {
+        var list = new List<string>();
+        string message;
+        while (_handler.Messages.TryDequeue(out message))
+        {
+            list.Add(message);
+        }
+        return list.ToArray();
+    }
+
+    public void Dispose()
+    {
+        _stop.Set();
+        _thread.Join(3000);
+        _ready.Dispose();
+        _stop.Dispose();
+    }
+}
 
 public static class UiaWin32Helper
 {
@@ -1972,40 +2118,75 @@ function Set-SeekAtZeroStoppedForAudit {
 
     Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd4 -PidVal $p4.Id -MainEl $main4 -SubmenuName 'Bookmarks' -ExpectedChildNames @('Add Bookmark...', 'Manage Bookmarks...', 'Next Bookmark', 'Previous Bookmark') -SessionLabel 'S4'
 
-    # Exercise Shift+F2 (Previous Bookmark) and F2 (Next Bookmark) by keyboard, checking elapsed time label
-    # AND reading the jumped bookmark's name directly from the Seek slider's UIA HelpText property.
-    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4)
-    $stopBtn4.SetFocus()
-    Start-Sleep -Milliseconds 100
-    [UiaWin32Helper]::SendShiftKey(0x71) # Shift+F2 -> Previous Bookmark
-    [void](Wait-StatusBarContains -MainEl $main4 -Substring "Jumped to bookmark: $bm1Name" -Context 'Shift+F2 previous bookmark')
-    $prevDl = [DateTime]::UtcNow.AddSeconds(6)
-    $afterPrev = -1
-    while ([DateTime]::UtcNow -lt $prevDl) {
-        $afterPrev = (Get-ElapsedSecondsFromUi -MainEl $main4).Elapsed
-        if ($afterPrev -ge 0 -and [Math]::Abs($afterPrev - $bm1Sec) -le 2 -and $afterPrev -lt ($bm2Sec - 1)) { break }
-        Start-Sleep -Milliseconds 150
+    function Wait-BookmarkNotification {
+        param(
+            [UiaNotificationListener]$Listener,
+            [string]$ExpectedName,
+            [string]$ExcludedName,
+            [string]$Context
+        )
+        $received = New-Object System.Collections.Generic.List[string]
+        $notifDl = [DateTime]::UtcNow.AddSeconds(4)
+        while ([DateTime]::UtcNow -lt $notifDl) {
+            foreach ($msg in $Listener.DrainMessages()) {
+                $received.Add($msg)
+                if ($msg.Contains($ExpectedName) -and -not $msg.Contains($ExcludedName)) {
+                    return $msg
+                }
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        $summary = if ($received.Count -eq 0) { '0 notifications' } else { ($received | ForEach-Object { "'$_'" }) -join ', ' }
+        throw "[S4] Did not receive UIA notification containing '$ExpectedName' (without '$ExcludedName') after $Context (received: $summary)."
     }
-    if ($afterPrev -lt 0 -or [Math]::Abs($afterPrev - $bm1Sec) -gt 2 -or $afterPrev -ge ($bm2Sec - 1)) {
-        throw "[S4] Shift+F2 did not jump elapsed time label near first bookmark (expected ~${bm1Sec}s, bm2=${bm2Sec}s, got ${afterPrev}s)."
-    }
-    $seekHelpPrev = Wait-SeekHelpTextContains -MainEl $main4 -ExpectedName $bm1Name -ExcludedName $bm2Name -Context 'Shift+F2'
 
-    [UiaWin32Helper]::SendKey(0x71) # F2 -> Next Bookmark
-    [void](Wait-StatusBarContains -MainEl $main4 -Substring "Jumped to bookmark: $bm2Name" -Context 'F2 next bookmark')
-    $nextDl = [DateTime]::UtcNow.AddSeconds(6)
-    $afterNext = -1
-    while ([DateTime]::UtcNow -lt $nextDl) {
-        $afterNext = (Get-ElapsedSecondsFromUi -MainEl $main4).Elapsed
-        if ($afterNext -ge 0 -and [Math]::Abs($afterNext - $bm2Sec) -le 2 -and $afterNext -gt ($bm1Sec + 1)) { break }
-        Start-Sleep -Milliseconds 150
+    # Exercise Shift+F2 (Previous Bookmark) and F2 (Next Bookmark) by keyboard, checking elapsed time label,
+    # reading the jumped bookmark's name from the Seek slider's UIA HelpText property, AND listening for the
+    # real UIA Notification event emitted via RaiseAutomationNotification.
+    $bmNotifListener = New-Object UiaNotificationListener ($hwnd4)
+    try {
+        Start-Sleep -Milliseconds 100
+        $bmNotifListener.Clear()
+        [void][UiaWin32Helper]::SetForegroundWindow($hwnd4)
+        $stopBtn4.SetFocus()
+        Start-Sleep -Milliseconds 100
+        [UiaWin32Helper]::SendShiftKey(0x71) # Shift+F2 -> Previous Bookmark
+        [void](Wait-StatusBarContains -MainEl $main4 -Substring "Jumped to bookmark: $bm1Name" -Context 'Shift+F2 previous bookmark')
+        $prevDl = [DateTime]::UtcNow.AddSeconds(6)
+        $afterPrev = -1
+        while ([DateTime]::UtcNow -lt $prevDl) {
+            $afterPrev = (Get-ElapsedSecondsFromUi -MainEl $main4).Elapsed
+            if ($afterPrev -ge 0 -and [Math]::Abs($afterPrev - $bm1Sec) -le 2 -and $afterPrev -lt ($bm2Sec - 1)) { break }
+            Start-Sleep -Milliseconds 150
+        }
+        if ($afterPrev -lt 0 -or [Math]::Abs($afterPrev - $bm1Sec) -gt 2 -or $afterPrev -ge ($bm2Sec - 1)) {
+            throw "[S4] Shift+F2 did not jump elapsed time label near first bookmark (expected ~${bm1Sec}s, bm2=${bm2Sec}s, got ${afterPrev}s)."
+        }
+        $seekHelpPrev = Wait-SeekHelpTextContains -MainEl $main4 -ExpectedName $bm1Name -ExcludedName $bm2Name -Context 'Shift+F2'
+        $notifPrev = Wait-BookmarkNotification -Listener $bmNotifListener -ExpectedName $bm1Name -ExcludedName $bm2Name -Context 'Shift+F2'
+
+        $bmNotifListener.Clear()
+        [UiaWin32Helper]::SendKey(0x71) # F2 -> Next Bookmark
+        [void](Wait-StatusBarContains -MainEl $main4 -Substring "Jumped to bookmark: $bm2Name" -Context 'F2 next bookmark')
+        $nextDl = [DateTime]::UtcNow.AddSeconds(6)
+        $afterNext = -1
+        while ([DateTime]::UtcNow -lt $nextDl) {
+            $afterNext = (Get-ElapsedSecondsFromUi -MainEl $main4).Elapsed
+            if ($afterNext -ge 0 -and [Math]::Abs($afterNext - $bm2Sec) -le 2 -and $afterNext -gt ($bm1Sec + 1)) { break }
+            Start-Sleep -Milliseconds 150
+        }
+        if ($afterNext -lt 0 -or [Math]::Abs($afterNext - $bm2Sec) -gt 2 -or $afterNext -le ($bm1Sec + 1)) {
+            throw "[S4] F2 did not jump elapsed time label near second bookmark (expected ~${bm2Sec}s, bm1=${bm1Sec}s, got ${afterNext}s)."
+        }
+        $seekHelpNext = Wait-SeekHelpTextContains -MainEl $main4 -ExpectedName $bm2Name -ExcludedName $bm1Name -Context 'F2'
+        $notifNext = Wait-BookmarkNotification -Listener $bmNotifListener -ExpectedName $bm2Name -ExcludedName $bm1Name -Context 'F2'
+        Write-UiaLog "[S4] Bookmark navigation shortcuts (Shift+F2 -> ${afterPrev}s, F2 -> ${afterNext}s; marks ${bm1Sec}s / ${bm2Sec}s) verified via keyboard and elapsed time label"
+        Write-UiaLog "[S4] Seek slider UIA HelpText verified after Shift+F2 ('$seekHelpPrev') and F2 ('$seekHelpNext')"
+        Write-UiaLog "[S4] Bookmark UIA notifications verified after Shift+F2 ('$notifPrev') and F2 ('$notifNext')"
     }
-    if ($afterNext -lt 0 -or [Math]::Abs($afterNext - $bm2Sec) -gt 2 -or $afterNext -le ($bm1Sec + 1)) {
-        throw "[S4] F2 did not jump elapsed time label near second bookmark (expected ~${bm2Sec}s, bm1=${bm1Sec}s, got ${afterNext}s)."
+    finally {
+        $bmNotifListener.Dispose()
     }
-    $seekHelpNext = Wait-SeekHelpTextContains -MainEl $main4 -ExpectedName $bm2Name -ExcludedName $bm1Name -Context 'F2'
-    Write-UiaLog "[S4] Bookmark navigation shortcuts (Shift+F2 -> ${afterPrev}s, F2 -> ${afterNext}s; marks ${bm1Sec}s / ${bm2Sec}s) verified via keyboard and elapsed time label"
-    Write-UiaLog "[S4] Seek slider UIA HelpText verified after Shift+F2 ('$seekHelpPrev') and F2 ('$seekHelpNext')"
 
     [void][UiaWin32Helper]::SetForegroundWindow($hwnd4)
     $stopBtn4.SetFocus()
@@ -2030,7 +2211,7 @@ function Set-SeekAtZeroStoppedForAudit {
     Write-UiaLog "[S4] Bookmarks keyboard flow (Ctrl+D x2, Bookmarks menu, Shift+F2/F2, Ctrl+Shift+B) verified"
 
     Close-Cleanly -Proc $p4 -Hwnd $hwnd4
-    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True"
+    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True"
     Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
 }
 catch {
