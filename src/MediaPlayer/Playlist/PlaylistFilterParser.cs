@@ -48,11 +48,9 @@ namespace MediaPlayer
 			int idx = text.IndexOf("include:uncertain", StringComparison.OrdinalIgnoreCase);
 			if (idx < 0) return text;
 			includeUncertain = true;
-			var before = text[..idx].Trim();
-			var after = text[(idx + "include:uncertain".Length)..].Trim();
-			if (string.IsNullOrEmpty(before)) return after.TrimStart(';').Trim();
-			if (string.IsNullOrEmpty(after)) return before.TrimEnd(';').Trim();
-			return $"{before.TrimEnd(';').Trim()} {after.TrimStart(';').Trim()}".Trim();
+			var before = text[..idx].Trim().TrimEnd(';').Trim();
+			var after = text[(idx + "include:uncertain".Length)..].Trim().TrimStart(';').Trim();
+			return $"{before} {after}".Trim();
 		}
 
 		private static bool MatchesSingleClause(VideoFileInfo file, string text, PlaylistFilterField field, bool includeUncertain)
@@ -82,24 +80,23 @@ namespace MediaPlayer
 		private static List<(PlaylistFilterField Field, string Value)>? SplitTaggedClauses(string text)
 		{
 			var markers = new List<(int Start, int Colon, PlaylistFilterField Field)>();
-			int pos = 0;
-			while (pos < text.Length)
+			int tokenStart = -1;
+			for (int i = 0; i <= text.Length; i++)
 			{
-				while (pos < text.Length && char.IsWhiteSpace(text[pos])) pos++;
-				if (pos >= text.Length) break;
-
-				int tokenStart = pos;
-				while (pos < text.Length && !char.IsWhiteSpace(text[pos])) pos++;
-				int tokenEnd = pos;
-
-				int colon = text.IndexOf(':', tokenStart, tokenEnd - tokenStart);
-				if (colon > tokenStart)
+				bool isSeparator = i == text.Length || char.IsWhiteSpace(text[i]);
+				if (!isSeparator)
 				{
-					var candidateTag = text[tokenStart..colon];
-					if (TryMapTagToField(candidateTag, out var mapped))
+					if (tokenStart < 0) tokenStart = i;
+					continue;
+				}
+				if (tokenStart >= 0)
+				{
+					int colon = text.IndexOf(':', tokenStart, i - tokenStart);
+					if (colon > tokenStart && TryMapTagToField(text[tokenStart..colon], out var mapped))
 					{
 						markers.Add((tokenStart, colon, mapped));
 					}
+					tokenStart = -1;
 				}
 			}
 
@@ -216,14 +213,30 @@ namespace MediaPlayer
 			}
 		}
 
+		private static readonly PlaylistFilterField[] AllSearchableFields =
+		{
+			PlaylistFilterField.DisplayName,
+			PlaylistFilterField.Title,
+			PlaylistFilterField.Artist,
+			PlaylistFilterField.Album,
+			PlaylistFilterField.Genre,
+			PlaylistFilterField.Comment,
+			PlaylistFilterField.Filename,
+			PlaylistFilterField.Directory,
+			PlaylistFilterField.FilePath,
+			PlaylistFilterField.Extension,
+			PlaylistFilterField.Format,
+			PlaylistFilterField.VideoCodec,
+			PlaylistFilterField.AudioCodec,
+			PlaylistFilterField.Resolution,
+			PlaylistFilterField.Metadata,
+			PlaylistFilterField.FaceSubjects
+		};
+
 		private static bool MatchesAllFields(VideoFileInfo file, string term, bool includeUncertain)
 		{
-			foreach (PlaylistFilterField f in Enum.GetValues(typeof(PlaylistFilterField)))
+			foreach (var f in AllSearchableFields)
 			{
-				if (f is PlaylistFilterField.All or PlaylistFilterField.FaceAge or PlaylistFilterField.FaceGender or PlaylistFilterField.FaceRace)
-				{
-					continue;
-				}
 				if (MatchesField(file, f, term, includeUncertain)) return true;
 			}
 			return false;
@@ -231,7 +244,6 @@ namespace MediaPlayer
 
 		private static bool MatchesField(VideoFileInfo file, PlaylistFilterField field, string term, bool includeUncertain = false)
 		{
-			if (field == PlaylistFilterField.All) return MatchesAllFields(file, term, includeUncertain);
 			if (field == PlaylistFilterField.FaceAge) return FaceScanMetadata.MatchesAgeFilter(file, term, includeUncertain);
 			if (field == PlaylistFilterField.FaceGender) return FaceScanMetadata.MatchesGenderFilter(file, term, includeUncertain);
 			if (field == PlaylistFilterField.FaceRace) return FaceScanMetadata.MatchesRaceFilter(file, term, includeUncertain);
@@ -263,7 +275,7 @@ namespace MediaPlayer
 
 			if (haystack.Contains(term, StringComparison.OrdinalIgnoreCase)) return true;
 
-			if (field is PlaylistFilterField.VideoCodec or PlaylistFilterField.AudioCodec or PlaylistFilterField.All)
+			if (field is PlaylistFilterField.VideoCodec or PlaylistFilterField.AudioCodec)
 			{
 				if (file.VideoCodec.Contains(term, StringComparison.OrdinalIgnoreCase)) return true;
 				if (file.AudioCodec.Contains(term, StringComparison.OrdinalIgnoreCase)) return true;
@@ -275,8 +287,7 @@ namespace MediaPlayer
 		internal static string GetDisplayName(VideoFileInfo file) =>
 			string.IsNullOrWhiteSpace(file.Title) ? file.Filename : file.Title;
 
-		internal static string FormatMetadata(VideoFileInfo file) => file.Metadata.Count == 0
-			? string.Empty
-			: string.Join("; ", file.Metadata.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase).Select(kvp => $"{kvp.Key}={kvp.Value}"));
+		internal static string FormatMetadata(VideoFileInfo file) =>
+			string.Join("; ", file.Metadata.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase).Select(kvp => $"{kvp.Key}={kvp.Value}"));
 	}
 }

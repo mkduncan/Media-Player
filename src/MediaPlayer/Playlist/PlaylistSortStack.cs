@@ -19,7 +19,7 @@ namespace MediaPlayer
 		public void SetLevel(int level, string columnKey, SortOrder order)
 		{
 			if (level < 1 || level > MaxLevels) return;
-			while (_entries.Count < level)
+			for (int i = _entries.Count; i < level; i++)
 			{
 				_entries.Add(new PlaylistSortEntry(string.Empty, SortOrder.Ascending));
 			}
@@ -62,7 +62,6 @@ namespace MediaPlayer
 			foreach (var entry in _entries)
 			{
 				var specIndex = PlaylistColumns.IndexOfKey(entry.ColumnKey, extended);
-				if (specIndex < 0) continue;
 				var result = PlaylistColumns.Compare(a, b, specIndex, extended, entry.Order);
 				if (result != 0) return result;
 			}

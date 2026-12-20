@@ -127,10 +127,6 @@ namespace MediaPlayer
 		private static Dictionary<string, string> BuildCanonicalColumnKeys()
 		{
 			var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-			foreach (var spec in GetSpecs(false))
-			{
-				map.TryAdd(spec.Key, spec.Key);
-			}
 			foreach (var spec in PlaylistExtendedColumns.Specs)
 			{
 				map.TryAdd(spec.Key, spec.Key);

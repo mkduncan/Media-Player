@@ -174,26 +174,26 @@ namespace MediaPlayer
 							: (long)ms;
 					}
 					if (parts.Length > 1) pendingTitle = parts[1].Trim();
-					continue;
 				}
-				if (line.StartsWith('#')) continue;
-
-				if (TryResolveLocation(line, baseDir, out var path))
+				else if (!line.StartsWith('#'))
 				{
-					if (entries.Count >= MaxEntries)
+					if (TryResolveLocation(line, baseDir, out var path))
 					{
-						truncated = true;
-						break;
+						if (entries.Count >= MaxEntries)
+						{
+							truncated = true;
+							break;
+						}
+						entries.Add(new PlaylistEntry
+						{
+							FilePath = path,
+							Title = pendingTitle ?? string.Empty,
+							DurationMs = pendingDurationMs
+						});
 					}
-					entries.Add(new PlaylistEntry
-					{
-						FilePath = path,
-						Title = pendingTitle ?? string.Empty,
-						DurationMs = pendingDurationMs
-					});
+					pendingTitle = null;
+					pendingDurationMs = 0;
 				}
-				pendingTitle = null;
-				pendingDurationMs = 0;
 			}
 			return new PlaylistLoadResult(entries, truncated);
 		}
@@ -315,7 +315,7 @@ namespace MediaPlayer
 					new XElement(ns + "trackList",
 						files.Select(file =>
 						{
-							var location = PathValidator.TryCreateFileUri(file.FilePath, out var uri) && uri != null
+							var location = PathValidator.TryCreateFileUri(file.FilePath, out var uri)
 								? uri.AbsoluteUri
 								: file.FilePath;
 							var title = string.IsNullOrWhiteSpace(file.Title) ? file.Filename : file.Title;
@@ -388,7 +388,7 @@ namespace MediaPlayer
 					});
 				}
 			}
-			return bookmarks is { Count: > 0 } ? (fingerprint, bookmarks) : (null, null);
+			return bookmarks != null ? (fingerprint, bookmarks) : (null, null);
 		}
 
 		private static List<PlaylistBookmarkEntry>? SanitizeBookmarkEntries(List<PlaylistBookmarkEntry>? raw)
@@ -440,7 +440,7 @@ namespace MediaPlayer
 			JsonConvert.SerializeObject(files.Select(f =>
 			{
 				Dictionary<string, string>? exportedMeta = null;
-				if (includeMetadata && f.Metadata.Count > 0)
+				if (includeMetadata)
 				{
 					var filtered = includeFaceMetadata
 						? new Dictionary<string, string>(f.Metadata)
@@ -452,8 +452,7 @@ namespace MediaPlayer
 				string? exportedFp = null;
 				List<PlaylistBookmarkEntry>? exportedBookmarks = null;
 				if (bookmarksByPath != null &&
-					bookmarksByPath.TryGetValue(f.FilePath, out var bmGroup) &&
-					bmGroup.Bookmarks.Count > 0)
+					bookmarksByPath.TryGetValue(f.FilePath, out var bmGroup))
 				{
 					exportedBookmarks = SanitizeBookmarkEntries(bmGroup.Bookmarks);
 					exportedFp = exportedBookmarks != null && !string.IsNullOrWhiteSpace(bmGroup.ContentFingerprint)
@@ -502,10 +501,6 @@ namespace MediaPlayer
 
 			if (Uri.TryCreate(location, UriKind.Absolute, out var uri) && uri.Scheme.Length > 1)
 			{
-				if (!uri.IsFile || uri.IsUnc || !string.IsNullOrEmpty(uri.Host))
-				{
-					return false;
-				}
 				return PathValidator.TryGetLocalFilePath(location, out path);
 			}
 

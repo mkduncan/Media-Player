@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using MediaPlayer.Resources;
@@ -65,7 +66,7 @@ namespace MediaPlayer
 			}
 		}
 
-		public static bool TryCreateFileUri(string path, out Uri? uri)
+		public static bool TryCreateFileUri(string path, [NotNullWhen(true)] out Uri? uri)
 		{
 			uri = null;
 			if (!TryNormalizePath(path, out var fullPath)) return false;
