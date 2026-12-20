@@ -914,7 +914,7 @@ namespace MediaPlayer.Tests
 				var sSameVer = new UserSettings { SettingsVersion = UserSettings.CurrentSettingsVersion.ToString(CultureInfo.InvariantCulture), SnapshotDirectory = "   " };
 				sSameVer.MigrateLegacySettings();
 				Assert.Null(sSameVer.SnapshotDirectory);
-				Assert.Equal("9", sSameVer.SettingsVersion);
+				Assert.Equal("10", sSameVer.SettingsVersion);
 
 				var badJsonPath = Path.Combine(dir, "bad_settings.json");
 				File.WriteAllText(badJsonPath, "{broken");

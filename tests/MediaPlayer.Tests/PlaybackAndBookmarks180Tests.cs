@@ -190,7 +190,7 @@ namespace MediaPlayer.Tests
 				var settingsPath = Path.Combine(dir, "v8.json");
 				File.WriteAllText(settingsPath, """{"SettingsVersion":"8","Picture":{"CropPreset":1}}""");
 				var loaded = UserSettings.LoadFromPath(settingsPath);
-				Assert.Equal("9", loaded.SettingsVersion);
+				Assert.Equal("10", loaded.SettingsVersion);
 				Assert.Equal(VideoCropPreset.Ratio16x9, loaded.Picture.CropPreset);
 				Assert.Equal(VideoDeinterlaceMode.Off, loaded.Picture.DeinterlaceMode);
 

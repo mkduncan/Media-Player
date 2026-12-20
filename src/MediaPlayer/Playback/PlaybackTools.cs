@@ -202,11 +202,15 @@ namespace MediaPlayer
 
 		/// <summary>
 		/// Discovers all matching local sidecar subtitle files for <paramref name="videoFilePath"/>
-		/// in the video's folder as well as <c>Subs/</c> and <c>Subtitles/</c> subfolders, matching
-		/// exact stems and language/variant suffixes (e.g. <c>clip.en.srt</c>, <c>clip_forced.ass</c>).
+		/// in the video's folder, <c>Subs/</c> and <c>Subtitles/</c> subfolders, and any configured
+		/// local <paramref name="extraFolders"/>, matching exact stems and language/variant suffixes
+		/// (e.g. <c>clip.en.srt</c>, <c>clip_forced.ass</c>).
 		/// Skips reparse points, rejects non-local paths, and deduplicates by canonical path.
 		/// </summary>
-		public static IReadOnlyList<string> FindMatchingSidecars(string? videoFilePath)
+		public static IReadOnlyList<string> FindMatchingSidecars(string? videoFilePath) =>
+			FindMatchingSidecars(videoFilePath, extraFolders: null);
+
+		public static IReadOnlyList<string> FindMatchingSidecars(string? videoFilePath, IEnumerable<string>? extraFolders)
 		{
 			if (string.IsNullOrWhiteSpace(videoFilePath)) return Array.Empty<string>();
 			if (!PathValidator.TryGetLocalFilePath(videoFilePath, out var normalizedVideo)) return Array.Empty<string>();
@@ -214,10 +218,27 @@ namespace MediaPlayer
 			var stem = Path.GetFileNameWithoutExtension(normalizedVideo);
 			if (string.IsNullOrWhiteSpace(dir) || string.IsNullOrWhiteSpace(stem)) return Array.Empty<string>();
 
-			var searchDirs = new List<(string Dir, int Rank)> { (dir, 0) };
+			var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			var searchDirs = new List<(string Dir, int Rank)>();
+			void AddSearchDir(string candidate, int rank)
+			{
+				var trimmed = Path.TrimEndingDirectorySeparator(candidate);
+				if (!string.IsNullOrWhiteSpace(trimmed) && seenDirs.Add(trimmed))
+				{
+					searchDirs.Add((trimmed, rank));
+				}
+			}
+
+			AddSearchDir(dir, 0);
 			for (int i = 0; i < SidecarSubdirectories.Count; i++)
 			{
-				searchDirs.Add((Path.Combine(dir, SidecarSubdirectories[i]), i + 1));
+				AddSearchDir(Path.Combine(dir, SidecarSubdirectories[i]), i + 1);
+			}
+			int extraRankBase = 1 + SidecarSubdirectories.Count;
+			var sanitizedExtras = UserSettings.SanitizeExtraSubtitleFolders(extraFolders);
+			for (int i = 0; i < sanitizedExtras.Count; i++)
+			{
+				AddSearchDir(sanitizedExtras[i], extraRankBase + i);
 			}
 
 			var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -256,9 +277,9 @@ namespace MediaPlayer
 				.ToList();
 		}
 
-		public static string? FindMatchingSidecar(string? videoFilePath)
+		public static string? FindMatchingSidecar(string? videoFilePath, IEnumerable<string>? extraFolders = null)
 		{
-			var all = FindMatchingSidecars(videoFilePath);
+			var all = FindMatchingSidecars(videoFilePath, extraFolders);
 			return all.Count > 0 ? all[0] : null;
 		}
 	}

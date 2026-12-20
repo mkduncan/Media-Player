@@ -65,12 +65,13 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void D20_UserSettings_BumpsVersionTo9_AndPreservesNewerFileVersionWithoutDowngrade()
+		public void D20_UserSettings_BumpsVersionTo10_AndPreservesNewerFileVersionWithoutDowngrade()
 		{
-			Assert.Equal(9, UserSettings.CurrentSettingsVersion);
+			Assert.Equal(10, UserSettings.CurrentSettingsVersion);
 			var defaults = new UserSettings();
-			Assert.Equal("9", defaults.SettingsVersion);
+			Assert.Equal("10", defaults.SettingsVersion);
 			Assert.True(defaults.AutoLoadSidecarSubtitles);
+			Assert.Empty(defaults.ExtraSubtitleFolders);
 			Assert.Null(defaults.SnapshotDirectory);
 			Assert.Equal(VideoDeinterlaceMode.Off, defaults.Picture.DeinterlaceMode);
 
@@ -80,7 +81,7 @@ namespace MediaPlayer.Tests
 				VolumePercent = 65
 			};
 			fromV4.MigrateLegacySettings();
-			Assert.Equal("9", fromV4.SettingsVersion);
+			Assert.Equal("10", fromV4.SettingsVersion);
 			Assert.Equal(65, fromV4.VolumePercent);
 
 			var fromV6 = new UserSettings
@@ -89,7 +90,7 @@ namespace MediaPlayer.Tests
 				Picture = new PictureAdjustments { Brightness = 1.2f }
 			};
 			fromV6.MigrateLegacySettings();
-			Assert.Equal("9", fromV6.SettingsVersion);
+			Assert.Equal("10", fromV6.SettingsVersion);
 			Assert.Equal(VideoCropPreset.None, fromV6.Picture.CropPreset);
 			Assert.False(fromV6.Picture.ZoomToFill);
 
@@ -99,7 +100,7 @@ namespace MediaPlayer.Tests
 				SnapshotDirectory = @"\\server\share\snaps"
 			};
 			fromV7.MigrateLegacySettings();
-			Assert.Equal("9", fromV7.SettingsVersion);
+			Assert.Equal("10", fromV7.SettingsVersion);
 			Assert.True(fromV7.AutoLoadSidecarSubtitles);
 			Assert.Null(fromV7.SnapshotDirectory);
 
@@ -109,9 +110,21 @@ namespace MediaPlayer.Tests
 				Picture = new PictureAdjustments { CropPreset = VideoCropPreset.Ratio16x9, DeinterlaceMode = (VideoDeinterlaceMode)99 }
 			};
 			fromV8.MigrateLegacySettings();
-			Assert.Equal("9", fromV8.SettingsVersion);
+			Assert.Equal("10", fromV8.SettingsVersion);
 			Assert.Equal(VideoCropPreset.Ratio16x9, fromV8.Picture.CropPreset);
 			Assert.Equal(VideoDeinterlaceMode.Off, fromV8.Picture.DeinterlaceMode);
+
+			var fromV9 = new UserSettings
+			{
+				SettingsVersion = "9",
+				VolumePercent = 55,
+				AutoLoadSidecarSubtitles = false
+			};
+			fromV9.MigrateLegacySettings();
+			Assert.Equal("10", fromV9.SettingsVersion);
+			Assert.Equal(55, fromV9.VolumePercent);
+			Assert.False(fromV9.AutoLoadSidecarSubtitles);
+			Assert.Empty(fromV9.ExtraSubtitleFolders);
 
 			var newer = new UserSettings
 			{

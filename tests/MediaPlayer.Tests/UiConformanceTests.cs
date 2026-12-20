@@ -210,6 +210,7 @@ namespace MediaPlayer.Tests
 						ShowExtendedPlaylistColumns = true,
 						PlaylistFilterFieldIndex = 3,
 						PlaylistFilterSearch = "codec:hevc",
+						ExtraSubtitleFolders = new List<string> { @"C:\Subs\Shared", @"C:\Subs\Archive" },
 						HiddenPlaylistColumnKeys = new List<string> { "artist" },
 						PlaylistColumnWidths = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
 						{
@@ -247,6 +248,7 @@ namespace MediaPlayer.Tests
 					Assert.Equal(custom.ShowExtendedPlaylistColumns, snap.ShowExtendedPlaylistColumns);
 					Assert.Equal(custom.PlaylistFilterFieldIndex, snap.PlaylistFilterFieldIndex);
 					Assert.Equal(custom.PlaylistFilterSearch, snap.PlaylistFilterSearch);
+					Assert.Equal(custom.ExtraSubtitleFolders, snap.ExtraSubtitleFolders);
 					Assert.Contains("artist", snap.HiddenPlaylistColumnKeys);
 					Assert.Equal(310, snap.PlaylistColumnWidths["displayName"]);
 					Assert.Equal(105, snap.PlaylistColumnWidths["duration"]);

@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Extra local subtitle folders (`UserSettings.cs`, `PlaybackTools.cs`, `SubtitleFoldersForm.cs`, `MainForm.cs`, `MainForm.Settings.cs`, `MainForm.Playback.cs`, `MainForm.PlaybackTools.cs`):**
+  - Added `ExtraSubtitleFolders` (`SettingsVersion = 10`, sanitized to local paths only with trailing-separator trimming and case-insensitive deduplication; `1.10.0` / `v9` settings files migrate without loss) and extended `SubtitleFileDiscovery.FindMatchingSidecars` to search configured extra folders after the video's folder and `Subs/`/`Subtitles/`.
+  - Added **Playback > Subtitles > Extra Subtitle Folders...** launching the accessible, themed `SubtitleFoldersForm` dialog (`TabStop`, `AccessibleName`, `>= 4.5:1` contrast across all 5 themes and High Contrast), plus `SubtitleFolders111Tests` covering live LibVLC loading of `clip.en.srt` from a configured folder, full `v9 -> v10` migration, discovery priority/dedup/UNC rejection, and dialog accessibility.
 - **Screen-reader accessible volume slider (`VolumeTrackBar.cs`, `MainForm.cs`, `MainForm.Playback.cs`, `MainForm.Settings.cs`, `docs/accessibility.md`, `tools/Test-CleanProfileUia.ps1`):**
   - Replaced the plain `TrackBar` with `VolumeTrackBar`, preserving the native `Slider`/`ValuePattern` provider and exact `18` counted / `4` excluded main-window UIA counts while publishing `"Volume <N>%"` and `"Muted"` through both `AccessibleDescription` and UIA `HelpText` (via `QueryAccessibilityHelp`).
   - Added `VolumeSliderAccessibilityTests`, extended Session 1 of `tools/Test-CleanProfileUia.ps1` (`VOLUME_UIA_OK=True`) to verify UIA `HelpText` transitions `'Volume 100%' -> 'Volume 45%' -> 'Muted' -> 'Volume 45%'` after keyboard `Ctrl+Down` steps and `M`, and removed the volume-slider entry from `docs/accessibility.md` `Known Limits`.
