@@ -21,7 +21,7 @@ on:
         default: ''
         type: string
       dry_run_corrupt_zip:
-        description: 'Dry run only: create a temp zip + SHA256SUMS.txt, corrupt a byte in the zip, and verify Test-ReleaseZipChecksum.ps1 fails'
+        description: 'Dry run only: create a GitHub draft release with a deliberately corrupted zip upload, download from the draft, and verify Test-ReleaseZipChecksum.ps1 fails while leaving only a draft'
         required: false
         default: false
         type: boolean
@@ -110,27 +110,48 @@ jobs:
             throw "Dry-run release notes validation failed with exit code $LASTEXITCODE."
           }
 
-      - name: Verify corrupted zip fails checksum gate (dry run)
-        if: github.event_name == 'workflow_dispatch' && inputs.dry_run_corrupt_zip == true
+      - name: Verify draft release upload, download, and checksum (dry run)
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run_inject_control_char != true && inputs.dry_run_cited_run_id == '' && inputs.dry_run_check_all_releases != true
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("DryRunCorruptZip_" + [Guid]::NewGuid().ToString('N'))
+          $targetSha = if (-not [string]::IsNullOrWhiteSpace('${{ inputs.dry_run_sha }}')) {
+            '${{ inputs.dry_run_sha }}'.Trim()
+          } else {
+            '${{ github.sha }}'
+          }
+          $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("DryRunDraftRelease_" + [Guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
           try {
             $payload = Join-Path $tempDir 'payload.txt'
-            [System.IO.File]::WriteAllText($payload, 'Media Player checksum gate dry run payload', [System.Text.UTF8Encoding]::new($false))
-            $zipPath = Join-Path $tempDir 'MediaPlayer-dry-run-win-x64.zip'
+            [System.IO.File]::WriteAllText($payload, 'Media Player draft release checksum gate dry run payload', [System.Text.UTF8Encoding]::new($false))
+            $zipName = 'MediaPlayer-dry-run-${{ github.run_id }}-win-x64.zip'
+            $zipPath = Join-Path $tempDir $zipName
             Compress-Archive -LiteralPath $payload -DestinationPath $zipPath -Force
             $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
             $sumsPath = Join-Path $tempDir 'SHA256SUMS.txt'
-            [System.IO.File]::WriteAllText($sumsPath, "$hash  MediaPlayer-dry-run-win-x64.zip`n", [System.Text.UTF8Encoding]::new($false))
-            $bytes = [System.IO.File]::ReadAllBytes($zipPath)
-            $bytes[$bytes.Length - 1] = $bytes[$bytes.Length - 1] -bxor 0xFF
-            [System.IO.File]::WriteAllBytes($zipPath, $bytes)
-            & pwsh tools/Test-ReleaseZipChecksum.ps1 -ZipPath $zipPath -ChecksumsPath $sumsPath
+            [System.IO.File]::WriteAllText($sumsPath, "$hash  $zipName`n", [System.Text.UTF8Encoding]::new($false))
+            $notesPath = Join-Path $tempDir 'dry-run-draft-notes.md'
+            [System.IO.File]::WriteAllText($notesPath, "Dry-run draft release verification for workflow run ${{ github.run_id }} (never published).`n", [System.Text.UTF8Encoding]::new($false))
+
+            $invokeArgs = @(
+              '-Repository', '${{ github.repository }}',
+              '-TagName', 'dry-run-${{ github.run_id }}',
+              '-TargetCommitish', $targetSha,
+              '-Title', 'Dry Run ${{ github.run_id }}',
+              '-NotesFile', $notesPath,
+              '-ZipPath', $zipPath,
+              '-ChecksumsPath', $sumsPath,
+              '-DryRun'
+            )
+            if ('${{ inputs.dry_run_corrupt_zip }}' -eq 'true') {
+              $invokeArgs += '-CorruptUpload'
+            }
+            & pwsh -NoProfile -File tools/Invoke-DraftReleaseVerifyAndPublish.ps1 @invokeArgs
             if ($LASTEXITCODE -ne 0) {
-              throw "Corrupted zip rejected by Test-ReleaseZipChecksum.ps1 (exit $LASTEXITCODE)."
+              throw "Draft release dry-run verification failed (exit $LASTEXITCODE)."
             }
           }
           finally {
@@ -307,8 +328,6 @@ jobs:
           $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
           [System.IO.File]::WriteAllText((Join-Path $PWD 'SHA256SUMS.txt'), "$hash  $zipName`n", $utf8NoBom)
           Get-Content 'SHA256SUMS.txt'
-          & pwsh tools/Test-ReleaseZipChecksum.ps1 -ZipPath $zipName -ChecksumsPath 'SHA256SUMS.txt'
-          if ($LASTEXITCODE -ne 0) { throw "Release zip checksum verification failed (exit $LASTEXITCODE)." }
 
           $extractedDir = 'artifacts/extracted-release'
           if (Test-Path $extractedDir) { Remove-Item $extractedDir -Recurse -Force }
@@ -338,7 +357,7 @@ jobs:
         with:
           subject-path: 'MediaPlayer-*-win-x64.zip'
 
-      - name: Create GitHub release
+      - name: Create draft release, verify downloaded zip, and publish
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -379,26 +398,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Get-ReleaseNotes.ps1 exited with $LASTEXITCODE." }
           pwsh tools/Test-ReleaseNotesText.ps1 -Path release-notes.md -Repository '${{ github.repository }}' -CurrentRunId '${{ github.run_id }}' -CheckCitedRuns
           if ($LASTEXITCODE -ne 0) { throw "Test-ReleaseNotesText.ps1 rejected release-notes.md (exit $LASTEXITCODE); refusing to publish." }
-          gh release create '${{ github.ref_name }}' "MediaPlayer-$version-win-x64.zip" 'SHA256SUMS.txt' --title "Media Player $version" --notes-file release-notes.md
-
-      - name: Verify uploaded release zip round-trip against SHA256SUMS.txt
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $version = '${{ github.ref_name }}'.TrimStart('v')
-          $zipName = "MediaPlayer-$version-win-x64.zip"
-          $rtDir = 'artifacts/roundtrip-verify'
-          if (Test-Path -LiteralPath $rtDir) { Remove-Item -LiteralPath $rtDir -Recurse -Force }
-          New-Item -ItemType Directory -Force -Path $rtDir | Out-Null
-          try {
-            gh release download '${{ github.ref_name }}' --pattern $zipName --pattern 'SHA256SUMS.txt' --dir $rtDir --clobber
-            if ($LASTEXITCODE -ne 0) { throw "gh release download failed with exit code $LASTEXITCODE." }
-            & pwsh tools/Test-ReleaseZipChecksum.ps1 -ZipPath (Join-Path $rtDir $zipName) -ChecksumsPath (Join-Path $rtDir 'SHA256SUMS.txt')
-            if ($LASTEXITCODE -ne 0) { throw "Round-trip release zip checksum verification failed (exit $LASTEXITCODE)." }
-          }
-          finally {
-            if (Test-Path -LiteralPath $rtDir) { Remove-Item -LiteralPath $rtDir -Recurse -Force -ErrorAction SilentlyContinue }
+          & pwsh -NoProfile -File tools/Invoke-DraftReleaseVerifyAndPublish.ps1 `
+            -Repository '${{ github.repository }}' `
+            -TagName '${{ github.ref_name }}' `
+            -TargetCommitish '${{ github.sha }}' `
+            -Title "Media Player $version" `
+            -NotesFile release-notes.md `
+            -ZipPath "MediaPlayer-$version-win-x64.zip" `
+            -ChecksumsPath 'SHA256SUMS.txt'
+          if ($LASTEXITCODE -ne 0) {
+            throw "Draft release verification/publish failed with exit code $LASTEXITCODE."
           }
