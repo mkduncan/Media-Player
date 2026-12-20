@@ -183,6 +183,10 @@ namespace MediaPlayer
 				RequestSaveUserSettings();
 			};
 			_subtitleTrackMenu.DropDownItems.Add(autoLoadItem);
+			_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem("Extra Subtitle Folders...", null, (_, __) => BeginInvoke(ShowExtraSubtitleFoldersDialog))
+			{
+				AccessibleName = "Extra Subtitle Folders..."
+			});
 		}
 
 		internal void SelectSubtitleTrack(int trackId)
@@ -681,7 +685,7 @@ namespace MediaPlayer
 				_activeMediaFingerprint = contentFingerprint;
 				_attachedSidecarSubtitlePaths.Clear();
 				_pendingSidecarSubtitlePaths = _autoLoadSidecarSubtitles
-					? SubtitleFileDiscovery.FindMatchingSidecars(file.FilePath).ToList()
+					? SubtitleFileDiscovery.FindMatchingSidecars(file.FilePath, _extraSubtitleFolders).ToList()
 					: null;
 				backend.SubtitleDelayUs = _subtitleDelayMs * 1000L;
 				backend.AudioDelayUs = _audioDelayMs * 1000L;

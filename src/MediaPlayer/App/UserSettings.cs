@@ -18,8 +18,8 @@ namespace MediaPlayer
 
 	public sealed class UserSettings
 	{
-		public const int CurrentSettingsVersion = 9;
-		public string SettingsVersion { get; set; } = "9";
+		public const int CurrentSettingsVersion = 10;
+		public string SettingsVersion { get; set; } = "10";
 		public UITheme Theme { get; set; } = UITheme.ModernDark;
 		public int VolumePercent { get; set; } = Constants.DefaultVolumePercent;
 		public bool IsMuted { get; set; }
@@ -49,6 +49,7 @@ namespace MediaPlayer
 		public bool PlayOnAdd { get; set; } = true;
 		public bool ResumePlayback { get; set; } = true;
 		public bool AutoLoadSidecarSubtitles { get; set; } = true;
+		public List<string> ExtraSubtitleFolders { get; set; } = new();
 		public string? SnapshotDirectory { get; set; }
 		public PictureAdjustments Picture { get; set; } = new();
 		public EqualizerSettings Equalizer { get; set; } = new();
@@ -61,6 +62,26 @@ namespace MediaPlayer
 		public List<string> HiddenPlaylistColumnKeys { get; set; } = new();
 		public Dictionary<string, int> PlaylistColumnWidths { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 		public List<PlaylistSortEntryDto> PlaylistSortStack { get; set; } = new();
+
+		public static List<string> SanitizeExtraSubtitleFolders(IEnumerable<string>? folders)
+		{
+			var result = new List<string>();
+			if (folders == null) return result;
+			var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			foreach (var raw in folders)
+			{
+				if (string.IsNullOrWhiteSpace(raw)) continue;
+				if (!Path.IsPathFullyQualified(raw.Trim())) continue;
+				if (!PathValidator.TryGetLocalFilePath(raw, out var normalized)) continue;
+				var trimmed = Path.TrimEndingDirectorySeparator(normalized);
+				if (string.IsNullOrWhiteSpace(trimmed)) continue;
+				if (seen.Add(trimmed))
+				{
+					result.Add(trimmed);
+				}
+			}
+			return result;
+		}
 
 		public static string GetSettingsFilePath()
 		{
@@ -127,6 +148,7 @@ namespace MediaPlayer
 			HiddenPlaylistColumnKeys ??= new();
 			PlaylistColumnWidths = PlaylistColumnLayout.SanitizeColumnWidths(PlaylistColumnWidths);
 			PlaylistSortStack ??= new();
+			ExtraSubtitleFolders = SanitizeExtraSubtitleFolders(ExtraSubtitleFolders);
 			if (!string.IsNullOrWhiteSpace(SnapshotDirectory))
 			{
 				SnapshotDirectory = PathValidator.TryGetLocalFilePath(SnapshotDirectory, out var validSnapDir)

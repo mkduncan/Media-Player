@@ -1383,7 +1383,7 @@ try {
     # Open all three 1.7.0 Playback submenus by keyboard and verify every sub-item is enabled and focusable.
     Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'A-B Repeat' -ExpectedChildNames @('Mark A', 'Mark B', 'Clear A-B Repeat') -SessionLabel 'S1'
     Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Timing & Delay' -ExpectedChildNames @('Subtitle Delay -50 ms', 'Subtitle Delay +50 ms', 'Audio Delay -50 ms', 'Audio Delay +50 ms', 'Reset Delays') -SessionLabel 'S1'
-    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Subtitles' -ExpectedChildNames @('Auto-Load Sidecar Subtitles') -ExpectedDisabledChildNames @('Load Subtitle File...') -SessionLabel 'S1'
+    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Subtitles' -ExpectedChildNames @('Auto-Load Sidecar Subtitles', 'Extra Subtitle Folders...') -ExpectedDisabledChildNames @('Load Subtitle File...') -SessionLabel 'S1'
     Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Deinterlace' -ExpectedChildNames @('Off', 'Auto', 'Blend', 'Bob', 'Yadif', 'Yadif 2x') -SessionLabel 'S1'
     Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Bookmarks' -ExpectedChildNames @() -ExpectedDisabledChildNames @('Add Bookmark...', 'Manage Bookmarks...', 'Next Bookmark', 'Previous Bookmark') -SessionLabel 'S1'
 
@@ -1796,8 +1796,8 @@ try {
     }
 
     $s1Settings = Get-Content -Path $s1SettingsPath -Encoding UTF8 | ConvertFrom-Json
-    if ([string]$s1Settings.SettingsVersion -ne '9') {
-        throw "Expected SettingsVersion == '9', got '$($s1Settings.SettingsVersion)'."
+    if ([string]$s1Settings.SettingsVersion -ne '10') {
+        throw "Expected SettingsVersion == '10', got '$($s1Settings.SettingsVersion)'."
     }
     if ($s1Settings.ResumePlayback -ne $true) {
         throw "Expected ResumePlayback=true on fresh first run."

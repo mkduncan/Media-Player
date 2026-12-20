@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,6 +13,12 @@ namespace MediaPlayer
 		internal int SubtitleDelayMsForTests => _subtitleDelayMs;
 		internal int AudioDelayMsForTests => _audioDelayMs;
 		internal bool AutoLoadSidecarSubtitlesForTests => _autoLoadSidecarSubtitles;
+		internal IReadOnlyList<string> ExtraSubtitleFoldersForTests => _extraSubtitleFolders;
+		internal void SetExtraSubtitleFoldersForTests(IEnumerable<string>? folders)
+		{
+			_extraSubtitleFolders = UserSettings.SanitizeExtraSubtitleFolders(folders);
+			RequestSaveUserSettings();
+		}
 		[System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
 		internal string? SnapshotDirectoryForTests { get => _snapshotDirectory; set => _snapshotDirectory = value; }
 		internal ToolStripStatusLabel PlaybackToolsStatusLabelForTests => _playbackToolsStatusLabel;
@@ -247,6 +254,15 @@ namespace MediaPlayer
 				UpdatePlaybackUi();
 				await Task.CompletedTask;
 			});
+		}
+
+		private void ShowExtraSubtitleFoldersDialog()
+		{
+			using var dialog = new SubtitleFoldersForm(_extraSubtitleFolders, _themeColors);
+			if (dialog.ShowDialog(this) != DialogResult.OK) return;
+			_extraSubtitleFolders = UserSettings.SanitizeExtraSubtitleFolders(dialog.Folders);
+			RequestSaveUserSettings();
+			SetStatus($"Extra subtitle folders saved ({_extraSubtitleFolders.Count})");
 		}
 
 		private void PromptLoadExternalSubtitle()

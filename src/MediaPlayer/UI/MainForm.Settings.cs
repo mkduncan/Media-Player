@@ -31,6 +31,7 @@ namespace MediaPlayer
 			_resumePlayback = settings.ResumePlayback;
 			_resumePlaybackMenuItem.Checked = settings.ResumePlayback;
 			_autoLoadSidecarSubtitles = settings.AutoLoadSidecarSubtitles;
+			_extraSubtitleFolders = UserSettings.SanitizeExtraSubtitleFolders(settings.ExtraSubtitleFolders);
 			_snapshotDirectory = settings.SnapshotDirectory;
 			_pictureAdjustments = (settings.Picture ?? new PictureAdjustments()).CloneSanitized();
 			_equalizerSettings = (settings.Equalizer ?? new EqualizerSettings()).CloneSanitized();
@@ -205,6 +206,7 @@ namespace MediaPlayer
 				PlayOnAdd = _playOnAdd,
 				ResumePlayback = _resumePlayback,
 				AutoLoadSidecarSubtitles = _autoLoadSidecarSubtitles,
+				ExtraSubtitleFolders = UserSettings.SanitizeExtraSubtitleFolders(_extraSubtitleFolders),
 				SnapshotDirectory = _snapshotDirectory,
 				Picture = _pictureAdjustments.CloneSanitized(),
 				Equalizer = _equalizerSettings.CloneSanitized(),
