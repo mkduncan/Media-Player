@@ -4,7 +4,6 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
-using System.Windows.Forms.Automation;
 
 namespace MediaPlayer
 {
@@ -348,13 +347,6 @@ namespace MediaPlayer
 			if (string.IsNullOrWhiteSpace(message)) return;
 			_lastAnnouncementForTests = message;
 			_announcementCountForTests++;
-			if (IsHandleCreated)
-			{
-				AccessibilityObject.RaiseAutomationNotification(
-					AutomationNotificationKind.ActionCompleted,
-					AutomationNotificationProcessing.ImportantMostRecent,
-					message);
-			}
 		}
 
 		internal BookmarkMarker? FindNearestBookmarkMarker(long positionMs)
