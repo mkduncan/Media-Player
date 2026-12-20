@@ -165,7 +165,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & pwsh tools/Test-AllPublishedReleaseNotes.ps1 -Repository '${{ github.repository }}' -MinExpectedCount 16
+          & pwsh tools/Test-AllPublishedReleaseNotes.ps1 -Repository '${{ github.repository }}' -MinExpectedCount 18
           if ($LASTEXITCODE -ne 0) {
             throw "Published release notes validation failed (exit $LASTEXITCODE)."
           }
@@ -408,4 +408,16 @@ jobs:
             -ChecksumsPath 'SHA256SUMS.txt'
           if ($LASTEXITCODE -ne 0) {
             throw "Draft release verification/publish failed with exit code $LASTEXITCODE."
+          }
+
+      - name: Verify every published release body (post-publish)
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & pwsh -NoProfile -File tools/Test-AllPublishedReleaseNotes.ps1 -Repository '${{ github.repository }}' -MinExpectedCount 19
+          if ($LASTEXITCODE -ne 0) {
+            throw "Post-publish all-releases notes validation failed (exit $LASTEXITCODE)."
           }

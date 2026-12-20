@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- **Mutation-testing hardening (`MutationKillHardening110Tests.cs`, `PlaylistDatabase.cs`, `docs/mutation-equivalents.md`):** Added targeted behavioral tests killing surviving and uncovered mutants across `PlaylistDatabase.cs` and playlist I/O, and removed dead/unreachable null-checks and an unused parameter in `PlaylistDatabase.cs` (recorded in [docs/VERIFICATION.md](docs/VERIFICATION.md)).
+- **Strengthened resume, deinterlace, and bookmark-announcement verification (`BookmarkMarkersAndFingerprint190Tests.cs`, `PlaybackAndBookmarks180Tests.cs`, `tools/Test-CleanProfileUia.ps1`, `tools/Get-ReleaseNotes.ps1`, `tests/MediaPlayer.Tests/ReleaseNotesScriptTests.cs`):**
+  - The move/rename resume test now also asserts the first observed playback position after resuming is within `±1 s` of both `10,000 ms` and the saved resume position, so resuming early fails even if playback later advances into range.
+  - Both live LibVLC deinterlace tests now require every non-`Off` mode (`Auto`, `Blend`, `Bob`, `Yadif`, `Yadif 2x`, including both returns to `Auto` during live `D`-key cycling) to measure at most `50%` of `Off`'s combing.
+  - Session 4 of `tools/Test-CleanProfileUia.ps1` now attaches a COM `IUIAutomation5` notification listener (on a persistent MTA thread) to capture live OS UI Automation notifications emitted by `RaiseAutomationNotification` after `Shift+F2` and `F2` and verify each contains the jumped bookmark's name (`BM_ANNOUNCE_UIA_OK=True`); `tools/Get-ReleaseNotes.ps1` reports this when present.
+  - Verified each of the three strengthened checks fails on its own single-fault never-merged revert-proof PR (recorded in [docs/VERIFICATION.md](docs/VERIFICATION.md)).
+- **Pre-publish draft release verification & post-publish notes check (`tools/Invoke-DraftReleaseVerifyAndPublish.ps1`, `.github/workflows/release.yml`, `tests/MediaPlayer.Tests/ReleaseNotesScriptTests.cs`):**
+  - Releases are now created as a GitHub **draft**, uploaded, downloaded back from the draft via the Release Assets API, and verified with `tools/Test-ReleaseZipChecksum.ps1` against both downloaded and local `SHA256SUMS.txt` **before** publishing (`draft: false`). Removed the circular pre-extract checksum check that compared the zip against a hash written from it two lines earlier.
+  - Wired `tools/Test-AllPublishedReleaseNotes.ps1` into `release.yml` as a post-publish step on every tagged release (and raised the dry-run `MinExpectedCount` to `18`).
+
+### Fixed
+- **Single `FindNearest` implementation (`SeekTrackBar.cs`, `BookmarkMarkersAndFingerprint190Tests.cs`):** Removed `SeekTrackBar`'s duplicate `FindNearestBookmarkMarker` helper so `SeekTrackBar` calls `BookmarkHelper.FindNearest` directly, exercising the shared helper in shipped code; added midpoint tie-breaking and absence assertions.
+- **Record corrections (`CHANGELOG.md`, `docs/VERIFICATION.md`, `README.md`):** Corrected the `1.9.2` changelog descriptions for the one-sided resume check and combined revert-proof PR #54, corrected `docs/VERIFICATION.md` entries that credited `v1.9.2` and `v1.10.0` release runs with `Test-AllPublishedReleaseNotes.ps1` checks they never ran (and noted the `v1.10.0` addendum check was local-only until re-verified in CI), and updated the `README.md` `Keyboard Shortcuts` screenshot caption from `36` to `38`.
+
 ## [1.10.0] - 2026-12-19
 
 ### Added
@@ -31,10 +46,10 @@ Maintenance release containing documentation and release-record corrections, ind
 
 ### Changed
 - **Strengthened bookmark, resume, deinterlace-switching, and marker-contrast verification (`BookmarkMarkersAndFingerprint190Tests.cs`, `PlaybackAndBookmarks180Tests.cs`):**
-  - Narrowed the move/rename resume window to `±1 s` (using an all-intra `-g 1` test clip and comparing against the persisted resume position within `3.5 s` of playback start).
+  - Narrowed the move/rename resume window to `±1 s` (using an all-intra `-g 1` test clip and comparing against the persisted resume position within `3.5 s` of playback start). *(Correction 2026-12-20 UTC: the `1.9.2` `WaitUntil` check only caught late resumes and could pass an early resume that advanced into `±1 s` within `3.5 s`; fixed to assert the first observed resumed position both ways in `1.10.1`.)*
   - Added `LibVlcPlayback_Deinterlace_CycleWithDKeyDuringPlayback_ReducesCombingAfterEverySwitch`, cycling `D` during live playback through every mode including both returns to `Auto` (verifying LibVLC engine restarts and combing `< Off` after each switch, and `Off` restoring combing `> 10.0`).
   - Expanded `SeekTrackBar_DrawsBookmarkTicksInEveryThemeAndHighContrast_AndShowsTooltip` to 8 palettes (5 standard + 3 High Contrast, including a low-contrast `Highlight` fallback and `EnsureContrast` fallback) using an independent WCAG 2.2 luminance formula and checking rendered marker pixel contrast `>= 3.0:1`.
-  - Proved in CI revert-proof PR #54 (recorded in [docs/VERIFICATION.md](docs/VERIFICATION.md)) that all four checks fail independently when broken, including the bookmark frame assertion failing on `idx=40` while `backend.Time` reported `6000 ms`.
+  - Proved in combined CI revert-proof PR #54 (recorded in [docs/VERIFICATION.md](docs/VERIFICATION.md)) that all four faults were injected together in one run and failed their target tests, including the bookmark frame assertion failing on `idx=40` while `backend.Time` reported `6000 ms` *(correction 2026-12-20 UTC: previously misstated as "fail independently"; `Auto1` measured `76.50` vs `Off1` `77.56` and failed only on missing engine restart. Separate single-fault revert-proof PRs were run in `1.10.1`.)*.
 - **Release checksum verification & dynamic release-notes generation (`tools/Test-ReleaseZipChecksum.ps1`, `tools/Test-AllPublishedReleaseNotes.ps1`, `tools/Get-ReleaseNotes.ps1`, `tools/Test-CleanProfileUia.ps1`, `.github/workflows/release.yml`, `tests/MediaPlayer.Tests/ReleaseNotesScriptTests.cs`):**
   - Added `tools/Test-ReleaseZipChecksum.ps1` and wired it into `release.yml` both before extraction and on a post-upload round-trip download from the published GitHub release, plus `dry_run_corrupt_zip` (verifying a corrupted zip fails the workflow) and unit self-tests running on every push.
   - Added `tools/Test-AllPublishedReleaseNotes.ps1` and `dry_run_check_all_releases` in `release.yml` to run `Test-ReleaseNotesText.ps1` across every published GitHub release body (plus unit self-tests).

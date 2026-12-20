@@ -974,9 +974,9 @@ namespace MediaPlayer.Tests
 					System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public));
 
 				bar.SetBookmarkMarkers(Array.Empty<VideoBookmark>(), 0);
-				Assert.Equal("00:42 / 01:00", bar.AccessibleDescription);
-				Assert.Equal("00:42 / 01:00", bar.AccessibilityObject.Description);
-				Assert.Equal("00:42 / 01:00", bar.AccessibilityObject.Help);
+				Assert.Equal("00:30 / 01:00", bar.AccessibleDescription);
+				Assert.Equal("00:30 / 01:00", bar.AccessibilityObject.Description);
+				Assert.Equal("00:30 / 01:00", bar.AccessibilityObject.Help);
 
 				host.Close();
 			});

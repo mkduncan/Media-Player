@@ -950,9 +950,15 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			var dryRunSection = yaml.Substring(dryRunIdx, packageIdx - dryRunIdx);
 			var packageSection = yaml.Substring(packageIdx, afterPackageIdx - packageIdx);
 			var publishSection = yaml.Substring(publishIdx);
+			var postPublishMarker = "- name: Verify every published release body (post-publish)";
+			var postPublishIdx = yaml.IndexOf(postPublishMarker, StringComparison.Ordinal);
+			Assert.True(postPublishIdx > publishIdx, "Missing post-publish all-releases notes validation step in release.yml.");
+			var postPublishSection = yaml.Substring(postPublishIdx);
 
 			Assert.Contains("tools/Invoke-DraftReleaseVerifyAndPublish.ps1", dryRunSection, StringComparison.Ordinal);
 			Assert.Contains("tools/Invoke-DraftReleaseVerifyAndPublish.ps1", publishSection, StringComparison.Ordinal);
+			Assert.Contains("github.event_name == 'push'", postPublishSection, StringComparison.Ordinal);
+			Assert.Contains("tools/Test-AllPublishedReleaseNotes.ps1", postPublishSection, StringComparison.Ordinal);
 			Assert.DoesNotContain("Test-ReleaseZipChecksum.ps1", packageSection, StringComparison.Ordinal);
 		}
 
