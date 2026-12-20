@@ -286,6 +286,7 @@ public static class UiaWin32Helper
     }
 
     private const uint INPUT_KEYBOARD = 1;
+    private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const ushort VK_SHIFT = 0x10;
     private const ushort VK_CONTROL = 0x11;
@@ -293,6 +294,11 @@ public static class UiaWin32Helper
 
     private static INPUT MakeKeyInput(ushort vk, bool keyUp)
     {
+        uint flags = keyUp ? KEYEVENTF_KEYUP : 0u;
+        if (vk >= 0x21 && vk <= 0x2E)
+        {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
         var input = new INPUT
         {
             type = INPUT_KEYBOARD
@@ -301,7 +307,7 @@ public static class UiaWin32Helper
         {
             wVk = vk,
             wScan = 0,
-            dwFlags = keyUp ? KEYEVENTF_KEYUP : 0u,
+            dwFlags = flags,
             time = 0,
             dwExtraInfo = IntPtr.Zero
         };
@@ -1178,32 +1184,31 @@ function Test-PlaybackSubmenuByKeyboard {
 
 function Get-PlaylistColumnHeaderNames {
     param([System.Windows.Automation.AutomationElement]$MainEl)
-    $listCond = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::List)
+    $nameCond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::NameProperty,
+        'Playlist')
+    $listTypes = @(
+        [System.Windows.Automation.ControlType]::Table,
+        [System.Windows.Automation.ControlType]::DataGrid,
+        [System.Windows.Automation.ControlType]::List
+    )
     $listEl = $null
-    foreach ($cand in $MainEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, $listCond)) {
-        if ([string]$cand.Current.Name -eq 'Playlist') {
+    foreach ($cand in $MainEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, $nameCond)) {
+        if ($listTypes -contains $cand.Current.ControlType) {
             $listEl = $cand
             break
         }
     }
     if (-not $listEl) {
-        throw "Could not find 'Playlist' List element in UIA tree."
+        throw "Could not find 'Playlist' Table/DataGrid/List element in UIA tree."
     }
-    $headerCond = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::Header)
-    $headerEl = $listEl.FindFirst([System.Windows.Automation.TreeScope]::Children, $headerCond)
-    if (-not $headerEl) {
-        throw "Could not find Header child inside 'Playlist' List element."
+    $tablePat = $null
+    if (-not $listEl.TryGetCurrentPattern([System.Windows.Automation.TablePattern]::Pattern, [ref]$tablePat)) {
+        throw "Playlist element does not support UIA TablePattern."
     }
-    $itemCond = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::HeaderItem)
-    $items = @($headerEl.FindAll([System.Windows.Automation.TreeScope]::Children, $itemCond))
+    $items = @($tablePat.Current.GetColumnHeaders())
     if ($items.Count -lt 4) {
-        throw "Expected at least 4 HeaderItem elements in Playlist header, found $($items.Count)."
+        throw "Expected at least 4 column headers from Playlist TablePattern, found $($items.Count)."
     }
     $ordered = $items | ForEach-Object {
         $rect = $_.Current.BoundingRectangle
@@ -1214,7 +1219,8 @@ function Get-PlaylistColumnHeaderNames {
         }
     }
     for ($i = 1; $i -lt 4; $i++) {
-        if ($ordered[$i].Width -gt 0 -and $ordered[$i - 1].Width -gt 0 -and $ordered[$i].Left -le $ordered[$i - 1].Left) {
+        $hasValidLeft = (-not [double]::IsInfinity($ordered[$i].Left)) -and (-not [double]::IsInfinity($ordered[$i - 1].Left))
+        if ($hasValidLeft -and $ordered[$i].Width -gt 0 -and $ordered[$i - 1].Width -gt 0 -and $ordered[$i].Left -le $ordered[$i - 1].Left) {
             throw "Playlist header bounding rectangles are not strictly increasing at index $i ('$($ordered[$i - 1].Name)' Left=$($ordered[$i - 1].Left), '$($ordered[$i].Name)' Left=$($ordered[$i].Left))."
         }
     }
