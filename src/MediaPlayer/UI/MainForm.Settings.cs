@@ -78,20 +78,24 @@ namespace MediaPlayer
 
 			SetTheme(settings.Theme);
 			_volumeBar.Value = Math.Max(_volumeBar.Minimum, Math.Min(_volumeBar.Maximum, settings.VolumePercent));
-			if (_playbackBackend != null)
+			if (settings.IsMuted)
 			{
-				if (settings.IsMuted)
+				_isMuted = true;
+				_volumeBeforeMute = settings.VolumePercent;
+				if (_playbackBackend != null)
 				{
-					_isMuted = true;
-					_volumeBeforeMute = settings.VolumePercent;
 					_playbackBackend.Volume = 0;
 				}
-				else
+			}
+			else
+			{
+				_isMuted = false;
+				if (_playbackBackend != null)
 				{
-					_isMuted = false;
 					_playbackBackend.Volume = _volumeBar.Value;
 				}
 			}
+			_volumeBar.SetAccessibleVolumeState(_volumeBar.Value, _isMuted);
 
 			if (settings.WindowWidth >= MinimumSize.Width && settings.WindowHeight >= MinimumSize.Height)
 			{

@@ -1317,6 +1317,7 @@ namespace MediaPlayer
 
 		private void VolumeBar_ValueChanged(object? sender, EventArgs e)
 		{
+			_volumeBar.SetAccessibleVolumeState(_volumeBar.Value, _isMuted);
 			if (_playbackBackend == null) return;
 			if (_isMuted)
 			{
@@ -1364,6 +1365,7 @@ namespace MediaPlayer
 				_volumeBar.Value = Math.Max(_volumeBar.Minimum, Math.Min(_volumeBar.Maximum, _volumeBeforeMute));
 				SetStatus("Unmuted");
 			}
+			_volumeBar.SetAccessibleVolumeState(_volumeBar.Value, _isMuted);
 			SyncMuteButtonImage();
 			RequestSaveUserSettings();
 			UpdatePlaybackUi();

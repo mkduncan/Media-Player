@@ -135,7 +135,7 @@ namespace MediaPlayer
 		private PlaylistListView _playlistView = null!;
 		private ImageList _thumbnailImageList = null!;
 		private SeekTrackBar _seekBar = null!;
-		private TrackBar _volumeBar = null!;
+		private VolumeTrackBar _volumeBar = null!;
 		private Label _timeLabel = null!;
 		private Label _durationLabel = null!;
 		private TransportButton _playPauseButton = null!;
@@ -860,6 +860,7 @@ namespace MediaPlayer
 		internal System.Drawing.Size VideoViewSizeForTests => _videoView?.Size ?? System.Drawing.Size.Empty;
 		internal Control PlayPauseButtonForTests => _playPauseButton;
 		internal TrackBar VolumeBarForTests => _volumeBar;
+		internal VolumeTrackBar VolumeTrackBarForTests => _volumeBar;
 		internal bool IsFullscreenForTests => _isFullscreen;
 		internal bool IsMutedForTests => _isMuted;
 		internal int VolumeForTests => _volumeBar.Value;
@@ -1087,7 +1088,7 @@ namespace MediaPlayer
 				AccessibleName = "Total duration"
 			};
 
-			_volumeBar = new TrackBar
+			_volumeBar = new VolumeTrackBar
 			{
 				Minimum = 0,
 				Maximum = 100,
@@ -1096,6 +1097,7 @@ namespace MediaPlayer
 				Dock = DockStyle.Fill,
 				AccessibleName = "Volume"
 			};
+			_volumeBar.SetAccessibleVolumeState(_volumeBar.Value, _isMuted);
 			_volumeBar.ValueChanged += VolumeBar_ValueChanged;
 			_volumeBar.MouseClick += (_, e) => VolumeBar_MouseClick(e);
 			_volumeBar.MouseDown += VolumeBar_MouseDown;

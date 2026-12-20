@@ -1714,6 +1714,69 @@ try {
     }
     Write-UiaLog "[S1] Columns after Ctrl+Shift+Right move 2: $($after2Headers[0..3] -join ', ')"
 
+    # Verify Volume slider UIA HelpText updates via keyboard steps (100% -> 45%) and Mute (M)
+    $volEl = $s1Audit.ByName['Volume'] | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Slider } | Select-Object -First 1
+    if (-not $volEl) {
+        throw "[S1] Could not find 'Volume' Slider element in UIA tree."
+    }
+    $playlistFocusEl = $s1Audit.ByName['Playlist'] | Select-Object -First 1
+    if (-not $playlistFocusEl) {
+        throw "[S1] Could not find 'Playlist' element in UIA tree for Ctrl+Down volume steps."
+    }
+    $volHelpInit = [string]$volEl.GetCurrentPropertyValue([System.Windows.Automation.AutomationElement]::HelpTextProperty)
+    if ($volHelpInit -ne 'Volume 100%') {
+        throw "[S1] Expected initial Volume UIA HelpText 'Volume 100%', got '$volHelpInit'."
+    }
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd1)
+    $playlistFocusEl.SetFocus()
+    $plFocusDl = (Get-Date).AddMilliseconds(1500)
+    $plFocused = $null
+    while ((Get-Date) -lt $plFocusDl) {
+        $plFocused = Test-FocusInSubtree -Target $playlistFocusEl -ControlWalker $walker -ProcessId $p1.Id -ExpectedName 'Playlist'
+        if ($plFocused) { break }
+        Start-Sleep -Milliseconds 25
+    }
+    if (-not $plFocused) {
+        throw "[S1] Failed to focus 'Playlist' before sending Ctrl+Down volume steps."
+    }
+    for ($step = 0; $step -lt 11; $step++) {
+        [UiaWin32Helper]::SendCtrlKey(0x28) # Ctrl+Down (-5% each: 100 -> 45)
+        Start-Sleep -Milliseconds 60
+    }
+    $volHelp45 = ''
+    $v45Dl = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $v45Dl) {
+        $volHelp45 = [string]$volEl.GetCurrentPropertyValue([System.Windows.Automation.AutomationElement]::HelpTextProperty)
+        if ($volHelp45 -eq 'Volume 45%') { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($volHelp45 -ne 'Volume 45%' -or -not $volHelp45.Contains('45%')) {
+        throw "[S1] Expected Volume UIA HelpText 'Volume 45%' after 11x Ctrl+Down, got '$volHelp45'."
+    }
+    [UiaWin32Helper]::SendKey(0x4D) # M -> Mute
+    $volHelpMuted = ''
+    $vmDl = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $vmDl) {
+        $volHelpMuted = [string]$volEl.GetCurrentPropertyValue([System.Windows.Automation.AutomationElement]::HelpTextProperty)
+        if ($volHelpMuted -eq 'Muted') { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($volHelpMuted -ne 'Muted') {
+        throw "[S1] Expected Volume UIA HelpText 'Muted' after M, got '$volHelpMuted'."
+    }
+    [UiaWin32Helper]::SendKey(0x4D) # M -> Unmute
+    $volHelpUnmuted = ''
+    $vuDl = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $vuDl) {
+        $volHelpUnmuted = [string]$volEl.GetCurrentPropertyValue([System.Windows.Automation.AutomationElement]::HelpTextProperty)
+        if ($volHelpUnmuted -eq 'Volume 45%') { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($volHelpUnmuted -ne 'Volume 45%') {
+        throw "[S1] Expected Volume UIA HelpText 'Volume 45%' after unmuting with M, got '$volHelpUnmuted'."
+    }
+    Write-UiaLog "[S1] Volume UIA HelpText verified: 'Volume 100%' -> 'Volume 45%' -> 'Muted' -> 'Volume 45%'"
+
     Close-Cleanly -Proc $p1 -Hwnd $hwnd1
 
     $s1DbPath = Join-Path $s1Profile 'playlist.db'
@@ -1766,7 +1829,7 @@ try {
         throw "Expected 0 model downloads on first run without consent, found $modelsCount file(s)."
     }
 
-    Write-UiaLog "S1_PASS=True EXIT=0 USER_VER=$userVer SETTINGS_VER=$($s1Settings.SettingsVersion) RESUME=$($s1Settings.ResumePlayback) CONSENT=$($s1Settings.FaceAnalysisConsentAccepted) FACE_ON=$($s1Settings.FaceAnalysisEnabled) MODELS_COUNT=$modelsCount UIA_CHECKED=$checked UIA_EXCLUDED=$($s1Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s1Focus.Verified) FOCUS_TOTAL=$($s1Focus.Total) PIC_SOUND_UIA=$($requiredPicSoundControls.Count) PIC_SOUND_FOCUS=$picSoundFocusCount PIC_SOUND_TAB_160=True PLAYBACK_SUBMENUS_OK=True COL_REORDER_KB_OK=True SEEK_SLIDER=$seekSliderFound SEEK_PATTERNS=$seekPatterns"
+    Write-UiaLog "S1_PASS=True EXIT=0 USER_VER=$userVer SETTINGS_VER=$($s1Settings.SettingsVersion) RESUME=$($s1Settings.ResumePlayback) CONSENT=$($s1Settings.FaceAnalysisConsentAccepted) FACE_ON=$($s1Settings.FaceAnalysisEnabled) MODELS_COUNT=$modelsCount UIA_CHECKED=$checked UIA_EXCLUDED=$($s1Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s1Focus.Verified) FOCUS_TOTAL=$($s1Focus.Total) PIC_SOUND_UIA=$($requiredPicSoundControls.Count) PIC_SOUND_FOCUS=$picSoundFocusCount PIC_SOUND_TAB_160=True PLAYBACK_SUBMENUS_OK=True COL_REORDER_KB_OK=True VOLUME_UIA_OK=True SEEK_SLIDER=$seekSliderFound SEEK_PATTERNS=$seekPatterns"
 
     # ================================================================
     # Session 2: Consent decline/accept, SFace-only default scan, DPAPI, Clear Playlist & Clear Face Data

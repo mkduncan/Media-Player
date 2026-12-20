@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Screen-reader accessible volume slider (`VolumeTrackBar.cs`, `MainForm.cs`, `MainForm.Playback.cs`, `MainForm.Settings.cs`, `docs/accessibility.md`, `tools/Test-CleanProfileUia.ps1`):**
+  - Replaced the plain `TrackBar` with `VolumeTrackBar`, preserving the native `Slider`/`ValuePattern` provider and exact `18` counted / `4` excluded main-window UIA counts while publishing `"Volume <N>%"` and `"Muted"` through both `AccessibleDescription` and UIA `HelpText` (via `QueryAccessibilityHelp`).
+  - Added `VolumeSliderAccessibilityTests`, extended Session 1 of `tools/Test-CleanProfileUia.ps1` (`VOLUME_UIA_OK=True`) to verify UIA `HelpText` transitions `'Volume 100%' -> 'Volume 45%' -> 'Muted' -> 'Volume 45%'` after keyboard `Ctrl+Down` steps and `M`, and removed the volume-slider entry from `docs/accessibility.md` `Known Limits`.
 - **Keyboard playlist column reordering (`PlaylistColumnLayout.cs`, `MainForm.PlaylistColumns.cs`, `MainForm.cs`, `MainForm.Playback.cs`, `MainForm.Help.cs`, `docs/accessibility.md`, `tools/Test-CleanProfileUia.ps1`):**
   - Added **Move Column Left** and **Move Column Right** submenus at the top of **View > Columns** and matching items in the column header context menu (persisted across restarts and announcing moves/edges via the status bar and UIA notifications).
   - Added `Ctrl+Shift+Left` / `Ctrl+Shift+Right` shortcuts (routed through `ProcessCmdKey` so they work from transport buttons and the playlist while deferring inside text/dropdown editors), listed in `Help > Keyboard Shortcuts...` (`F1`, now `40` shortcuts), `README.md`, and `docs/accessibility.md`; removed the pointer-only column-reordering entry from `docs/accessibility.md` `Known Limits`.

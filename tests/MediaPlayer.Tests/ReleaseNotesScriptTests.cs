@@ -568,7 +568,7 @@ namespace MediaPlayer.Tests
 				Assert.DoesNotContain("1.7.0 shortcuts verified", notes);
 
 				File.WriteAllText(sampleUiaLog, File.ReadAllText(sampleUiaLog)
-					.Replace("PLAYBACK_SUBMENUS_OK=True", "PLAYBACK_SUBMENUS_OK=True COL_REORDER_KB_OK=True")
+					.Replace("PLAYBACK_SUBMENUS_OK=True", "PLAYBACK_SUBMENUS_OK=True COL_REORDER_KB_OK=True VOLUME_UIA_OK=True")
 					.Replace("SEEK_BM_UIA_OK=True", "SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True"));
 				var outFileAnnounce = Path.Combine(tempDir, "notes-announce.md");
 				var psiAnnounce = new ProcessStartInfo
@@ -605,6 +605,7 @@ namespace MediaPlayer.Tests
 				Assert.True(procAnnounce.ExitCode == 0, $"Get-ReleaseNotes.ps1 (announce) failed ({procAnnounce.ExitCode}): {stderrAnnounce} {stdoutAnnounce}");
 				var notesAnnounce = File.ReadAllText(outFileAnnounce);
 				Assert.Contains("keyboard column reorder & restart persistence", notesAnnounce);
+				Assert.Contains("`Volume` slider UIA `Volume 45%` / `Muted` help text", notesAnnounce);
 				Assert.Contains("bookmarks workflow (`Ctrl+D`, `Bookmarks` submenu, `Shift+F2`/`F2` navigation with `Seek` slider UIA bookmark description and UIA bookmark announcements, `Ctrl+Shift+B`) verified", notesAnnounce);
 			}
 			finally
