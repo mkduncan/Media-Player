@@ -609,7 +609,7 @@ namespace MediaPlayer.Tests
 				Assert.Contains("`Volume` slider UIA `Volume 45%` / `Muted` help text", notesAnnounce);
 				Assert.Contains("bookmarks workflow (`Ctrl+D`, `Bookmarks` submenu, `Shift+F2`/`F2` navigation with `Seek` slider UIA bookmark description and UIA bookmark announcements, `Ctrl+Shift+B`) verified", notesAnnounce);
 				Assert.Contains("5 sessions:", notesAnnounce);
-				Assert.Contains("pseudo-locale session (`qps-ploc`, 18/18 main-window controls, 22/22 `Picture & Sound` controls, and 40 shortcut descriptions pseudo-localized, 0 clipped, 0 overlapped)", notesAnnounce);
+				Assert.Contains("pseudo-locale session against the separate test-only `-p:PseudoLocale=true` build (`qps-ploc`, 18/18 main-window controls, 22/22 `Picture & Sound` controls, and 40 shortcut descriptions pseudo-localized, 0 clipped, 0 overlapped)", notesAnnounce);
 			}
 			finally
 			{

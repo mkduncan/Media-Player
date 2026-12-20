@@ -182,7 +182,7 @@ function Get-UiaReleaseCheckLine([string]$LogPath) {
     }
     if ($s5Line) {
         $s5 = Parse-UiaKvTokens $s5Line
-        $s5Text = "pseudo-locale session (``qps-ploc``, $($s5['MAIN_PSEUDO'])/$($s5['MAIN_UIA']) main-window controls, $($s5['PIC_SOUND_PSEUDO'])/$($s5['PIC_SOUND_UIA']) ``Picture & Sound`` controls, and $($s5['SHORTCUTS_PSEUDO']) shortcut descriptions pseudo-localized, $($s5['CLIPPED']) clipped, $($s5['OVERLAPPED']) overlapped)"
+        $s5Text = "pseudo-locale session against the separate test-only ``-p:PseudoLocale=true`` build (``qps-ploc``, $($s5['MAIN_PSEUDO'])/$($s5['MAIN_UIA']) main-window controls, $($s5['PIC_SOUND_PSEUDO'])/$($s5['PIC_SOUND_UIA']) ``Picture & Sound`` controls, and $($s5['SHORTCUTS_PSEUDO']) shortcut descriptions pseudo-localized, $($s5['CLIPPED']) clipped, $($s5['OVERLAPPED']) overlapped)"
         $parts.Add($s5Text)
     }
 
