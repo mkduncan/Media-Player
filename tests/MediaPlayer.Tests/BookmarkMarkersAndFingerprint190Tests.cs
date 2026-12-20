@@ -959,6 +959,20 @@ namespace MediaPlayer.Tests
 				Assert.Equal("00:42 / 01:00; Nearest bookmark: Big Finale (00:50)", bar.AccessibleDescription);
 				Assert.Equal(bar.AccessibleDescription, bar.AccessibilityObject.Help);
 
+				// Exact midpoint between 10s ("Intro Scene") and 50s ("Big Finale") breaks ties earlier
+				// via BookmarkHelper.FindNearest directly inside SeekTrackBar.
+				bar.SetAccessiblePlaybackPosition(30_000, 60_000);
+				Assert.Equal("00:30 / 01:00; Nearest bookmark: Intro Scene (00:10)", bar.AccessibleDescription);
+				Assert.Equal(bar.AccessibleDescription, bar.AccessibilityObject.Help);
+
+				bar.SetAccessiblePlaybackPosition(30_001, 60_000);
+				Assert.Equal("00:30 / 01:00; Nearest bookmark: Big Finale (00:50)", bar.AccessibleDescription);
+				Assert.Equal(bar.AccessibleDescription, bar.AccessibilityObject.Help);
+
+				Assert.Null(typeof(SeekTrackBar).GetMethod(
+					"FindNearestBookmarkMarker",
+					System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public));
+
 				bar.SetBookmarkMarkers(Array.Empty<VideoBookmark>(), 0);
 				Assert.Equal("00:42 / 01:00", bar.AccessibleDescription);
 				Assert.Equal("00:42 / 01:00", bar.AccessibilityObject.Description);
