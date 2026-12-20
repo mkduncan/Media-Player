@@ -566,6 +566,43 @@ namespace MediaPlayer.Tests
 				Assert.Contains("bookmarks workflow (`Ctrl+D`, `Bookmarks` submenu, `Shift+F2`/`F2` navigation with `Seek` slider UIA bookmark description, `Ctrl+Shift+B`) verified", notes);
 				Assert.Contains("SHA-256 verification against `SHA256SUMS.txt`", notes);
 				Assert.DoesNotContain("1.7.0 shortcuts verified", notes);
+
+				File.WriteAllText(sampleUiaLog, File.ReadAllText(sampleUiaLog).Replace("SEEK_BM_UIA_OK=True", "SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True"));
+				var outFileAnnounce = Path.Combine(tempDir, "notes-announce.md");
+				var psiAnnounce = new ProcessStartInfo
+				{
+					FileName = "powershell",
+					UseShellExecute = false,
+					RedirectStandardOutput = true,
+					RedirectStandardError = true,
+					CreateNoWindow = true
+				};
+				psiAnnounce.ArgumentList.Add("-NoProfile");
+				psiAnnounce.ArgumentList.Add("-ExecutionPolicy");
+				psiAnnounce.ArgumentList.Add("Bypass");
+				psiAnnounce.ArgumentList.Add("-File");
+				psiAnnounce.ArgumentList.Add(scriptPath);
+				psiAnnounce.ArgumentList.Add("-Version");
+				psiAnnounce.ArgumentList.Add("1.9.1");
+				psiAnnounce.ArgumentList.Add("-ChangelogPath");
+				psiAnnounce.ArgumentList.Add(sampleChangelog);
+				psiAnnounce.ArgumentList.Add("-CiRunUrl");
+				psiAnnounce.ArgumentList.Add("https://github.com/mkduncan/Media-Player/actions/runs/11111111111");
+				psiAnnounce.ArgumentList.Add("-MainCiRunUrl");
+				psiAnnounce.ArgumentList.Add("https://github.com/mkduncan/Media-Player/actions/runs/22222222222");
+				psiAnnounce.ArgumentList.Add("-UiaVerifiedInRelease");
+				psiAnnounce.ArgumentList.Add("-UiaLogPath");
+				psiAnnounce.ArgumentList.Add(sampleUiaLog);
+				psiAnnounce.ArgumentList.Add("-OutFile");
+				psiAnnounce.ArgumentList.Add(outFileAnnounce);
+
+				using var procAnnounce = Process.Start(psiAnnounce)!;
+				var stdoutAnnounce = procAnnounce.StandardOutput.ReadToEnd();
+				var stderrAnnounce = procAnnounce.StandardError.ReadToEnd();
+				Assert.True(procAnnounce.WaitForExit(30_000), "Get-ReleaseNotes.ps1 (announce) timed out.");
+				Assert.True(procAnnounce.ExitCode == 0, $"Get-ReleaseNotes.ps1 (announce) failed ({procAnnounce.ExitCode}): {stderrAnnounce} {stdoutAnnounce}");
+				var notesAnnounce = File.ReadAllText(outFileAnnounce);
+				Assert.Contains("bookmarks workflow (`Ctrl+D`, `Bookmarks` submenu, `Shift+F2`/`F2` navigation with `Seek` slider UIA bookmark description and UIA bookmark announcements, `Ctrl+Shift+B`) verified", notesAnnounce);
 			}
 			finally
 			{

@@ -364,13 +364,9 @@ namespace MediaPlayer.Tests
 						if (mode == VideoDeinterlaceMode.Off) continue;
 						double combingMode = MeasureMode(mode);
 						report.Add($"{mode}={combingMode:F2}");
-						if (!(combingMode < combingOff))
+						if (!(combingMode <= combingOff * 0.5))
 						{
-							failures.Add($"{mode}={combingMode:F2} >= Off={combingOff:F2}");
-						}
-						if (mode == VideoDeinterlaceMode.Blend && !(combingMode < combingOff * 0.5))
-						{
-							failures.Add($"Blend={combingMode:F2} >= 50% of Off={combingOff:F2}");
+							failures.Add($"{mode}={combingMode:F2} > 50% of Off={combingOff:F2}");
 						}
 					}
 					Assert.True(failures.Count == 0, $"Deinterlace failures: {string.Join("; ", failures)}. All modes: {string.Join(", ", report)}");
@@ -472,32 +468,32 @@ namespace MediaPlayer.Tests
 						if (form.PlaybackBackendForTests != null) form.PlaybackBackendForTests.Volume = 0;
 						double combingAuto1 = MeasureCurrentCombing(400);
 						report.Add($"Auto1={combingAuto1:F2}");
-						if (!(combingAuto1 < combingOff)) failures.Add($"Auto1={combingAuto1:F2} >= Off1={combingOff:F2}");
+						if (!(combingAuto1 <= combingOff * 0.5)) failures.Add($"Auto1={combingAuto1:F2} > 50% of Off1={combingOff:F2}");
 
 						// 2. Auto -> Blend
 						PressD(VideoDeinterlaceMode.Blend);
 						double combingBlend = MeasureCurrentCombing(500);
 						report.Add($"Blend={combingBlend:F2}");
-						if (!(combingBlend < combingOff && combingBlend < combingOff * 0.5))
-							failures.Add($"Blend={combingBlend:F2} >= 50% of Off1={combingOff:F2}");
+						if (!(combingBlend <= combingOff * 0.5))
+							failures.Add($"Blend={combingBlend:F2} > 50% of Off1={combingOff:F2}");
 
 						// 3. Blend -> Bob
 						PressD(VideoDeinterlaceMode.Bob);
 						double combingBob = MeasureCurrentCombing(500);
 						report.Add($"Bob={combingBob:F2}");
-						if (!(combingBob < combingOff)) failures.Add($"Bob={combingBob:F2} >= Off1={combingOff:F2}");
+						if (!(combingBob <= combingOff * 0.5)) failures.Add($"Bob={combingBob:F2} > 50% of Off1={combingOff:F2}");
 
 						// 4. Bob -> Yadif
 						PressD(VideoDeinterlaceMode.Yadif);
 						double combingYadif = MeasureCurrentCombing(500);
 						report.Add($"Yadif={combingYadif:F2}");
-						if (!(combingYadif < combingOff)) failures.Add($"Yadif={combingYadif:F2} >= Off1={combingOff:F2}");
+						if (!(combingYadif <= combingOff * 0.5)) failures.Add($"Yadif={combingYadif:F2} > 50% of Off1={combingOff:F2}");
 
 						// 5. Yadif -> Yadif 2x
 						PressD(VideoDeinterlaceMode.Yadif2x);
 						double combingYadif2x = MeasureCurrentCombing(500);
 						report.Add($"Yadif2x={combingYadif2x:F2}");
-						if (!(combingYadif2x < combingOff)) failures.Add($"Yadif2x={combingYadif2x:F2} >= Off1={combingOff:F2}");
+						if (!(combingYadif2x <= combingOff * 0.5)) failures.Add($"Yadif2x={combingYadif2x:F2} > 50% of Off1={combingOff:F2}");
 
 						// 6. Yadif 2x -> Off (must restore combing)
 						PressD(VideoDeinterlaceMode.Off);
@@ -517,8 +513,8 @@ namespace MediaPlayer.Tests
 						if (form.PlaybackBackendForTests != null) form.PlaybackBackendForTests.Volume = 0;
 						double combingAuto2 = MeasureCurrentCombing(400);
 						report.Add($"Auto2={combingAuto2:F2}");
-						if (!(combingAuto2 < combingOff && combingAuto2 < combingOff2))
-							failures.Add($"Auto2={combingAuto2:F2} >= Off1={combingOff:F2} or Off2={combingOff2:F2}");
+						if (!(combingAuto2 <= combingOff * 0.5 && combingAuto2 <= combingOff2 * 0.5))
+							failures.Add($"Auto2={combingAuto2:F2} > 50% of Off1={combingOff:F2} or Off2={combingOff2:F2}");
 
 						Assert.True(failures.Count == 0,
 							$"Live D-key deinterlace cycling failures: {string.Join("; ", failures)}. Sequence: {string.Join(", ", report)}");
