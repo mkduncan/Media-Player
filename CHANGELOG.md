@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Seek-bar bookmark ticks visibility setting (`UserSettings.cs`, `SeekTrackBar.cs`, `MainForm.cs`, `MainForm.Playback.cs`, `MainForm.Settings.cs`, `Resources/Strings.resx`, `tools/Test-CleanProfileUia.ps1`):**
+  - Added `ShowSeekBarBookmarkTicks` (`bool`, default `true`, `SettingsVersion = 11`; `v1.11.0` / `v10` settings migrate without loss) and a persistent checked **Playback > Bookmarks > Show Seek Bar Bookmark Ticks** menu toggle so users can hide or show seek-bar bookmark ticks while keeping screen-reader nearest-bookmark descriptions and `F2`/`Shift+F2` announcements active.
+  - Added `OnGotFocus`/`OnLostFocus`/`OnMouseLeave` repaints on `SeekTrackBar` so bookmark ticks remain visible without hovering after focus or mouse changes, added `SeekBarBookmarkTicks112Tests` verifying pixel rendering at `>= 3.0:1` WCAG 2.2 contrast across all 5 themes and 3 High Contrast palettes plus `v10 -> v11` migration and menu wiring, and extended Session 1 and Session 4 of `tools/Test-CleanProfileUia.ps1` (`SEEK_BM_TICKS_UIA_OK=True`) to toggle the setting via keyboard across a restart and check live non-hover tick pixels at `>= 3.0:1` contrast.
+
 ### Changed
 - **Mutation-testing hardening (`MutationKillHardening112Tests.cs`, `PlaylistFilterParser.cs`, `PlaylistFiles.cs`, `PathValidator.cs`, `UserSettings.cs`, `PlaylistColumns.cs`, `PlaylistColumnLayout.cs`, `PlaylistSortStack.cs`):** Added targeted behavioral tests killing surviving and uncovered mutants across core playlist/settings/path/database modules, simplified redundant/infinite-recursion mutant traps without changing observable behavior, and fixed `PlaylistColumnLayout.MoveDisplayIndex` so moving a column to its own display index is a no-op.
 

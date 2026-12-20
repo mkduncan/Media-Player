@@ -65,11 +65,12 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void D20_UserSettings_BumpsVersionTo10_AndPreservesNewerFileVersionWithoutDowngrade()
+		public void D20_UserSettings_BumpsVersionTo11_AndPreservesNewerFileVersionWithoutDowngrade()
 		{
-			Assert.Equal(10, UserSettings.CurrentSettingsVersion);
+			Assert.Equal(11, UserSettings.CurrentSettingsVersion);
 			var defaults = new UserSettings();
-			Assert.Equal("10", defaults.SettingsVersion);
+			Assert.Equal("11", defaults.SettingsVersion);
+			Assert.True(defaults.ShowSeekBarBookmarkTicks);
 			Assert.True(defaults.AutoLoadSidecarSubtitles);
 			Assert.Empty(defaults.ExtraSubtitleFolders);
 			Assert.Null(defaults.SnapshotDirectory);
@@ -81,7 +82,7 @@ namespace MediaPlayer.Tests
 				VolumePercent = 65
 			};
 			fromV4.MigrateLegacySettings();
-			Assert.Equal("10", fromV4.SettingsVersion);
+			Assert.Equal("11", fromV4.SettingsVersion);
 			Assert.Equal(65, fromV4.VolumePercent);
 
 			var fromV6 = new UserSettings
@@ -90,7 +91,7 @@ namespace MediaPlayer.Tests
 				Picture = new PictureAdjustments { Brightness = 1.2f }
 			};
 			fromV6.MigrateLegacySettings();
-			Assert.Equal("10", fromV6.SettingsVersion);
+			Assert.Equal("11", fromV6.SettingsVersion);
 			Assert.Equal(VideoCropPreset.None, fromV6.Picture.CropPreset);
 			Assert.False(fromV6.Picture.ZoomToFill);
 
@@ -100,7 +101,7 @@ namespace MediaPlayer.Tests
 				SnapshotDirectory = @"\\server\share\snaps"
 			};
 			fromV7.MigrateLegacySettings();
-			Assert.Equal("10", fromV7.SettingsVersion);
+			Assert.Equal("11", fromV7.SettingsVersion);
 			Assert.True(fromV7.AutoLoadSidecarSubtitles);
 			Assert.Null(fromV7.SnapshotDirectory);
 
@@ -110,7 +111,7 @@ namespace MediaPlayer.Tests
 				Picture = new PictureAdjustments { CropPreset = VideoCropPreset.Ratio16x9, DeinterlaceMode = (VideoDeinterlaceMode)99 }
 			};
 			fromV8.MigrateLegacySettings();
-			Assert.Equal("10", fromV8.SettingsVersion);
+			Assert.Equal("11", fromV8.SettingsVersion);
 			Assert.Equal(VideoCropPreset.Ratio16x9, fromV8.Picture.CropPreset);
 			Assert.Equal(VideoDeinterlaceMode.Off, fromV8.Picture.DeinterlaceMode);
 
@@ -121,10 +122,22 @@ namespace MediaPlayer.Tests
 				AutoLoadSidecarSubtitles = false
 			};
 			fromV9.MigrateLegacySettings();
-			Assert.Equal("10", fromV9.SettingsVersion);
+			Assert.Equal("11", fromV9.SettingsVersion);
 			Assert.Equal(55, fromV9.VolumePercent);
 			Assert.False(fromV9.AutoLoadSidecarSubtitles);
 			Assert.Empty(fromV9.ExtraSubtitleFolders);
+
+			var fromV10 = new UserSettings
+			{
+				SettingsVersion = "10",
+				VolumePercent = 48,
+				AutoLoadSidecarSubtitles = false
+			};
+			fromV10.MigrateLegacySettings();
+			Assert.Equal("11", fromV10.SettingsVersion);
+			Assert.Equal(48, fromV10.VolumePercent);
+			Assert.False(fromV10.AutoLoadSidecarSubtitles);
+			Assert.True(fromV10.ShowSeekBarBookmarkTicks);
 
 			var newer = new UserSettings
 			{

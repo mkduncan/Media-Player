@@ -18,8 +18,8 @@ namespace MediaPlayer
 
 	public sealed class UserSettings
 	{
-		public const int CurrentSettingsVersion = 10;
-		public string SettingsVersion { get; set; } = "10";
+		public const int CurrentSettingsVersion = 11;
+		public string SettingsVersion { get; set; } = "11";
 		public UITheme Theme { get; set; } = UITheme.ModernDark;
 		public int VolumePercent { get; set; } = Constants.DefaultVolumePercent;
 		public bool IsMuted { get; set; }
@@ -48,6 +48,7 @@ namespace MediaPlayer
 		public float PlaybackRate { get; set; } = 1.0f;
 		public bool PlayOnAdd { get; set; } = true;
 		public bool ResumePlayback { get; set; } = true;
+		public bool ShowSeekBarBookmarkTicks { get; set; } = true;
 		public bool AutoLoadSidecarSubtitles { get; set; } = true;
 		public List<string> ExtraSubtitleFolders { get; set; } = new();
 		public string? SnapshotDirectory { get; set; }

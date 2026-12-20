@@ -212,7 +212,7 @@ namespace MediaPlayer.Tests
 
 					// Settings snapshot round-trips v8 fields.
 					var snap = form.BuildUserSettingsSnapshotForTests();
-					Assert.Equal("10", snap.SettingsVersion);
+					Assert.Equal("11", snap.SettingsVersion);
 					Assert.Equal(snapDir, snap.SnapshotDirectory);
 					Assert.True(snap.AutoLoadSidecarSubtitles);
 

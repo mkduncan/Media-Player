@@ -171,7 +171,17 @@ function Get-UiaReleaseCheckLine([string]$LogPath) {
                 } else {
                     ''
                 }
-                $s4Details.Add("bookmarks workflow (``Ctrl+D``, ``Bookmarks`` submenu, ``Shift+F2``/``F2`` navigation$bmUiaNote, ``Ctrl+Shift+B``) verified")
+                $bmTicksNote = if ($s4['SEEK_BM_TICKS_UIA_OK'] -eq 'True') {
+                    $cRatio = if ($s4.ContainsKey('SEEK_BM_TICKS_CONTRAST') -and -not [string]::IsNullOrWhiteSpace($s4['SEEK_BM_TICKS_CONTRAST'])) {
+                        " ($($s4['SEEK_BM_TICKS_CONTRAST']):1)"
+                    } else {
+                        ''
+                    }
+                    ", plus seek-bar bookmark ticks visibility toggle across restart and live non-hover contrast$cRatio"
+                } else {
+                    ''
+                }
+                $s4Details.Add("bookmarks workflow (``Ctrl+D``, ``Bookmarks`` submenu, ``Shift+F2``/``F2`` navigation$bmUiaNote, ``Ctrl+Shift+B``$bmTicksNote) verified")
             }
             else {
                 $s4Details.Add('bookmarks workflow (`Ctrl+D`, `Bookmarks` submenu, `Ctrl+Shift+B`) verified')

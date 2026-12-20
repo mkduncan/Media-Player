@@ -95,6 +95,7 @@
   <data name="Menu_Playback_ManageBookmarks" xml:space="preserve"><value>Manage Bookmarks...</value></data>
   <data name="Menu_Playback_NextBookmark" xml:space="preserve"><value>Next Bookmark</value></data>
   <data name="Menu_Playback_PreviousBookmark" xml:space="preserve"><value>Previous Bookmark</value></data>
+  <data name="Menu_Playback_ShowSeekBarBookmarkTicks" xml:space="preserve"><value>Show Seek Bar Bookmark Ticks</value></data>
   <data name="Menu_Playback_Subtitles" xml:space="preserve"><value>Subtitles</value></data>
   <data name="Menu_Playback_NoSubtitleTracks" xml:space="preserve"><value>(No subtitle tracks)</value></data>
   <data name="Menu_Playback_LoadSubtitleFile" xml:space="preserve"><value>Load Subtitle File...</value></data>

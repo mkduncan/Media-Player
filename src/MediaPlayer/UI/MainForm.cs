@@ -69,6 +69,7 @@ namespace MediaPlayer
 		private bool _isMuted;
 		private bool _playOnAdd = true;
 		private bool _resumePlayback = true;
+		private bool _showSeekBarBookmarkTicks = true;
 		private bool _autoLoadSidecarSubtitles = true;
 		private List<string> _extraSubtitleFolders = new();
 		private string? _snapshotDirectory;

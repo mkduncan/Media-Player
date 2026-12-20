@@ -1726,6 +1726,9 @@ namespace MediaPlayer
 		internal Task NextBookmarkForTestsAsync() => JumpToAdjacentBookmarkAsync(forward: true);
 		internal Task PreviousBookmarkForTestsAsync() => JumpToAdjacentBookmarkAsync(forward: false);
 		internal Task RefreshActiveBookmarksForTestsAsync(string? filePath) => RefreshActiveBookmarksAsync(filePath);
+		internal bool ShowSeekBarBookmarkTicksForTests => _showSeekBarBookmarkTicks;
+		internal void SetShowSeekBarBookmarkTicksForTests(bool show) => SetShowSeekBarBookmarkTicks(show);
+		internal void PopulateBookmarksMenuForTests() => PopulateBookmarksMenu();
 
 		private int _deinterlaceAutoResetVersion;
 
@@ -1849,6 +1852,16 @@ namespace MediaPlayer
 			}
 		}
 
+		private void SetShowSeekBarBookmarkTicks(bool show)
+		{
+			_showSeekBarBookmarkTicks = show;
+			if (_seekBar != null)
+			{
+				_seekBar.ShowBookmarkTicks = show;
+			}
+			RequestSaveUserSettings();
+		}
+
 		private void PopulateBookmarksMenu()
 		{
 			_bookmarksMenu.DropDownItems.Clear();
@@ -1878,6 +1891,15 @@ namespace MediaPlayer
 				ShortcutKeyDisplayString = "Shift+F2",
 				AccessibleName = UiStrings.Get("Menu_Playback_PreviousBookmark")
 			});
+			_bookmarksMenu.DropDownItems.Add(new ToolStripSeparator());
+			var showTicksItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ShowSeekBarBookmarkTicks"))
+			{
+				CheckOnClick = true,
+				Checked = _showSeekBarBookmarkTicks,
+				AccessibleName = UiStrings.Get("Menu_Playback_ShowSeekBarBookmarkTicks")
+			};
+			showTicksItem.Click += (_, __) => SetShowSeekBarBookmarkTicks(showTicksItem.Checked);
+			_bookmarksMenu.DropDownItems.Add(showTicksItem);
 			_bookmarksMenu.DropDownItems.Add(new ToolStripSeparator());
 			if (!hasMedia)
 			{
