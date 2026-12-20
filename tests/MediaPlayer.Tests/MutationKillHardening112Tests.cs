@@ -254,6 +254,14 @@ namespace MediaPlayer.Tests
 					Assert.NotSame(ext1, ovrExt);
 					Assert.Equal("OVR:Col_displayName", ovrDef[0].Header);
 					Assert.Equal("OVR:Col_displayName", ovrExt[0].Header);
+					Assert.Equal(
+						new[]
+						{
+							"displayName", "duration", "resolution", "hasAudio", "videoCodec", "audioCodec",
+							"fileSize", "title", "artist", "album", "genre", "comment", "frameRate", "format",
+							"filename", "extension", "directory", "faceSubjects", "probeError"
+						},
+						ovrDef.Select(s => s.Key).ToArray());
 				}
 
 				var fpsVideo = MakeVideo(frameRate: 29.97002997);
@@ -262,17 +270,17 @@ namespace MediaPlayer.Tests
 				Assert.Equal(29.97002997.ToString("0.###"), defFps.GetValue(fpsVideo));
 				Assert.Equal(29.97002997.ToString("0.###"), extFps.GetValue(fpsVideo));
 
+				var tenSubjects = MakeVideo(metadata: new Dictionary<string, string>
+				{
+					[FaceScanMetadata.SubjectsCountKey] = "10",
+					[FaceScanMetadata.SubjectsSummaryKey] = "Alice"
+				});
 				var twoSubjects = MakeVideo(metadata: new Dictionary<string, string>
 				{
 					[FaceScanMetadata.SubjectsCountKey] = "2",
-					[FaceScanMetadata.SubjectsSummaryKey] = "Alice, Bob"
-				});
-				var oneSubject = MakeVideo(metadata: new Dictionary<string, string>
-				{
-					[FaceScanMetadata.SubjectsCountKey] = "1",
 					[FaceScanMetadata.SubjectsSummaryKey] = "Zoe"
 				});
-				Assert.True(PlaylistColumns.CompareFaceSubjects(twoSubjects, oneSubject) > 0);
+				Assert.True(PlaylistColumns.CompareFaceSubjects(tenSubjects, twoSubjects) > 0);
 			}
 			finally
 			{
@@ -399,6 +407,9 @@ namespace MediaPlayer.Tests
 					Assert.True(await db.ReattachByFingerprintAsync(claimedPath, v2Parked, v1Parked));
 					Assert.Single(await db.GetBookmarksAsync(claimedPath));
 
+					// 2d) Unmatched legacy v1 fingerprint returns false.
+					Assert.False(await db.ReattachByFingerprintAsync(Path.Combine(dir, "unmatched.mkv"), "v2:1:none", "v1:1:none"));
+
 					// 3) ImportBookmarksAsync: matching v1 exported fp attaches directly to local file and upgrades to v2.
 					var importedCount = await db.ImportBookmarksAsync(new[]
 					{
@@ -451,6 +462,31 @@ namespace MediaPlayer.Tests
 					Assert.Equal(
 						string.Empty,
 						QuerySingleString(dbPath, "SELECT ContentFingerprint FROM Bookmarks WHERE FilePath = @P AND Name = 'GhostMark';", ("@P", ghostPath)));
+
+					// 7) Duplicate import must NOT overwrite existing v2 fp OR existing v1 fp on non-existent file.
+					await db.AddBookmarkAsync(ghostPath, "KeepV2", 2_000, "v2:old:111");
+					Assert.Equal(0, await db.ImportBookmarksAsync(new[]
+					{
+						new PlaylistDatabase.BookmarkImportItem(
+							ghostPath,
+							"v2:new:222",
+							new[] { new PlaylistBookmarkEntry { Name = "KeepV2", PositionMs = 2_000 } })
+					}));
+					Assert.Equal(
+						"v2:old:111",
+						QuerySingleString(dbPath, "SELECT ContentFingerprint FROM Bookmarks WHERE FilePath = @P AND Name = 'KeepV2';", ("@P", ghostPath)));
+
+					await db.AddBookmarkAsync(ghostPath, "KeepV1Ghost", 3_000, "v1:old:111");
+					Assert.Equal(0, await db.ImportBookmarksAsync(new[]
+					{
+						new PlaylistDatabase.BookmarkImportItem(
+							ghostPath,
+							"v2:new:222",
+							new[] { new PlaylistBookmarkEntry { Name = "KeepV1Ghost", PositionMs = 3_000 } })
+					}));
+					Assert.Equal(
+						"v1:old:111",
+						QuerySingleString(dbPath, "SELECT ContentFingerprint FROM Bookmarks WHERE FilePath = @P AND Name = 'KeepV1Ghost';", ("@P", ghostPath)));
 				}
 				finally
 				{
