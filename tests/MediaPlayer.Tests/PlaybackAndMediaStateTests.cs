@@ -59,8 +59,9 @@ namespace MediaPlayer.Tests
 
 					form.PopulateSubtitleTrackMenuForTests();
 					form.PopulateAudioTrackMenuForTests();
-					Assert.Equal(5, form.SubtitleTrackMenuForTests.DropDownItems.Count);
+					Assert.Equal(6, form.SubtitleTrackMenuForTests.DropDownItems.Count);
 					Assert.Equal("Disable", form.SubtitleTrackMenuForTests.DropDownItems[0].Text);
+					Assert.Equal("Extra Subtitle Folders...", form.SubtitleTrackMenuForTests.DropDownItems[5].Text);
 					Assert.True(((ToolStripMenuItem)form.SubtitleTrackMenuForTests.DropDownItems[1]).Checked);
 
 					((ToolStripMenuItem)form.SubtitleTrackMenuForTests.DropDownItems[0]).PerformClick();
