@@ -30,6 +30,8 @@ namespace MediaPlayer
 			_playOnAddMenuItem.Checked = settings.PlayOnAdd;
 			_resumePlayback = settings.ResumePlayback;
 			_resumePlaybackMenuItem.Checked = settings.ResumePlayback;
+			_showSeekBarBookmarkTicks = settings.ShowSeekBarBookmarkTicks;
+			_seekBar.ShowBookmarkTicks = _showSeekBarBookmarkTicks;
 			_autoLoadSidecarSubtitles = settings.AutoLoadSidecarSubtitles;
 			_extraSubtitleFolders = UserSettings.SanitizeExtraSubtitleFolders(settings.ExtraSubtitleFolders);
 			_snapshotDirectory = settings.SnapshotDirectory;
@@ -205,6 +207,7 @@ namespace MediaPlayer
 				PlaybackRate = _playbackRate,
 				PlayOnAdd = _playOnAdd,
 				ResumePlayback = _resumePlayback,
+				ShowSeekBarBookmarkTicks = _showSeekBarBookmarkTicks,
 				AutoLoadSidecarSubtitles = _autoLoadSidecarSubtitles,
 				ExtraSubtitleFolders = UserSettings.SanitizeExtraSubtitleFolders(_extraSubtitleFolders),
 				SnapshotDirectory = _snapshotDirectory,

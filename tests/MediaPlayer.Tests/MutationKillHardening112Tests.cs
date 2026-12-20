@@ -200,9 +200,9 @@ namespace MediaPlayer.Tests
 			}!);
 			Assert.Equal(new[] { @"C:\Subs" }, sanitized);
 
-			var versionTest = new UserSettings { SettingsVersion = "010" };
+			var versionTest = new UserSettings { SettingsVersion = "011" };
 			versionTest.MigrateLegacySettings();
-			Assert.Equal("10", versionTest.SettingsVersion);
+			Assert.Equal("11", versionTest.SettingsVersion);
 
 			var dataDir = CreateTempDir("settings_fail");
 			try
@@ -210,7 +210,7 @@ namespace MediaPlayer.Tests
 				using (AppPaths.OverrideDataDirectoryForTests(dataDir))
 				{
 					var settingsPath = AppPaths.SettingsFilePath;
-					const string sentinel = "{\"SettingsVersion\":\"10\",\"VolumePercent\":73}";
+					const string sentinel = "{\"SettingsVersion\":\"11\",\"VolumePercent\":73}";
 					File.WriteAllText(settingsPath, sentinel);
 					Directory.CreateDirectory(settingsPath + ".tmp");
 

@@ -135,7 +135,7 @@ namespace MediaPlayer.Tests
 					form.SimulateColumnWidthChangedForTests(0);
 					cols[1].Width = form.LogicalToDeviceUnits(290);
 					var snap = form.BuildUserSettingsSnapshotForTests();
-					Assert.Equal("10", snap.SettingsVersion);
+					Assert.Equal("11", snap.SettingsVersion);
 					Assert.Equal("duration", snap.PlaylistColumnOrderKeys[0]);
 					Assert.Equal(175, snap.PlaylistColumnWidths["duration"]);
 					Assert.Equal(290, snap.PlaylistColumnWidths["displayName"]);

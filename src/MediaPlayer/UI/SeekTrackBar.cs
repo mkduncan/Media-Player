@@ -37,6 +37,7 @@ namespace MediaPlayer
 		private ThemeColors? _theme;
 		private IReadOnlyList<VideoBookmark> _bookmarks = Array.Empty<VideoBookmark>();
 		private long _bookmarkDurationMs;
+		private bool _showBookmarkTicks = true;
 		private readonly ToolTip _markerToolTip = new()
 		{
 			ShowAlways = true,
@@ -59,6 +60,25 @@ namespace MediaPlayer
 		internal string? ActiveMarkerTooltipForTests => _lastMarkerTooltipText;
 		internal string? LastAccessibilityAnnouncementForTests => _lastAnnouncementForTests;
 		internal int AccessibilityAnnouncementCountForTests => _announcementCountForTests;
+
+		[DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+		public bool ShowBookmarkTicks
+		{
+			get => _showBookmarkTicks;
+			set
+			{
+				if (_showBookmarkTicks == value) return;
+				_showBookmarkTicks = value;
+				if (!_showBookmarkTicks)
+				{
+					ClearMarkerTooltip();
+				}
+				if (IsHandleCreated)
+				{
+					Invalidate();
+				}
+			}
+		}
 
 		public void ApplyTheme(ThemeColors theme)
 		{
@@ -141,7 +161,7 @@ namespace MediaPlayer
 		protected override void OnValueChanged(EventArgs e)
 		{
 			base.OnValueChanged(e);
-			if (_bookmarks.Count > 0 && IsHandleCreated)
+			if (_showBookmarkTicks && _bookmarks.Count > 0 && IsHandleCreated)
 			{
 				Invalidate();
 			}
@@ -150,7 +170,25 @@ namespace MediaPlayer
 		protected override void OnResize(EventArgs e)
 		{
 			base.OnResize(e);
-			if (_bookmarks.Count > 0 && IsHandleCreated)
+			if (_showBookmarkTicks && _bookmarks.Count > 0 && IsHandleCreated)
+			{
+				Invalidate();
+			}
+		}
+
+		protected override void OnGotFocus(EventArgs e)
+		{
+			base.OnGotFocus(e);
+			if (_showBookmarkTicks && _bookmarks.Count > 0 && IsHandleCreated)
+			{
+				Invalidate();
+			}
+		}
+
+		protected override void OnLostFocus(EventArgs e)
+		{
+			base.OnLostFocus(e);
+			if (_showBookmarkTicks && _bookmarks.Count > 0 && IsHandleCreated)
 			{
 				Invalidate();
 			}
@@ -177,12 +215,16 @@ namespace MediaPlayer
 		{
 			base.OnMouseLeave(e);
 			ClearMarkerTooltip();
+			if (_showBookmarkTicks && _bookmarks.Count > 0 && IsHandleCreated)
+			{
+				Invalidate();
+			}
 		}
 
 		protected override void WndProc(ref Message m)
 		{
 			base.WndProc(ref m);
-			if (_bookmarks.Count == 0 || _bookmarkDurationMs <= 0 || Width <= 2 || Height <= 2)
+			if (!_showBookmarkTicks || _bookmarks.Count == 0 || _bookmarkDurationMs <= 0 || Width <= 2 || Height <= 2)
 			{
 				return;
 			}
@@ -227,7 +269,7 @@ namespace MediaPlayer
 
 		private int FindClosestMarkerIndex(int clientX, int tolerancePx)
 		{
-			if (_bookmarks.Count == 0 || _bookmarkDurationMs <= 0) return -1;
+			if (!_showBookmarkTicks || _bookmarks.Count == 0 || _bookmarkDurationMs <= 0) return -1;
 			int bestIdx = -1;
 			int bestDist = Math.Max(0, tolerancePx) + 1;
 			for (int i = 0; i < _bookmarks.Count; i++)

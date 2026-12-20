@@ -245,6 +245,9 @@ public static class UiaWin32Helper
     public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll")]
+    public static extern bool SetCursorPos(int X, int Y);
+
+    [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -1782,7 +1785,7 @@ try {
     Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Timing & Delay' -ExpectedChildNames @('Subtitle Delay -50 ms', 'Subtitle Delay +50 ms', 'Audio Delay -50 ms', 'Audio Delay +50 ms', 'Reset Delays') -SessionLabel 'S1'
     Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Subtitles' -ExpectedChildNames @('Auto-Load Sidecar Subtitles', 'Extra Subtitle Folders...') -ExpectedDisabledChildNames @('Load Subtitle File...') -SessionLabel 'S1'
     Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Deinterlace' -ExpectedChildNames @('Off', 'Auto', 'Blend', 'Bob', 'Yadif', 'Yadif 2x') -SessionLabel 'S1'
-    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Bookmarks' -ExpectedChildNames @() -ExpectedDisabledChildNames @('Add Bookmark...', 'Manage Bookmarks...', 'Next Bookmark', 'Previous Bookmark') -SessionLabel 'S1'
+    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Bookmarks' -ExpectedChildNames @('Show Seek Bar Bookmark Ticks') -ExpectedDisabledChildNames @('Add Bookmark...', 'Manage Bookmarks...', 'Next Bookmark', 'Previous Bookmark') -SessionLabel 'S1'
 
     $playEl.SetFocus()
     $playFocusDeadline = (Get-Date).AddMilliseconds(1500)
@@ -2814,7 +2817,7 @@ function Set-SeekAtZeroStoppedForAudit {
     }
     $bm2Sec = Add-BookmarkByKeyboard -Label 'second' -BookmarkName $bm2Name
 
-    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd4 -PidVal $p4.Id -MainEl $main4 -SubmenuName 'Bookmarks' -ExpectedChildNames @('Add Bookmark...', 'Manage Bookmarks...', 'Next Bookmark', 'Previous Bookmark') -SessionLabel 'S4'
+    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd4 -PidVal $p4.Id -MainEl $main4 -SubmenuName 'Bookmarks' -ExpectedChildNames @('Add Bookmark...', 'Manage Bookmarks...', 'Next Bookmark', 'Previous Bookmark', 'Show Seek Bar Bookmark Ticks') -SessionLabel 'S4'
 
     function Wait-BookmarkNotification {
         param(
@@ -2908,8 +2911,222 @@ function Set-SeekAtZeroStoppedForAudit {
     Start-Sleep -Milliseconds 200
     Write-UiaLog "[S4] Bookmarks keyboard flow (Ctrl+D x2, Bookmarks menu, Shift+F2/F2, Ctrl+Shift+B) verified"
 
+    # Verify visible seek-bar bookmark ticks without hovering, toggle setting OFF via keyboard,
+    # confirm ticks disappear and setting persists across restart, then toggle back ON and confirm
+    # ticks reappear with >= 3.0:1 WCAG 2.2 contrast against the rendered background.
+    function Get-WcagContrast {
+        param([System.Drawing.Color]$A, [System.Drawing.Color]$B)
+        $lin = {
+            param([byte]$ch)
+            $s = $ch / 255.0
+            if ($s -le 0.04045) { return $s / 12.92 }
+            return [Math]::Pow(($s + 0.055) / 1.055, 2.4)
+        }
+        $l1 = 0.2126 * (& $lin $A.R) + 0.7152 * (& $lin $A.G) + 0.0722 * (& $lin $A.B)
+        $l2 = 0.2126 * (& $lin $B.R) + 0.7152 * (& $lin $B.G) + 0.0722 * (& $lin $B.B)
+        $hi = [Math]::Max($l1, $l2)
+        $lo = [Math]::Min($l1, $l2)
+        return ($hi + 0.05) / ($lo + 0.05)
+    }
+
+    function Capture-SeekBarBitmap {
+        param([System.Windows.Automation.AutomationElement]$MainEl, [IntPtr]$Hwnd, [string]$Context)
+        [void][UiaWin32Helper]::SetForegroundWindow($Hwnd)
+        [void][UiaWin32Helper]::SetCursorPos(5, 5)
+        Start-Sleep -Milliseconds 350
+        $seekCond = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::NameProperty, 'Seek')
+        $seekEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $seekCond)
+        if (-not $seekEl) { throw "[S4] Could not find Seek slider for bitmap capture ($Context)." }
+        $rect = $seekEl.Current.BoundingRectangle
+        $x = [int][Math]::Floor($rect.X)
+        $y = [int][Math]::Floor($rect.Y)
+        $w = [int][Math]::Ceiling($rect.Width)
+        $h = [int][Math]::Ceiling($rect.Height)
+        if ($w -le 20 -or $h -le 10) { throw "[S4] Invalid Seek slider bounds ($x,$y,${w}x${h}) for $Context." }
+        $bmp = New-Object System.Drawing.Bitmap ($w, $h)
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        try {
+            $g.CopyFromScreen($x, $y, 0, 0, (New-Object System.Drawing.Size ($w, $h)))
+        }
+        finally {
+            $g.Dispose()
+        }
+        return $bmp
+    }
+
+    function Measure-SeekBarTickContrast {
+        param([System.Drawing.Bitmap]$OnBmp, [System.Drawing.Bitmap]$OffBmp, [string]$Context)
+        if ($OnBmp.Width -ne $OffBmp.Width -or $OnBmp.Height -ne $OffBmp.Height) {
+            throw "[S4] Seek bar capture size mismatch for ${Context}: $($OnBmp.Width)x$($OnBmp.Height) vs $($OffBmp.Width)x$($OffBmp.Height)."
+        }
+        $changed = 0
+        $passingRatios = New-Object System.Collections.Generic.List[double]
+        for ($py = 0; $py -lt $OnBmp.Height; $py++) {
+            for ($px = 0; $px -lt $OnBmp.Width; $px++) {
+                $cOn = $OnBmp.GetPixel($px, $py)
+                $cOff = $OffBmp.GetPixel($px, $py)
+                $delta = [Math]::Max([Math]::Abs([int]$cOn.R - [int]$cOff.R), [Math]::Max([Math]::Abs([int]$cOn.G - [int]$cOff.G), [Math]::Abs([int]$cOn.B - [int]$cOff.B)))
+                if ($delta -ge 12) {
+                    $changed++
+                    $ratio = Get-WcagContrast -A $cOn -B $cOff
+                    if ($ratio -ge 3.0) {
+                        $passingRatios.Add($ratio)
+                    }
+                }
+            }
+        }
+        if ($changed -lt 10) {
+            throw "[S4] Expected >= 10 visible bookmark tick pixel changes without hovering ($Context), got $changed."
+        }
+        if ($passingRatios.Count -lt 10) {
+            throw "[S4] Expected >= 10 bookmark tick pixels meeting >= 3.0:1 contrast ($Context), got $($passingRatios.Count) out of $changed changed."
+        }
+        $passingRatios.Sort()
+        $median = $passingRatios[[int][Math]::Floor($passingRatios.Count / 2)]
+        Write-UiaLog "[S4] Seek-bar bookmark ticks ($Context): changed=$changed px, >=3:1=$($passingRatios.Count) px, median contrast=$($median.ToString('F2', [System.Globalization.CultureInfo]::InvariantCulture)):1"
+        return $median
+    }
+
+    function Toggle-ShowBookmarkTicksByKeyboard {
+        param([IntPtr]$Hwnd, [int]$PidVal, [System.Windows.Automation.AutomationElement]$MainEl, [bool]$ExpectedChecked, [string]$Context)
+        $focusTarget = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Stop')))
+        if ($focusTarget) {
+            [void][UiaWin32Helper]::SetForegroundWindow($Hwnd)
+            try { $focusTarget.SetFocus() } catch { }
+            Start-Sleep -Milliseconds 60
+        }
+        [void][UiaWin32Helper]::SetForegroundWindow($Hwnd)
+        [UiaWin32Helper]::SendAltKey(0x50) # Alt+P -> Playback menu
+        $pbPopup = $null
+        $dl = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $dl) {
+            $pbPopup = Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $null | Where-Object { $_.Names -contains 'Bookmarks' } | Select-Object -First 1
+            if ($pbPopup) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $pbPopup) { throw "[S4] Alt+P did not open Playback menu for $Context." }
+        $bmIdx = -1
+        for ($i = 0; $i -lt $pbPopup.Names.Count; $i++) { if ($pbPopup.Names[$i] -eq 'Bookmarks') { $bmIdx = $i; break } }
+        for ($k = 0; $k -lt 30; $k++) {
+            if ($pbPopup.Elements[$bmIdx].Current.HasKeyboardFocus) { break }
+            [UiaWin32Helper]::SendKey(0x28)
+            Start-Sleep -Milliseconds 45
+        }
+        Assert-MenuItemFocused -TargetEl $pbPopup.Elements[$bmIdx] -ExpectedName 'Bookmarks' -ProcessId $PidVal -SessionLabel 'S4' -ActionLabel 'Right arrow'
+        Start-Sleep -Milliseconds 80
+        [UiaWin32Helper]::SendKey(0x27) # VK_RIGHT
+        $exclude = New-Object 'System.Collections.Generic.HashSet[IntPtr]'
+        [void]$exclude.Add($pbPopup.Hwnd)
+        $subPopup = $null
+        $subDl = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $subDl) {
+            $subPopup = Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $exclude | Where-Object { $_.Names -contains 'Show Seek Bar Bookmark Ticks' } | Select-Object -First 1
+            if ($subPopup) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $subPopup) { throw "[S4] Bookmarks submenu missing 'Show Seek Bar Bookmark Ticks' ($Context)." }
+        $tickIdx = -1
+        for ($i = 0; $i -lt $subPopup.Names.Count; $i++) { if ($subPopup.Names[$i] -eq 'Show Seek Bar Bookmark Ticks') { $tickIdx = $i; break } }
+        for ($k = 0; $k -lt 20; $k++) {
+            if ($subPopup.Elements[$tickIdx].Current.HasKeyboardFocus) { break }
+            [UiaWin32Helper]::SendKey(0x28)
+            Start-Sleep -Milliseconds 45
+        }
+        $tickEl = $subPopup.Elements[$tickIdx]
+        Assert-MenuItemFocused -TargetEl $tickEl -ExpectedName 'Show Seek Bar Bookmark Ticks' -ProcessId $PidVal -SessionLabel 'S4' -ActionLabel 'Enter'
+        $tpObj = $null
+        if (-not $tickEl.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$tpObj)) {
+            $pats = ($tickEl.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) -join ', '
+            throw "[S4] 'Show Seek Bar Bookmark Ticks' does not expose TogglePattern ($Context; supported: $pats)."
+        }
+        $actualChecked = ($tpObj.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On)
+        if ($actualChecked -ne $ExpectedChecked) {
+            throw "[S4] Expected 'Show Seek Bar Bookmark Ticks' ToggleState=$ExpectedChecked ($Context), got $($tpObj.Current.ToggleState)."
+        }
+        [UiaWin32Helper]::SendKey(0x0D) # Enter -> toggle setting and close menu
+        Start-Sleep -Milliseconds 250
+        Write-UiaLog "[S4] Toggled 'Show Seek Bar Bookmark Ticks' from $actualChecked to $(-not $actualChecked) via keyboard ($Context)"
+    }
+
+    function Ensure-SessionPaused {
+        param([System.Windows.Automation.AutomationElement]$MainEl, [IntPtr]$Hwnd, [string]$Context)
+        $t0 = (Get-ElapsedSecondsFromUi -MainEl $MainEl).Elapsed
+        Start-Sleep -Milliseconds 600
+        $t1 = (Get-ElapsedSecondsFromUi -MainEl $MainEl).Elapsed
+        if ($t1 -ne $t0) {
+            [void][UiaWin32Helper]::SetForegroundWindow($Hwnd)
+            [UiaWin32Helper]::SendCtrlKey(0x50) # Ctrl+P -> pause
+            Start-Sleep -Milliseconds 350
+        }
+    }
+
+    Ensure-SessionPaused -MainEl $main4 -Hwnd $hwnd4 -Context 'before tick capture'
+    $bmpTicksOn = Capture-SeekBarBitmap -MainEl $main4 -Hwnd $hwnd4 -Context 'ticks ON before hide'
+    try {
+        Toggle-ShowBookmarkTicksByKeyboard -Hwnd $hwnd4 -PidVal $p4.Id -MainEl $main4 -ExpectedChecked $true -Context 'hide ticks'
+        $bmpTicksOff = Capture-SeekBarBitmap -MainEl $main4 -Hwnd $hwnd4 -Context 'ticks OFF after hide'
+        try {
+            $tickContrastBefore = Measure-SeekBarTickContrast -OnBmp $bmpTicksOn -OffBmp $bmpTicksOff -Context 'ON vs OFF'
+        }
+        finally {
+            $bmpTicksOff.Dispose()
+        }
+    }
+    finally {
+        $bmpTicksOn.Dispose()
+    }
+
     Close-Cleanly -Proc $p4 -Hwnd $hwnd4
-    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True"
+    $s4SettingsOff = Get-Content (Join-Path $s4Profile 'settings.json') -Raw | ConvertFrom-Json
+    if ($s4SettingsOff.SettingsVersion -ne '11' -or $s4SettingsOff.ShowSeekBarBookmarkTicks -ne $false) {
+        throw "[S4] Expected settings.json SettingsVersion='11' and ShowSeekBarBookmarkTicks=false after hide, got v=$($s4SettingsOff.SettingsVersion) show=$($s4SettingsOff.ShowSeekBarBookmarkTicks)."
+    }
+
+    # Relaunch with the same profile and chaptered clip to verify ShowSeekBarBookmarkTicks=false survives restart,
+    # then toggle it back ON and verify visible bookmark ticks return at >= 3.0:1 contrast without hovering.
+    Write-UiaLog "[S4] Relaunching chaptered clip to verify ShowSeekBarBookmarkTicks=false persistence"
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4Profile, 'Process')
+    $p4r = Start-Process -FilePath $resolvedExe -ArgumentList "`"$chapterVideo`"" -PassThru
+    $spawnedProcs.Add($p4r)
+    $hwnd4r = Wait-UntilReady -Proc $p4r -ProfileDir $s4Profile -TimeoutSeconds 60
+    $main4r = Get-MainAutomationElement -Hwnd $hwnd4r -ProcessId $p4r.Id
+    $s4rBmDl = [DateTime]::UtcNow.AddSeconds(20)
+    $s4rBmSeen = $false
+    while ([DateTime]::UtcNow -lt $s4rBmDl) {
+        $seekCondR = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Seek')
+        $seekElR = $main4r.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $seekCondR)
+        if ($seekElR) {
+            $helpR = [string]$seekElR.Current.HelpText
+            if ($helpR.Contains($bm1Name) -or $helpR.Contains($bm2Name)) { $s4rBmSeen = $true; break }
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    if (-not $s4rBmSeen) {
+        throw "[S4] Relaunched chaptered clip did not load saved bookmarks into Seek slider HelpText within 20s."
+    }
+    Ensure-SessionPaused -MainEl $main4r -Hwnd $hwnd4r -Context 'after restart'
+    $bmpRestartOff = Capture-SeekBarBitmap -MainEl $main4r -Hwnd $hwnd4r -Context 'ticks OFF after restart'
+    try {
+        Toggle-ShowBookmarkTicksByKeyboard -Hwnd $hwnd4r -PidVal $p4r.Id -MainEl $main4r -ExpectedChecked $false -Context 're-enable ticks after restart'
+        $bmpRestartOn = Capture-SeekBarBitmap -MainEl $main4r -Hwnd $hwnd4r -Context 'ticks ON after restart'
+        try {
+            $tickContrastAfter = Measure-SeekBarTickContrast -OnBmp $bmpRestartOn -OffBmp $bmpRestartOff -Context 'restart OFF -> ON'
+        }
+        finally {
+            $bmpRestartOn.Dispose()
+        }
+    }
+    finally {
+        $bmpRestartOff.Dispose()
+    }
+    Close-Cleanly -Proc $p4r -Hwnd $hwnd4r
+    $s4SettingsOn = Get-Content (Join-Path $s4Profile 'settings.json') -Raw | ConvertFrom-Json
+    if ($s4SettingsOn.ShowSeekBarBookmarkTicks -ne $true) {
+        throw "[S4] Expected settings.json ShowSeekBarBookmarkTicks=true after re-enable, got $($s4SettingsOn.ShowSeekBarBookmarkTicks)."
+    }
+    $tickContrastStr = ([Math]::Min($tickContrastBefore, $tickContrastAfter)).ToString('F2', [System.Globalization.CultureInfo]::InvariantCulture)
+    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=$tickContrastStr"
 
     if (-not [string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
         Invoke-PseudoLocaleSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs

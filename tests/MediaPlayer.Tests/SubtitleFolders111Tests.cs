@@ -245,7 +245,7 @@ namespace MediaPlayer.Tests
 				File.WriteAllText(path, v1100Json);
 
 				var loaded = UserSettings.LoadFromPath(path);
-				Assert.Equal("10", loaded.SettingsVersion);
+				Assert.Equal("11", loaded.SettingsVersion);
 				Assert.Equal(UITheme.Retro, loaded.Theme);
 				Assert.Equal(42, loaded.VolumePercent);
 				Assert.True(loaded.IsMuted);
@@ -312,7 +312,7 @@ namespace MediaPlayer.Tests
 				var rtPath = Path.Combine(tempDir, "settings_rt.json");
 				await loaded.SaveToPathAsync(rtPath);
 				var reloaded = UserSettings.LoadFromPath(rtPath);
-				Assert.Equal("10", reloaded.SettingsVersion);
+				Assert.Equal("11", reloaded.SettingsVersion);
 				Assert.Equal(new[] { @"C:\Subs\One", @"C:\", @"C:\Subs\Two" }, reloaded.ExtraSubtitleFolders);
 			}
 			finally
@@ -421,7 +421,7 @@ namespace MediaPlayer.Tests
 					main.SetExtraSubtitleFoldersForTests(new[] { tempDir });
 					Assert.Equal(new[] { tempDir }, main.ExtraSubtitleFoldersForTests);
 					var snap = main.BuildUserSettingsSnapshotForTests();
-					Assert.Equal("10", snap.SettingsVersion);
+					Assert.Equal("11", snap.SettingsVersion);
 					Assert.Equal(new[] { tempDir }, snap.ExtraSubtitleFolders);
 
 					main.PopulateSubtitleTrackMenuForTests();

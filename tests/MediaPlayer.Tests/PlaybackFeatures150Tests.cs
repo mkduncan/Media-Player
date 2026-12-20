@@ -165,7 +165,7 @@ namespace MediaPlayer.Tests
 				""";
 				File.WriteAllText(path, v5Json);
 				var migrated = UserSettings.LoadFromPath(path);
-				Assert.Equal("10", migrated.SettingsVersion);
+				Assert.Equal("11", migrated.SettingsVersion);
 				Assert.True(migrated.ResumePlayback);
 				Assert.True(migrated.Picture.IsDefault);
 				Assert.Equal(VideoCropPreset.None, migrated.Picture.CropPreset);
