@@ -148,7 +148,6 @@ namespace MediaPlayer
 			var visible = GetVisibleSpecIndices(extended);
 			if (oldDisplayIndex < 0 || oldDisplayIndex >= visible.Count) return;
 			if (newDisplayIndex < 0 || newDisplayIndex >= visible.Count) return;
-			if (oldDisplayIndex == newDisplayIndex) return;
 			var specIndex = visible[oldDisplayIndex];
 			_displayOrder.Remove(specIndex);
 			var targetSpec = visible[newDisplayIndex];
