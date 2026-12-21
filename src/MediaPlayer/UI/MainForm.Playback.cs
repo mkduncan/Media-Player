@@ -2102,7 +2102,7 @@ namespace MediaPlayer
 			if (count <= 1 || errors >= Math.Min(count, Constants.MaxPlaybackRetries))
 			{
 				await StopPlaybackAsync();
-				SetStatus(UiStrings.Format("Status_CouldNotPlay", name));
+				SetStatus($"Couldn't play {name}");
 				return;
 			}
 			SetStatus(UiStrings.Format("Status_CouldNotPlaySkipping", name));
