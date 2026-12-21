@@ -364,6 +364,11 @@ Your media files on disk and any saved face subjects (managed under Tools &gt; C
   <data name="Status_NoValidMediaSelected" xml:space="preserve"><value>No valid media files selected</value></data>
   <data name="Status_AddedFilesFailedDb" xml:space="preserve"><value>Added {0} files{1}; {2} failed to save to playlist DB — see logs</value></data>
   <data name="Status_AddedFiles" xml:space="preserve"><value>Added {0} files{1}</value></data>
+  <data name="Announcement_FileSingular" xml:space="preserve"><value>file</value></data>
+  <data name="Announcement_FilePlural" xml:space="preserve"><value>files</value></data>
+  <data name="Announcement_ScanFilesAdded" xml:space="preserve"><value>{0} {1} added</value></data>
+  <data name="Announcement_ScanFilesAddedWithSkipped" xml:space="preserve"><value>{0} {1} added ({2} skipped)</value></data>
+  <data name="Announcement_ScanFilesAddedFailedDb" xml:space="preserve"><value>{0} {1} added; {2} failed to save</value></data>
   <data name="Status_FolderNotFound" xml:space="preserve"><value>Folder not found</value></data>
   <data name="Status_DirNotSafe" xml:space="preserve"><value>Directory not safe to scan</value></data>
   <data name="Status_ScanningDirectory" xml:space="preserve"><value>Scanning directory...</value></data>
@@ -694,4 +699,83 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="DbViewer_ExportFailed" xml:space="preserve"><value>Export failed</value></data>
   <data name="DbViewer_ExportFailedBody" xml:space="preserve"><value>Couldn't export the table.{0}{0}{1}</value></data>
   <data name="DbViewer_ExportTitle" xml:space="preserve"><value>Export</value></data>
+
+  <!-- Playback errors, scan/thumbnail/cache progress, cache statistics, and face analysis messages -->
+  <data name="Status_ThisFile" xml:space="preserve"><value>this file</value></data>
+  <data name="Status_CouldNotPlay" xml:space="preserve"><value>Couldn't play {0}</value></data>
+  <data name="Status_CouldNotPlaySkipping" xml:space="preserve"><value>Couldn't play {0}; skipping</value></data>
+  <data name="Status_SkippedSuffix" xml:space="preserve"><value> ({0} skipped)</value></data>
+  <data name="Progress_ScanningFiles" xml:space="preserve"><value>Scanning files...</value></data>
+  <data name="Progress_ScanCount" xml:space="preserve"><value>{0} ({1}/{2})</value></data>
+  <data name="Progress_ScanningFolderZero" xml:space="preserve"><value>Scanning folder (0 files found)...</value></data>
+  <data name="Progress_ScanningFolderCount" xml:space="preserve"><value>Scanning folder ({0:N0} files found)...</value></data>
+  <data name="Progress_LoadingThumbnails" xml:space="preserve"><value>Loading thumbnails ({0}/{1})</value></data>
+  <data name="Progress_CleaningCacheOnDrive" xml:space="preserve"><value>Cleaning cache on {0}...</value></data>
+  <data name="Progress_DeletingScanCache" xml:space="preserve"><value>Deleting the scan cache...</value></data>
+  <data name="Progress_DeletingThumbnails" xml:space="preserve"><value>Deleting thumbnails...</value></data>
+  <data name="Scan_LoadingFromDiskCache" xml:space="preserve"><value>Loading from disk cache</value></data>
+  <data name="Scan_ProbingMedia" xml:space="preserve"><value>Probing media</value></data>
+  <data name="Scan_Discovered" xml:space="preserve"><value>Discovered</value></data>
+  <data name="Scan_Canceled" xml:space="preserve"><value>Canceled</value></data>
+  <data name="Scan_Completed" xml:space="preserve"><value>Completed</value></data>
+  <data name="Cache_OneFileWas" xml:space="preserve"><value>1 file was</value></data>
+  <data name="Cache_ManyFilesWere" xml:space="preserve"><value>{0:N0} files were</value></data>
+  <data name="Cache_StatsHeader" xml:space="preserve"><value>Persistent Disk Cache Statistics</value></data>
+  <data name="Cache_StatsDrive" xml:space="preserve"><value>Drive {0}</value></data>
+  <data name="Cache_StatsTotalFiles" xml:space="preserve"><value>  Total Files: {0:N0}</value></data>
+  <data name="Cache_StatsValidFiles" xml:space="preserve"><value>  Valid Files: {0:N0}</value></data>
+  <data name="Cache_StatsCachedDirs" xml:space="preserve"><value>  Cached Directories: {0:N0}</value></data>
+  <data name="Cache_StatsTotalSize" xml:space="preserve"><value>  Total Size: {0}</value></data>
+  <data name="Cache_StatsTotalHeader" xml:space="preserve"><value>Total Across All Drives</value></data>
+  <data name="Cache_StatsFilesSummary" xml:space="preserve"><value>  Files: {0:N0} ({1:N0} valid)</value></data>
+  <data name="Cache_StatsDirs" xml:space="preserve"><value>  Directories: {0:N0}</value></data>
+  <data name="Cache_StatsSize" xml:space="preserve"><value>  Size: {0}</value></data>
+  <data name="Cache_StatsThumbHeader" xml:space="preserve"><value>Thumbnail Disk Cache</value></data>
+  <data name="Cache_StatsThumbFolder" xml:space="preserve"><value>  Folder: {0}</value></data>
+  <data name="Cache_StatsThumbCount" xml:space="preserve"><value>  Thumbnails: {0:N0}</value></data>
+  <data name="Cache_StatsThumbSize" xml:space="preserve"><value>  Size: {0} (cap {1} MB)</value></data>
+  <data name="Face_ActionEnableDetection" xml:space="preserve"><value>Enable Face Detection</value></data>
+  <data name="Face_ActionEstimateAgeGender" xml:space="preserve"><value>Estimate Age and Gender</value></data>
+  <data name="Face_ActionEstimateRace" xml:space="preserve"><value>Estimate Race / Ethnicity</value></data>
+  <data name="Face_ActionAutoScanPlaylist" xml:space="preserve"><value>Auto-Scan Added Videos for Faces</value></data>
+  <data name="Face_ActionScanPlaylist" xml:space="preserve"><value>Scan Playlist for Faces</value></data>
+  <data name="Face_ClearScanStopTimeout" xml:space="preserve"><value>Active face scan did not stop within the cancellation timeout.</value></data>
+  <data name="Face_ClearPlaylistDbError" xml:space="preserve"><value>Playlist database: {0}</value></data>
+  <data name="Face_ClearVolumeCacheError" xml:space="preserve"><value>Volume cache: {0}</value></data>
+  <data name="Face_ClearSnapshotError" xml:space="preserve"><value>Snapshot {0}: {1}</value></data>
+  <data name="Face_ClearSnapshotDirError" xml:space="preserve"><value>Snapshot directory: {0}</value></data>
+  <data name="Face_ScanCountScanned" xml:space="preserve"><value>{0:N0} scanned</value></data>
+  <data name="Face_ScanCountCached" xml:space="preserve"><value>{0:N0} cached</value></data>
+  <data name="Face_ScanCountFailed" xml:space="preserve"><value>{0:N0} failed</value></data>
+  <data name="Face_ScanCountMissing" xml:space="preserve"><value>{0:N0} missing</value></data>
+  <data name="Face_ScanCountZeroVideos" xml:space="preserve"><value>0 videos</value></data>
+  <data name="Face_UniqueSubjectSingular" xml:space="preserve"><value>unique subject</value></data>
+  <data name="Face_UniqueSubjectPlural" xml:space="preserve"><value>unique subjects</value></data>
+  <data name="Face_ScanComplete" xml:space="preserve"><value>Face scan complete: {0} — {1:N0} {2} ({3})</value></data>
+  <data name="Face_ModelDownloadOrLoadFailed" xml:space="preserve"><value>Face detection: model download or load failed (see log)</value></data>
+  <data name="Face_DetectorUnavailable" xml:space="preserve"><value>Face detection: detector unavailable</value></data>
+  <data name="Face_WarningAgeGenderFailed" xml:space="preserve"><value>age/gender model failed to load</value></data>
+  <data name="Face_WarningRaceFailed" xml:space="preserve"><value>race/ethnicity model download or load failed</value></data>
+  <data name="Face_LiveCaptureBlankNotice" xml:space="preserve"><value>Live capture blank (hardware video surface) — use Tools &gt; Scan Playlist for Faces</value></data>
+  <data name="Face_ModuleDetection" xml:space="preserve"><value>detection</value></data>
+  <data name="Face_ModuleRecognition" xml:space="preserve"><value>recognition</value></data>
+  <data name="Face_ModuleAgeGender" xml:space="preserve"><value>age/gender</value></data>
+  <data name="Face_ModuleRace" xml:space="preserve"><value>race/ethnicity</value></data>
+  <data name="Face_ProgressMissing" xml:space="preserve"><value>Face scan ({0}/{1}): missing {2}</value></data>
+  <data name="Face_ProgressUpToDate" xml:space="preserve"><value>Face scan ({0}/{1}, {2} cached): up-to-date {3}</value></data>
+  <data name="Face_ProgressRestored" xml:space="preserve"><value>Face scan ({0}/{1}, {2} cached): restored {3}</value></data>
+  <data name="Face_ProgressExtracting" xml:space="preserve"><value>Scanning faces ({0}/{1}): extracting frames from {2}</value></data>
+  <data name="Face_ProgressFrame" xml:space="preserve"><value>Scanning faces ({0}/{1}, frame {2}/{3}): {4}</value></data>
+  <data name="Face_SubjectSingular" xml:space="preserve"><value>subject</value></data>
+  <data name="Face_SubjectPlural" xml:space="preserve"><value>subjects</value></data>
+  <data name="Face_ProgressScanned" xml:space="preserve"><value>Scanned faces ({0}/{1}): {2} ({3} {4})</value></data>
+  <data name="Face_ProgressSkippedError" xml:space="preserve"><value>Face scan skipped error ({0}/{1}): {2}</value></data>
+  <data name="Face_ModelLabelYuNet" xml:space="preserve"><value>face detector (YuNet, ~233 KB)</value></data>
+  <data name="Face_ModelLabelSFace" xml:space="preserve"><value>face recognition model (SFace, ~37 MB)</value></data>
+  <data name="Face_ModelLabelFairFace" xml:space="preserve"><value>race/ethnicity model (about 81 MB)</value></data>
+  <data name="Face_DownloadingInsightFace" xml:space="preserve"><value>Face analysis: downloading InsightFace models (about 288 MB)…</value></data>
+  <data name="Face_DownloadingInsightFacePct" xml:space="preserve"><value>Face analysis: downloading InsightFace models… {0}%</value></data>
+  <data name="Face_ExtractingModels" xml:space="preserve"><value>Face analysis: extracting models…</value></data>
+  <data name="Face_DownloadingModel" xml:space="preserve"><value>Face analysis: downloading {0}…</value></data>
+  <data name="Face_DownloadingModelPct" xml:space="preserve"><value>Face analysis: downloading {0}… {1}%</value></data>
 </root>

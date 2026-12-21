@@ -2094,7 +2094,7 @@ namespace MediaPlayer
 			int count;
 			lock (_stateLock)
 			{
-				name = _currentlyPlayingVideoName ?? "this file";
+				name = _currentlyPlayingVideoName ?? UiStrings.Get("Status_ThisFile");
 				count = _playlist.Count;
 			}
 			var errors = Interlocked.Increment(ref _consecutivePlaybackErrors);
@@ -2102,10 +2102,10 @@ namespace MediaPlayer
 			if (count <= 1 || errors >= Math.Min(count, Constants.MaxPlaybackRetries))
 			{
 				await StopPlaybackAsync();
-				SetStatus($"Couldn't play {name}");
+				SetStatus(UiStrings.Format("Status_CouldNotPlay", name));
 				return;
 			}
-			SetStatus($"Couldn't play {name}; skipping");
+			SetStatus(UiStrings.Format("Status_CouldNotPlaySkipping", name));
 			await PlayNextAsync();
 		}
 

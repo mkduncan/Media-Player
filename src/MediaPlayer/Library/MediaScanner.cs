@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer
 {
@@ -63,11 +64,11 @@ namespace MediaPlayer
 						Interlocked.Increment(ref discovered);
 						results.Add(cached);
 						onFileScanned?.Invoke(cached);
-						progress?.Report(new ScanProgress(ScanStatus.LoadingFromDiskCache, Interlocked.Increment(ref current), total, discovered, "Loading from disk cache", filePath));
+						progress?.Report(new ScanProgress(ScanStatus.LoadingFromDiskCache, Interlocked.Increment(ref current), total, discovered, UiStrings.Get("Scan_LoadingFromDiskCache"), filePath));
 						return;
 					}
 
-					progress?.Report(new ScanProgress(ScanStatus.Probing, Interlocked.Increment(ref current), total, discovered, "Probing media", filePath));
+					progress?.Report(new ScanProgress(ScanStatus.Probing, Interlocked.Increment(ref current), total, discovered, UiStrings.Get("Scan_ProbingMedia"), filePath));
 					await ProbeMediaDetailsAsync(info, ct).ConfigureAwait(false);
 					Interlocked.Increment(ref discovered);
 					results.Add(info);
@@ -77,11 +78,11 @@ namespace MediaPlayer
 						Logger.Log(Logger.Level.Warning, $"Disk cache write failed for {filePath}");
 					}
 					onFileScanned?.Invoke(info);
-					progress?.Report(new ScanProgress(ScanStatus.Discovered, current, total, discovered, "Discovered", filePath));
+					progress?.Report(new ScanProgress(ScanStatus.Discovered, current, total, discovered, UiStrings.Get("Scan_Discovered"), filePath));
 				}
 				catch (OperationCanceledException)
 				{
-					progress?.Report(new ScanProgress(ScanStatus.Error, current, total, discovered, "Canceled", filePath));
+					progress?.Report(new ScanProgress(ScanStatus.Error, current, total, discovered, UiStrings.Get("Scan_Canceled"), filePath));
 				}
 				catch (Exception ex)
 				{
@@ -90,7 +91,7 @@ namespace MediaPlayer
 				}
 			}).ConfigureAwait(false);
 
-			progress?.Report(new ScanProgress(ScanStatus.Completed, total, total, discovered, "Completed"));
+			progress?.Report(new ScanProgress(ScanStatus.Completed, total, total, discovered, UiStrings.Get("Scan_Completed")));
 			return results.OrderBy(r => r.Directory).ThenBy(r => r.Filename).ToList();
 		}
 
