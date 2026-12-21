@@ -142,11 +142,8 @@ namespace MediaPlayer
 
 		internal Size GetBookmarkTickSizeForTests()
 		{
-			TryGetChannelBounds(out _, out _, out int chTop, out int chBottom);
-			int tickTop = Math.Max(1, chTop - 5);
-			int tickBottom = Math.Min(Height - 2, chBottom + 5);
-			int tickHeight = Math.Max(4, tickBottom - tickTop + 1);
-			return new Size(MarkerTickWidthPx, tickHeight);
+			GetBookmarkTickSegments(out _, out int aboveHeight, out _, out int belowHeight);
+			return new Size(MarkerTickWidthPx, aboveHeight + belowHeight);
 		}
 
 		internal BookmarkMarker? HitTestBookmarkMarker(int clientX, int tolerancePx = MarkerHitTolerancePx)
@@ -259,12 +256,27 @@ namespace MediaPlayer
 			base.Dispose(disposing);
 		}
 
-		private void PaintBookmarkMarkers(Graphics g, Color? overrideColor = null)
+		private void GetBookmarkTickSegments(out int aboveTop, out int aboveHeight, out int belowTop, out int belowHeight)
 		{
 			TryGetChannelBounds(out _, out _, out int chTop, out int chBottom);
-			int tickTop = Math.Max(1, chTop - 5);
-			int tickBottom = Math.Min(Height - 2, chBottom + 5);
-			int tickHeight = Math.Max(4, tickBottom - tickTop + 1);
+			aboveTop = Math.Max(1, chTop - 5);
+			aboveHeight = Math.Max(0, chTop - aboveTop);
+			belowTop = Math.Max(chBottom, aboveTop + aboveHeight);
+			int belowBottom = Math.Min(Height - 2, belowTop + 4);
+			belowHeight = Math.Max(0, belowBottom - belowTop + 1);
+			if (aboveHeight + belowHeight < 4)
+			{
+				aboveTop = Math.Max(1, chTop - 5);
+				int fallbackBottom = Math.Min(Height - 2, chBottom + 4);
+				aboveHeight = Math.Max(4, fallbackBottom - aboveTop + 1);
+				belowTop = 0;
+				belowHeight = 0;
+			}
+		}
+
+		private void PaintBookmarkMarkers(Graphics g, Color? overrideColor = null)
+		{
+			GetBookmarkTickSegments(out int aboveTop, out int aboveHeight, out int belowTop, out int belowHeight);
 			var color = overrideColor ?? ResolveMarkerColor();
 			using var brush = new SolidBrush(color);
 			for (int i = 0; i < _bookmarks.Count; i++)
@@ -272,7 +284,14 @@ namespace MediaPlayer
 				var centerX = GetMarkerClientX(_bookmarks[i].PositionMs);
 				if (!centerX.HasValue) continue;
 				int x = Math.Clamp(centerX.Value - (MarkerTickWidthPx / 2), 0, Math.Max(0, Width - MarkerTickWidthPx));
-				g.FillRectangle(brush, x, tickTop, MarkerTickWidthPx, tickHeight);
+				if (aboveHeight > 0)
+				{
+					g.FillRectangle(brush, x, aboveTop, MarkerTickWidthPx, aboveHeight);
+				}
+				if (belowHeight > 0)
+				{
+					g.FillRectangle(brush, x, belowTop, MarkerTickWidthPx, belowHeight);
+				}
 			}
 		}
 
