@@ -148,7 +148,7 @@ try {
     }
 
     Write-Host "DIGEST_MATCH=False tag=$displayTag asset=$ZipName expected=$expectedSha256 actual=$actualSha256 api_digest=$apiDigest"
-    throw "Post-publish digest mismatch for '$displayTag'/'$ZipName' (expected=$expectedSha256, actual=$actualSha256, api_digest=$apiDigest)."
+    throw "DIGEST_MATCH=False; post-publish digest mismatch for '$displayTag'/'$ZipName' (expected=$expectedSha256, actual=$actualSha256, api_digest=$apiDigest)."
 }
 finally {
     if (-not [string]::IsNullOrWhiteSpace($tmpDir) -and (Test-Path -LiteralPath $tmpDir)) {
