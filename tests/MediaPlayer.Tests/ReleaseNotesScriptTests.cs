@@ -998,7 +998,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			var invokeScript = File.ReadAllText(scriptPath, System.Text.Encoding.UTF8);
 			Assert.Contains("DRAFT_NOTES_BYTE_IDENTICAL=True", invokeScript, StringComparison.Ordinal);
 			Assert.Contains("DRAFT_DRY_RUN_DELETED=True", invokeScript, StringComparison.Ordinal);
-			Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(invokeScript, System.Text.RegularExpressions.Regex.Escape("$releaseId = [int64]0")).Count);
+			Assert.Single(Regex.Matches(invokeScript, Regex.Escape("$releaseId = [int64]0")).Cast<Match>());
 			var finallyIdx = invokeScript.IndexOf("finally", StringComparison.Ordinal);
 			Assert.True(finallyIdx >= 0, "Invoke-DraftReleaseVerifyAndPublish.ps1 must have a finally block.");
 			Assert.Contains("-X DELETE", invokeScript.Substring(finallyIdx), StringComparison.Ordinal);
