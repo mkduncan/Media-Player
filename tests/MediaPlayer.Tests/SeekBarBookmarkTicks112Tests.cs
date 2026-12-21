@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -27,9 +30,6 @@ namespace MediaPlayer.Tests
 			double darker = Math.Min(l1, l2);
 			return (lighter + 0.05) / (darker + 0.05);
 		}
-
-		private static bool CloseRgb(Color a, Color b, int tol = 2) =>
-			Math.Abs(a.R - b.R) <= tol && Math.Abs(a.G - b.G) <= tol && Math.Abs(a.B - b.B) <= tol;
 
 		[Fact]
 		public async Task UserSettings_V10MigratesToV11_WithShowSeekBarBookmarkTicksDefaultTrue_AndRoundTripsFalse()
@@ -130,35 +130,23 @@ namespace MediaPlayer.Tests
 
 					int x1 = bar.GetMarkerClientX(20_000)!.Value;
 					int x2 = bar.GetMarkerClientX(75_000)!.Value;
-					var markerColor = bar.ResolveMarkerColor();
+					var tickSize = bar.GetBookmarkTickSizeForTests();
+					int expectedPerMarker = tickSize.Width * tickSize.Height;
+					int requiredPerMarker = (int)Math.Ceiling(expectedPerMarker * 0.80);
 
-					// Visible without hovering and meets >= 3.0:1 WCAG contrast
+					// Visible without hovering and meets >= 80% of expected tick pixels at >= 3.0:1 WCAG contrast
+					// with median contrast across EVERY changed pixel >= 3.0:1.
 					using var onBmp = new Bitmap(bar.Width, bar.Height);
 					bar.DrawToBitmap(onBmp, new Rectangle(Point.Empty, bar.Size));
 					foreach (int mx in new[] { x1, x2 })
 					{
-						int matched = 0;
-						Color? renderedBg = null;
-						for (int dx = -2; dx <= 2; dx++)
-						{
-							int px = Math.Clamp(mx + dx, 0, bar.Width - 1);
-							for (int py = 0; py < bar.Height; py++)
-							{
-								var beforePx = baselineBmp.GetPixel(px, py);
-								var afterPx = onBmp.GetPixel(px, py);
-								if (beforePx.ToArgb() != afterPx.ToArgb() && CloseRgb(afterPx, markerColor))
-								{
-									matched++;
-									if (renderedBg == null && CloseRgb(beforePx, entry.Theme.ControlBackground, tol: 8))
-									{
-										renderedBg = beforePx;
-									}
-								}
-							}
-						}
-						Assert.True(matched >= 4, $"Expected visible bookmark tick pixels without hover near x={mx} ({entry.Name}), got {matched}.");
-						double ratio = ComputeIndependentWcagContrast(markerColor, renderedBg ?? entry.Theme.ControlBackground);
-						Assert.True(ratio >= 3.0, $"Contrast below 3.0:1 for {entry.Name} at x={mx}: {ratio:F2}:1.");
+						var (changed, passing, median) = MeasureTickRegion(baselineBmp, onBmp, mx);
+						Assert.True(
+							passing >= requiredPerMarker,
+							$"Expected >= {requiredPerMarker}/{expectedPerMarker} (80%) bookmark tick pixels at >= 3.0:1 near x={mx} ({entry.Name}), got {passing} (changed={changed}, median={median:F2}:1).");
+						Assert.True(
+							median >= 3.0,
+							$"Median contrast across all {changed} changed pixels below 3.0:1 for {entry.Name} at x={mx}: {median:F2}:1.");
 					}
 
 					// Hide ticks: pixels return to baseline and hover tooltip/hit-test are suppressed,
@@ -174,12 +162,20 @@ namespace MediaPlayer.Tests
 					int diffOff = CountDifferentPixels(baselineBmp, offBmp);
 					Assert.Equal(0, diffOff);
 
-					// Re-show ticks: visible again without hovering
+					// Re-show ticks: visible again without hovering under the same strict gate
 					bar.ShowBookmarkTicks = true;
 					Application.DoEvents();
 					using var onAgainBmp = new Bitmap(bar.Width, bar.Height);
 					bar.DrawToBitmap(onAgainBmp, new Rectangle(Point.Empty, bar.Size));
-					Assert.True(CountDifferentPixels(offBmp, onAgainBmp) >= 16, $"Expected ticks to reappear for {entry.Name}.");
+					int expectedTotal = expectedPerMarker * marks.Length;
+					int requiredTotal = (int)Math.Ceiling(expectedTotal * 0.80);
+					var (reappearChanged, reappearPassing, reappearMedian) = MeasureFullBitmapDiff(offBmp, onAgainBmp);
+					Assert.True(
+						reappearPassing >= requiredTotal,
+						$"Expected >= {requiredTotal}/{expectedTotal} (80%) bookmark tick pixels to reappear at >= 3.0:1 for {entry.Name}, got {reappearPassing} (changed={reappearChanged}, median={reappearMedian:F2}:1).");
+					Assert.True(
+						reappearMedian >= 3.0,
+						$"Median contrast across all {reappearChanged} reappearing changed pixels below 3.0:1 for {entry.Name}: {reappearMedian:F2}:1.");
 
 					host.Close();
 				}
@@ -239,6 +235,188 @@ namespace MediaPlayer.Tests
 					try { Directory.Delete(tempDir, recursive: true); } catch { }
 				}
 			});
+		}
+
+		[Fact]
+		public void MeasureSeekBarTickContrastScript_Enforces80PercentCoverageAndAllChangedMedian()
+		{
+			var scriptPath = Path.Combine(FindRepoRoot(), "tools", "Measure-SeekBarTickContrast.ps1");
+			Assert.True(File.Exists(scriptPath), $"Missing {scriptPath}");
+
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_tick_gate_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				var bg = Color.FromArgb(30, 30, 30);
+				var goodTick = Color.FromArgb(0, 150, 230);      // > 4.0:1 against #1e1e1e
+				var highContrast = Color.FromArgb(255, 255, 255);
+				var lowContrast = Color.FromArgb(52, 52, 52);    // delta 22 (>= 12), contrast ~1.18:1
+
+				void SaveCase(string name, Action<Bitmap> drawOn, out string onPath, out string offPath)
+				{
+					using var offBmp = new Bitmap(120, 36);
+					using var onBmp = new Bitmap(120, 36);
+					using (var g = Graphics.FromImage(offBmp)) g.Clear(bg);
+					using (var g = Graphics.FromImage(onBmp)) g.Clear(bg);
+					drawOn(onBmp);
+					onPath = Path.Combine(tempDir, $"{name}_on.png");
+					offPath = Path.Combine(tempDir, $"{name}_off.png");
+					onBmp.Save(onPath, ImageFormat.Png);
+					offBmp.Save(offPath, ImageFormat.Png);
+				}
+
+				(int ExitCode, string Output) RunScript(string onPath, string offPath, string ctx)
+				{
+					var psi = new ProcessStartInfo("powershell.exe")
+					{
+						UseShellExecute = false,
+						RedirectStandardOutput = true,
+						RedirectStandardError = true,
+						CreateNoWindow = true
+					};
+					psi.ArgumentList.Add("-NoProfile");
+					psi.ArgumentList.Add("-ExecutionPolicy");
+					psi.ArgumentList.Add("Bypass");
+					psi.ArgumentList.Add("-File");
+					psi.ArgumentList.Add(scriptPath);
+					psi.ArgumentList.Add("-OnBitmapPath");
+					psi.ArgumentList.Add(onPath);
+					psi.ArgumentList.Add("-OffBitmapPath");
+					psi.ArgumentList.Add(offPath);
+					psi.ArgumentList.Add("-BookmarkCount");
+					psi.ArgumentList.Add("2");
+					psi.ArgumentList.Add("-TickWidthPx");
+					psi.ArgumentList.Add("3");
+					psi.ArgumentList.Add("-TickHeightPx");
+					psi.ArgumentList.Add("10");
+					psi.ArgumentList.Add("-Context");
+					psi.ArgumentList.Add(ctx);
+					using var proc = Process.Start(psi)!;
+					var stdout = proc.StandardOutput.ReadToEnd();
+					var stderr = proc.StandardError.ReadToEnd();
+					proc.WaitForExit();
+					return (proc.ExitCode, stdout + stderr);
+				}
+
+				// 1. pass_full: 2 full 3x10 ticks (60 px) at > 3:1
+				SaveCase("pass_full", onBmp =>
+				{
+					using var g = Graphics.FromImage(onBmp);
+					using var b = new SolidBrush(goodTick);
+					g.FillRectangle(b, 20, 10, 3, 10);
+					g.FillRectangle(b, 80, 10, 3, 10);
+				}, out var on1, out var off1);
+				var r1 = RunScript(on1, off1, "pass_full");
+				Assert.True(r1.ExitCode == 0, $"pass_full failed: {r1.Output}");
+				Assert.Contains("60/60 px (required>=48)", r1.Output, StringComparison.Ordinal);
+
+				// 2. fail_invisible_track_color: 0 changed pixels (drawn in background/track color)
+				SaveCase("fail_invisible_track_color", onBmp =>
+				{
+					using var g = Graphics.FromImage(onBmp);
+					using var b = new SolidBrush(bg);
+					g.FillRectangle(b, 20, 10, 3, 10);
+					g.FillRectangle(b, 80, 10, 3, 10);
+				}, out var on2, out var off2);
+				var r2 = RunScript(on2, off2, "fail_invisible_track_color");
+				Assert.NotEqual(0, r2.ExitCode);
+				Assert.Contains("0 changed pixels", r2.Output, StringComparison.Ordinal);
+
+				// 3. fail_ten_pixel_decoy: only 10 changed pixels at high contrast (old >=10 gate passed)
+				SaveCase("fail_ten_pixel_decoy", onBmp =>
+				{
+					for (int i = 0; i < 10; i++) onBmp.SetPixel(20 + i, 10, highContrast);
+				}, out var on3, out var off3);
+				var r3 = RunScript(on3, off3, "fail_ten_pixel_decoy");
+				Assert.NotEqual(0, r3.ExitCode);
+				Assert.Contains("10/60 px", r3.Output, StringComparison.Ordinal);
+
+				// 4. fail_low_contrast_majority: 60 passing px + 80 low-contrast changed px (median across all 140 < 3:1)
+				SaveCase("fail_low_contrast_majority", onBmp =>
+				{
+					using var g = Graphics.FromImage(onBmp);
+					using var goodBrush = new SolidBrush(goodTick);
+					using var lowBrush = new SolidBrush(lowContrast);
+					g.FillRectangle(goodBrush, 20, 10, 3, 10);
+					g.FillRectangle(goodBrush, 80, 10, 3, 10);
+					g.FillRectangle(lowBrush, 35, 10, 8, 10);
+				}, out var on4, out var off4);
+				var r4 = RunScript(on4, off4, "fail_low_contrast_majority");
+				Assert.NotEqual(0, r4.ExitCode);
+				Assert.Contains("median contrast across all 140 changed pixels below 3.0:1", r4.Output, StringComparison.Ordinal);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		private static string FindRepoRoot()
+		{
+			var dir = new DirectoryInfo(AppContext.BaseDirectory);
+			while (dir != null)
+			{
+				if (File.Exists(Path.Combine(dir.FullName, "MediaPlayer.sln")))
+				{
+					return dir.FullName;
+				}
+				dir = dir.Parent;
+			}
+			throw new DirectoryNotFoundException("Could not locate repository root.");
+		}
+
+		private static (int Changed, int Passing, double Median) MeasureTickRegion(Bitmap beforeBmp, Bitmap afterBmp, int centerX)
+		{
+			var ratios = new List<double>();
+			int passing = 0;
+			int minX = Math.Clamp(centerX - 2, 0, beforeBmp.Width - 1);
+			int maxX = Math.Clamp(centerX + 2, 0, beforeBmp.Width - 1);
+			for (int px = minX; px <= maxX; px++)
+			{
+				for (int py = 0; py < beforeBmp.Height; py++)
+				{
+					var cBefore = beforeBmp.GetPixel(px, py);
+					var cAfter = afterBmp.GetPixel(px, py);
+					int delta = Math.Max(Math.Abs(cAfter.R - cBefore.R), Math.Max(Math.Abs(cAfter.G - cBefore.G), Math.Abs(cAfter.B - cBefore.B)));
+					if (delta >= 12)
+					{
+						double ratio = ComputeIndependentWcagContrast(cAfter, cBefore);
+						ratios.Add(ratio);
+						if (ratio >= 3.0) passing++;
+					}
+				}
+			}
+			return (ratios.Count, passing, ComputeMedian(ratios));
+		}
+
+		private static (int Changed, int Passing, double Median) MeasureFullBitmapDiff(Bitmap beforeBmp, Bitmap afterBmp)
+		{
+			var ratios = new List<double>();
+			int passing = 0;
+			for (int py = 0; py < beforeBmp.Height; py++)
+			{
+				for (int px = 0; px < beforeBmp.Width; px++)
+				{
+					var cBefore = beforeBmp.GetPixel(px, py);
+					var cAfter = afterBmp.GetPixel(px, py);
+					int delta = Math.Max(Math.Abs(cAfter.R - cBefore.R), Math.Max(Math.Abs(cAfter.G - cBefore.G), Math.Abs(cAfter.B - cBefore.B)));
+					if (delta >= 12)
+					{
+						double ratio = ComputeIndependentWcagContrast(cAfter, cBefore);
+						ratios.Add(ratio);
+						if (ratio >= 3.0) passing++;
+					}
+				}
+			}
+			return (ratios.Count, passing, ComputeMedian(ratios));
+		}
+
+		private static double ComputeMedian(List<double> ratios)
+		{
+			if (ratios.Count == 0) return 0.0;
+			ratios.Sort();
+			int mid = ratios.Count / 2;
+			return ratios.Count % 2 == 0 ? (ratios[mid - 1] + ratios[mid]) / 2.0 : ratios[mid];
 		}
 
 		private static int CountDifferentPixels(Bitmap a, Bitmap b)
