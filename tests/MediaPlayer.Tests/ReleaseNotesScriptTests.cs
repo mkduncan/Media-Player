@@ -942,34 +942,144 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 
 			var yaml = File.ReadAllText(workflowPath, System.Text.Encoding.UTF8);
 			Assert.DoesNotContain("gh release create", yaml, StringComparison.Ordinal);
+			Assert.DoesNotContain("payload.txt", yaml, StringComparison.Ordinal);
+			Assert.DoesNotContain("Media Player dry-run release notes", yaml, StringComparison.Ordinal);
 
-			var dryRunMarker = "- name: Verify draft release upload, download, and checksum (dry run)";
 			var packageMarker = "- name: Package and smoke-test extracted release zip";
-			var nextAfterPackageMarker = "- name: Clean-profile UI Automation check (extracted release zip)";
+			var uiaMarker = "- name: Clean-profile UI Automation check (extracted release zip)";
+			var attestMarker = "- name: Attest build provenance";
+			var notesMarker = "- name: Generate and validate final release notes";
 			var publishMarker = "- name: Create draft release, verify downloaded zip, and publish";
-
-			var dryRunIdx = yaml.IndexOf(dryRunMarker, StringComparison.Ordinal);
-			var packageIdx = yaml.IndexOf(packageMarker, StringComparison.Ordinal);
-			var afterPackageIdx = yaml.IndexOf(nextAfterPackageMarker, StringComparison.Ordinal);
-			var publishIdx = yaml.IndexOf(publishMarker, StringComparison.Ordinal);
-
-			Assert.True(dryRunIdx >= 0, "Missing dry-run draft release verification step in release.yml.");
-			Assert.True(packageIdx >= 0 && afterPackageIdx > packageIdx, "Could not locate Package and smoke-test step bounds in release.yml.");
-			Assert.True(publishIdx > afterPackageIdx, "Missing draft release verify/publish step in release.yml.");
-
-			var dryRunSection = yaml.Substring(dryRunIdx, packageIdx - dryRunIdx);
-			var packageSection = yaml.Substring(packageIdx, afterPackageIdx - packageIdx);
-			var publishSection = yaml.Substring(publishIdx);
+			var cleanupMarker = "- name: Verify no dry-run draft remains (dry run)";
 			var postPublishMarker = "- name: Verify every published release body (post-publish)";
+
+			var packageIdx = yaml.IndexOf(packageMarker, StringComparison.Ordinal);
+			var uiaIdx = yaml.IndexOf(uiaMarker, StringComparison.Ordinal);
+			var attestIdx = yaml.IndexOf(attestMarker, StringComparison.Ordinal);
+			var notesIdx = yaml.IndexOf(notesMarker, StringComparison.Ordinal);
+			var publishIdx = yaml.IndexOf(publishMarker, StringComparison.Ordinal);
+			var cleanupIdx = yaml.IndexOf(cleanupMarker, StringComparison.Ordinal);
 			var postPublishIdx = yaml.IndexOf(postPublishMarker, StringComparison.Ordinal);
-			Assert.True(postPublishIdx > publishIdx, "Missing post-publish all-releases notes validation step in release.yml.");
+
+			Assert.True(packageIdx >= 0 && uiaIdx > packageIdx, "Could not locate Package and smoke-test step bounds in release.yml.");
+			Assert.True(attestIdx > uiaIdx && notesIdx > attestIdx, "Could not locate Attest build provenance step bounds in release.yml.");
+			Assert.True(publishIdx > notesIdx, "Missing draft release verify/publish step in release.yml.");
+			Assert.True(cleanupIdx > publishIdx, "Missing dry-run draft cleanup verification step in release.yml.");
+			Assert.True(postPublishIdx > cleanupIdx, "Missing post-publish all-releases notes validation step in release.yml.");
+
+			var packageSection = yaml.Substring(packageIdx, uiaIdx - packageIdx);
+			var uiaSection = yaml.Substring(uiaIdx, attestIdx - uiaIdx);
+			var attestSection = yaml.Substring(attestIdx, notesIdx - attestIdx);
+			var notesSection = yaml.Substring(notesIdx, publishIdx - notesIdx);
+			var publishSection = yaml.Substring(publishIdx, cleanupIdx - publishIdx);
+			var cleanupSection = yaml.Substring(cleanupIdx, postPublishIdx - cleanupIdx);
 			var postPublishSection = yaml.Substring(postPublishIdx);
 
-			Assert.Contains("tools/Invoke-DraftReleaseVerifyAndPublish.ps1", dryRunSection, StringComparison.Ordinal);
+			const string fullRunCondition = "if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true";
+			Assert.Contains(fullRunCondition, packageSection, StringComparison.Ordinal);
+			Assert.DoesNotContain("Test-ReleaseZipChecksum.ps1", packageSection, StringComparison.Ordinal);
+			Assert.Contains(fullRunCondition, uiaSection, StringComparison.Ordinal);
+			Assert.Contains("if: github.event_name == 'push'", attestSection, StringComparison.Ordinal);
+			Assert.DoesNotContain("inputs.dry_run_check_all_releases", attestSection, StringComparison.Ordinal);
+			Assert.Contains(fullRunCondition, notesSection, StringComparison.Ordinal);
+			Assert.Contains("tools/Get-ReleaseNotes.ps1", notesSection, StringComparison.Ordinal);
+			Assert.DoesNotContain("-CiRunUrl", notesSection, StringComparison.Ordinal);
+			Assert.Contains("RELEASE_NOTES_SHA256=", notesSection, StringComparison.Ordinal);
+			Assert.Contains("tools/Test-ReleaseNotesText.ps1", notesSection, StringComparison.Ordinal);
+			Assert.Contains("-CheckCitedRuns", notesSection, StringComparison.Ordinal);
+			Assert.Contains(fullRunCondition, publishSection, StringComparison.Ordinal);
 			Assert.Contains("tools/Invoke-DraftReleaseVerifyAndPublish.ps1", publishSection, StringComparison.Ordinal);
+			Assert.Contains("-DryRun", publishSection, StringComparison.Ordinal);
+			Assert.Contains("if: always()", cleanupSection, StringComparison.Ordinal);
+			Assert.Contains("DRY_RUN_DRAFT_CLEANUP_VERIFIED=True", cleanupSection, StringComparison.Ordinal);
 			Assert.Contains("github.event_name == 'push'", postPublishSection, StringComparison.Ordinal);
 			Assert.Contains("tools/Test-AllPublishedReleaseNotes.ps1", postPublishSection, StringComparison.Ordinal);
-			Assert.DoesNotContain("Test-ReleaseZipChecksum.ps1", packageSection, StringComparison.Ordinal);
+
+			var invokeScript = File.ReadAllText(scriptPath, System.Text.Encoding.UTF8);
+			Assert.Contains("DRAFT_NOTES_BYTE_IDENTICAL=True", invokeScript, StringComparison.Ordinal);
+			Assert.Contains("DRAFT_DRY_RUN_DELETED=True", invokeScript, StringComparison.Ordinal);
+			Assert.Single(Regex.Matches(invokeScript, Regex.Escape("$releaseId = [int64]0")).Cast<Match>());
+			var finallyIdx = invokeScript.IndexOf("finally", StringComparison.Ordinal);
+			Assert.True(finallyIdx >= 0, "Invoke-DraftReleaseVerifyAndPublish.ps1 must have a finally block.");
+			Assert.Contains("-X DELETE", invokeScript.Substring(finallyIdx), StringComparison.Ordinal);
+		}
+
+		[Fact]
+		public void GetReleaseNotesScript_ValidatesExpectedUtcDateAndProducesDeterministicNotesWithoutRunId()
+		{
+			var repoRoot = FindRepoRoot();
+			var scriptPath = Path.Combine(repoRoot, "tools", "Get-ReleaseNotes.ps1");
+			var tempDir = Path.Combine(Path.GetTempPath(), $"ReleaseNotesDeterministicTest_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				var datedChangelog = Path.Combine(tempDir, "CHANGELOG-dated.md");
+				var undatedChangelog = Path.Combine(tempDir, "CHANGELOG-undated.md");
+				var out1 = Path.Combine(tempDir, "notes1.md");
+				var out2 = Path.Combine(tempDir, "notes2.md");
+				var outMismatch = Path.Combine(tempDir, "notes-mismatch.md");
+				var outUndated = Path.Combine(tempDir, "notes-undated.md");
+				const string mainUrl = "https://github.com/mkduncan/Media-Player/actions/runs/50651576992";
+				const string commitSha = "f4ba56753e72bd6596bae034ed1859f294acd51e";
+
+				File.WriteAllText(datedChangelog, "## [1.12.1] - 2026-12-20\n\n### Fixed\n- Deterministic release notes.\n");
+				File.WriteAllText(undatedChangelog, "## [1.12.1]\n\n### Fixed\n- Missing date.\n");
+
+				var baseParams = new System.Collections.Generic.Dictionary<string, object>
+				{
+					["Version"] = "1.12.1",
+					["ChangelogPath"] = datedChangelog,
+					["ExpectedUtcDate"] = "2026-12-20",
+					["TargetCommitSha"] = commitSha,
+					["MainCiRunUrl"] = mainUrl,
+					["TestSummary"] = "656/656 passed (0 skipped)",
+					["CoverageSummary"] = "Coverage summary (solution): Lines 81.00% (17377/21453), Branches 68.50% (7229/10552)",
+					["MutationSummary"] = "Mutation testing (report-only, 12 files): 94.25% killed (2181/2314, 25 timeouts)"
+				};
+
+				var p1 = new System.Collections.Generic.Dictionary<string, object>(baseParams) { ["OutFile"] = out1 };
+				var p2 = new System.Collections.Generic.Dictionary<string, object>(baseParams) { ["OutFile"] = out2 };
+				var pMismatch = new System.Collections.Generic.Dictionary<string, object>(baseParams)
+				{
+					["ExpectedUtcDate"] = "2026-12-21",
+					["OutFile"] = outMismatch
+				};
+				var pUndated = new System.Collections.Generic.Dictionary<string, object>(baseParams)
+				{
+					["ChangelogPath"] = undatedChangelog,
+					["OutFile"] = outUndated
+				};
+
+				var results = RunPowerShellBatch(tempDir, new List<(string Id, string ScriptPath, System.Collections.Generic.Dictionary<string, object> Params)>
+				{
+					("run1", scriptPath, p1),
+					("run2", scriptPath, p2),
+					("mismatch", scriptPath, pMismatch),
+					("undated", scriptPath, pUndated)
+				});
+
+				Assert.True(results["run1"].Passed, $"Expected run1 to pass: {results["run1"].Output}");
+				Assert.True(results["run2"].Passed, $"Expected run2 to pass: {results["run2"].Output}");
+				var bytes1 = File.ReadAllBytes(out1);
+				var bytes2 = File.ReadAllBytes(out2);
+				Assert.Equal(bytes1, bytes2);
+
+				var text = File.ReadAllText(out1);
+				Assert.Contains("### Build and Verification", text, StringComparison.Ordinal);
+				Assert.Contains($"- **Verified commit:** `{commitSha}`", text, StringComparison.Ordinal);
+				Assert.Contains($"- **Verified `main` CI run on tagged commit:** {mainUrl}", text, StringComparison.Ordinal);
+				Assert.DoesNotContain("Release workflow run", text, StringComparison.Ordinal);
+
+				Assert.False(results["mismatch"].Passed, "Expected mismatched ExpectedUtcDate to fail.");
+				Assert.Contains("does not match expected UTC date", results["mismatch"].Output, StringComparison.Ordinal);
+
+				Assert.False(results["undated"].Passed, "Expected undated changelog section to fail.");
+				Assert.Contains("missing a YYYY-MM-DD UTC date", results["undated"].Output, StringComparison.Ordinal);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
 		}
 
 		[Fact]
