@@ -1613,13 +1613,13 @@ function Invoke-PseudoLocaleSession {
         if ($groupsPseudoOk -ne 5) {
             throw "[S5] Expected 5 pseudo-localized shortcut group headers, found $groupsPseudoOk (rows=$rowCount)."
         }
-        if ($shortcutsPseudoOk -ne 40) {
-            throw "[S5] Expected 40 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
+        if ($shortcutsPseudoOk -ne 41) {
+            throw "[S5] Expected 41 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
         }
         [void][UiaWin32Helper]::SetForegroundWindow($scWin.Hwnd)
         [UiaWin32Helper]::SendKey(0x1B)
         Start-Sleep -Milliseconds 200
-        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/40 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
+        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/41 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
 
         if ($clippedAll.Count -gt 0) {
             throw "[S5] Found $($clippedAll.Count) clipped text control(s): $($clippedAll -join '; ')"
@@ -3200,6 +3200,63 @@ function Set-SeekAtZeroStoppedForAudit {
         }
     }
 
+    # 5b) Exercise Ctrl+G Go to Time dialog (past-end refusal keeps dialog open, valid 00:16 jumps).
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4)
+    $stopBtn4.SetFocus()
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendCtrlKey(0x47) # Ctrl+G -> Go to Time
+    $gotoWin = $null
+    $gotoDl = [DateTime]::UtcNow.AddSeconds(8)
+    while ([DateTime]::UtcNow -lt $gotoDl) {
+        $gotoWin = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4.Id) |
+            Where-Object { $_.Hwnd -ne $hwnd4 -and $_.Title -eq 'Go to Time' } |
+            Select-Object -First 1
+        if ($gotoWin) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $gotoWin) { throw "[S4] Ctrl+G did not open 'Go to Time' dialog within 8s." }
+    $gotoEl = [System.Windows.Automation.AutomationElement]::FromHandle($gotoWin.Hwnd)
+    $gotoBoxCond = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Target time'))
+    )
+    $gotoErrCond = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Validation message'))
+    )
+    $gotoBox = $gotoEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $gotoBoxCond)
+    if (-not $gotoBox) { throw "[S4] Could not find 'Target time' Edit box in 'Go to Time' dialog." }
+    $gotoVal = $gotoBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+    $gotoVal.SetValue('00:59')
+    [void][UiaWin32Helper]::SetForegroundWindow($gotoWin.Hwnd)
+    [UiaWin32Helper]::SendKey(0x0D) # Enter -> must refuse past-end
+    $errDl = [DateTime]::UtcNow.AddSeconds(4)
+    $errOk = $false
+    $errText = ''
+    while ([DateTime]::UtcNow -lt $errDl) {
+        $errNode = $gotoEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $gotoErrCond)
+        if ($errNode) {
+            $errHwnd = [IntPtr]$errNode.Current.NativeWindowHandle
+            if ($errHwnd -ne [IntPtr]::Zero) { $errText = [UiaWin32Helper]::GetControlText($errHwnd).Trim() }
+            if ($errText.IndexOf('past the end', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { $errOk = $true; break }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $errOk) { throw "[S4] 'Go to Time' dialog did not reject past-end time '00:59' (validation='$errText')." }
+    $gotoVal.SetValue('00:16')
+    [void][UiaWin32Helper]::SetForegroundWindow($gotoWin.Hwnd)
+    [UiaWin32Helper]::SendKey(0x0D) # Enter -> jump to 00:16
+    [void](Wait-StatusBarContains -MainEl $main4 -Substring 'Jumped to 00:16' -Context 'Ctrl+G jump to 00:16')
+    $gtDl = [DateTime]::UtcNow.AddSeconds(6)
+    $gtElapsed = -1
+    while ([DateTime]::UtcNow -lt $gtDl) {
+        $gtElapsed = (Get-ElapsedSecondsFromUi -MainEl $main4).Elapsed
+        if ($gtElapsed -ge 15) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if ($gtElapsed -lt 15) { throw "[S4] Ctrl+G jump to 00:16 did not reach >= 15s (got ${gtElapsed}s)." }
+    Write-UiaLog "[S4] Go to Time keyboard flow (Ctrl+G, past-end refused, 00:16 -> ${gtElapsed}s) verified"
+
     Ensure-SessionPaused -MainEl $main4 -Hwnd $hwnd4 -Context 'before tick capture'
     $bmpTicksOn = Capture-SeekBarBitmap -MainEl $main4 -Hwnd $hwnd4 -Context 'ticks ON before hide'
     try {
@@ -3265,7 +3322,7 @@ function Set-SeekAtZeroStoppedForAudit {
         throw "[S4] Expected settings.json ShowSeekBarBookmarkTicks=true after re-enable, got $($s4SettingsOn.ShowSeekBarBookmarkTicks)."
     }
     $tickContrastStr = ([Math]::Min($tickContrastBefore, $tickContrastAfter)).ToString('F2', [System.Globalization.CultureInfo]::InvariantCulture)
-    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=$tickContrastStr"
+    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True GOTO_TIME_KB_OK=True SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=$tickContrastStr"
 
     if (-not [string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
         Invoke-PseudoLocaleSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs -SampleVideoPath $sampleVideo

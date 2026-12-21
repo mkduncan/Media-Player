@@ -191,6 +191,7 @@ namespace MediaPlayer
 		private ToolStripMenuItem _bookmarksMenu = null!;
 		private ToolStripMenuItem _deinterlaceMenu = null!;
 		private List<VideoBookmark> _activeFileBookmarks = new();
+		private ToolStripMenuItem _goToTimeMenuItem = null!;
 		private ToolStripMenuItem _pictureAndSoundMenuItem = null!;
 		private ToolStripMenuItem _resumePlaybackMenuItem = null!;
 		private ToolStripMenuItem _rotation0Item = null!;
@@ -646,6 +647,12 @@ namespace MediaPlayer
 				speedMenu.DropDownItems.Add(item);
 			}
 			playbackMenu.DropDownItems.Add(speedMenu);
+			_goToTimeMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_GoToTime"), null, async (_, __) => await PromptGoToTimeAsync())
+			{
+				ShortcutKeys = Keys.Control | Keys.G,
+				AccessibleName = UiStrings.Get("Menu_Playback_GoToTimeAcc")
+			};
+			playbackMenu.DropDownItems.Add(_goToTimeMenuItem);
 			_pictureAndSoundMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_PictureAndSound"), null, (_, __) => BeginInvoke(ShowPictureAndSoundDialog))
 			{
 				ShortcutKeys = Keys.Control | Keys.E,

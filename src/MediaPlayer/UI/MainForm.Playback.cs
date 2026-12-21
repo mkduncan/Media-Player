@@ -1922,6 +1922,93 @@ namespace MediaPlayer
 			}
 		}
 
+		private async Task PromptGoToTimeAsync()
+		{
+			var backend = _playbackBackend;
+			if (backend == null || !backend.HasMedia)
+			{
+				SetStatus(UiStrings.Get("Status_OpenVideoBeforeGoToTime"));
+				return;
+			}
+			if (!backend.IsSeekable)
+			{
+				SetStatus(UiStrings.Get("Status_CannotSeekMedia"));
+				return;
+			}
+			long currentMs = Math.Max(0L, ReportedPlaybackTimeMsForTests);
+			long durationMs = backend.Length > 0 ? backend.Length : _lastKnownDurationMs;
+			var targetMs = GoToTimeForm.PromptTargetTimeMs(this, currentMs, durationMs, _themeColors);
+			if (targetMs.HasValue)
+			{
+				await GoToTimeMsAsync(targetMs.Value).ConfigureAwait(true);
+			}
+		}
+
+		internal Task<bool> GoToTimeForTestsAsync(string input)
+		{
+			var backend = _playbackBackend;
+			if (backend == null || !backend.HasMedia)
+			{
+				SetStatus(UiStrings.Get("Status_OpenVideoBeforeGoToTime"));
+				return Task.FromResult(false);
+			}
+			if (!backend.IsSeekable)
+			{
+				SetStatus(UiStrings.Get("Status_CannotSeekMedia"));
+				return Task.FromResult(false);
+			}
+			long durationMs = backend.Length > 0 ? backend.Length : _lastKnownDurationMs;
+			if (!GoToTimeHelper.TryValidateTargetTime(input, durationMs, out var targetMs, out var errorKey))
+			{
+				var message = errorKey == "GoToTime_PastEnd"
+					? UiStrings.Format(errorKey, VideoFileInfo.FormatTime(targetMs), VideoFileInfo.FormatTime(durationMs))
+					: UiStrings.Get(errorKey);
+				SetStatus(message);
+				return Task.FromResult(false);
+			}
+			return GoToTimeMsAsync(targetMs);
+		}
+
+		private async Task<bool> GoToTimeMsAsync(long targetMs)
+		{
+			bool jumped = false;
+			await RunPlaybackActionAsync(async () =>
+			{
+				var backend = _playbackBackend;
+				if (backend == null || !backend.HasMedia)
+				{
+					SetStatus(UiStrings.Get("Status_OpenVideoBeforeGoToTime"));
+					return;
+				}
+				if (!backend.IsSeekable)
+				{
+					SetStatus(UiStrings.Get("Status_CannotSeekMedia"));
+					return;
+				}
+				long length = backend.Length;
+				if (length > 0 && targetMs > length)
+				{
+					SetStatus(UiStrings.Format("GoToTime_PastEnd", VideoFileInfo.FormatTime(targetMs), VideoFileInfo.FormatTime(length)));
+					return;
+				}
+				ClearPausedFrameStepOffset();
+				backend.Time = targetMs;
+				_lastKnownPositionMs = targetMs;
+				UpdatePlaybackUi();
+				var message = UiStrings.Format("Status_JumpedToTime", VideoFileInfo.FormatTime(targetMs));
+				long announceLength = length > 0 ? length : _lastKnownDurationMs;
+				UiHelpers.SafeInvoke(this, () =>
+				{
+					SetStatus(message);
+					_seekBar.SetAccessiblePlaybackPosition(targetMs, announceLength);
+					_seekBar.AnnounceAccessibilityMessage(message);
+				}, "GoToTime");
+				jumped = true;
+				await Task.CompletedTask;
+			}).ConfigureAwait(true);
+			return jumped;
+		}
+
 		private async Task PromptAddBookmarkAsync()
 		{
 			var backend = _playbackBackend;
@@ -2300,6 +2387,9 @@ namespace MediaPlayer
 					break;
 				case Keys.Control | Keys.D:
 					_ = PromptAddBookmarkAsync();
+					break;
+				case Keys.Control | Keys.G:
+					_ = PromptGoToTimeAsync();
 					break;
 				case Keys.Control | Keys.Shift | Keys.B:
 					ShowManageBookmarksDialog();
