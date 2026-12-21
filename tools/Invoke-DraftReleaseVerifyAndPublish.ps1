@@ -3,8 +3,9 @@
     Creates a GitHub draft release, uploads the release archive and SHA256SUMS.txt,
     downloads both assets back from the draft via the GitHub Release Assets API,
     verifies the downloaded zip against both the downloaded and local SHA256SUMS.txt,
-    and publishes the release ONLY after verification succeeds (or leaves it as a draft
-    when -DryRun is specified).
+    verifies the draft release body is byte-identical to -NotesFile,
+    and publishes the release ONLY after verification succeeds. When -DryRun is specified,
+    deletes the temporary dry-run draft release in finally (pass or fail) and verifies it is gone.
 #>
 [CmdletBinding()]
 param(
@@ -129,6 +130,10 @@ function Invoke-CurlDownloadAsset([int64]$AssetId, [string]$AssetName, [string]$
     }
 }
 
+$releaseId = [int64]0
+$publishedSuccessfully = $false
+$primaryFailed = $false
+
 try {
     # 1. Create draft release (never creates a git tag when draft=true).
     $createPayload = @{
@@ -184,6 +189,16 @@ try {
     if ($draftRelease.draft -ne $true) {
         throw "Release $releaseId is unexpectedly not a draft (draft=$($draftRelease.draft))."
     }
+    $draftBody = if ($null -eq $draftRelease.body) { '' } else { [string]$draftRelease.body }
+    if (-not [string]::Equals($draftBody, $notesText, [System.StringComparison]::Ordinal)) {
+        $diffAt = -1
+        $minLen = [Math]::Min($draftBody.Length, $notesText.Length)
+        for ($i = 0; $i -lt $minLen; $i++) {
+            if ($draftBody[$i] -ne $notesText[$i]) { $diffAt = $i; break }
+        }
+        throw "Draft release $releaseId body is not byte-identical to '$resolvedNotes' (expected $($notesText.Length) chars, got $($draftBody.Length) chars, first diff index $diffAt)."
+    }
+    Write-Host "DRAFT_NOTES_BYTE_IDENTICAL=True chars=$($notesText.Length)"
 
     $zipAsset = $draftRelease.assets | Where-Object { [string]::Equals([string]$_.name, $zipLeaf, [System.StringComparison]::Ordinal) } | Select-Object -First 1
     $sumsAsset = $draftRelease.assets | Where-Object { [string]::Equals([string]$_.name, $sumsLeaf, [System.StringComparison]::Ordinal) } | Select-Object -First 1
@@ -224,7 +239,7 @@ try {
         throw
     }
 
-    # 5. In DryRun mode, keep the release as a draft and succeed.
+    # 5. In DryRun mode, verify draft state then return so finally deletes the draft release.
     if ($DryRun) {
         $afterDryRaw = & gh api "repos/$Repository/releases/$releaseId" 2>&1
         if ($LASTEXITCODE -ne 0) {
@@ -249,9 +264,54 @@ try {
     if ($published.draft -ne $false) {
         throw "Release $releaseId remained a draft after PATCH draft=false."
     }
+    $publishedSuccessfully = $true
     Write-Host "RELEASE_PUBLISHED=True id=$releaseId tag=$($published.tag_name) draft=False url=$($published.html_url)"
 }
+catch {
+    $primaryFailed = $true
+    throw
+}
 finally {
+    if ($DryRun -and $releaseId -gt 0 -and -not $publishedSuccessfully) {
+        $deleteError = $null
+        try {
+            if (-not $TagName.StartsWith('dry-run-', [System.StringComparison]::Ordinal)) {
+                throw "Refusing to delete dry-run release $releaseId because tag '$TagName' does not start with 'dry-run-'."
+            }
+            $chkRaw = & gh api "repos/$Repository/releases/$releaseId" 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                throw "Failed to re-check release $releaseId before deleting dry-run draft (exit $LASTEXITCODE): $chkRaw"
+            }
+            $chkObj = ($chkRaw | Out-String) | ConvertFrom-Json
+            if ($chkObj.draft -ne $true) {
+                throw "Refusing to delete release $releaseId because draft=$($chkObj.draft)."
+            }
+            $delRaw = & gh api -X DELETE "repos/$Repository/releases/$releaseId" 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                throw "Failed to delete dry-run draft release $releaseId (exit $LASTEXITCODE): $delRaw"
+            }
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $null = & gh api "repos/$Repository/releases/$releaseId" 2>&1
+                $probeExit = $LASTEXITCODE
+            }
+            finally {
+                $ErrorActionPreference = $prevEap
+            }
+            if ($probeExit -eq 0) {
+                throw "Dry-run draft release $releaseId is still reachable after DELETE."
+            }
+            Write-Host "DRAFT_DRY_RUN_DELETED=True id=$releaseId tag=$TagName"
+        }
+        catch {
+            $deleteError = $_.Exception.Message
+            Write-Host "DRAFT_DRY_RUN_DELETE_FAILED=True id=$releaseId error=$deleteError"
+        }
+        if ($null -ne $deleteError -and -not $primaryFailed) {
+            throw "Dry-run draft release cleanup failed for id=$releaseId`: $deleteError"
+        }
+    }
     if (Test-Path -LiteralPath $workDir) {
         Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue
     }

@@ -256,8 +256,8 @@ namespace MediaPlayer.Tests
 							{
 								bmDlg.ApplyTheme(ThemeManager.GetThemeColors(t));
 							}
-							Assert.True(WaitUntil(() => bmDlg.BookmarksListViewForTests.Items.Count == 1, 5_000));
-							foreach (Control c in new Control[] { bmDlg.BookmarksListViewForTests, bmDlg.RenameTextBoxForTests, bmDlg.JumpButtonForTests, bmDlg.RenameButtonForTests, bmDlg.DeleteButtonForTests, bmDlg.CloseButtonForTests })
+							Assert.True(WaitUntil(() => bmDlg.BookmarksListBoxForTests.Items.Count == 1, 5_000));
+							foreach (Control c in new Control[] { bmDlg.BookmarksListBoxForTests, bmDlg.RenameTextBoxForTests, bmDlg.JumpButtonForTests, bmDlg.RenameButtonForTests, bmDlg.DeleteButtonForTests, bmDlg.CloseButtonForTests })
 							{
 								Assert.False(string.IsNullOrWhiteSpace(c.AccessibleName), $"Missing AccessibleName on {c.GetType().Name}");
 								Assert.True(c.TabStop, $"TabStop must be true on {c.AccessibleName}");
