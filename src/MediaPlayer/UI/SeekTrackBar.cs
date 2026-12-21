@@ -176,24 +176,6 @@ namespace MediaPlayer
 			}
 		}
 
-		protected override void OnGotFocus(EventArgs e)
-		{
-			base.OnGotFocus(e);
-			if (_showBookmarkTicks && _bookmarks.Count > 0 && IsHandleCreated)
-			{
-				Invalidate();
-			}
-		}
-
-		protected override void OnLostFocus(EventArgs e)
-		{
-			base.OnLostFocus(e);
-			if (_showBookmarkTicks && _bookmarks.Count > 0 && IsHandleCreated)
-			{
-				Invalidate();
-			}
-		}
-
 		protected override void OnMouseMove(MouseEventArgs e)
 		{
 			base.OnMouseMove(e);
@@ -215,10 +197,6 @@ namespace MediaPlayer
 		{
 			base.OnMouseLeave(e);
 			ClearMarkerTooltip();
-			if (_showBookmarkTicks && _bookmarks.Count > 0 && IsHandleCreated)
-			{
-				Invalidate();
-			}
 		}
 
 		protected override void WndProc(ref Message m)
