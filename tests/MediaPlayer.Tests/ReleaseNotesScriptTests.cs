@@ -1,6 +1,9 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Xunit;
 
 namespace MediaPlayer.Tests
@@ -967,6 +970,156 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			Assert.Contains("github.event_name == 'push'", postPublishSection, StringComparison.Ordinal);
 			Assert.Contains("tools/Test-AllPublishedReleaseNotes.ps1", postPublishSection, StringComparison.Ordinal);
 			Assert.DoesNotContain("Test-ReleaseZipChecksum.ps1", packageSection, StringComparison.Ordinal);
+		}
+
+		[Fact]
+		public void MutationWorkflowConfigs_CoverEveryPlaylistDatabasePartialWithoutOverlap()
+		{
+			var repoRoot = FindRepoRoot();
+			var workflowPath = Path.Combine(repoRoot, ".github", "workflows", "mutation.yml");
+			var testsDir = Path.Combine(repoRoot, "tests", "MediaPlayer.Tests");
+			var playlistDir = Path.Combine(repoRoot, "src", "MediaPlayer", "Playlist");
+			Assert.True(File.Exists(workflowPath), $"Missing {workflowPath}");
+
+			var yaml = File.ReadAllText(workflowPath);
+			Assert.DoesNotContain("stryker-db.json", yaml, StringComparison.Ordinal);
+			var configNames = Regex.Matches(yaml, @"--config-file\s+([^\s]+)")
+				.Select(m => m.Groups[1].Value)
+				.ToList();
+			Assert.Equal(8, configNames.Count);
+			Assert.Contains("stryker-db-core.json", configNames);
+			Assert.Contains("stryker-db-bookmarks.json", configNames);
+			Assert.Contains("stryker-db-faces.json", configNames);
+			Assert.False(File.Exists(Path.Combine(testsDir, "stryker-db.json")), "Old monolithic stryker-db.json should be removed.");
+
+			var dbFilesOnDisk = Directory.EnumerateFiles(playlistDir, "PlaylistDatabase*.cs")
+				.Select(Path.GetFileName)
+				.Where(n => n != null)
+				.Select(n => n!)
+				.OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+				.ToList();
+			Assert.Equal(
+				new[] { "PlaylistDatabase.Bookmarks.cs", "PlaylistDatabase.cs", "PlaylistDatabase.FaceSubjects.cs" },
+				dbFilesOnDisk);
+
+			var dbCoverageCounts = dbFilesOnDisk.ToDictionary(n => n, _ => 0, StringComparer.OrdinalIgnoreCase);
+			foreach (var configName in configNames)
+			{
+				var cfgPath = Path.Combine(testsDir, configName);
+				Assert.True(File.Exists(cfgPath), $"Missing Stryker config {cfgPath}");
+				using var doc = JsonDocument.Parse(File.ReadAllText(cfgPath));
+				var mutate = doc.RootElement.GetProperty("stryker-config").GetProperty("mutate");
+				Assert.True(mutate.GetArrayLength() > 0, $"Empty mutate list in {configName}");
+				foreach (var item in mutate.EnumerateArray())
+				{
+					var pattern = item.GetString() ?? string.Empty;
+					var fileName = Path.GetFileName(pattern.Replace('\\', '/'));
+					if (dbCoverageCounts.ContainsKey(fileName))
+					{
+						dbCoverageCounts[fileName]++;
+					}
+				}
+			}
+
+			foreach (var pair in dbCoverageCounts)
+			{
+				Assert.Equal(1, pair.Value);
+			}
+		}
+
+		[Fact]
+		public void FormatMutationReleaseSummary_AggregatesSplitPlaylistDatabaseParts()
+		{
+			var repoRoot = FindRepoRoot();
+			var fmtScript = Path.Combine(repoRoot, "tools", "Format-MutationReleaseSummary.ps1");
+			var tempDir = Path.Combine(Path.GetTempPath(), $"MutSplitSummary_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				void WriteReport(string subdir, string json)
+				{
+					var dir = Path.Combine(tempDir, subdir);
+					Directory.CreateDirectory(dir);
+					File.WriteAllText(Path.Combine(dir, "mutation-report.json"), json);
+				}
+
+				WriteReport("database-core", """
+				{
+				  "files": {
+				    "src/PlaylistDatabase.cs": {
+				      "mutants": [
+				        { "status": "Killed" },
+				        { "status": "Timeout" }
+				      ]
+				    }
+				  }
+				}
+				""");
+				WriteReport("database-bookmarks", """
+				{
+				  "files": {
+				    "src/PlaylistDatabase.Bookmarks.cs": {
+				      "mutants": [
+				        { "status": "Killed" },
+				        { "status": "Survived" }
+				      ]
+				    }
+				  }
+				}
+				""");
+				WriteReport("database-faces", """
+				{
+				  "files": {
+				    "src/PlaylistDatabase.FaceSubjects.cs": {
+				      "mutants": [
+				        { "status": "Killed" },
+				        { "status": "NoCoverage" }
+				      ]
+				    }
+				  }
+				}
+				""");
+				WriteReport("other", """
+				{
+				  "files": {
+				    "src/Other.cs": {
+				      "mutants": [
+				        { "status": "Killed" },
+				        { "status": "Killed" }
+				      ]
+				    }
+				  }
+				}
+				""");
+
+				var psi = new ProcessStartInfo
+				{
+					FileName = "powershell",
+					UseShellExecute = false,
+					RedirectStandardOutput = true,
+					RedirectStandardError = true,
+					CreateNoWindow = true
+				};
+				psi.ArgumentList.Add("-NoProfile");
+				psi.ArgumentList.Add("-ExecutionPolicy");
+				psi.ArgumentList.Add("Bypass");
+				psi.ArgumentList.Add("-File");
+				psi.ArgumentList.Add(fmtScript);
+				psi.ArgumentList.Add("-ArtifactsRoot");
+				psi.ArgumentList.Add(tempDir);
+				psi.ArgumentList.Add("-RunUrl");
+				psi.ArgumentList.Add("https://example.invalid/mut/10");
+				using var proc = Process.Start(psi)!;
+				var stdout = proc.StandardOutput.ReadToEnd();
+				var stderr = proc.StandardError.ReadToEnd();
+				Assert.True(proc.WaitForExit(30_000));
+				Assert.True(proc.ExitCode == 0, $"Format-MutationReleaseSummary failed: {stderr}");
+				Assert.Contains("4 files): 62.50% killed (5/8, 1 timeouts; 75.00% detected, 6/8; `PlaylistDatabase*.cs` 50.00% killed (3/6, 1 timeouts; 66.67% detected, 4/6)) (https://example.invalid/mut/10)", stdout, StringComparison.Ordinal);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
 		}
 
 		private static string FindRepoRoot()

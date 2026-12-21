@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- **Split database mutation job (`PlaylistDatabase.cs`, `PlaylistDatabase.Bookmarks.cs`, `PlaylistDatabase.FaceSubjects.cs`, `tests/MediaPlayer.Tests/stryker-db-*.json`, `.github/workflows/mutation.yml`, `tools/Format-MutationReleaseSummary.ps1`):** Split `PlaylistDatabase` verbatim into three partial-class files (zero logic changes) and replaced the single `mutation-database` job with three parallel Stryker jobs (`stryker-db-core.json`, `stryker-db-bookmarks.json`, `stryker-db-faces.json`) so each part finishes well under the 30-minute margin without dropping any mutants. Updated `Format-MutationReleaseSummary.ps1` to aggregate `PlaylistDatabase*.cs` across split reports.
+
 ## [1.12.0] - 2026-12-20
 
 Feature and hardening release adding a persistent setting to show or hide seek-bar bookmark ticks (verified visible without hovering at `>= 3.0:1` contrast via live UI Automation across a restart) and killing surviving and uncovered mutants across the 12 core non-UI source files (reaching `94.25%` killed in two `6/6` runs on `e54f6fa`). Adds no dependencies.
