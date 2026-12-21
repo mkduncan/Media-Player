@@ -288,7 +288,7 @@ namespace MediaPlayer.Tests
 					psi.ArgumentList.Add("-TickWidthPx");
 					psi.ArgumentList.Add("3");
 					psi.ArgumentList.Add("-TickHeightPx");
-					psi.ArgumentList.Add("15");
+					psi.ArgumentList.Add("10");
 					psi.ArgumentList.Add("-Context");
 					psi.ArgumentList.Add(ctx);
 					using var proc = Process.Start(psi)!;
@@ -298,25 +298,25 @@ namespace MediaPlayer.Tests
 					return (proc.ExitCode, stdout + stderr);
 				}
 
-				// 1. pass_full: 2 full 3x15 ticks (90 px) at > 3:1
+				// 1. pass_full: 2 full 3x10 ticks (60 px) at > 3:1
 				SaveCase("pass_full", onBmp =>
 				{
 					using var g = Graphics.FromImage(onBmp);
 					using var b = new SolidBrush(goodTick);
-					g.FillRectangle(b, 20, 10, 3, 15);
-					g.FillRectangle(b, 80, 10, 3, 15);
+					g.FillRectangle(b, 20, 10, 3, 10);
+					g.FillRectangle(b, 80, 10, 3, 10);
 				}, out var on1, out var off1);
 				var r1 = RunScript(on1, off1, "pass_full");
 				Assert.True(r1.ExitCode == 0, $"pass_full failed: {r1.Output}");
-				Assert.Contains("90/90 px (required>=72)", r1.Output, StringComparison.Ordinal);
+				Assert.Contains("60/60 px (required>=48)", r1.Output, StringComparison.Ordinal);
 
 				// 2. fail_invisible_track_color: 0 changed pixels (drawn in background/track color)
 				SaveCase("fail_invisible_track_color", onBmp =>
 				{
 					using var g = Graphics.FromImage(onBmp);
 					using var b = new SolidBrush(bg);
-					g.FillRectangle(b, 20, 10, 3, 15);
-					g.FillRectangle(b, 80, 10, 3, 15);
+					g.FillRectangle(b, 20, 10, 3, 10);
+					g.FillRectangle(b, 80, 10, 3, 10);
 				}, out var on2, out var off2);
 				var r2 = RunScript(on2, off2, "fail_invisible_track_color");
 				Assert.NotEqual(0, r2.ExitCode);
@@ -329,21 +329,21 @@ namespace MediaPlayer.Tests
 				}, out var on3, out var off3);
 				var r3 = RunScript(on3, off3, "fail_ten_pixel_decoy");
 				Assert.NotEqual(0, r3.ExitCode);
-				Assert.Contains("10/90 px", r3.Output, StringComparison.Ordinal);
+				Assert.Contains("10/60 px", r3.Output, StringComparison.Ordinal);
 
-				// 4. fail_low_contrast_majority: 90 passing px + 100 low-contrast changed px (median across all 190 < 3:1)
+				// 4. fail_low_contrast_majority: 60 passing px + 80 low-contrast changed px (median across all 140 < 3:1)
 				SaveCase("fail_low_contrast_majority", onBmp =>
 				{
 					using var g = Graphics.FromImage(onBmp);
 					using var goodBrush = new SolidBrush(goodTick);
 					using var lowBrush = new SolidBrush(lowContrast);
-					g.FillRectangle(goodBrush, 20, 10, 3, 15);
-					g.FillRectangle(goodBrush, 80, 10, 3, 15);
-					g.FillRectangle(lowBrush, 35, 10, 10, 10);
+					g.FillRectangle(goodBrush, 20, 10, 3, 10);
+					g.FillRectangle(goodBrush, 80, 10, 3, 10);
+					g.FillRectangle(lowBrush, 35, 10, 8, 10);
 				}, out var on4, out var off4);
 				var r4 = RunScript(on4, off4, "fail_low_contrast_majority");
 				Assert.NotEqual(0, r4.ExitCode);
-				Assert.Contains("median contrast across all 190 changed pixels below 3.0:1", r4.Output, StringComparison.Ordinal);
+				Assert.Contains("median contrast across all 140 changed pixels below 3.0:1", r4.Output, StringComparison.Ordinal);
 			}
 			finally
 			{
