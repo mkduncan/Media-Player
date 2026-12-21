@@ -363,5 +363,373 @@ namespace MediaPlayer.Tests
 			if (string.IsNullOrEmpty(text)) return string.Empty;
 			return Regex.Replace(text.Replace("&&", "\x01"), "&(.)", "$1").Replace("\x01", "&");
 		}
+
+		[Fact]
+		public void Forms_ContainNoHardcodedUserVisibleLiterals()
+		{
+			var repoRoot = FindRepoRoot();
+			var violations = new List<string>();
+			var uiDir = Path.Combine(repoRoot, "src", "MediaPlayer", "UI");
+			foreach (var file in Directory.EnumerateFiles(uiDir, "*.cs", SearchOption.TopDirectoryOnly).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+			{
+				var rel = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
+				violations.AddRange(UiLiteralStringGuard.FindViolations(File.ReadAllText(file), rel, scanAllFormMultiWord: true));
+			}
+
+			var extraFiles = new[]
+			{
+				"src/MediaPlayer/Library/MediaScanner.cs",
+				"src/MediaPlayer/FaceAnalysis/PlaylistFaceScanner.cs",
+				"src/MediaPlayer/FaceAnalysis/FaceOnnxModelManager.cs"
+			};
+			foreach (var rel in extraFiles)
+			{
+				var full = Path.Combine(repoRoot, rel.Replace('/', Path.DirectorySeparatorChar));
+				Assert.True(File.Exists(full), $"Expected source file not found: {full}");
+				violations.AddRange(UiLiteralStringGuard.FindViolations(File.ReadAllText(full), rel, scanAllFormMultiWord: false));
+			}
+
+			Assert.True(
+				violations.Count == 0,
+				$"Found {violations.Count} hardcoded user-visible literal(s):{Environment.NewLine}{string.Join(Environment.NewLine, violations)}");
+		}
+
+		[Fact]
+		public void FormsLiteralGuard_RejectsPlantedUserVisibleLiterals()
+		{
+			var planted = new[]
+			{
+				("couldnt_play", "SetStatus($\"Couldn't play {name}\");", true),
+				("bg_progress", "progress.Report(new BackgroundWorkProgress(0, 1, \"Scanning files...\"));", true),
+				("status_text", "_statusLabel.Text = \"Ready\";", true),
+				("msgbox", "MessageBox.Show(this, \"Something failed\", \"Error\");", true),
+				("const_notice", "const string notice = \"Live capture blank notice\";", true),
+				("menu_item", "var item = new ToolStripMenuItem(\"Open\");", true),
+				("scan_progress", "progress?.Report(new ScanProgress(ScanStatus.Probing, 1, 2, 0, \"Probing media\", path));", false)
+			};
+
+			foreach (var (name, snippet, scanAll) in planted)
+			{
+				var hits = UiLiteralStringGuard.FindViolations(snippet, $"{name}.cs", scanAll);
+				Assert.True(hits.Count > 0, $"Expected guard to reject planted literal '{name}': {snippet}");
+			}
+
+			var clean = string.Join("\n", new[]
+			{
+				"SetStatus(UiStrings.Get(\"Common_Ready\"));",
+				"Logger.Log(",
+				"\tLogger.Level.Warning,",
+				"\t\"Restored face-analysis switches were suspended\");",
+				"_preampValueLabel.Text = string.Format(CultureInfo.CurrentCulture, \"{0:+0.0;-0.0;0.0} dB\", 0f);",
+				"UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get(\"Common_Ready\")), \"StatusContext Name\");"
+			});
+			Assert.Empty(UiLiteralStringGuard.FindViolations(clean, "clean.cs", scanAllFormMultiWord: true));
+		}
+
+		[Fact]
+		public void PseudoLocale_StatusAndProgressMessages_ArePseudoLocalized()
+		{
+			var repoRoot = FindRepoRoot();
+			var resxPath = Path.Combine(repoRoot, "src", "MediaPlayer", "Resources", "Strings.resx");
+			var neutral = LoadResxEntries(resxPath);
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_pseudo_status_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+
+			try
+			{
+				using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+				using var resOverride = UiStrings.OverrideResolverForTests(key =>
+					neutral.TryGetValue(key, out var val) ? PseudoLocalizer.Transform(val) : key);
+
+				var samples = new[]
+				{
+					UiStrings.Format("Status_CouldNotPlay", "clip.mp4"),
+					UiStrings.Format("Status_CouldNotPlaySkipping", "clip.mp4"),
+					UiStrings.Get("Progress_ScanningFiles"),
+					UiStrings.Get("Progress_ScanningFolderZero"),
+					UiStrings.Format("Progress_ScanningFolderCount", 42),
+					UiStrings.Format("Progress_ScanCount", UiStrings.Get("Scan_ProbingMedia"), 1, 5),
+					UiStrings.Format("Progress_LoadingThumbnails", 2, 10),
+					MainForm.BuildFaceScanCompletionMessage(
+						new PlaylistFaceScanSummary(TotalVideos: 3, ScannedCount: 2, SkippedCount: 1, FailedCount: 0, MissingCount: 0, TotalUniqueSubjects: 2),
+						new FaceScanOptions(true, true))
+				};
+				foreach (var s in samples)
+				{
+					Assert.True(IsPseudoLocalized(s), $"Status/progress message not pseudo-localized: '{s}'");
+				}
+				Assert.DoesNotContain("Couldn't play", samples[0], StringComparison.Ordinal);
+				Assert.DoesNotContain("Scanning files", samples[2], StringComparison.Ordinal);
+				Assert.DoesNotContain("Probing media", samples[5], StringComparison.Ordinal);
+
+				StaTestHelper.Run(() =>
+				{
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+					form.SetPlaylistForTests(new[] { new VideoFileInfo { FilePath = Path.Combine(tempDir, "broken.mp4"), Filename = "broken.mp4" } }, 0);
+					StaTestHelper.WaitPumping(form.TriggerEncounteredErrorForTestsAsync());
+					Application.DoEvents();
+					var statusText = form.StatusLabelForTests.Text;
+					Assert.True(IsPseudoLocalized(statusText), $"Live playback-error status not pseudo-localized: '{statusText}'");
+					Assert.DoesNotContain("Couldn't play", statusText ?? string.Empty, StringComparison.Ordinal);
+				});
+			}
+			finally
+			{
+				Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+	}
+
+	internal static class UiLiteralStringGuard
+	{
+		private static readonly Regex s_sinkRegex = new(
+			@"\b(?:SetStatus|RaiseAutomationNotification|RevertFaceAnalysisEnabled|EnsureFaceAnalysisConsent|SetToolTip)\s*\(|MessageBox\.Show\s*\(|new\s+(?:BackgroundWorkProgress|ToolStripMenuItem|ToolStripStatusLabel|ToolStripButton|ToolStripLabel|ScanProgress|PlaylistFaceScanProgress)\s*\(|progressCallback\?\.Invoke\s*\(|\.(?:Text|AccessibleName|AccessibleDescription|ToolTipText|PlaceholderText|HeaderText|Description|Title|Caption|Heading|Footnote)\s*=|\b(?:Text|AccessibleName|AccessibleDescription|ToolTipText|PlaceholderText|HeaderText|Description|Title|Caption|Heading|Footnote)\s*=",
+			RegexOptions.Compiled);
+
+		private static readonly Regex s_ignoreLineRegex = new(
+			@"Logger\.Log|Debug\.|Trace\.|throw\s+new\s+|Exception\(|\[SuppressMessage|\[DllImport|new\s+Font\(|Filter\s*=|ShortcutKeyDisplayString\s*=|new\(grp|ProcessStartInfo|Registry|Path\.Combine",
+			RegexOptions.Compiled);
+
+		private static readonly Regex s_uiStringsTernaryRegex = new(
+			@"UiStrings\.(?:Get|Format)\([^""()]*""[^""]*""\s*:\s*""[^""]*""",
+			RegexOptions.Compiled);
+
+		private static readonly Regex s_nonUiArgRegex = new(
+			@"UiStrings\.(?:Get|Format)\(\s*""[^""]*""|(?:ShortcutKeyDisplayString|Filter|DefaultExt|FileName|InitialDirectory)\s*=\s*""[^""]*""|\.ToString\(\s*""[^""]*""|new\s+Font\(\s*""[^""]*""",
+			RegexOptions.Compiled);
+
+		private static readonly Regex s_trailingContextRegex = new(
+			@",\s*""[^""]*""\s*\)\s*(?:\.ConfigureAwait\([^)]*\))?\s*;",
+			RegexOptions.Compiled);
+
+		private static readonly Regex s_literalRegex = new(
+			@"(?:\$@|@\$|@|\$)?""(?:\\.|[^""\\])*""",
+			RegexOptions.Compiled);
+
+		private static readonly Regex s_alphaWordRegex = new(@"[A-Za-z]{2,}", RegexOptions.Compiled);
+		private static readonly Regex s_twoAlphaWordsRegex = new(@"[A-Za-z]{2,}\s+[A-Za-z]{2,}", RegexOptions.Compiled);
+
+		public static List<string> FindViolations(string sourceText, string fileName, bool scanAllFormMultiWord)
+		{
+			var withoutComments = StripCommentsPreservingLines(sourceText);
+			var scrubbed = StripIgnoredInvocationsPreservingLines(withoutComments);
+			var lines = scrubbed.Split('\n');
+			var violations = new List<string>();
+
+			for (int idx = 0; idx < lines.Length; idx++)
+			{
+				var rawLine = lines[idx];
+				if (!rawLine.Contains('"', StringComparison.Ordinal)) continue;
+
+				var sanitized = s_uiStringsTernaryRegex.Replace(rawLine, string.Empty);
+				sanitized = s_nonUiArgRegex.Replace(sanitized, string.Empty);
+				sanitized = s_trailingContextRegex.Replace(sanitized, ");");
+				if (!sanitized.Contains('"', StringComparison.Ordinal)) continue;
+
+				bool isSink = s_sinkRegex.IsMatch(rawLine);
+				if (!isSink)
+				{
+					if (!scanAllFormMultiWord) continue;
+					if (s_ignoreLineRegex.IsMatch(rawLine)) continue;
+				}
+
+				foreach (Match m in s_literalRegex.Matches(sanitized))
+				{
+					var strippedText = StripInterpolationHoles(m.Value);
+					if (isSink)
+					{
+						var trimmed = strippedText.Trim();
+						if (string.Equals(trimmed, "dB", StringComparison.Ordinal)) continue;
+						if (s_alphaWordRegex.IsMatch(strippedText))
+						{
+							violations.Add($"{fileName}:{idx + 1}: {m.Value} | {rawLine.Trim()}");
+						}
+					}
+					else if (s_twoAlphaWordsRegex.IsMatch(strippedText))
+					{
+						violations.Add($"{fileName}:{idx + 1}: {m.Value} | {rawLine.Trim()}");
+					}
+				}
+			}
+
+			return violations;
+		}
+
+		private static string StripCommentsPreservingLines(string text)
+		{
+			var sb = new System.Text.StringBuilder(text.Length);
+			int i = 0;
+			int n = text.Length;
+			while (i < n)
+			{
+				char c = text[i];
+				if (c == '/' && i + 1 < n && text[i + 1] == '/')
+				{
+					while (i < n && text[i] != '\n') i++;
+					continue;
+				}
+				if (c == '/' && i + 1 < n && text[i + 1] == '*')
+				{
+					i += 2;
+					while (i + 1 < n && !(text[i] == '*' && text[i + 1] == '/'))
+					{
+						if (text[i] == '\n') sb.Append('\n');
+						i++;
+					}
+					i += 2;
+					continue;
+				}
+				if (c == '@' && i + 1 < n && text[i + 1] == '"')
+				{
+					sb.Append(c).Append('"');
+					i += 2;
+					while (i < n)
+					{
+						if (text[i] == '"')
+						{
+							if (i + 1 < n && text[i + 1] == '"')
+							{
+								sb.Append("\"\"");
+								i += 2;
+							}
+							else
+							{
+								sb.Append('"');
+								i++;
+								break;
+							}
+						}
+						else
+						{
+							sb.Append(text[i]);
+							i++;
+						}
+					}
+					continue;
+				}
+				if (c == '"')
+				{
+					sb.Append('"');
+					i++;
+					while (i < n)
+					{
+						if (text[i] == '\\' && i + 1 < n)
+						{
+							sb.Append(text[i]).Append(text[i + 1]);
+							i += 2;
+						}
+						else if (text[i] == '"')
+						{
+							sb.Append('"');
+							i++;
+							break;
+						}
+						else
+						{
+							sb.Append(text[i]);
+							i++;
+						}
+					}
+					continue;
+				}
+				sb.Append(c);
+				i++;
+			}
+			return sb.ToString();
+		}
+
+		private static string StripIgnoredInvocationsPreservingLines(string text)
+		{
+			var callRegex = new Regex(@"\b(?:Logger\.Log|Debug\.WriteLine|Trace\.WriteLine)\s*\(|throw\s+new\s+[A-Za-z0-9_.]*Exception\s*\(", RegexOptions.Compiled);
+			var sb = new System.Text.StringBuilder(text.Length);
+			int pos = 0;
+			foreach (Match m in callRegex.Matches(text))
+			{
+				if (m.Index < pos) continue;
+				sb.Append(text, pos, m.Index - pos);
+				int openIdx = text.IndexOf('(', m.Index);
+				if (openIdx < 0)
+				{
+					pos = m.Index + m.Length;
+					continue;
+				}
+				int depth = 0;
+				int i = openIdx;
+				bool inString = false;
+				while (i < text.Length)
+				{
+					char c = text[i];
+					if (c == '\n') sb.Append('\n');
+					if (inString)
+					{
+						if (c == '\\' && i + 1 < text.Length)
+						{
+							if (text[i + 1] == '\n') sb.Append('\n');
+							i += 2;
+							continue;
+						}
+						if (c == '"') inString = false;
+						i++;
+						continue;
+					}
+					if (c == '"')
+					{
+						inString = true;
+						i++;
+						continue;
+					}
+					if (c == '(') depth++;
+					else if (c == ')')
+					{
+						depth--;
+						if (depth == 0)
+						{
+							i++;
+							break;
+						}
+					}
+					i++;
+				}
+				pos = i;
+			}
+			sb.Append(text, pos, text.Length - pos);
+			return sb.ToString();
+		}
+
+		private static string StripInterpolationHoles(string literal)
+		{
+			int quoteIdx = literal.IndexOf('"');
+			var inner = quoteIdx >= 0 && literal.Length > quoteIdx + 1
+				? literal.Substring(quoteIdx + 1, literal.Length - quoteIdx - 2)
+				: literal;
+
+			var sb = new System.Text.StringBuilder(inner.Length);
+			int depth = 0;
+			for (int i = 0; i < inner.Length; i++)
+			{
+				char c = inner[i];
+				if (c == '{')
+				{
+					if (i + 1 < inner.Length && inner[i + 1] == '{' && depth == 0)
+					{
+						i++;
+						continue;
+					}
+					depth++;
+					continue;
+				}
+				if (c == '}')
+				{
+					if (depth > 0) depth--;
+					else if (i + 1 < inner.Length && inner[i + 1] == '}') i++;
+					continue;
+				}
+				if (depth == 0) sb.Append(c);
+			}
+			return sb.ToString();
+		}
 	}
 }

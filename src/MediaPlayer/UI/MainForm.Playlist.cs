@@ -229,14 +229,14 @@ namespace MediaPlayer
 				{
 					try
 					{
-						progress.Report(new BackgroundWorkProgress(0, normalized.Count, "Scanning files..."));
+						progress.Report(new BackgroundWorkProgress(0, normalized.Count, UiStrings.Get("Progress_ScanningFiles")));
 
 						var scanProgress = new ThrottledProgress<ScanProgress>(p =>
 						{
 							progress.Report(new BackgroundWorkProgress(
 								p.Current,
 								Math.Max(1, p.Total),
-								$"{p.Message} ({p.DiscoveredCount}/{p.Total})"));
+								UiStrings.Format("Progress_ScanCount", p.Message, p.DiscoveredCount, p.Total)));
 						}, TimeSpan.FromMilliseconds(80));
 
 						void OnFileScanned(VideoFileInfo info)
@@ -303,7 +303,7 @@ namespace MediaPlayer
 					}
 					finally
 					{
-						var skippedText = skipped > 0 ? $" ({skipped} skipped)" : string.Empty;
+						var skippedText = skipped > 0 ? UiStrings.Format("Status_SkippedSuffix", skipped) : string.Empty;
 						if (addedCount == 0)
 						{
 							addedCount = results.Count;
@@ -378,11 +378,11 @@ namespace MediaPlayer
 			// D-18: Queue folder scans (cancelSameKindQueued: false) so adding a second folder never cancels an in-flight scan.
 			_backgroundWork.Enqueue(BackgroundWorkKind.MediaScan, async (progress, ct) =>
 			{
-				progress.Report(new BackgroundWorkProgress(0, 1, "Scanning folder (0 files found)..."));
+				progress.Report(new BackgroundWorkProgress(0, 1, UiStrings.Get("Progress_ScanningFolderZero")));
 				var scan = await CollectVideoFilesRecursiveAsync(
 					directory,
 					ct,
-					onDiscoveredCount: count => progress.Report(new BackgroundWorkProgress(0, 1, $"Scanning folder ({count:N0} files found)..."))).ConfigureAwait(false);
+					onDiscoveredCount: count => progress.Report(new BackgroundWorkProgress(0, 1, UiStrings.Format("Progress_ScanningFolderCount", count)))).ConfigureAwait(false);
 
 				if (scan.RootUnreadable)
 				{
