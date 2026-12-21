@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using System.Xml.Linq;
 using MediaPlayer;
+using MediaPlayer.FaceAnalysis;
 using MediaPlayer.Resources;
 using Xunit;
 
@@ -467,7 +468,7 @@ namespace MediaPlayer.Tests
 					using var backend = new FakePlaybackBackend();
 					using var form = new MainForm();
 					form.InitializeForTestsWithBackend(backend);
-					form.SetPlaylistForTests(new[] { new VideoFileInfo { FilePath = Path.Combine(tempDir, "broken.mp4"), Filename = "broken.mp4" } }, 0);
+					form.SetPlaylistForTests(new[] { new VideoFileInfo { FilePath = Path.Combine(tempDir, "broken.mp4"), Filename = "broken.mp4" } });
 					StaTestHelper.WaitPumping(form.TriggerEncounteredErrorForTestsAsync());
 					Application.DoEvents();
 					var statusText = form.StatusLabelForTests.Text;
