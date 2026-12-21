@@ -580,6 +580,23 @@ jobs:
             throw "Published release notes validation failed (exit $LASTEXITCODE)."
           }
 
+      - name: Verify published release zip digest (post-publish)
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '${{ steps.version_check.outputs.version }}'.Trim()
+          & pwsh -NoProfile -File tools/Test-PublishedReleaseDigest.ps1 `
+            -Repository '${{ github.repository }}' `
+            -TagName '${{ github.ref_name }}' `
+            -ZipName "MediaPlayer-$version-win-x64.zip" `
+            -ChecksumsPath 'SHA256SUMS.txt'
+          if ($LASTEXITCODE -ne 0) {
+            throw "Post-publish release zip digest check failed (exit $LASTEXITCODE)."
+          }
+
       - name: Verify every published release body (post-publish)
         if: github.event_name == 'push'
         env:

@@ -999,6 +999,13 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			Assert.Contains("github.event_name == 'push'", postPublishSection, StringComparison.Ordinal);
 			Assert.Contains("tools/Test-AllPublishedReleaseNotes.ps1", postPublishSection, StringComparison.Ordinal);
 
+			var postDigestMarker = "- name: Verify published release zip digest (post-publish)";
+			var postDigestIdx = yaml.IndexOf(postDigestMarker, StringComparison.Ordinal);
+			Assert.True(postDigestIdx > publishIdx && postDigestIdx < postPublishIdx, "Post-publish digest check must run strictly after publish and before all-releases notes check.");
+			var postDigestSection = yaml.Substring(postDigestIdx, postPublishIdx - postDigestIdx);
+			Assert.Contains("if: github.event_name == 'push'", postDigestSection, StringComparison.Ordinal);
+			Assert.Contains("tools/Test-PublishedReleaseDigest.ps1", postDigestSection, StringComparison.Ordinal);
+
 			var invokeScript = File.ReadAllText(scriptPath, System.Text.Encoding.UTF8);
 			Assert.Contains("DRAFT_NOTES_BYTE_IDENTICAL=True", invokeScript, StringComparison.Ordinal);
 			Assert.Contains("DRAFT_DRY_RUN_DELETED=True", invokeScript, StringComparison.Ordinal);
@@ -1218,6 +1225,71 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 					Assert.False(step3[$"strip_{key}"].Passed, $"Expected stripping '{key}' regression line to fail gate.");
 					Assert.Contains($"'{key}'", step3[$"strip_{key}"].Output, StringComparison.Ordinal);
 				}
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void TestPublishedReleaseDigestScript_LogsDigestMatchAndFailsOnMismatch()
+		{
+			var repoRoot = FindRepoRoot();
+			var scriptPath = Path.Combine(repoRoot, "tools", "Test-PublishedReleaseDigest.ps1");
+			Assert.True(File.Exists(scriptPath), $"Missing {scriptPath}");
+
+			var tempDir = Path.Combine(Path.GetTempPath(), $"PublishedDigestTest_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				const string zipName = "MediaPlayer-1.12.1-win-x64.zip";
+				var goodZip = Path.Combine(tempDir, zipName);
+				var badZip = Path.Combine(tempDir, "bad.zip");
+				File.WriteAllBytes(goodZip, new byte[] { 1, 2, 3, 4, 5, 6 });
+				File.WriteAllBytes(badZip, new byte[] { 1, 2, 3, 4, 5, 7 });
+
+				var goodHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(goodZip)));
+				var badHash = new string('0', 64);
+				var sumsPath = Path.Combine(tempDir, "SHA256SUMS.txt");
+				File.WriteAllText(sumsPath, $"{goodHash}  {zipName}\n");
+
+				var results = RunPowerShellBatch(tempDir, new List<(string Id, string ScriptPath, System.Collections.Generic.Dictionary<string, object> Params)>
+				{
+					("match", scriptPath, new System.Collections.Generic.Dictionary<string, object>
+					{
+						["TagName"] = "v1.12.1",
+						["ZipName"] = zipName,
+						["ChecksumsPath"] = sumsPath,
+						["LocalZipPathForTests"] = goodZip,
+						["ExpectedAssetDigestForTests"] = $"sha256:{goodHash}"
+					}),
+					("bad_zip", scriptPath, new System.Collections.Generic.Dictionary<string, object>
+					{
+						["TagName"] = "v1.12.1",
+						["ZipName"] = zipName,
+						["ChecksumsPath"] = sumsPath,
+						["LocalZipPathForTests"] = badZip,
+						["ExpectedAssetDigestForTests"] = $"sha256:{goodHash}"
+					}),
+					("bad_api", scriptPath, new System.Collections.Generic.Dictionary<string, object>
+					{
+						["TagName"] = "v1.12.1",
+						["ZipName"] = zipName,
+						["ChecksumsPath"] = sumsPath,
+						["LocalZipPathForTests"] = goodZip,
+						["ExpectedAssetDigestForTests"] = $"sha256:{badHash}"
+					})
+				});
+
+				Assert.True(results["match"].Passed, $"Expected matching digest to pass: {results["match"].Output}");
+				Assert.Contains("DIGEST_MATCH=True", results["match"].Output, StringComparison.Ordinal);
+
+				Assert.False(results["bad_zip"].Passed, "Expected mismatched zip bytes to fail.");
+				Assert.Contains("DIGEST_MATCH=False", results["bad_zip"].Output, StringComparison.Ordinal);
+
+				Assert.False(results["bad_api"].Passed, "Expected mismatched API digest to fail.");
+				Assert.Contains("DIGEST_MATCH=False", results["bad_api"].Output, StringComparison.Ordinal);
 			}
 			finally
 			{
