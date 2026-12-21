@@ -271,6 +271,15 @@ jobs:
           $pseudoExePath = (Resolve-Path 'artifacts/publish/win-x64-pseudo/MediaPlayer.exe').Path
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $exePath -PseudoLocaleExePath $pseudoExePath
 
+      - name: Benchmark 5,000-file unchanged rescan vs v1.12.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exePath = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Benchmark-Rescan5000.ps1 -NewExePath $exePath -Repository '${{ github.repository }}'
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: MediaPlayer-win-x64

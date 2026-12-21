@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Enumeration;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -181,10 +182,11 @@ namespace MediaPlayer
 			{
 				var normalizeResult = await Task.Run(() =>
 				{
-					var n = NormalizeEntries(entryList, out var s);
-					return (Files: n, Skipped: s);
+					var n = NormalizeEntries(entryList, out var s, out var stats);
+					return (Files: n, Skipped: s, Stats: stats);
 				}, _formCts.Token).ConfigureAwait(true);
 				var normalized = normalizeResult.Files;
+				var collectedStats = normalizeResult.Stats;
 				skipped = normalizeResult.Skipped;
 
 				if (normalized.Count == 0)
@@ -200,31 +202,58 @@ namespace MediaPlayer
 					await ClearPlaylistAsync().ConfigureAwait(true);
 				}
 
+				var newlyAdded = new List<VideoFileInfo>();
+				var newlyAddedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+				var preScanSnapshots = new Dictionary<string, PersistedPlaylistSnapshot>(StringComparer.OrdinalIgnoreCase);
+				lock (_stateLock)
+				{
+					foreach (var entry in normalized)
+					{
+						if (!replace && TryGetPlaylistIndexLocked(entry.FilePath, out var existingIdx))
+						{
+							var existing = _playlist[existingIdx];
+							preScanSnapshots[entry.FilePath] = CapturePersistedSnapshot(existing);
+						}
+						else
+						{
+							newlyAdded.Add(entry);
+							newlyAddedPaths.Add(entry.FilePath);
+						}
+					}
+				}
+
 				AddOrUpdatePlaylistEntries(normalized, replace, refreshView: false);
 
 				// D-3: Persist newly added playlist entries immediately so closing or cancelling mid-scan does not lose them.
-				if (_playlistDatabase != null)
+				// Unchanged files already in playlist.db do not need a redundant pre-scan rewrite.
+				var preScanDbEntries = replace ? normalized : newlyAdded;
+				if (_playlistDatabase != null && preScanDbEntries.Count > 0)
 				{
-					await _playlistDatabase.UpsertFilesAsync(normalized).ConfigureAwait(true);
+					await _playlistDatabase.UpsertFilesAsync(preScanDbEntries).ConfigureAwait(true);
 				}
 
-				var filtered = FilterForActiveSearch(normalized);
 				if (replace)
 				{
+					var filtered = FilterForActiveSearch(normalized);
 					await RefreshPlaylistViewAsync(filtered, clearFirst: true).ConfigureAwait(true);
 				}
-				else if (filtered.Count > Constants.PlaylistUiBatchSize)
+				else if (newlyAdded.Count > 0)
 				{
-					// Stream large folder additions in UI batches so tens of thousands of files never freeze the UI thread.
-					await RefreshPlaylistViewAsync(filtered, clearFirst: false).ConfigureAwait(true);
-				}
-				else
-				{
-					UpdatePlaylistViewAppend(filtered);
+					var filteredNew = FilterForActiveSearch(newlyAdded);
+					if (filteredNew.Count > Constants.PlaylistUiBatchSize)
+					{
+						// Stream large folder additions in UI batches so tens of thousands of files never freeze the UI thread.
+						await RefreshPlaylistViewAsync(filteredNew, clearFirst: false).ConfigureAwait(true);
+					}
+					else
+					{
+						UpdatePlaylistViewAppend(filteredNew);
+					}
 				}
 
 				var replaceLocal = replace;
 				var scanGeneration = Interlocked.Read(ref _playlistGeneration);
+				var mergedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 				_backgroundWork.Enqueue(BackgroundWorkKind.MediaScan, async (progress, ct) =>
 				{
 					try
@@ -242,19 +271,66 @@ namespace MediaPlayer
 						void OnFileScanned(VideoFileInfo info)
 						{
 							if (ct.IsCancellationRequested || Interlocked.Read(ref _playlistGeneration) != scanGeneration) return;
-							MergeSingleScanResult(info);
+							bool changed = MergeSingleScanResult(info);
 							lock (_scanPendingRowLock)
 							{
-								_scanPendingRowPaths.Add(info.FilePath);
+								mergedPaths.Add(info.FilePath);
+								if (changed)
+								{
+									_scanPendingRowPaths.Add(info.FilePath);
+								}
 							}
-							rowFlush.Report(0);
+							if (changed)
+							{
+								rowFlush.Report(0);
+							}
+						}
+
+						void OnBatchScanned(IReadOnlyList<VideoFileInfo> batch)
+						{
+							if (batch.Count == 0 || ct.IsCancellationRequested || Interlocked.Read(ref _playlistGeneration) != scanGeneration) return;
+							var changedPaths = new List<string>();
+							lock (_stateLock)
+							{
+								for (int i = 0; i < batch.Count; i++)
+								{
+									var scanned = batch[i];
+									if (TryGetPlaylistIndexLocked(scanned.FilePath, out var idx))
+									{
+										var before = _playlist[idx];
+										var after = MergeScanIntoEntry(before, scanned);
+										_playlist[idx] = after;
+										if (HasVisibleMetadataChange(before, after))
+										{
+											changedPaths.Add(scanned.FilePath);
+										}
+									}
+								}
+							}
+							lock (_scanPendingRowLock)
+							{
+								for (int i = 0; i < batch.Count; i++)
+								{
+									mergedPaths.Add(batch[i].FilePath);
+								}
+								for (int i = 0; i < changedPaths.Count; i++)
+								{
+									_scanPendingRowPaths.Add(changedPaths[i]);
+								}
+							}
+							if (changedPaths.Count > 0)
+							{
+								rowFlush.Report(0);
+							}
 						}
 
 						results = await _scanner.ScanFilesAsync(
 							normalized.Select(n => n.FilePath),
 							scanProgress,
 							ct,
-							OnFileScanned).ConfigureAwait(false);
+							OnFileScanned,
+							collectedStats,
+							OnBatchScanned).ConfigureAwait(false);
 
 						// D-2: Never re-upsert probed entries into playlist.db if Clear/Remove occurred during the scan.
 						if (ct.IsCancellationRequested || Interlocked.Read(ref _playlistGeneration) != scanGeneration)
@@ -263,24 +339,43 @@ namespace MediaPlayer
 						}
 
 						Logger.Log(Logger.Level.Debug, $"Scan completed: {results.Count} files with metadata");
-						MergeScanResults(results);
+						List<VideoFileInfo> unmergedResults;
+						lock (_scanPendingRowLock)
+						{
+							unmergedResults = results.Where(r => !mergedPaths.Contains(r.FilePath)).ToList();
+						}
+						if (unmergedResults.Count > 0)
+						{
+							MergeScanResults(unmergedResults);
+						}
 						if (_playlistDatabase != null)
 						{
-							List<VideoFileInfo> activeResults;
+							List<VideoFileInfo> changedForDb;
 							lock (_stateLock)
 							{
-								activeResults = results.Where(r => _playlistPathIndex.ContainsKey(r.FilePath)).ToList();
+								changedForDb = new List<VideoFileInfo>();
+								foreach (var r in results)
+								{
+									if (!TryGetPlaylistIndexLocked(r.FilePath, out var idx)) continue;
+									var merged = _playlist[idx];
+									if (newlyAddedPaths.Contains(merged.FilePath) ||
+										!preScanSnapshots.TryGetValue(merged.FilePath, out var snap) ||
+										HasPersistedFieldChange(snap, merged))
+									{
+										changedForDb.Add(merged);
+									}
+								}
 							}
-							if (activeResults.Count > 0 && !ct.IsCancellationRequested && Interlocked.Read(ref _playlistGeneration) == scanGeneration)
+							if (changedForDb.Count > 0 && !ct.IsCancellationRequested && Interlocked.Read(ref _playlistGeneration) == scanGeneration)
 							{
-								var (ok, fail) = await _playlistDatabase.UpsertFilesAsync(activeResults).ConfigureAwait(false);
+								var (ok, fail) = await _playlistDatabase.UpsertFilesAsync(changedForDb).ConfigureAwait(false);
 								upsertFailures = fail;
 							}
 						}
 
 						addedCount = results.Count > 0 ? results.Count : normalized.Count;
 
-						// Every scanned row was queued by OnFileScanned; draining the queue is the single
+						// Every changed scanned row was queued during scan; draining the queue is the single
 						// authoritative end-of-scan refresh (rows were appended before the scan started).
 						await FlushScanRowUpdatesAsync().ConfigureAwait(false);
 
@@ -447,15 +542,32 @@ namespace MediaPlayer
 					}
 					else
 					{
-						var files = Directory.EnumerateFiles(current).Where(f => PathValidator.IsVideoFile(Path.GetExtension(f))).ToList();
+						var files = new List<string>();
+						long totalBytes = 0;
+						var dirForEnum = current;
+						var fileEntries = new FileSystemEnumerable<(string FullPath, long Length)>(
+							dirForEnum,
+							(ref FileSystemEntry e) =>
+							{
+								var name = e.FileName.ToString();
+								return (Path.Combine(dirForEnum, name), e.Length);
+							},
+							new EnumerationOptions
+							{
+								RecurseSubdirectories = false,
+								IgnoreInaccessible = true
+							})
+						{
+							ShouldIncludePredicate = static (ref FileSystemEntry e) =>
+								!e.IsDirectory && PathValidator.IsVideoFile(Path.GetExtension(e.FileName).ToString())
+						};
+						foreach (var entry in fileEntries)
+						{
+							files.Add(entry.FullPath);
+							totalBytes += entry.Length;
+						}
 						results.AddRange(files);
 						onDiscoveredCount?.Invoke(results.Count);
-						long totalBytes = 0;
-						foreach (var f in files)
-						{
-							try { totalBytes += new FileInfo(f).Length; }
-							catch (IOException) { }
-						}
 						await diskDb.CacheDirectoryScanAsync(current, files, subdirs.Count, totalBytes, isComplete: true).ConfigureAwait(false);
 					}
 				}
@@ -478,11 +590,20 @@ namespace MediaPlayer
 			return new DirectoryScanCollection(results, unreadableDirectories, rootUnreadable);
 		}
 
-		internal static List<VideoFileInfo> NormalizeEntries(IEnumerable<PlaylistEntry> entries, out int skipped)
+		internal static List<VideoFileInfo> NormalizeEntries(IEnumerable<PlaylistEntry> entries, out int skipped) =>
+			NormalizeEntries(entries, out skipped, out _);
+
+		internal static List<VideoFileInfo> NormalizeEntries(
+			IEnumerable<PlaylistEntry> entries,
+			out int skipped,
+			out Dictionary<string, MediaScanner.FastFileStat> collectedStats)
 		{
 			skipped = 0;
 			var results = new List<VideoFileInfo>();
 			var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			var candidates = new List<(string FullPath, PlaylistEntry Entry, string Dir)>();
+			var countPerDir = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
 			foreach (var entry in entries)
 			{
 				try
@@ -498,12 +619,49 @@ namespace MediaPlayer
 						skipped++;
 						continue;
 					}
+					if (!seen.Add(fullPath)) continue;
+					var dir = Path.GetDirectoryName(fullPath) ?? string.Empty;
+					if (!string.IsNullOrEmpty(dir))
+					{
+						countPerDir.TryGetValue(dir, out int n);
+						countPerDir[dir] = n + 1;
+					}
+					candidates.Add((fullPath, entry, dir));
+				}
+				catch (Exception ex)
+				{
+					skipped++;
+					Logger.Log(Logger.Level.Debug, $"Normalize entry failed: {ex.Message}");
+				}
+			}
+
+			var batchedDirs = new HashSet<string>(
+				countPerDir.Where(kv => kv.Value >= 4).Select(kv => kv.Key),
+				StringComparer.OrdinalIgnoreCase);
+			collectedStats = batchedDirs.Count > 0
+				? MediaScanner.EnumerateDirectoryFileStats(batchedDirs)
+				: new Dictionary<string, MediaScanner.FastFileStat>(StringComparer.OrdinalIgnoreCase);
+
+			foreach (var (fullPath, entry, dir) in candidates)
+			{
+				try
+				{
+					if (collectedStats.TryGetValue(fullPath, out var stat))
+					{
+						results.Add(CreateVideoInfoFromStatAndEntry(stat, entry));
+						continue;
+					}
+					if (!string.IsNullOrEmpty(dir) && batchedDirs.Contains(dir))
+					{
+						// Directory was enumerated and file was absent.
+						skipped++;
+						continue;
+					}
 					if (!File.Exists(fullPath))
 					{
 						skipped++;
 						continue;
 					}
-					if (!seen.Add(fullPath)) continue;
 					results.Add(CreateVideoInfoFromEntry(fullPath, entry));
 				}
 				catch (Exception ex)
@@ -514,6 +672,25 @@ namespace MediaPlayer
 			}
 			return results;
 		}
+
+		private static VideoFileInfo CreateVideoInfoFromStatAndEntry(MediaScanner.FastFileStat stat, PlaylistEntry entry) => new()
+		{
+			FilePath = stat.FullPath,
+			Filename = stat.Name,
+			Extension = stat.Extension,
+			Directory = stat.Directory,
+			FileSize = stat.Length,
+			LastModified = stat.LastWriteTimeUtc,
+			LastAccessed = stat.LastAccessTimeUtc,
+			CreationDate = stat.CreationTimeUtc,
+			DurationMs = Math.Clamp(entry.DurationMs, 0, VideoFileInfo.MaxSafeDurationMs),
+			Title = entry.Title ?? string.Empty,
+			Artist = entry.Artist ?? string.Empty,
+			Album = entry.Album ?? string.Empty,
+			Genre = entry.Genre ?? string.Empty,
+			Comment = entry.Comment ?? string.Empty,
+			Metadata = entry.Metadata is { Count: > 0 } ? new Dictionary<string, string>(entry.Metadata) : new Dictionary<string, string>()
+		};
 
 		private static VideoFileInfo CreateVideoInfoFromEntry(string fullPath, PlaylistEntry entry)
 		{
@@ -548,11 +725,49 @@ namespace MediaPlayer
 
 				var valid = await Task.Run(() =>
 				{
-					var list = new List<VideoFileInfo>(saved.Count);
+					var candidates = new List<(string FullPath, VideoFileInfo Entry, string Dir)>(saved.Count);
+					var countPerDir = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 					foreach (var entry in saved)
 					{
 						if (!PathValidator.TryGetLocalFilePath(entry.FilePath, out var fullPath)) continue;
 						if (!PathValidator.IsVideoFile(Path.GetExtension(fullPath))) continue;
+						var dir = Path.GetDirectoryName(fullPath) ?? string.Empty;
+						if (!string.IsNullOrEmpty(dir))
+						{
+							countPerDir.TryGetValue(dir, out int n);
+							countPerDir[dir] = n + 1;
+						}
+						candidates.Add((fullPath, entry, dir));
+					}
+
+					var batchedDirs = new HashSet<string>(
+						countPerDir.Where(kv => kv.Value >= 4).Select(kv => kv.Key),
+						StringComparer.OrdinalIgnoreCase);
+					var stats = batchedDirs.Count > 0
+						? MediaScanner.EnumerateDirectoryFileStats(batchedDirs)
+						: new Dictionary<string, MediaScanner.FastFileStat>(StringComparer.OrdinalIgnoreCase);
+
+					var list = new List<VideoFileInfo>(candidates.Count);
+					foreach (var (fullPath, entry, dir) in candidates)
+					{
+						if (stats.TryGetValue(fullPath, out var stat))
+						{
+							list.Add(new VideoFileInfo
+							{
+								FilePath = stat.FullPath,
+								Filename = stat.Name,
+								Extension = stat.Extension,
+								Directory = stat.Directory,
+								FileSize = stat.Length,
+								LastModified = stat.LastWriteTimeUtc,
+								LastAccessed = stat.LastAccessTimeUtc,
+								CreationDate = stat.CreationTimeUtc,
+								DurationMs = Math.Clamp(entry.DurationMs, 0, VideoFileInfo.MaxSafeDurationMs),
+								Metadata = entry.Metadata.Count > 0 ? new Dictionary<string, string>(entry.Metadata) : new Dictionary<string, string>()
+							});
+							continue;
+						}
+						if (!string.IsNullOrEmpty(dir) && batchedDirs.Contains(dir)) continue;
 						if (!File.Exists(fullPath)) continue;
 						var info = new FileInfo(fullPath);
 						list.Add(new VideoFileInfo
@@ -772,15 +987,84 @@ namespace MediaPlayer
 		private bool _playlistSearchFilterActive;
 		private volatile string? _activePlaylistSearchTerm;
 
-		private void MergeSingleScanResult(VideoFileInfo scanned)
+		private readonly record struct PersistedPlaylistSnapshot(
+			long DurationMs,
+			string Filename,
+			string Directory,
+			string FaceScanHash,
+			string FaceSubjectsSummary,
+			Dictionary<string, string> Metadata);
+
+		private static PersistedPlaylistSnapshot CapturePersistedSnapshot(VideoFileInfo info) => new(
+			info.DurationMs,
+			info.Filename,
+			info.Directory,
+			FaceScanMetadata.GetScanHash(info),
+			FaceScanMetadata.GetSubjectsDisplay(info),
+			info.Metadata.Count > 0 ? new Dictionary<string, string>(info.Metadata) : new Dictionary<string, string>());
+
+		private static bool HasPersistedFieldChange(PersistedPlaylistSnapshot snap, VideoFileInfo current) =>
+			snap.DurationMs != current.DurationMs ||
+			!string.Equals(snap.Filename, current.Filename, StringComparison.Ordinal) ||
+			!string.Equals(snap.Directory, current.Directory, StringComparison.Ordinal) ||
+			!string.Equals(snap.FaceScanHash, FaceScanMetadata.GetScanHash(current), StringComparison.Ordinal) ||
+			!string.Equals(snap.FaceSubjectsSummary, FaceScanMetadata.GetSubjectsDisplay(current), StringComparison.Ordinal) ||
+			!MetadataEquals(snap.Metadata, current.Metadata);
+
+		private static bool MetadataEquals(Dictionary<string, string> a, Dictionary<string, string> b)
+		{
+			if (a.Count != b.Count) return false;
+			if (a.Count == 0) return true;
+			foreach (var kv in a)
+			{
+				if (!b.TryGetValue(kv.Key, out var val) || !string.Equals(kv.Value, val, StringComparison.Ordinal))
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+
+		private static bool HasVisibleMetadataChange(VideoFileInfo before, VideoFileInfo after) =>
+			before.DurationMs != after.DurationMs ||
+			before.Width != after.Width ||
+			before.Height != after.Height ||
+			Math.Abs(before.FrameRate - after.FrameRate) > 0.0001 ||
+			before.VideoBitrate != after.VideoBitrate ||
+			before.AudioChannels != after.AudioChannels ||
+			before.AudioSampleRate != after.AudioSampleRate ||
+			before.AudioBitrate != after.AudioBitrate ||
+			before.HasAudio != after.HasAudio ||
+			before.ProbingError != after.ProbingError ||
+			before.FileSize != after.FileSize ||
+			before.LastModified != after.LastModified ||
+			!string.Equals(before.VideoCodec, after.VideoCodec, StringComparison.Ordinal) ||
+			!string.Equals(before.FormatName, after.FormatName, StringComparison.Ordinal) ||
+			!string.Equals(before.PixelFormat, after.PixelFormat, StringComparison.Ordinal) ||
+			!string.Equals(before.AspectRatio, after.AspectRatio, StringComparison.Ordinal) ||
+			!string.Equals(before.AudioCodec, after.AudioCodec, StringComparison.Ordinal) ||
+			!string.Equals(before.Title, after.Title, StringComparison.Ordinal) ||
+			!string.Equals(before.Artist, after.Artist, StringComparison.Ordinal) ||
+			!string.Equals(before.Album, after.Album, StringComparison.Ordinal) ||
+			!string.Equals(before.Genre, after.Genre, StringComparison.Ordinal) ||
+			!string.Equals(before.Comment, after.Comment, StringComparison.Ordinal) ||
+			!string.Equals(before.ThumbnailPath, after.ThumbnailPath, StringComparison.Ordinal) ||
+			!string.Equals(before.ProbeErrorMessage, after.ProbeErrorMessage, StringComparison.Ordinal) ||
+			!MetadataEquals(before.Metadata, after.Metadata);
+
+		private bool MergeSingleScanResult(VideoFileInfo scanned)
 		{
 			lock (_stateLock)
 			{
 				if (TryGetPlaylistIndexLocked(scanned.FilePath, out var index))
 				{
-					_playlist[index] = MergeScanIntoEntry(_playlist[index], scanned);
+					var before = _playlist[index];
+					var after = MergeScanIntoEntry(before, scanned);
+					_playlist[index] = after;
+					return HasVisibleMetadataChange(before, after);
 				}
 			}
+			return false;
 		}
 
 		private async Task RefreshPlaylistViewAsync(IReadOnlyList<VideoFileInfo> snapshot, bool clearFirst)
@@ -961,9 +1245,12 @@ namespace MediaPlayer
 						{
 							if (i == 0)
 							{
-								item.Text = columns[i];
+								if (!string.Equals(item.Text, columns[i], StringComparison.Ordinal))
+								{
+									item.Text = columns[i];
+								}
 							}
-							else
+							else if (!string.Equals(item.SubItems[i].Text, columns[i], StringComparison.Ordinal))
 							{
 								item.SubItems[i].Text = columns[i];
 							}
