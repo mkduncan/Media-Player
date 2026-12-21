@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Live upgrade compatibility verification (`tools/Test-UpgradeCompatibility.ps1`, `tests/MediaPlayer.Tests/UpgradeCompatibility113Tests.cs`, `.github/workflows/ci.yml`):** Added a CI step that downloads the published `v1.10.0`, `v1.11.0`, and `v1.12.0` release zips, launches each to save settings, bookmarks, and resume positions through the UI, then launches the new build on each profile and verifies every bookmark, resume position, and setting (including `v1.12.0`'s `ShowSeekBarBookmarkTicks`) survives the upgrade.
+
 ## [1.12.1] - 2026-12-21
 
 Maintenance and verification release covering release dry-run fidelity and draft cleanup, pre-publish regression comparison checks, moving remaining status and progress strings into resources with a literal guard, strict seek-bar bookmark tick contrast enforcement, three-way split database mutation testing, post-publish release zip digest verification, `AGENTS.md` alignment, and dated record corrections. Changes no feature and adds no dependencies.
