@@ -944,6 +944,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 
 			var packageMarker = "- name: Package and smoke-test extracted release zip";
 			var uiaMarker = "- name: Clean-profile UI Automation check (extracted release zip)";
+			var attestMarker = "- name: Attest build provenance";
 			var notesMarker = "- name: Generate and validate final release notes";
 			var publishMarker = "- name: Create draft release, verify downloaded zip, and publish";
 			var cleanupMarker = "- name: Verify no dry-run draft remains (dry run)";
@@ -951,34 +952,39 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 
 			var packageIdx = yaml.IndexOf(packageMarker, StringComparison.Ordinal);
 			var uiaIdx = yaml.IndexOf(uiaMarker, StringComparison.Ordinal);
+			var attestIdx = yaml.IndexOf(attestMarker, StringComparison.Ordinal);
 			var notesIdx = yaml.IndexOf(notesMarker, StringComparison.Ordinal);
 			var publishIdx = yaml.IndexOf(publishMarker, StringComparison.Ordinal);
 			var cleanupIdx = yaml.IndexOf(cleanupMarker, StringComparison.Ordinal);
 			var postPublishIdx = yaml.IndexOf(postPublishMarker, StringComparison.Ordinal);
 
 			Assert.True(packageIdx >= 0 && uiaIdx > packageIdx, "Could not locate Package and smoke-test step bounds in release.yml.");
-			Assert.True(notesIdx > uiaIdx, "Missing Generate and validate final release notes step in release.yml.");
+			Assert.True(attestIdx > uiaIdx && notesIdx > attestIdx, "Could not locate Attest build provenance step bounds in release.yml.");
 			Assert.True(publishIdx > notesIdx, "Missing draft release verify/publish step in release.yml.");
 			Assert.True(cleanupIdx > publishIdx, "Missing dry-run draft cleanup verification step in release.yml.");
 			Assert.True(postPublishIdx > cleanupIdx, "Missing post-publish all-releases notes validation step in release.yml.");
 
 			var packageSection = yaml.Substring(packageIdx, uiaIdx - packageIdx);
-			var uiaSection = yaml.Substring(uiaIdx, notesIdx - uiaIdx);
+			var uiaSection = yaml.Substring(uiaIdx, attestIdx - uiaIdx);
+			var attestSection = yaml.Substring(attestIdx, notesIdx - attestIdx);
 			var notesSection = yaml.Substring(notesIdx, publishIdx - notesIdx);
 			var publishSection = yaml.Substring(publishIdx, cleanupIdx - publishIdx);
 			var cleanupSection = yaml.Substring(cleanupIdx, postPublishIdx - cleanupIdx);
 			var postPublishSection = yaml.Substring(postPublishIdx);
 
-			Assert.DoesNotContain("if: github.event_name == 'push'", packageSection, StringComparison.Ordinal);
+			const string fullRunCondition = "if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true";
+			Assert.Contains(fullRunCondition, packageSection, StringComparison.Ordinal);
 			Assert.DoesNotContain("Test-ReleaseZipChecksum.ps1", packageSection, StringComparison.Ordinal);
-			Assert.DoesNotContain("if: github.event_name == 'push'", uiaSection, StringComparison.Ordinal);
-			Assert.DoesNotContain("if: github.event_name == 'push'", notesSection, StringComparison.Ordinal);
+			Assert.Contains(fullRunCondition, uiaSection, StringComparison.Ordinal);
+			Assert.Contains("if: github.event_name == 'push'", attestSection, StringComparison.Ordinal);
+			Assert.DoesNotContain("inputs.dry_run_check_all_releases", attestSection, StringComparison.Ordinal);
+			Assert.Contains(fullRunCondition, notesSection, StringComparison.Ordinal);
 			Assert.Contains("tools/Get-ReleaseNotes.ps1", notesSection, StringComparison.Ordinal);
 			Assert.DoesNotContain("-CiRunUrl", notesSection, StringComparison.Ordinal);
 			Assert.Contains("RELEASE_NOTES_SHA256=", notesSection, StringComparison.Ordinal);
 			Assert.Contains("tools/Test-ReleaseNotesText.ps1", notesSection, StringComparison.Ordinal);
 			Assert.Contains("-CheckCitedRuns", notesSection, StringComparison.Ordinal);
-			Assert.DoesNotContain("if: github.event_name == 'push'", publishSection, StringComparison.Ordinal);
+			Assert.Contains(fullRunCondition, publishSection, StringComparison.Ordinal);
 			Assert.Contains("tools/Invoke-DraftReleaseVerifyAndPublish.ps1", publishSection, StringComparison.Ordinal);
 			Assert.Contains("-DryRun", publishSection, StringComparison.Ordinal);
 			Assert.Contains("if: always()", cleanupSection, StringComparison.Ordinal);
