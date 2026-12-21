@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - **Live upgrade compatibility verification (`tools/Test-UpgradeCompatibility.ps1`, `tests/MediaPlayer.Tests/UpgradeCompatibility113Tests.cs`, `.github/workflows/ci.yml`):** Added a CI step that downloads the published `v1.10.0`, `v1.11.0`, and `v1.12.0` release zips, launches each to save settings, bookmarks, and resume positions through the UI, then launches the new build on each profile and verifies every bookmark, resume position, and setting (including `v1.12.0`'s `ShowSeekBarBookmarkTicks`) survives the upgrade.
+- **Screen-reader browsable bookmark list (`ManageBookmarksForm.cs`, `tests/MediaPlayer.Tests/ManageBookmarksUia113Tests.cs`, `tools/Test-CleanProfileUia.ps1`):** Exposed each bookmark in **Manage Bookmarks** as a single UI Automation `ListItem` named with its timestamp and label (`"<time> - <name>"`) in time order, verified in Session 4 of `tools/Test-CleanProfileUia.ps1` (`BOOKMARKS_LIST_UIA_OK=True`).
 
 ## [1.12.1] - 2026-12-21
 
