@@ -241,7 +241,7 @@ namespace MediaPlayer
 			if (m.Msg == WmPaint && IsHandleCreated)
 			{
 				using var g = Graphics.FromHwnd(Handle);
-				PaintBookmarkMarkers(g);
+				PaintBookmarkMarkers(g, _theme?.ControlBackground ?? BackColor);
 			}
 			else if (m.Msg == WmPrintClient && m.WParam != IntPtr.Zero)
 			{
@@ -259,13 +259,13 @@ namespace MediaPlayer
 			base.Dispose(disposing);
 		}
 
-		private void PaintBookmarkMarkers(Graphics g)
+		private void PaintBookmarkMarkers(Graphics g, Color? overrideColor = null)
 		{
 			TryGetChannelBounds(out _, out _, out int chTop, out int chBottom);
 			int tickTop = Math.Max(1, chTop - 5);
 			int tickBottom = Math.Min(Height - 2, chBottom + 5);
 			int tickHeight = Math.Max(4, tickBottom - tickTop + 1);
-			var color = ResolveMarkerColor();
+			var color = overrideColor ?? ResolveMarkerColor();
 			using var brush = new SolidBrush(color);
 			for (int i = 0; i < _bookmarks.Count; i++)
 			{
