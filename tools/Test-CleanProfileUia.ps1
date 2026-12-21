@@ -2909,6 +2909,65 @@ function Set-SeekAtZeroStoppedForAudit {
         throw "[S4] Ctrl+Shift+B did not open 'Manage Bookmarks' dialog within 8s."
     }
     Start-Sleep -Milliseconds 120
+    $mgrBmEl = [System.Windows.Automation.AutomationElement]::FromHandle($mgrBmWin.Hwnd)
+    $bmListCond = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::List)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Bookmarks list')))
+    $bmListEl = $null
+    $bmListItems = @()
+    $bmListDl = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $bmListDl) {
+        $bmListEl = $mgrBmEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $bmListCond)
+        if ($bmListEl) {
+            $rawChildren = $bmListEl.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+            $nonScroll = @()
+            for ($ci = 0; $ci -lt $rawChildren.Count; $ci++) {
+                $ch = $rawChildren.Item($ci)
+                if ($ch.Current.ControlType -ne [System.Windows.Automation.ControlType]::ScrollBar) {
+                    $nonScroll += $ch
+                }
+            }
+            if ($nonScroll.Count -ge 2) {
+                $bmListItems = $nonScroll
+                break
+            }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $bmListEl) {
+        throw "[S4] Manage Bookmarks dialog did not expose 'Bookmarks list' UIA List within 5s."
+    }
+    if ($bmListItems.Count -ne 2) {
+        throw "[S4] Expected exactly 2 UIA elements inside 'Bookmarks list' (excluding ScrollBar), got $($bmListItems.Count)."
+    }
+    $bmParsedTimes = @()
+    for ($bi = 0; $bi -lt $bmListItems.Count; $bi++) {
+        $itemEl = $bmListItems[$bi]
+        if ($itemEl.Current.ControlType -ne [System.Windows.Automation.ControlType]::ListItem) {
+            throw "[S4] Bookmark element $bi in 'Bookmarks list' has ControlType $($itemEl.Current.ControlType.ProgrammaticName) (expected ListItem)."
+        }
+        $grandChildren = $itemEl.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+        if ($grandChildren.Count -ne 0) {
+            throw "[S4] Bookmark ListItem $bi expected 0 UIA children (one element per bookmark), got $($grandChildren.Count)."
+        }
+        $itemName = [string]$itemEl.Current.Name
+        if ($itemName -notmatch '^(\d{2}:\d{2}(?::\d{2})?)\s+-\s+(.+)$') {
+            throw "[S4] Bookmark ListItem $bi Name '$itemName' does not match '<time> - <label>' format."
+        }
+        $tStr = $Matches[1]
+        $tParts = $tStr -split ':'
+        $tSec = if ($tParts.Count -eq 3) { ([int]$tParts[0] * 3600) + ([int]$tParts[1] * 60) + [int]$tParts[2] } else { ([int]$tParts[0] * 60) + [int]$tParts[1] }
+        $bmParsedTimes += $tSec
+    }
+    $bm0Name = [string]$bmListItems[0].Current.Name
+    $bm1ItemName = [string]$bmListItems[1].Current.Name
+    if (-not $bm0Name.Contains($bm1Name) -or -not $bm1ItemName.Contains($bm2Name)) {
+        throw "[S4] Manage Bookmarks UIA list items did not match expected names in order: [0]='$bm0Name' (expect '$bm1Name'), [1]='$bm1ItemName' (expect '$bm2Name')."
+    }
+    if ($bmParsedTimes[0] -gt $bmParsedTimes[1]) {
+        throw "[S4] Manage Bookmarks UIA list items are not in ascending time order: $($bmParsedTimes[0])s > $($bmParsedTimes[1])s."
+    }
+    Write-UiaLog "[S4] Manage Bookmarks UIA list verified (2 ListItems, 0 children each, time order): [0]='$bm0Name', [1]='$bm1ItemName'"
     [void][UiaWin32Helper]::SetForegroundWindow($mgrBmWin.Hwnd)
     [UiaWin32Helper]::SendKey(0x1B) # Esc -> close Manage Bookmarks
     Start-Sleep -Milliseconds 200
@@ -3144,7 +3203,7 @@ function Set-SeekAtZeroStoppedForAudit {
         throw "[S4] Expected settings.json ShowSeekBarBookmarkTicks=true after re-enable, got $($s4SettingsOn.ShowSeekBarBookmarkTicks)."
     }
     $tickContrastStr = ([Math]::Min($tickContrastBefore, $tickContrastAfter)).ToString('F2', [System.Globalization.CultureInfo]::InvariantCulture)
-    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=$tickContrastStr"
+    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True BOOKMARKS_LIST_UIA_OK=True SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=$tickContrastStr"
 
     if (-not [string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
         Invoke-PseudoLocaleSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs
