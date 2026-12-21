@@ -166,7 +166,7 @@ Requires Windows 10 (1809+, x64; Windows 11 x64 is expected to work but untested
 # Build (warnings are errors)
 dotnet build MediaPlayer.sln
 
-# Run the full test suite (479 test methods / 656 test cases, 0 skipped)
+# Run the full test suite (0 skipped; exact counts and coverage reported by CI)
 dotnet test MediaPlayer.sln
 
 # Run unit/UI/database tests without cached ONNX models, 25k UI scale, or exe smoke launches
