@@ -96,11 +96,11 @@ public static class UpgradeUiaHelper
         if (sent != inputs.Length) throw new Win32Exception(Marshal.GetLastWin32Error(), "SendInput failed: " + label);
     }
 
-    public static void SendKey(ushort vk) => Emit(new[] { MakeKey(vk, false), MakeKey(vk, true) }, "key " + vk);
-    public static void SendCtrlKey(ushort vk) => Emit(new[] { MakeKey(VK_CONTROL, false), MakeKey(vk, false), MakeKey(vk, true), MakeKey(VK_CONTROL, true) }, "Ctrl+" + vk);
-    public static void SendAltKey(ushort vk) => Emit(new[] { MakeKey(VK_MENU, false), MakeKey(vk, false), MakeKey(vk, true), MakeKey(VK_MENU, true) }, "Alt+" + vk);
-    public static void SendShiftKey(ushort vk) => Emit(new[] { MakeKey(VK_SHIFT, false), MakeKey(vk, false), MakeKey(vk, true), MakeKey(VK_SHIFT, true) }, "Shift+" + vk);
-    public static void SendCtrlShiftKey(ushort vk) => Emit(new[] { MakeKey(VK_CONTROL, false), MakeKey(VK_SHIFT, false), MakeKey(vk, false), MakeKey(vk, true), MakeKey(VK_SHIFT, true), MakeKey(VK_CONTROL, true) }, "Ctrl+Shift+" + vk);
+    public static void SendKey(ushort vk) { Emit(new[] { MakeKey(vk, false), MakeKey(vk, true) }, "key " + vk); }
+    public static void SendCtrlKey(ushort vk) { Emit(new[] { MakeKey(VK_CONTROL, false), MakeKey(vk, false), MakeKey(vk, true), MakeKey(VK_CONTROL, true) }, "Ctrl+" + vk); }
+    public static void SendAltKey(ushort vk) { Emit(new[] { MakeKey(VK_MENU, false), MakeKey(vk, false), MakeKey(vk, true), MakeKey(VK_MENU, true) }, "Alt+" + vk); }
+    public static void SendShiftKey(ushort vk) { Emit(new[] { MakeKey(VK_SHIFT, false), MakeKey(vk, false), MakeKey(vk, true), MakeKey(VK_SHIFT, true) }, "Shift+" + vk); }
+    public static void SendCtrlShiftKey(ushort vk) { Emit(new[] { MakeKey(VK_CONTROL, false), MakeKey(VK_SHIFT, false), MakeKey(vk, false), MakeKey(vk, true), MakeKey(VK_SHIFT, true), MakeKey(VK_CONTROL, true) }, "Ctrl+Shift+" + vk); }
 
     public static string GetControlText(IntPtr hWnd)
     {
