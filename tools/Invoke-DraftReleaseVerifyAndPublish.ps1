@@ -90,10 +90,6 @@ $sumsLeaf = Split-Path -Leaf $resolvedSums
 $utf8Strict = New-Object System.Text.UTF8Encoding ($false, $true)
 $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 
-$releaseId = [int64]0
-$publishedSuccessfully = $false
-$primaryFailed = $false
-
 try {
     $notesText = [System.IO.File]::ReadAllText($resolvedNotes, $utf8Strict)
 }
@@ -219,11 +215,7 @@ try {
     Invoke-CurlDownloadAsset -AssetId ([int64]$sumsAsset.id) -AssetName $sumsLeaf -DestinationPath $dlSumsPath
 
     # 4. Verify downloaded draft archive against BOTH downloaded and local SHA256SUMS.txt BEFORE publishing.
-    $releaseId = [int64]0
-$publishedSuccessfully = $false
-$primaryFailed = $false
-
-try {
+    try {
         & $psExePath -NoProfile -File $checksumScript -ZipPath $dlZipPath -ChecksumsPath $dlSumsPath
         if ($LASTEXITCODE -ne 0) {
             throw "Draft zip checksum verification against downloaded '$sumsLeaf' failed (exit $LASTEXITCODE)."
@@ -235,11 +227,7 @@ try {
     }
     catch {
         $afterFailDraft = 'unknown'
-        $releaseId = [int64]0
-$publishedSuccessfully = $false
-$primaryFailed = $false
-
-try {
+        try {
             $failRaw = & gh api "repos/$Repository/releases/$releaseId" 2>&1
             if ($LASTEXITCODE -eq 0) {
                 $failObj = ($failRaw | Out-String) | ConvertFrom-Json
