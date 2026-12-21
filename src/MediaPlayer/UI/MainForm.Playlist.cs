@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using System.Windows.Forms.Automation;
 using System.Globalization;
 using LibVLCSharp.Shared;
 using MediaPlayer.FaceAnalysis;
@@ -14,6 +15,26 @@ namespace MediaPlayer
 {
 	public sealed partial class MainForm
 	{
+		private string? _lastScanAnnouncementForTests;
+		private int _scanAnnouncementCountForTests;
+
+		internal string? LastScanAnnouncementForTests => _lastScanAnnouncementForTests;
+		internal int ScanAnnouncementCountForTests => _scanAnnouncementCountForTests;
+
+		private void AnnounceScanCompleted(string message)
+		{
+			if (string.IsNullOrWhiteSpace(message)) return;
+			_lastScanAnnouncementForTests = message;
+			_scanAnnouncementCountForTests++;
+			if (_playlistView != null && _playlistView.IsHandleCreated)
+			{
+				_playlistView.AccessibilityObject.RaiseAutomationNotification(
+					AutomationNotificationKind.ActionCompleted,
+					AutomationNotificationProcessing.ImportantMostRecent,
+					message);
+			}
+		}
+
 		private void ReleaseScanGateIfOpen()
 		{
 			if (_isClosing) return;
@@ -316,13 +337,19 @@ namespace MediaPlayer
 								ScheduleThumbnailUpdate();
 							}
 
+							var fileWord = UiStrings.Get(addedCount == 1 ? "Announcement_FileSingular" : "Announcement_FilePlural");
 							if (upsertFailures > 0)
 							{
 								SetStatus(UiStrings.Format("Status_AddedFilesFailedDb", addedCount, skippedText, upsertFailures));
+								AnnounceScanCompleted(UiStrings.Format("Announcement_ScanFilesAddedFailedDb", addedCount, fileWord, upsertFailures));
 							}
 							else if (addedCount > 0 || skipped > 0)
 							{
 								SetStatus(UiStrings.Format("Status_AddedFiles", addedCount, skippedText));
+								var announceMsg = skipped > 0
+									? UiStrings.Format("Announcement_ScanFilesAddedWithSkipped", addedCount, fileWord, skipped)
+									: UiStrings.Format("Announcement_ScanFilesAdded", addedCount, fileWord);
+								AnnounceScanCompleted(announceMsg);
 							}
 						}, "ScanCompleteUi");
 
@@ -386,21 +413,34 @@ namespace MediaPlayer
 
 				if (scan.RootUnreadable)
 				{
-					UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get("Status_FolderAccessDenied")), "ScanRootUnreadable");
+					UiHelpers.SafeInvoke(this, () =>
+					{
+						var msg = UiStrings.Get("Status_FolderAccessDenied");
+						SetStatus(msg);
+						AnnounceScanCompleted(msg);
+					}, "ScanRootUnreadable");
 					return;
 				}
 
 				if (scan.Files.Count == 0 && scan.UnreadableDirectories > 0)
 				{
 					UiHelpers.SafeInvoke(this, () =>
-						SetStatus(UiStrings.Format("Status_NoReadableMedia", scan.UnreadableDirectories, UiStrings.Get(scan.UnreadableDirectories == 1 ? "Status_SubfolderSingular" : "Status_SubfolderPlural"))),
-						"ScanEmptyUnreadable");
+					{
+						var msg = UiStrings.Format("Status_NoReadableMedia", scan.UnreadableDirectories, UiStrings.Get(scan.UnreadableDirectories == 1 ? "Status_SubfolderSingular" : "Status_SubfolderPlural"));
+						SetStatus(msg);
+						AnnounceScanCompleted(msg);
+					}, "ScanEmptyUnreadable");
 					return;
 				}
 
 				if (scan.Files.Count == 0)
 				{
-					UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get("Status_NoSupportedMedia")), "ScanEmpty");
+					UiHelpers.SafeInvoke(this, () =>
+					{
+						var msg = UiStrings.Get("Status_NoSupportedMedia");
+						SetStatus(msg);
+						AnnounceScanCompleted(msg);
+					}, "ScanEmpty");
 					return;
 				}
 

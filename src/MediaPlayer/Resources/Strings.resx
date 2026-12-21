@@ -364,6 +364,11 @@ Your media files on disk and any saved face subjects (managed under Tools &gt; C
   <data name="Status_NoValidMediaSelected" xml:space="preserve"><value>No valid media files selected</value></data>
   <data name="Status_AddedFilesFailedDb" xml:space="preserve"><value>Added {0} files{1}; {2} failed to save to playlist DB — see logs</value></data>
   <data name="Status_AddedFiles" xml:space="preserve"><value>Added {0} files{1}</value></data>
+  <data name="Announcement_FileSingular" xml:space="preserve"><value>file</value></data>
+  <data name="Announcement_FilePlural" xml:space="preserve"><value>files</value></data>
+  <data name="Announcement_ScanFilesAdded" xml:space="preserve"><value>{0} {1} added</value></data>
+  <data name="Announcement_ScanFilesAddedWithSkipped" xml:space="preserve"><value>{0} {1} added ({2} skipped)</value></data>
+  <data name="Announcement_ScanFilesAddedFailedDb" xml:space="preserve"><value>{0} {1} added; {2} failed to save</value></data>
   <data name="Status_FolderNotFound" xml:space="preserve"><value>Folder not found</value></data>
   <data name="Status_DirNotSafe" xml:space="preserve"><value>Directory not safe to scan</value></data>
   <data name="Status_ScanningDirectory" xml:space="preserve"><value>Scanning directory...</value></data>

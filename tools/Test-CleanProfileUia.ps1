@@ -3138,13 +3138,50 @@ function Set-SeekAtZeroStoppedForAudit {
     finally {
         $bmpRestartOff.Dispose()
     }
+
+    # Verify UIA notification raised when a folder scan completes ("5 files added")
+    $scanAnnounceDir = Join-Path $workRoot 's4-scan-announce'
+    if (Test-Path -LiteralPath $scanAnnounceDir) { Remove-Item -LiteralPath $scanAnnounceDir -Recurse -Force }
+    New-Item -ItemType Directory -Path $scanAnnounceDir | Out-Null
+    for ($si = 1; $si -le 5; $si++) {
+        Copy-Item -LiteralPath $chapterVideo -Destination (Join-Path $scanAnnounceDir ("clip_{0:D2}.mp4" -f $si)) -Force
+    }
+    $scanListener = New-Object UiaNotificationListener ($hwnd4r)
+    try {
+        Start-Sleep -Milliseconds 100
+        $scanListener.Clear()
+        [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4Profile, 'Process')
+        $null = Start-Process -FilePath $resolvedExe -ArgumentList "`"$scanAnnounceDir`"" -Wait -PassThru
+        $scanNotifMsg = $null
+        $scanReceived = New-Object System.Collections.Generic.List[string]
+        $scanDl = [DateTime]::UtcNow.AddSeconds(20)
+        while ([DateTime]::UtcNow -lt $scanDl -and -not $scanNotifMsg) {
+            foreach ($msg in $scanListener.DrainMessages()) {
+                $scanReceived.Add($msg)
+                if ($msg.Contains('5 files added')) {
+                    $scanNotifMsg = $msg
+                    break
+                }
+            }
+            if (-not $scanNotifMsg) { Start-Sleep -Milliseconds 150 }
+        }
+        if (-not $scanNotifMsg) {
+            $recText = if ($scanReceived.Count -eq 0) { '0 notifications' } else { ($scanReceived | ForEach-Object { "'$_'" }) -join ', ' }
+            throw "[S4] Did not receive UIA notification containing '5 files added' after folder scan (received: $recText)."
+        }
+        Write-UiaLog "[S4] Scan completion UIA notification verified ('$scanNotifMsg')"
+    }
+    finally {
+        $scanListener.Dispose()
+    }
+
     Close-Cleanly -Proc $p4r -Hwnd $hwnd4r
     $s4SettingsOn = Get-Content (Join-Path $s4Profile 'settings.json') -Raw | ConvertFrom-Json
     if ($s4SettingsOn.ShowSeekBarBookmarkTicks -ne $true) {
         throw "[S4] Expected settings.json ShowSeekBarBookmarkTicks=true after re-enable, got $($s4SettingsOn.ShowSeekBarBookmarkTicks)."
     }
     $tickContrastStr = ([Math]::Min($tickContrastBefore, $tickContrastAfter)).ToString('F2', [System.Globalization.CultureInfo]::InvariantCulture)
-    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=$tickContrastStr"
+    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True SCAN_ANNOUNCE_UIA_OK=True SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=$tickContrastStr"
 
     if (-not [string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
         Invoke-PseudoLocaleSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs
