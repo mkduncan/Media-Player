@@ -604,7 +604,7 @@ try {
         }
         [void](Ensure-Paused -Hwnd $hwndNew -MainEl $mainNew)
 
-        # Verify Seek HelpText exposes both bookmarks.
+        # Verify Seek HelpText exposes the nearest saved bookmark at the resumed position (bm2).
         $seekNew = Find-NamedControl -MainEl $mainNew -Name 'Seek' -ControlType ([System.Windows.Automation.ControlType]::Slider)
         if (-not $seekNew) { throw "[$tag] New build missing Seek slider." }
         $helpDl = [DateTime]::UtcNow.AddSeconds(10)
@@ -612,10 +612,10 @@ try {
         $lastHelp = ''
         while ([DateTime]::UtcNow -lt $helpDl) {
             $lastHelp = [string]$seekNew.Current.HelpText
-            if ($lastHelp.Contains($bm1Name) -and $lastHelp.Contains($bm2Name)) { $helpOk = $true; break }
+            if ($lastHelp.Contains($bm2Name)) { $helpOk = $true; break }
             Start-Sleep -Milliseconds 150
         }
-        if (-not $helpOk) { throw "[$tag] New build Seek HelpText missing saved bookmarks: '$lastHelp'." }
+        if (-not $helpOk) { throw "[$tag] New build Seek HelpText missing nearest saved bookmark '$bm2Name': '$lastHelp'." }
 
         # Verify Muted + Volume 45% survived live via Unmute button and Volume HelpText.
         if (-not (Find-NamedControl -MainEl $mainNew -Name 'Unmute' -ControlType ([System.Windows.Automation.ControlType]::Button))) {
@@ -640,12 +640,21 @@ try {
             throw "[$tag] Expected new build Volume HelpText 'Muted' after re-muting, got '$($volNew.Current.HelpText)'."
         }
 
-        # Verify Shift+F2 and F2 jump to both recovered bookmarks.
+        # Verify Shift+F2 and F2 jump to both recovered bookmarks and update Seek HelpText.
         [void][UpgradeUiaHelper]::SetForegroundWindow($hwndNew)
         $stopNew.SetFocus()
         Start-Sleep -Milliseconds 80
-        [UpgradeUiaHelper]::SendShiftKey(0x71) # Shift+F2 -> bm1
-        [void](Wait-StatusBarContains -MainEl $mainNew -Substring "Jumped to bookmark: $bm1Name" -Context "$tag new Shift+F2")
+        [UpgradeUiaHelper]::SendShiftKey(0x71) # Shift+F2
+        $firstJumpStatus = Wait-StatusBarContains -MainEl $mainNew -Substring 'Jumped to bookmark: ' -Context "$tag new Shift+F2"
+        if ($firstJumpStatus.Contains("Jumped to bookmark: $bm2Name")) {
+            # Resumed position drifted past bm2 beyond FindAdjacent's 500 ms back-tolerance; step back once more to bm1.
+            Start-Sleep -Milliseconds 150
+            [UpgradeUiaHelper]::SendShiftKey(0x71) # Shift+F2 -> bm1
+            [void](Wait-StatusBarContains -MainEl $mainNew -Substring "Jumped to bookmark: $bm1Name" -Context "$tag new Shift+F2 (2nd)")
+        }
+        elseif (-not $firstJumpStatus.Contains("Jumped to bookmark: $bm1Name")) {
+            throw "[$tag] Shift+F2 jumped to unexpected bookmark status: '$firstJumpStatus'."
+        }
         $p1Dl = [DateTime]::UtcNow.AddSeconds(6)
         $after1 = -1
         while ([DateTime]::UtcNow -lt $p1Dl) {
@@ -656,6 +665,15 @@ try {
         if ($after1 -lt 0 -or [Math]::Abs($after1 - $bm1Sec) -gt 2) {
             throw "[$tag] Shift+F2 did not jump near ${bm1Sec}s (got ${after1}s)."
         }
+        $h1Dl = [DateTime]::UtcNow.AddSeconds(5)
+        $h1Ok = $false
+        $lastH1 = ''
+        while ([DateTime]::UtcNow -lt $h1Dl) {
+            $lastH1 = [string]$seekNew.Current.HelpText
+            if ($lastH1.Contains($bm1Name)) { $h1Ok = $true; break }
+            Start-Sleep -Milliseconds 150
+        }
+        if (-not $h1Ok) { throw "[$tag] Seek HelpText after Shift+F2 missing '$bm1Name': '$lastH1'." }
 
         [UpgradeUiaHelper]::SendKey(0x71) # F2 -> bm2
         [void](Wait-StatusBarContains -MainEl $mainNew -Substring "Jumped to bookmark: $bm2Name" -Context "$tag new F2")
@@ -669,6 +687,15 @@ try {
         if ($after2 -lt 0 -or [Math]::Abs($after2 - $bm2Sec) -gt 2) {
             throw "[$tag] F2 did not jump near ${bm2Sec}s (got ${after2}s)."
         }
+        $h2Dl = [DateTime]::UtcNow.AddSeconds(5)
+        $h2Ok = $false
+        $lastH2 = ''
+        while ([DateTime]::UtcNow -lt $h2Dl) {
+            $lastH2 = [string]$seekNew.Current.HelpText
+            if ($lastH2.Contains($bm2Name)) { $h2Ok = $true; break }
+            Start-Sleep -Milliseconds 150
+        }
+        if (-not $h2Ok) { throw "[$tag] Seek HelpText after F2 missing '$bm2Name': '$lastH2'." }
 
         # On v1.12.0, confirm Show Seek Bar Bookmark Ticks stayed Off.
         if ($tag -eq 'v1.12.0') {
@@ -687,7 +714,7 @@ try {
 
         $newSettings = Get-Content -LiteralPath (Join-Path $profileDir 'settings.json') -Raw | ConvertFrom-Json
         $expectedTicks = ($tag -ne 'v1.12.0')
-        if ($newSettings.SettingsVersion -ne '11' -or
+        if ([int]$newSettings.SettingsVersion -ne 11 -or
             [int]$newSettings.VolumePercent -ne 45 -or
             $newSettings.IsMuted -ne $true -or
             [int]$newSettings.ShuffleMode -ne $oldShuffle -or
