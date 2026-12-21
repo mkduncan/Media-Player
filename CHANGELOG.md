@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 - **Release dry-run fidelity and cleanup (`.github/workflows/release.yml`, `tools/Invoke-DraftReleaseVerifyAndPublish.ps1`, `tools/Get-ReleaseNotes.ps1`, `tools/Test-ReleasePushGate.ps1`):** Release dry runs now build and verify the real `win-x64` release zip and deterministic final release notes (omitting the per-run release workflow URL so dry-run notes match published notes byte-for-byte, enforcing the `CHANGELOG.md` UTC date, and checking cited runs with `Test-ReleaseNotesText.ps1 -CheckCitedRuns`), verify the draft release body matches `-NotesFile` byte-for-byte, and delete the temporary draft release pass or fail (verified afterwards via the Releases API).
+- **Pre-publish regression comparison gate (`tools/Get-ReleaseComparison.ps1`, `tools/Test-ReleaseRegressionsInNotes.ps1`, `tools/Get-ReleaseNotes.ps1`, `.github/workflows/release.yml`):** Release and dry-run workflows now generate a comparison section against the latest published release (tests, line coverage, branch coverage, mutation score killed, and `win-x64` zip size) into the release notes before draft creation and fail if any measured comparison or regression line is missing from the notes (with a dry-run-only `dry_run_strip_regression_line` input to prove the gate fails).
 
 ## [1.12.0] - 2026-12-20
 
