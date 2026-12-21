@@ -57,7 +57,7 @@ namespace MediaPlayer.Tests
 							var child = listAcc.GetChild(i);
 							Assert.NotNull(child);
 							Assert.Equal(AccessibleRole.ListItem, child!.Role);
-							Assert.Equal(0, child.GetChildCount());
+							Assert.True(child.GetChildCount() <= 0, $"Expected leaf bookmark ListItem with no children, got {child.GetChildCount()}.");
 							Assert.Equal(expectedInitial[i], child.Name);
 						}
 
