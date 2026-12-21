@@ -504,6 +504,12 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-21 | `f2e9799` | CodeQL (PR #91, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/50901494135 | 1/1 | `0` open alerts |
 | 2026-12-21 | `15c9222` | CI (PR #91, final head) | https://github.com/mkduncan/Media-Player/actions/runs/50906151522 | 3/3 | `667/667` passed (`0` skipped); `81.00%` lines (`17,395/21,473`) / `68.56%` branches (`7,239/10,558`); `UPGRADE_V1100_OK=True`, `UPGRADE_V1110_OK=True`, `UPGRADE_V1120_OK=True`, `UPGRADE_COMPAT_ALL_PASSED=True`; `S4` `SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=3.40`; `S5_PSEUDO_PASS=True SCAN_PROGRESS_PSEUDO_OK=True COULDNT_PLAY_PSEUDO_OK=True`; `ALL_UIA_CHECKS_PASSED=True`; `0` advisories |
 | 2026-12-21 | `15c9222` | CodeQL (PR #91, final head) | https://github.com/mkduncan/Media-Player/actions/runs/50906151551 | 1/1 | `0` open alerts |
+| 2026-12-21 | `b630711` | CI (`main`, PR #91 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50911098910 | 3/3 | `667/667` passed (`0` skipped); `81.01%` lines (`17,397/21,473`) / `68.56%` branches (`7,239/10,558`); `UPGRADE_V1100_OK=True`, `UPGRADE_V1110_OK=True`, `UPGRADE_V1120_OK=True`, `UPGRADE_COMPAT_ALL_PASSED=True`; `ALL_UIA_CHECKS_PASSED=True`; `0` advisories |
+| 2026-12-21 | `b630711` | CodeQL (`main`, PR #91 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50911099489 | 1/1 | `0` open alerts |
+| 2026-12-21 | `c3e6d07` | CI (PR #92, initial head, `feat/bookmarks-uia-list`) | https://github.com/mkduncan/Media-Player/actions/runs/50911232676 | 0/1 | Failed `1/668`: `ManageBookmarksUia113Tests:60` expected `GetChildCount() == 0`, got WinForms leaf sentinel `-1`; fixed in `c38c212` |
+| 2026-12-21 | `c3e6d07` | CodeQL (PR #92, initial head) | https://github.com/mkduncan/Media-Player/actions/runs/50911232975 | 1/1 | `0` open alerts |
+| 2026-12-21 | `c38c212` | CI (PR #92, final head) | https://github.com/mkduncan/Media-Player/actions/runs/50912427681 | 3/3 | `668/668` passed (`0` skipped); `81.02%` lines (`17,430/21,512`) / `68.56%` branches (`7,249/10,572`); `BOOKMARKS_LIST_UIA_OK=True` (`'00:09 - Intro Mark'`, `'00:17 - Middle Mark'`); `UPGRADE_COMPAT_ALL_PASSED=True`; `S5_PSEUDO_PASS=True`; `ALL_UIA_CHECKS_PASSED=True`; `0` advisories |
+| 2026-12-21 | `c38c212` | CodeQL (PR #92, final head) | https://github.com/mkduncan/Media-Player/actions/runs/50912427601 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -599,6 +605,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `chore/item7-digest-and-records` | `f3ced3b` | #89 | Post-publish release zip digest check (`tools/Test-PublishedReleaseDigest.ps1`), `AGENTS.md` alignment, and dated record corrections across `README.md`, `CHANGELOG.md`, `docs/VERIFICATION.md`, and published releases; merged to `main` (`28d94fa`); remote branch deleted |
 | `chore/release-1.12.1` | `8278585` | #90 | `v1.12.1` maintenance release prep (`Directory.Build.props`, `README.md`, dated `CHANGELOG.md`, `0ed2dcc`/PR #89/`28d94fa` ledger rows & PR #89 disposition); merged to `main` (`be67e2a`); remote branch deleted; tagged `v1.12.1` (release run `50895277845`) |
 | `feat/upgrade-compat-tests` | `15c9222` | #91 | Live upgrade-compatibility CI check from published `v1.10.0`, `v1.11.0`, and `v1.12.0` zips (`UPGRADE_V1100_OK`/`V1110`/`V1120`/`UPGRADE_COMPAT_ALL_PASSED=True`); merged to `main` (`b630711`); remote branch deleted |
+| `feat/bookmarks-uia-list` | `c38c212` | #92 | Screen-reader browsable bookmark `ListItem` entries in Manage Bookmarks (`BOOKMARKS_LIST_UIA_OK=True`, `668/668`); merged to `main` (`64c893f`); remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 
