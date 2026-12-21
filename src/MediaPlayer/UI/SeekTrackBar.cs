@@ -140,6 +140,15 @@ namespace MediaPlayer
 			return trackLeft + (int)Math.Round(frac * trackWidth);
 		}
 
+		internal Size GetBookmarkTickSizeForTests()
+		{
+			TryGetChannelBounds(out _, out _, out int chTop, out int chBottom);
+			int tickTop = Math.Max(1, chTop - 5);
+			int tickBottom = Math.Min(Height - 2, chBottom + 5);
+			int tickHeight = Math.Max(4, tickBottom - tickTop + 1);
+			return new Size(MarkerTickWidthPx, tickHeight);
+		}
+
 		internal BookmarkMarker? HitTestBookmarkMarker(int clientX, int tolerancePx = MarkerHitTolerancePx)
 		{
 			int idx = FindClosestMarkerIndex(clientX, tolerancePx);

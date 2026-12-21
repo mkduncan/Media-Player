@@ -2916,21 +2916,13 @@ function Set-SeekAtZeroStoppedForAudit {
 
     # Verify visible seek-bar bookmark ticks without hovering, toggle setting OFF via keyboard,
     # confirm ticks disappear and setting persists across restart, then toggle back ON and confirm
-    # ticks reappear with >= 3.0:1 WCAG 2.2 contrast against the rendered background.
-    function Get-WcagContrast {
-        param([System.Drawing.Color]$A, [System.Drawing.Color]$B)
-        $lin = {
-            param([byte]$ch)
-            $s = $ch / 255.0
-            if ($s -le 0.04045) { return $s / 12.92 }
-            return [Math]::Pow(($s + 0.055) / 1.055, 2.4)
-        }
-        $l1 = 0.2126 * (& $lin $A.R) + 0.7152 * (& $lin $A.G) + 0.0722 * (& $lin $A.B)
-        $l2 = 0.2126 * (& $lin $B.R) + 0.7152 * (& $lin $B.G) + 0.0722 * (& $lin $B.B)
-        $hi = [Math]::Max($l1, $l2)
-        $lo = [Math]::Min($l1, $l2)
-        return ($hi + 0.05) / ($lo + 0.05)
+    # ticks reappear with >= 80% of expected tick pixels at >= 3.0:1 WCAG 2.2 contrast and
+    # median contrast across every changed pixel >= 3.0:1.
+    $tickContrastHelper = Join-Path $PSScriptRoot 'Measure-SeekBarTickContrast.ps1'
+    if (-not (Test-Path -LiteralPath $tickContrastHelper)) {
+        throw "[S4] Missing tick contrast helper script: $tickContrastHelper"
     }
+    . $tickContrastHelper
 
     function Capture-SeekBarBitmap {
         param([System.Windows.Automation.AutomationElement]$MainEl, [IntPtr]$Hwnd, [string]$Context)
@@ -2956,39 +2948,6 @@ function Set-SeekAtZeroStoppedForAudit {
             $g.Dispose()
         }
         return $bmp
-    }
-
-    function Measure-SeekBarTickContrast {
-        param([System.Drawing.Bitmap]$OnBmp, [System.Drawing.Bitmap]$OffBmp, [string]$Context)
-        if ($OnBmp.Width -ne $OffBmp.Width -or $OnBmp.Height -ne $OffBmp.Height) {
-            throw "[S4] Seek bar capture size mismatch for ${Context}: $($OnBmp.Width)x$($OnBmp.Height) vs $($OffBmp.Width)x$($OffBmp.Height)."
-        }
-        $changed = 0
-        $passingRatios = New-Object System.Collections.Generic.List[double]
-        for ($py = 0; $py -lt $OnBmp.Height; $py++) {
-            for ($px = 0; $px -lt $OnBmp.Width; $px++) {
-                $cOn = $OnBmp.GetPixel($px, $py)
-                $cOff = $OffBmp.GetPixel($px, $py)
-                $delta = [Math]::Max([Math]::Abs([int]$cOn.R - [int]$cOff.R), [Math]::Max([Math]::Abs([int]$cOn.G - [int]$cOff.G), [Math]::Abs([int]$cOn.B - [int]$cOff.B)))
-                if ($delta -ge 12) {
-                    $changed++
-                    $ratio = Get-WcagContrast -A $cOn -B $cOff
-                    if ($ratio -ge 3.0) {
-                        $passingRatios.Add($ratio)
-                    }
-                }
-            }
-        }
-        if ($changed -lt 10) {
-            throw "[S4] Expected >= 10 visible bookmark tick pixel changes without hovering ($Context), got $changed."
-        }
-        if ($passingRatios.Count -lt 10) {
-            throw "[S4] Expected >= 10 bookmark tick pixels meeting >= 3.0:1 contrast ($Context), got $($passingRatios.Count) out of $changed changed."
-        }
-        $passingRatios.Sort()
-        $median = $passingRatios[[int][Math]::Floor($passingRatios.Count / 2)]
-        Write-UiaLog "[S4] Seek-bar bookmark ticks ($Context): changed=$changed px, >=3:1=$($passingRatios.Count) px, median contrast=$($median.ToString('F2', [System.Globalization.CultureInfo]::InvariantCulture)):1"
-        return $median
     }
 
     function Toggle-ShowBookmarkTicksByKeyboard {
@@ -3052,13 +3011,29 @@ function Set-SeekAtZeroStoppedForAudit {
         Write-UiaLog "[S4] Toggled 'Show Seek Bar Bookmark Ticks' from $actualChecked to $(-not $actualChecked) via keyboard ($Context)"
     }
 
+    function Get-SeekBarRangeValue {
+        param([System.Windows.Automation.AutomationElement]$MainEl)
+        $seekCond = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::NameProperty, 'Seek')
+        $seekEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $seekCond)
+        if (-not $seekEl) { return $null }
+        $rvObj = $null
+        if ($seekEl.TryGetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern, [ref]$rvObj)) {
+            return [double]$rvObj.Current.Value
+        }
+        return $null
+    }
+
     function Ensure-SessionPaused {
         param([System.Windows.Automation.AutomationElement]$MainEl, [IntPtr]$Hwnd, [string]$Context)
-        for ($attempt = 1; $attempt -le 2; $attempt++) {
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
             $t0 = (Get-ElapsedSecondsFromUi -MainEl $MainEl).Elapsed
-            Start-Sleep -Milliseconds 500
+            $rv0 = Get-SeekBarRangeValue -MainEl $MainEl
+            Start-Sleep -Milliseconds 600
             $t1 = (Get-ElapsedSecondsFromUi -MainEl $MainEl).Elapsed
-            if ($t1 -eq $t0) {
+            $rv1 = Get-SeekBarRangeValue -MainEl $MainEl
+            $rvStable = ($null -eq $rv0 -or $null -eq $rv1 -or $rv0 -eq $rv1)
+            if ($t1 -eq $t0 -and $rvStable) {
                 return
             }
             $stopEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Stop')))
@@ -3069,13 +3044,16 @@ function Set-SeekAtZeroStoppedForAudit {
             }
             [void][UiaWin32Helper]::SetForegroundWindow($Hwnd)
             [UiaWin32Helper]::SendCtrlKey(0x50) # Ctrl+P -> pause
-            Start-Sleep -Milliseconds 300
+            Start-Sleep -Milliseconds 350
         }
         $tFinal0 = (Get-ElapsedSecondsFromUi -MainEl $MainEl).Elapsed
-        Start-Sleep -Milliseconds 500
+        $rvFinal0 = Get-SeekBarRangeValue -MainEl $MainEl
+        Start-Sleep -Milliseconds 600
         $tFinal1 = (Get-ElapsedSecondsFromUi -MainEl $MainEl).Elapsed
-        if ($tFinal1 -ne $tFinal0) {
-            throw "[S4] Could not stabilize paused playback for $Context (elapsed moved ${tFinal0}s -> ${tFinal1}s)."
+        $rvFinal1 = Get-SeekBarRangeValue -MainEl $MainEl
+        $rvFinalStable = ($null -eq $rvFinal0 -or $null -eq $rvFinal1 -or $rvFinal0 -eq $rvFinal1)
+        if ($tFinal1 -ne $tFinal0 -or -not $rvFinalStable) {
+            throw "[S4] Could not stabilize paused playback for $Context (elapsed ${tFinal0}s -> ${tFinal1}s, seekRange $rvFinal0 -> $rvFinal1)."
         }
     }
 
@@ -3085,7 +3063,7 @@ function Set-SeekAtZeroStoppedForAudit {
         Toggle-ShowBookmarkTicksByKeyboard -Hwnd $hwnd4 -PidVal $p4.Id -MainEl $main4 -ExpectedChecked $true -Context 'hide ticks'
         $bmpTicksOff = Capture-SeekBarBitmap -MainEl $main4 -Hwnd $hwnd4 -Context 'ticks OFF after hide'
         try {
-            $tickContrastBefore = Measure-SeekBarTickContrast -OnBmp $bmpTicksOn -OffBmp $bmpTicksOff -Context 'ON vs OFF'
+            $tickContrastBefore = Measure-SeekBarTickContrast -OnBmp $bmpTicksOn -OffBmp $bmpTicksOff -Context 'ON vs OFF' -BookmarkCount 2 -LogCallback { param($m) Write-UiaLog $m }
         }
         finally {
             $bmpTicksOff.Dispose()
@@ -3129,7 +3107,7 @@ function Set-SeekAtZeroStoppedForAudit {
         Toggle-ShowBookmarkTicksByKeyboard -Hwnd $hwnd4r -PidVal $p4r.Id -MainEl $main4r -ExpectedChecked $false -Context 're-enable ticks after restart'
         $bmpRestartOn = Capture-SeekBarBitmap -MainEl $main4r -Hwnd $hwnd4r -Context 'ticks ON after restart'
         try {
-            $tickContrastAfter = Measure-SeekBarTickContrast -OnBmp $bmpRestartOn -OffBmp $bmpRestartOff -Context 'restart OFF -> ON'
+            $tickContrastAfter = Measure-SeekBarTickContrast -OnBmp $bmpRestartOn -OffBmp $bmpRestartOff -Context 'restart OFF -> ON' -BookmarkCount 2 -LogCallback { param($m) Write-UiaLog $m }
         }
         finally {
             $bmpRestartOn.Dispose()

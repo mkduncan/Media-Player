@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- **Strict seek-bar bookmark tick contrast gate (`tools/Measure-SeekBarTickContrast.ps1`, `tools/Test-CleanProfileUia.ps1`, `SeekTrackBar.cs`, `SeekBarBookmarkTicks112Tests.cs`):** Replaced the `>= 10` changed-pixel check (which computed median contrast over passing pixels only) with a shared helper requiring at least `80%` of expected tick pixels (`BookmarkCount * 3 * 15`) to change at `>= 3.0:1` WCAG 2.2 contrast and the median contrast across **every** changed pixel to be `>= 3.0:1`, tightened `Ensure-SessionPaused` to verify `RangeValuePattern` stability alongside elapsed time, and added 4 synthetic PNG gate self-tests (`pass_full`, `fail_invisible_track_color`, `fail_ten_pixel_decoy`, `fail_low_contrast_majority`).
+
 ## [1.12.0] - 2026-12-20
 
 Feature and hardening release adding a persistent setting to show or hide seek-bar bookmark ticks (verified visible without hovering at `>= 3.0:1` contrast via live UI Automation across a restart) and killing surviving and uncovered mutants across the 12 core non-UI source files (reaching `94.25%` killed in two `6/6` runs on `e54f6fa`). Adds no dependencies.
