@@ -7,6 +7,7 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer.FaceAnalysis
 {
@@ -213,7 +214,7 @@ namespace MediaPlayer.FaceAnalysis
 					YuNetDownloadUrl,
 					cancellationToken,
 					progressCallback,
-					statusLabel: "face detector (YuNet, ~233 KB)").ConfigureAwait(false);
+					statusLabel: UiStrings.Get("Face_ModelLabelYuNet")).ConfigureAwait(false);
 				return yunetPath;
 			}
 			catch (OperationCanceledException)
@@ -254,7 +255,7 @@ namespace MediaPlayer.FaceAnalysis
 					SFaceDownloadUrl,
 					cancellationToken,
 					progressCallback,
-					statusLabel: "face recognition model (SFace, ~37 MB)").ConfigureAwait(false);
+					statusLabel: UiStrings.Get("Face_ModelLabelSFace")).ConfigureAwait(false);
 				return sfacePath;
 			}
 			catch (OperationCanceledException)
@@ -295,12 +296,12 @@ namespace MediaPlayer.FaceAnalysis
 			var zipTemp = Path.Combine(GetModelsRootDirectory(), $"buffalo_l.{Guid.NewGuid():N}.zip.tmp");
 			try
 			{
-				progressCallback?.Invoke("Face analysis: downloading InsightFace models (about 288 MB)…");
+				progressCallback?.Invoke(UiStrings.Get("Face_DownloadingInsightFace"));
 				Logger.Log(Logger.Level.Info, $"Downloading buffalo_l.zip from {BuffaloZipUrl}");
 				await DownloadToFileAsync(BuffaloZipUrl, zipTemp, pct =>
-					progressCallback?.Invoke($"Face analysis: downloading InsightFace models… {pct}%"), cancellationToken).ConfigureAwait(false);
+					progressCallback?.Invoke(UiStrings.Format("Face_DownloadingInsightFacePct", pct)), cancellationToken).ConfigureAwait(false);
 
-				progressCallback?.Invoke("Face analysis: extracting models…");
+				progressCallback?.Invoke(UiStrings.Get("Face_ExtractingModels"));
 				using (var archive = ZipFile.OpenRead(zipTemp))
 				{
 					foreach (var entry in archive.Entries)
@@ -358,14 +359,14 @@ namespace MediaPlayer.FaceAnalysis
 			var path = GetModelPath(fileName);
 			if (IsVerifiedModel(path, fileName)) return;
 
-			var label = string.IsNullOrWhiteSpace(statusLabel) ? "race/ethnicity model (about 81 MB)" : statusLabel;
+			var label = string.IsNullOrWhiteSpace(statusLabel) ? UiStrings.Get("Face_ModelLabelFairFace") : statusLabel;
 			Logger.Log(Logger.Level.Info, $"Downloading model: {fileName} from {downloadUrl}");
-			progressCallback?.Invoke($"Face analysis: downloading {label}…");
+			progressCallback?.Invoke(UiStrings.Format("Face_DownloadingModel", label));
 			var temp = $"{path}.{Guid.NewGuid():N}.download";
 			try
 			{
 				await DownloadToFileAsync(downloadUrl, temp, pct =>
-					progressCallback?.Invoke($"Face analysis: downloading {label}… {pct}%"), cancellationToken).ConfigureAwait(false);
+					progressCallback?.Invoke(UiStrings.Format("Face_DownloadingModelPct", label, pct)), cancellationToken).ConfigureAwait(false);
 				CommitVerifiedFile(temp, path, fileName);
 			}
 			finally

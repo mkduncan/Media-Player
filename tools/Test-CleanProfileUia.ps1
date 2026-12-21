@@ -1344,7 +1344,8 @@ function Invoke-PseudoLocaleSession {
         [string]$WorkRoot,
         [object[]]$InteractiveTypes,
         [System.Windows.Automation.TreeWalker]$Walker,
-        [System.Collections.Generic.List[System.Diagnostics.Process]]$SpawnedProcs
+        [System.Collections.Generic.List[System.Diagnostics.Process]]$SpawnedProcs,
+        [string]$SampleVideoPath = ''
     )
     $resolvedPseudo = (Resolve-Path -LiteralPath $PseudoExe).Path
     $s5Profile = Join-Path $WorkRoot 's5_pseudo_profile'
@@ -1628,7 +1629,127 @@ function Invoke-PseudoLocaleSession {
         }
 
         Close-Cleanly -Proc $p5 -Hwnd $hwnd5
-        Write-UiaLog "S5_PSEUDO_PASS=True EXIT=0 MAIN_UIA=$($s5Audit.Checked) MAIN_PSEUDO=$mainPseudoOk PIC_SOUND_UIA=$($picControls.Count) PIC_SOUND_PSEUDO=$picPseudoOk SHORTCUTS_PSEUDO=$shortcutsPseudoOk CLIPPED=0 OVERLAPPED=0"
+
+        # Session 5b: Launch pseudo-locale build against a 30-file folder to verify scan-progress messages are pseudo-localized.
+        $scanProgressOk = $false
+        $matchedScanProgress = ''
+        if ([string]::IsNullOrWhiteSpace($SampleVideoPath) -or -not (Test-Path -LiteralPath $SampleVideoPath)) {
+            throw "[S5] SampleVideoPath missing for scan-progress pseudo-locale check: '$SampleVideoPath'."
+        }
+        $s5ScanProfile = Join-Path $WorkRoot 's5_pseudo_scan_profile'
+        $s5ScanDir = Join-Path $WorkRoot 's5_pseudo_scan_media'
+        New-Item -ItemType Directory -Force -Path $s5ScanProfile, $s5ScanDir | Out-Null
+        $fileIdx = 0
+        for ($sub = 1; $sub -le 3; $sub++) {
+            $subDir = Join-Path $s5ScanDir "sub$sub"
+            New-Item -ItemType Directory -Force -Path $subDir | Out-Null
+            for ($k = 1; $k -le 10; $k++) {
+                $fileIdx++
+                $destClip = Join-Path $subDir ("clip_{0:D2}.mp4" -f $fileIdx)
+                [System.IO.File]::Copy($SampleVideoPath, $destClip, $true)
+            }
+        }
+        $pseudoScanningPrefix = "[$([char]0x0160)$([char]0x00E7)$([char]0x00E1)$([char]0x00F1)$([char]0x00F1)$([char]0x00ED)$([char]0x00F1)$([char]0x011F)"
+        $seenScanStatuses = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s5ScanProfile, 'Process')
+        $p5Scan = Start-Process -FilePath $resolvedPseudo -ArgumentList "`"$s5ScanDir`"" -PassThru
+        $SpawnedProcs.Add($p5Scan)
+        $hwndScan = [IntPtr]::Zero
+        $hwndScanDl = [DateTime]::UtcNow.AddSeconds(30)
+        while ([DateTime]::UtcNow -lt $hwndScanDl) {
+            if ($p5Scan.HasExited) { throw "[S5] Pseudo-locale scan-progress process exited early (code $($p5Scan.ExitCode))." }
+            $winsScan = [UiaWin32Helper]::GetVisibleWindowsForProcess($p5Scan.Id)
+            $topScan = $winsScan | Where-Object { $_.ClassName -ne '#32770' -and $_.Hwnd -ne [IntPtr]::Zero } | Select-Object -First 1
+            if ($topScan) { $hwndScan = $topScan.Hwnd; break }
+            Start-Sleep -Milliseconds 50
+        }
+        if ($hwndScan -eq [IntPtr]::Zero) { throw "[S5] Could not find main window handle for pseudo-locale scan-progress session." }
+        $main5Scan = [System.Windows.Automation.AutomationElement]::FromHandle($hwndScan)
+        $scanDl = [DateTime]::UtcNow.AddSeconds(30)
+        $scanReadyAt = $null
+        while ([DateTime]::UtcNow -lt $scanDl) {
+            if ($p5Scan.HasExited) { break }
+            foreach ($st in (Get-StatusBarTexts -MainEl $main5Scan)) {
+                [void]$seenScanStatuses.Add($st)
+                if (-not (Test-IsPseudoLocalized $st)) {
+                    throw "[S5] Observed NON-pseudo-localized status during folder scan: '$st'."
+                }
+                if (-not $scanProgressOk -and ($st.StartsWith($pseudoScanningPrefix, [System.StringComparison]::Ordinal) -or $st -match '\(\d+/\d+\)')) {
+                    if ($st.IndexOf('Scanning ', [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -or $st.IndexOf('Probing media', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                        throw "[S5] Scan-progress status contained raw English text: '$st'."
+                    }
+                    $scanProgressOk = $true
+                    $matchedScanProgress = $st
+                }
+            }
+            if ($scanProgressOk -and $null -eq $scanReadyAt) {
+                $scanReadyAt = [DateTime]::UtcNow
+            }
+            if ($scanProgressOk -and $null -ne $scanReadyAt -and ([DateTime]::UtcNow - $scanReadyAt).TotalSeconds -ge 2.0) {
+                break
+            }
+            Start-Sleep -Milliseconds 25
+        }
+        Close-Cleanly -Proc $p5Scan -Hwnd $hwndScan
+        if ($seenScanStatuses.Count -eq 0) {
+            throw "[S5] Observed 0 status texts during pseudo-locale folder scan."
+        }
+        if (-not $scanProgressOk) {
+            throw "[S5] Did not observe a pseudo-localized scan-progress message. Seen: [$($seenScanStatuses -join ' || ')]"
+        }
+        Write-UiaLog "[S5] Scan-progress pseudo-localized: '$matchedScanProgress' (observed $($seenScanStatuses.Count) distinct status texts)"
+
+        # Session 5c: Launch pseudo-locale build against an exclusively locked corrupt clip to verify "Couldn't play" is pseudo-localized.
+        $couldntPlayOk = $false
+        $matchedCouldntPlay = ''
+        $s5ErrProfile = Join-Path $WorkRoot 's5_pseudo_err_profile'
+        $s5BadDir = Join-Path $WorkRoot 's5_pseudo_bad_media'
+        New-Item -ItemType Directory -Force -Path $s5ErrProfile, $s5BadDir | Out-Null
+        $badClip = Join-Path $s5BadDir 'unplayable_locked.mp4'
+        $badBytes = New-Object byte[] 64
+        $badAscii = [System.Text.Encoding]::ASCII.GetBytes('NOT_A_VALID_VIDEO_FILE')
+        [Array]::Copy($badAscii, $badBytes, $badAscii.Length)
+        [System.IO.File]::WriteAllBytes($badClip, $badBytes)
+        $pseudoCouldntPlayPrefix = "[$([char]0x00C7)$([char]0x00F3)$([char]0x00FA)$([char]0x0142)$([char]0x0111)$([char]0x00F1)'$([char]0x0163) p$([char]0x0142)$([char]0x00E1)$([char]0x00FD) "
+        $seenErrStatuses = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        $lockStream = [System.IO.File]::Open($badClip, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        try {
+            [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s5ErrProfile, 'Process')
+            $p5Err = Start-Process -FilePath $resolvedPseudo -ArgumentList "`"$badClip`"" -PassThru
+            $SpawnedProcs.Add($p5Err)
+            $hwndErr = Wait-UntilReady -Proc $p5Err -ProfileDir $s5ErrProfile -TimeoutSeconds 60
+            $main5Err = [System.Windows.Automation.AutomationElement]::FromHandle($hwndErr)
+            $errDl = [DateTime]::UtcNow.AddSeconds(25)
+            while ([DateTime]::UtcNow -lt $errDl) {
+                if ($p5Err.HasExited) { break }
+                foreach ($st in (Get-StatusBarTexts -MainEl $main5Err)) {
+                    [void]$seenErrStatuses.Add($st)
+                    if (-not (Test-IsPseudoLocalized $st)) {
+                        throw "[S5] Observed NON-pseudo-localized status during playback-error check: '$st'."
+                    }
+                    if ($st.StartsWith($pseudoCouldntPlayPrefix, [System.StringComparison]::Ordinal)) {
+                        if ($st.IndexOf("Couldn't play", [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                            throw "[S5] Playback-error status contained raw English text: '$st'."
+                        }
+                        $couldntPlayOk = $true
+                        $matchedCouldntPlay = $st
+                        break
+                    }
+                }
+                if ($couldntPlayOk) { break }
+                Start-Sleep -Milliseconds 50
+            }
+            Close-Cleanly -Proc $p5Err -Hwnd $hwndErr
+        }
+        finally {
+            if ($lockStream) { $lockStream.Dispose() }
+        }
+        if (-not $couldntPlayOk) {
+            throw "[S5] Did not observe pseudo-localized Couldn't play status within 25s. Seen: [$($seenErrStatuses -join ' || ')]"
+        }
+        Write-UiaLog "[S5] Couldnt-play pseudo-localized: '$matchedCouldntPlay'"
+
+        Write-UiaLog "S5_PSEUDO_PASS=True EXIT=0 MAIN_UIA=$($s5Audit.Checked) MAIN_PSEUDO=$mainPseudoOk PIC_SOUND_UIA=$($picControls.Count) PIC_SOUND_PSEUDO=$picPseudoOk SHORTCUTS_PSEUDO=$shortcutsPseudoOk SCAN_PROGRESS_PSEUDO_OK=True COULDNT_PLAY_PSEUDO_OK=True CLIPPED=0 OVERLAPPED=0"
     }
     finally {
         [Environment]::SetEnvironmentVariable('MEDIAPLAYER_UI_CULTURE', $prevCultureEnv, 'Process')
@@ -1667,7 +1788,7 @@ try {
             [System.Windows.Automation.ControlType]::MenuItem
         )
         $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-        Invoke-PseudoLocaleSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs
+        Invoke-PseudoLocaleSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs -SampleVideoPath $sampleVideo
         Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
         return
     }
@@ -3125,7 +3246,7 @@ function Set-SeekAtZeroStoppedForAudit {
     Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=$tickContrastStr"
 
     if (-not [string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
-        Invoke-PseudoLocaleSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs
+        Invoke-PseudoLocaleSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs -SampleVideoPath $sampleVideo
     }
     Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
 }

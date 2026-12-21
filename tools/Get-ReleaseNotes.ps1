@@ -192,7 +192,10 @@ function Get-UiaReleaseCheckLine([string]$LogPath) {
     }
     if ($s5Line) {
         $s5 = Parse-UiaKvTokens $s5Line
-        $s5Text = "pseudo-locale session against the separate test-only ``-p:PseudoLocale=true`` build (``qps-ploc``, $($s5['MAIN_PSEUDO'])/$($s5['MAIN_UIA']) main-window controls, $($s5['PIC_SOUND_PSEUDO'])/$($s5['PIC_SOUND_UIA']) ``Picture & Sound`` controls, and $($s5['SHORTCUTS_PSEUDO']) shortcut descriptions pseudo-localized, $($s5['CLIPPED']) clipped, $($s5['OVERLAPPED']) overlapped)"
+        $s5StatusNote = if ($s5['SCAN_PROGRESS_PSEUDO_OK'] -eq 'True' -and $s5['COULDNT_PLAY_PSEUDO_OK'] -eq 'True') {
+            ', plus scan-progress and playback-error status messages verified'
+        } else { '' }
+        $s5Text = "pseudo-locale session against the separate test-only ``-p:PseudoLocale=true`` build (``qps-ploc``, $($s5['MAIN_PSEUDO'])/$($s5['MAIN_UIA']) main-window controls, $($s5['PIC_SOUND_PSEUDO'])/$($s5['PIC_SOUND_UIA']) ``Picture & Sound`` controls, and $($s5['SHORTCUTS_PSEUDO']) shortcut descriptions pseudo-localized$s5StatusNote, $($s5['CLIPPED']) clipped, $($s5['OVERLAPPED']) overlapped)"
         $parts.Add($s5Text)
     }
 

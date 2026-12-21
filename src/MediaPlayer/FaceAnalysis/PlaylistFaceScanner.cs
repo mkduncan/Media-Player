@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer.FaceAnalysis
 {
@@ -748,7 +749,7 @@ namespace MediaPlayer.FaceAnalysis
 					missing++;
 					progress?.Report(new PlaylistFaceScanProgress(
 						i + 1, total, scanned, skipped, failed, filename,
-						$"Face scan ({i + 1}/{total}): missing {filename}"));
+						UiStrings.Format("Face_ProgressMissing", i + 1, total, filename)));
 					continue;
 				}
 
@@ -761,7 +762,7 @@ namespace MediaPlayer.FaceAnalysis
 					totalSubjects += Math.Max(0, FaceScanMetadata.GetSubjectCount(file));
 					progress?.Report(new PlaylistFaceScanProgress(
 						i + 1, total, scanned, skipped, failed, filename,
-						$"Face scan ({i + 1}/{total}, {skipped} cached): up-to-date {filename}"));
+						UiStrings.Format("Face_ProgressUpToDate", i + 1, total, skipped, filename)));
 					continue;
 				}
 
@@ -780,7 +781,7 @@ namespace MediaPlayer.FaceAnalysis
 					totalSubjects += Math.Max(0, FaceScanMetadata.GetSubjectCount(hydrated));
 					progress?.Report(new PlaylistFaceScanProgress(
 						i + 1, total, scanned, skipped, failed, filename,
-						$"Face scan ({i + 1}/{total}, {skipped} cached): restored {filename}"));
+						UiStrings.Format("Face_ProgressRestored", i + 1, total, skipped, filename)));
 					continue;
 				}
 
@@ -791,7 +792,7 @@ namespace MediaPlayer.FaceAnalysis
 
 				progress?.Report(new PlaylistFaceScanProgress(
 					i, total, scanned, skipped, failed, filename,
-					$"Scanning faces ({i + 1}/{total}): extracting frames from {filename}"));
+					UiStrings.Format("Face_ProgressExtracting", i + 1, total, filename)));
 
 				try
 				{
@@ -807,7 +808,7 @@ namespace MediaPlayer.FaceAnalysis
 							skipped,
 							failed,
 							filename,
-							$"Scanning faces ({i + 1}/{total}, frame {fi}/{frameCount}): {filename}",
+							UiStrings.Format("Face_ProgressFrame", i + 1, total, fi, frameCount, filename),
 							CurrentVideoFrame: fi,
 							CurrentVideoTotalFrames: frameCount)),
 						cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -824,7 +825,7 @@ namespace MediaPlayer.FaceAnalysis
 					totalSubjects += scanResult.Subjects.Count;
 					progress?.Report(new PlaylistFaceScanProgress(
 						i + 1, total, scanned, skipped, failed, filename,
-						$"Scanned faces ({i + 1}/{total}): {filename} ({scanResult.Subjects.Count} {(scanResult.Subjects.Count == 1 ? "subject" : "subjects")})"));
+						UiStrings.Format("Face_ProgressScanned", i + 1, total, filename, scanResult.Subjects.Count, UiStrings.Get(scanResult.Subjects.Count == 1 ? "Face_SubjectSingular" : "Face_SubjectPlural"))));
 				}
 				catch (OperationCanceledException)
 				{
@@ -842,7 +843,7 @@ namespace MediaPlayer.FaceAnalysis
 					Logger.Log(Logger.Level.Warning, $"Playlist face scan failed for {file.FilePath}: {ex.Message}");
 					progress?.Report(new PlaylistFaceScanProgress(
 						i + 1, total, scanned, skipped, failed, filename,
-						$"Face scan skipped error ({i + 1}/{total}): {filename}"));
+						UiStrings.Format("Face_ProgressSkippedError", i + 1, total, filename)));
 				}
 			}
 
