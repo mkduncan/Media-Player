@@ -31,6 +31,8 @@ param(
 
     [string]$TargetCommitSha = '',
 
+    [string]$ComparisonMarkdownPath = '',
+
     [string]$OutFile
 )
 
@@ -271,8 +273,21 @@ $headerBlock
 "@
 }
 
+$comparisonSection = ''
+if (-not [string]::IsNullOrWhiteSpace($ComparisonMarkdownPath)) {
+    if (-not (Test-Path -LiteralPath $ComparisonMarkdownPath)) {
+        throw "Comparison markdown file not found: '$ComparisonMarkdownPath'."
+    }
+    $utf8Strict = New-Object System.Text.UTF8Encoding ($false, $true)
+    $comparisonBody = ([System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $ComparisonMarkdownPath).Path, $utf8Strict) -replace "`r?`n", "`n").Trim()
+    if ([string]::IsNullOrWhiteSpace($comparisonBody)) {
+        throw "Comparison markdown file is empty: '$ComparisonMarkdownPath'."
+    }
+    $comparisonSection = "`n`n$comparisonBody"
+}
+
 $notes = @"
-$sectionBody$buildProvenanceSection
+$sectionBody$buildProvenanceSection$comparisonSection
 
 ### Install and Checksum Verification
 

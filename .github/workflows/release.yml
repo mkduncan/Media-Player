@@ -35,6 +35,11 @@ on:
         required: false
         default: false
         type: boolean
+      dry_run_strip_regression_line:
+        description: 'Dry run only: strip the Tests regression line from generated release notes before Test-ReleaseRegressionsInNotes.ps1 to prove the gate fails'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   actions: read
@@ -431,6 +436,17 @@ jobs:
             throw "Format-MutationReleaseSummary.ps1 failed or returned empty summary (exit $LASTEXITCODE)."
           }
 
+          $zipBytes = [int64](Get-Item -LiteralPath "MediaPlayer-$version-win-x64.zip").Length
+          pwsh tools/Get-ReleaseComparison.ps1 `
+            -Repository '${{ github.repository }}' `
+            -TestSummary $ciTestSummary `
+            -CoverageSummary $ciCoverageSummary `
+            -MutationSummary $mutationSummary `
+            -ZipBytes $zipBytes `
+            -OutMarkdownPath artifacts/release-comparison.md `
+            -OutJsonPath artifacts/release-comparison.json
+          if ($LASTEXITCODE -ne 0) { throw "Get-ReleaseComparison.ps1 exited with $LASTEXITCODE." }
+
           pwsh tools/Get-ReleaseNotes.ps1 `
             -Version $version `
             -ExpectedUtcDate $expectedUtcDate `
@@ -441,6 +457,7 @@ jobs:
             -TestSummary $ciTestSummary `
             -CoverageSummary $ciCoverageSummary `
             -MutationSummary $mutationSummary `
+            -ComparisonMarkdownPath artifacts/release-comparison.md `
             -OutFile release-notes.md
           if ($LASTEXITCODE -ne 0) { throw "Get-ReleaseNotes.ps1 exited with $LASTEXITCODE." }
 
@@ -459,10 +476,23 @@ jobs:
               Write-Host "DRY_RUN_APPEND_CITED_RUN_ID=$citedId"
               [System.IO.File]::AppendAllText((Join-Path $PWD 'release-notes.md'), "Cited run: https://github.com/${{ github.repository }}/actions/runs/$citedId`n", $utf8NoBom)
             }
+            if ('${{ inputs.dry_run_strip_regression_line }}' -eq 'true') {
+              Write-Host "DRY_RUN_STRIP_REGRESSION_LINE=True"
+              $rawNotes = [System.IO.File]::ReadAllText((Join-Path $PWD 'release-notes.md'), $utf8NoBom) -replace "`r?`n", "`n"
+              $origLines = $rawNotes -split "`n"
+              $keptLines = @($origLines | Where-Object { $_ -notmatch '^\s*-\s+\*\*Tests:\*\*.*regression' })
+              if ($keptLines.Count -eq $origLines.Count) {
+                throw "DRY_RUN_STRIP_REGRESSION_LINE requested, but no Tests regression line was present in release-notes.md."
+              }
+              [System.IO.File]::WriteAllText((Join-Path $PWD 'release-notes.md'), (($keptLines -join "`n").TrimEnd() + "`n"), $utf8NoBom)
+            }
           }
 
           pwsh tools/Test-ReleaseNotesText.ps1 -Path release-notes.md -Repository '${{ github.repository }}' -CheckCitedRuns
           if ($LASTEXITCODE -ne 0) { throw "Test-ReleaseNotesText.ps1 rejected release-notes.md (exit $LASTEXITCODE); refusing to publish." }
+
+          pwsh tools/Test-ReleaseRegressionsInNotes.ps1 -NotesPath release-notes.md -ComparisonJsonPath artifacts/release-comparison.json
+          if ($LASTEXITCODE -ne 0) { throw "Test-ReleaseRegressionsInNotes.ps1 rejected release-notes.md (exit $LASTEXITCODE); refusing to publish." }
 
       - name: Upload generated release notes
         if: always() && (github.event_name == 'push' || inputs.dry_run_check_all_releases != true)
