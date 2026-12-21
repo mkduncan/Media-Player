@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- **Remaining status, progress, and face-analysis strings moved to resources (`Resources/Strings.resx`, `MainForm.Playback.cs`, `MainForm.Playlist.cs`, `MainForm.Thumbnails.cs`, `MainForm.Misc.cs`, `MainForm.FaceAnalysis.cs`, `MediaScanner.cs`, `FaceScanMetadata.cs`, `PlaylistFaceScanner.cs`, `FaceOnnxModelManager.cs`, `LocalizationAndPseudoLocaleTests.cs`, `tools/Test-CleanProfileUia.ps1`):** Moved the remaining hard-coded status messages, scan/thumbnail/cache progress text, cache statistics lines, playback-error messages, and face-analysis notices/progress/module labels into `Resources/Strings.resx`. Added `Forms_ContainNoHardcodedUserVisibleLiterals` (with a planted-literal self-test and CI failure proof) to fail on new hard-coded user-visible literals in forms and scanner/model progress emitters, and extended Session 5 of `tools/Test-CleanProfileUia.ps1` to verify live pseudo-localized scan-progress and `"Couldn't play"` status messages.
+
 ## [1.12.0] - 2026-12-20
 
 Feature and hardening release adding a persistent setting to show or hide seek-bar bookmark ticks (verified visible without hovering at `>= 3.0:1` contrast via live UI Automation across a restart) and killing surviving and uncovered mutants across the 12 core non-UI source files (reaching `94.25%` killed in two `6/6` runs on `e54f6fa`). Adds no dependencies.

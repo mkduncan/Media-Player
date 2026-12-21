@@ -248,7 +248,7 @@ namespace MediaPlayer
 				{
 					ct.ThrowIfCancellationRequested();
 					var drive = drives[i];
-					progress.Report(new BackgroundWorkProgress(i, drives.Count, $"Cleaning cache on {drive.Name}..."));
+					progress.Report(new BackgroundWorkProgress(i, drives.Count, UiStrings.Format("Progress_CleaningCacheOnDrive", drive.Name)));
 					try
 					{
 						var diskDb = PersistentDiskDatabase.GetForDisk(drive.RootDirectory.FullName);
@@ -276,9 +276,9 @@ namespace MediaPlayer
 		{
 			_backgroundWork.Enqueue(BackgroundWorkKind.CacheCleanup, async (progress, ct) =>
 			{
-				progress.Report(new BackgroundWorkProgress(0, 2, "Deleting the scan cache..."));
+				progress.Report(new BackgroundWorkProgress(0, 2, UiStrings.Get("Progress_DeletingScanCache")));
 				var failed = await PersistentDiskDatabase.DeleteAllCachesAsync(ct).ConfigureAwait(false);
-				progress.Report(new BackgroundWorkProgress(1, 2, "Deleting thumbnails..."));
+				progress.Report(new BackgroundWorkProgress(1, 2, UiStrings.Get("Progress_DeletingThumbnails")));
 				if (_thumbnailCache != null)
 				{
 					failed += await _thumbnailCache.DeleteAllAsync(ct).ConfigureAwait(false);
@@ -301,7 +301,7 @@ namespace MediaPlayer
 					}
 					else
 					{
-						var files = failed == 1 ? "1 file was" : $"{failed:N0} files were";
+						var files = failed == 1 ? UiStrings.Get("Cache_OneFileWas") : UiStrings.Format("Cache_ManyFilesWere", failed);
 						MessageBox.Show(this,
 							UiStrings.Format("Cache_FilesInUse", summary, Environment.NewLine, files),
 							UiStrings.Get("Cache_Title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -326,7 +326,7 @@ namespace MediaPlayer
 			try
 			{
 				var message = new StringBuilder();
-				message.AppendLine("Persistent Disk Cache Statistics");
+				message.AppendLine(UiStrings.Get("Cache_StatsHeader"));
 				message.AppendLine(new string('=', 60));
 				message.AppendLine();
 				var drives = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady);
@@ -340,11 +340,11 @@ namespace MediaPlayer
 					{
 						var diskDb = PersistentDiskDatabase.GetForDisk(drive.RootDirectory.FullName);
 						var stats = await diskDb.GetCacheStatsAsync();
-						message.AppendLine($"Drive {drive.Name}");
-						message.AppendLine($"  Total Files: {stats.totalFiles:N0}");
-						message.AppendLine($"  Valid Files: {stats.validFiles:N0}");
-						message.AppendLine($"  Cached Directories: {stats.directories:N0}");
-						message.AppendLine($"  Total Size: {VideoFileInfo.FormatFileSize(stats.totalSize)}");
+						message.AppendLine(UiStrings.Format("Cache_StatsDrive", drive.Name));
+						message.AppendLine(UiStrings.Format("Cache_StatsTotalFiles", stats.totalFiles));
+						message.AppendLine(UiStrings.Format("Cache_StatsValidFiles", stats.validFiles));
+						message.AppendLine(UiStrings.Format("Cache_StatsCachedDirs", stats.directories));
+						message.AppendLine(UiStrings.Format("Cache_StatsTotalSize", VideoFileInfo.FormatFileSize(stats.totalSize)));
 						message.AppendLine();
 						totalFiles += stats.totalFiles;
 						totalValidFiles += stats.validFiles;
@@ -356,18 +356,18 @@ namespace MediaPlayer
 						Logger.Log(Logger.Level.Warning, $"Error reading cache stats: {ex.Message}");
 					}
 				}
-				message.AppendLine("Total Across All Drives");
-				message.AppendLine($"  Files: {totalFiles:N0} ({totalValidFiles:N0} valid)");
-				message.AppendLine($"  Directories: {totalDirectories:N0}");
-				message.AppendLine($"  Size: {VideoFileInfo.FormatFileSize(totalSize)}");
+				message.AppendLine(UiStrings.Get("Cache_StatsTotalHeader"));
+				message.AppendLine(UiStrings.Format("Cache_StatsFilesSummary", totalFiles, totalValidFiles));
+				message.AppendLine(UiStrings.Format("Cache_StatsDirs", totalDirectories));
+				message.AppendLine(UiStrings.Format("Cache_StatsSize", VideoFileInfo.FormatFileSize(totalSize)));
 				if (_thumbnailCache != null)
 				{
 					var (thumbCount, thumbBytes) = await _thumbnailCache.GetDiskUsageAsync();
 					message.AppendLine();
-					message.AppendLine("Thumbnail Disk Cache");
-					message.AppendLine($"  Folder: {_thumbnailCache.CacheDirectory}");
-					message.AppendLine($"  Thumbnails: {thumbCount:N0}");
-					message.AppendLine($"  Size: {VideoFileInfo.FormatFileSize(thumbBytes)} (cap {Constants.MaxThumbnailDiskCacheMegabytes} MB)");
+					message.AppendLine(UiStrings.Get("Cache_StatsThumbHeader"));
+					message.AppendLine(UiStrings.Format("Cache_StatsThumbFolder", _thumbnailCache.CacheDirectory));
+					message.AppendLine(UiStrings.Format("Cache_StatsThumbCount", thumbCount));
+					message.AppendLine(UiStrings.Format("Cache_StatsThumbSize", VideoFileInfo.FormatFileSize(thumbBytes), Constants.MaxThumbnailDiskCacheMegabytes));
 				}
 				MessageBox.Show(message.ToString(), UiStrings.Get("Cache_StatsTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
 			}

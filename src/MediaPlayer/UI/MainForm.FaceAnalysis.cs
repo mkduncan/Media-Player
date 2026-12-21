@@ -142,7 +142,7 @@ namespace MediaPlayer
 
 		internal void ToggleFaceAnalysisEnabled()
 		{
-			if (!_faceAnalysisEnabled && !EnsureFaceAnalysisConsent("Enable Face Detection"))
+			if (!_faceAnalysisEnabled && !EnsureFaceAnalysisConsent(UiStrings.Get("Face_ActionEnableDetection")))
 			{
 				_faceAnalysisEnableMenuItem.Checked = false;
 				return;
@@ -178,7 +178,7 @@ namespace MediaPlayer
 
 		private void ToggleFaceAnalysisEstimateAgeGender()
 		{
-			if (!_faceAnalysisEstimateAgeGender && !EnsureFaceAnalysisConsent("Estimate Age and Gender"))
+			if (!_faceAnalysisEstimateAgeGender && !EnsureFaceAnalysisConsent(UiStrings.Get("Face_ActionEstimateAgeGender")))
 			{
 				_faceAnalysisAgeGenderMenuItem.Checked = false;
 				return;
@@ -205,7 +205,7 @@ namespace MediaPlayer
 
 		private void ToggleFaceAnalysisEstimateRace()
 		{
-			if (!_faceAnalysisEstimateRace && !EnsureFaceAnalysisConsent("Estimate Race / Ethnicity"))
+			if (!_faceAnalysisEstimateRace && !EnsureFaceAnalysisConsent(UiStrings.Get("Face_ActionEstimateRace")))
 			{
 				_faceAnalysisRaceMenuItem.Checked = false;
 				return;
@@ -232,7 +232,7 @@ namespace MediaPlayer
 
 		private void ToggleFaceAnalysisAutoScanPlaylist()
 		{
-			if (!_faceAnalysisAutoScanPlaylist && !EnsureFaceAnalysisConsent("Auto-Scan Added Videos for Faces"))
+			if (!_faceAnalysisAutoScanPlaylist && !EnsureFaceAnalysisConsent(UiStrings.Get("Face_ActionAutoScanPlaylist")))
 			{
 				_faceAnalysisAutoScanMenuItem.Checked = false;
 				return;
@@ -390,7 +390,7 @@ namespace MediaPlayer
 			bool scanDrained = await _backgroundWork.WaitForKindIdleAsync(BackgroundWorkKind.FaceScan, TimeSpan.FromSeconds(15)).ConfigureAwait(false);
 			if (!scanDrained)
 			{
-				errors.Add("Active face scan did not stop within the cancellation timeout.");
+				errors.Add(UiStrings.Get("Face_ClearScanStopTimeout"));
 				return (0, errors);
 			}
 
@@ -402,7 +402,7 @@ namespace MediaPlayer
 				}
 				catch (Exception ex)
 				{
-					errors.Add($"Playlist database: {ex.Message}");
+					errors.Add(UiStrings.Format("Face_ClearPlaylistDbError", ex.Message));
 				}
 			}
 
@@ -412,7 +412,7 @@ namespace MediaPlayer
 			}
 			catch (Exception ex)
 			{
-				errors.Add($"Volume cache: {ex.Message}");
+				errors.Add(UiStrings.Format("Face_ClearVolumeCacheError", ex.Message));
 			}
 
 			try
@@ -428,7 +428,7 @@ namespace MediaPlayer
 						}
 						catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 						{
-							errors.Add($"Snapshot {Path.GetFileName(entry)}: {ex.Message}");
+							errors.Add(UiStrings.Format("Face_ClearSnapshotError", Path.GetFileName(entry), ex.Message));
 							Logger.Log(Logger.Level.Warning, $"Face snapshot delete failed: {ex.Message}");
 						}
 					}
@@ -436,7 +436,7 @@ namespace MediaPlayer
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 			{
-				errors.Add($"Snapshot directory: {ex.Message}");
+				errors.Add(UiStrings.Format("Face_ClearSnapshotDirError", ex.Message));
 				Logger.Log(Logger.Level.Warning, $"Face snapshot directory cleanup failed: {ex.Message}");
 			}
 
@@ -477,7 +477,7 @@ namespace MediaPlayer
 				return;
 			}
 
-			if (!EnsureFaceAnalysisConsent("Scan Playlist for Faces"))
+			if (!EnsureFaceAnalysisConsent(UiStrings.Get("Face_ActionScanPlaylist")))
 			{
 				return;
 			}
@@ -794,14 +794,14 @@ namespace MediaPlayer
 		internal static string BuildFaceScanCompletionMessage(PlaylistFaceScanSummary summary, FaceScanOptions options)
 		{
 			var parts = new List<string>(4);
-			if (summary.ScannedCount > 0) parts.Add($"{summary.ScannedCount:N0} scanned");
-			if (summary.SkippedCount > 0) parts.Add($"{summary.SkippedCount:N0} cached");
-			if (summary.FailedCount > 0) parts.Add($"{summary.FailedCount:N0} failed");
-			if (summary.MissingCount > 0) parts.Add($"{summary.MissingCount:N0} missing");
-			if (parts.Count == 0) parts.Add("0 videos");
+			if (summary.ScannedCount > 0) parts.Add(UiStrings.Format("Face_ScanCountScanned", summary.ScannedCount));
+			if (summary.SkippedCount > 0) parts.Add(UiStrings.Format("Face_ScanCountCached", summary.SkippedCount));
+			if (summary.FailedCount > 0) parts.Add(UiStrings.Format("Face_ScanCountFailed", summary.FailedCount));
+			if (summary.MissingCount > 0) parts.Add(UiStrings.Format("Face_ScanCountMissing", summary.MissingCount));
+			if (parts.Count == 0) parts.Add(UiStrings.Get("Face_ScanCountZeroVideos"));
 
-			var subjectWord = summary.TotalUniqueSubjects == 1 ? "unique subject" : "unique subjects";
-			return $"Face scan complete: {string.Join(", ", parts)} — {summary.TotalUniqueSubjects:N0} {subjectWord} ({options.DescribeEnabledModules()})";
+			var subjectWord = UiStrings.Get(summary.TotalUniqueSubjects == 1 ? "Face_UniqueSubjectSingular" : "Face_UniqueSubjectPlural");
+			return UiStrings.Format("Face_ScanComplete", string.Join(", ", parts), summary.TotalUniqueSubjects, subjectWord, options.DescribeEnabledModules());
 		}
 
 		private void ToggleFaceAnalysisShowBoxes()
@@ -888,13 +888,13 @@ namespace MediaPlayer
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Error, $"Face model preparation failed: {ex.Message}");
-				UiHelpers.SafeInvoke(this, () => RevertFaceAnalysisEnabled("Face detection: model download or load failed (see log)"), "FaceModels");
+				UiHelpers.SafeInvoke(this, () => RevertFaceAnalysisEnabled(UiStrings.Get("Face_ModelDownloadOrLoadFailed")), "FaceModels");
 				return;
 			}
 
 			if (_facialAnalyzer == null || !_facialAnalyzer.HasWorkingDetector)
 			{
-				UiHelpers.SafeInvoke(this, () => RevertFaceAnalysisEnabled("Face detection: detector unavailable"), "FaceModels");
+				UiHelpers.SafeInvoke(this, () => RevertFaceAnalysisEnabled(UiStrings.Get("Face_DetectorUnavailable")), "FaceModels");
 				return;
 			}
 
@@ -906,13 +906,13 @@ namespace MediaPlayer
 				{
 					_faceAnalysisEstimateAgeGender = false;
 					_faceAnalysisAgeGenderMenuItem.Checked = false;
-					warnings.Add("age/gender model failed to load");
+					warnings.Add(UiStrings.Get("Face_WarningAgeGenderFailed"));
 				}
 				if (loadWarnings.raceFailed)
 				{
 					_faceAnalysisEstimateRace = false;
 					_faceAnalysisRaceMenuItem.Checked = false;
-					warnings.Add("race/ethnicity model download or load failed");
+					warnings.Add(UiStrings.Get("Face_WarningRaceFailed"));
 				}
 				if (warnings.Count > 0)
 				{
@@ -1252,7 +1252,7 @@ namespace MediaPlayer
 							"(hardware-accelerated video surface cannot be read back); use Tools > Scan Playlist for Faces.");
 					}
 
-					const string blankNotice = "Live capture blank (hardware video surface) — use Tools > Scan Playlist for Faces";
+					var blankNotice = UiStrings.Get("Face_LiveCaptureBlankNotice");
 					UiHelpers.SafeInvoke(this, () =>
 					{
 						if (ct.IsCancellationRequested || !_faceAnalysisEnabled) return;
