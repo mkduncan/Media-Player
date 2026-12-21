@@ -119,7 +119,16 @@ try {
         $zipFileToHash = $downloaded
     }
 
-    $actualSha256 = (Get-FileHash -LiteralPath $zipFileToHash -Algorithm SHA256).Hash.ToLowerInvariant()
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::OpenRead($zipFileToHash)
+    try {
+        $hashBytes = $sha256.ComputeHash($stream)
+        $actualSha256 = ([System.BitConverter]::ToString($hashBytes)).Replace('-', '').ToLowerInvariant()
+    }
+    finally {
+        $stream.Dispose()
+        $sha256.Dispose()
+    }
     $fileMatch = ($actualSha256 -eq $expectedSha256)
     $apiMatch = $true
     if (-not [string]::IsNullOrWhiteSpace($apiDigest)) {
