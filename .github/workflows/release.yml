@@ -10,23 +10,28 @@ on:
         required: false
         default: ''
         type: string
+      dry_run_allow_pr_ci:
+        description: 'Dry run only: accept completed successful pull_request CI/CodeQL runs on a non-main PR head commit (never allowed on tag push)'
+        required: false
+        default: false
+        type: boolean
       dry_run_inject_control_char:
-        description: 'Dry run only: inject a vertical-tab control character (U+000B) into sample release notes to prove the gate fails'
+        description: 'Dry run only: append a vertical-tab control character (U+000B) to generated release notes to prove the gate fails'
         required: false
         default: false
         type: boolean
       dry_run_cited_run_id:
-        description: 'Dry run only: cite this workflow run ID in sample release notes to test cited-run validation (never publishes)'
+        description: 'Dry run only: append this workflow run URL to generated release notes to test cited-run validation (never publishes)'
         required: false
         default: ''
         type: string
       dry_run_corrupt_zip:
-        description: 'Dry run only: create a GitHub draft release with a deliberately corrupted zip upload, download from the draft, and verify Test-ReleaseZipChecksum.ps1 fails while leaving only a draft'
+        description: 'Dry run only: upload a deliberately byte-flipped real release zip to the dry-run draft and verify checksum verification fails and deletes the draft'
         required: false
         default: false
         type: boolean
       dry_run_check_all_releases:
-        description: 'Dry run only: run Test-ReleaseNotesText.ps1 over every published GitHub release body and require all to pass'
+        description: 'Dry run only: run Test-AllPublishedReleaseNotes.ps1 over every published GitHub release body and require all to pass'
         required: false
         default: false
         type: boolean
@@ -53,156 +58,135 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Verify every push workflow succeeded on target commit
-        id: push_gate
-        if: github.event_name == 'push' || inputs.dry_run_sha != '' || (inputs.dry_run_inject_control_char != true && inputs.dry_run_cited_run_id == '' && inputs.dry_run_corrupt_zip != true && inputs.dry_run_check_all_releases != true)
+      - name: Resolve target commit
+        id: target
+        if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $targetSha = if ('${{ github.event_name }}' -eq 'workflow_dispatch' -and -not [string]::IsNullOrWhiteSpace('${{ inputs.dry_run_sha }}')) {
-            '${{ inputs.dry_run_sha }}'.Trim()
+          if ('${{ github.event_name }}' -eq 'workflow_dispatch' -and -not [string]::IsNullOrWhiteSpace('${{ inputs.dry_run_sha }}')) {
+            $rawSha = '${{ inputs.dry_run_sha }}'.Trim()
+            if ($rawSha -notmatch '^[0-9a-fA-F]{7,40}$') {
+              throw "Invalid dry_run_sha '$rawSha': expected 7 to 40 hex characters."
+            }
+            $targetSha = (gh api "repos/${{ github.repository }}/commits/$rawSha" --jq '.sha').Trim()
+            if ($LASTEXITCODE -ne 0 -or $targetSha -notmatch '^[0-9a-fA-F]{40}$') {
+              throw "Failed to resolve dry_run_sha '$rawSha' to a 40-char commit SHA."
+            }
           } else {
-            '${{ github.sha }}'
+            $targetSha = '${{ github.sha }}'
           }
-          $gateOut = & pwsh tools/Test-ReleasePushGate.ps1 -Repository '${{ github.repository }}' -CommitSha $targetSha
+          if ($targetSha -ne '${{ github.sha }}') {
+            git fetch --no-tags --depth=1 origin $targetSha
+            if ($LASTEXITCODE -ne 0) { throw "Failed to fetch target commit $targetSha." }
+            git checkout --detach $targetSha
+            if ($LASTEXITCODE -ne 0) { throw "Failed to checkout target commit $targetSha." }
+          }
+          Write-Host "TARGET_COMMIT_SHA=$targetSha"
+          "sha=$targetSha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Verify every push workflow succeeded on target commit
+        id: push_gate
+        if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $targetSha = '${{ steps.target.outputs.sha }}'.Trim()
+          $gateArgs = @('tools/Test-ReleasePushGate.ps1', '-Repository', '${{ github.repository }}', '-CommitSha', $targetSha)
+          if ('${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.dry_run_allow_pr_ci }}' -eq 'true') {
+            $gateArgs += '-AllowPullRequestEvents'
+          }
+          $gateOut = & pwsh @gateArgs
           $gateExit = $LASTEXITCODE
           $gateOut | ForEach-Object { Write-Host $_ }
           if ($gateExit -ne 0) {
             throw "Release push gate exited with code $gateExit for $targetSha."
           }
           $urlLine = [string]($gateOut | Where-Object { $_ -like 'MAIN_CI_RUN_URL=*' } | Select-Object -Last 1)
-          if ([string]::IsNullOrWhiteSpace($urlLine)) {
-            throw "Release push gate did not emit MAIN_CI_RUN_URL."
+          $idLine = [string]($gateOut | Where-Object { $_ -like 'MAIN_CI_RUN_ID=*' } | Select-Object -Last 1)
+          if ([string]::IsNullOrWhiteSpace($urlLine) -or [string]::IsNullOrWhiteSpace($idLine)) {
+            throw "Release push gate did not emit MAIN_CI_RUN_URL and MAIN_CI_RUN_ID."
           }
           $mainCiUrl = $urlLine.Substring('MAIN_CI_RUN_URL='.Length).Trim()
-          if ([string]::IsNullOrWhiteSpace($mainCiUrl)) {
-            throw "MAIN_CI_RUN_URL was empty."
+          $mainCiId = $idLine.Substring('MAIN_CI_RUN_ID='.Length).Trim()
+          if ([string]::IsNullOrWhiteSpace($mainCiUrl) -or [string]::IsNullOrWhiteSpace($mainCiId)) {
+            throw "MAIN_CI_RUN_URL or MAIN_CI_RUN_ID was empty."
           }
           "main_ci_run_url=$mainCiUrl" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "main_ci_run_id=$mainCiId" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-      - name: Validate dry-run release notes text and cited runs
-        if: github.event_name == 'workflow_dispatch' && inputs.dry_run_corrupt_zip != true && inputs.dry_run_check_all_releases != true
+      - name: Verify version, tag match, and changelog UTC date
+        id: version_check
+        if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $sample = "Media Player dry-run release notes — clean UTF-8 check.`n"
-          if ('${{ inputs.dry_run_inject_control_char }}' -eq 'true') {
-            $sample += "Injected control character: " + [char]0x0B + "1.8.0`n"
-          }
-          $citedId = '${{ inputs.dry_run_cited_run_id }}'.Trim()
-          $checkRuns = $false
-          if (-not [string]::IsNullOrWhiteSpace($citedId)) {
-            $sample += "Cited run: https://github.com/${{ github.repository }}/actions/runs/$citedId`n"
-            $checkRuns = $true
-          }
-          $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
-          [System.IO.File]::WriteAllText((Join-Path $PWD 'dry-run-notes.md'), $sample, $utf8NoBom)
-          $argsList = @('tools/Test-ReleaseNotesText.ps1', '-Path', 'dry-run-notes.md')
-          if ($checkRuns) {
-            $argsList += @('-CheckCitedRuns', '-Repository', '${{ github.repository }}', '-CurrentRunId', '${{ github.run_id }}')
-          }
-          & pwsh @argsList
-          if ($LASTEXITCODE -ne 0) {
-            throw "Dry-run release notes validation failed with exit code $LASTEXITCODE."
-          }
-
-      - name: Verify draft release upload, download, and checksum (dry run)
-        if: github.event_name == 'workflow_dispatch' && inputs.dry_run_inject_control_char != true && inputs.dry_run_cited_run_id == '' && inputs.dry_run_check_all_releases != true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $targetSha = if (-not [string]::IsNullOrWhiteSpace('${{ inputs.dry_run_sha }}')) {
-            '${{ inputs.dry_run_sha }}'.Trim()
-          } else {
-            '${{ github.sha }}'
-          }
-          $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("DryRunDraftRelease_" + [Guid]::NewGuid().ToString('N'))
-          New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
-          try {
-            $payload = Join-Path $tempDir 'payload.txt'
-            [System.IO.File]::WriteAllText($payload, 'Media Player draft release checksum gate dry run payload', [System.Text.UTF8Encoding]::new($false))
-            $zipName = 'MediaPlayer-dry-run-${{ github.run_id }}-win-x64.zip'
-            $zipPath = Join-Path $tempDir $zipName
-            Compress-Archive -LiteralPath $payload -DestinationPath $zipPath -Force
-            $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-            $sumsPath = Join-Path $tempDir 'SHA256SUMS.txt'
-            [System.IO.File]::WriteAllText($sumsPath, "$hash  $zipName`n", [System.Text.UTF8Encoding]::new($false))
-            $notesPath = Join-Path $tempDir 'dry-run-draft-notes.md'
-            [System.IO.File]::WriteAllText($notesPath, "Dry-run draft release verification for workflow run ${{ github.run_id }} (never published).`n", [System.Text.UTF8Encoding]::new($false))
-
-            $invokeArgs = @(
-              '-Repository', '${{ github.repository }}',
-              '-TagName', 'dry-run-${{ github.run_id }}',
-              '-TargetCommitish', $targetSha,
-              '-Title', 'Dry Run ${{ github.run_id }}',
-              '-NotesFile', $notesPath,
-              '-ZipPath', $zipPath,
-              '-ChecksumsPath', $sumsPath,
-              '-DryRun'
-            )
-            if ('${{ inputs.dry_run_corrupt_zip }}' -eq 'true') {
-              $invokeArgs += '-CorruptUpload'
-            }
-            & pwsh -NoProfile -File tools/Invoke-DraftReleaseVerifyAndPublish.ps1 @invokeArgs
-            if ($LASTEXITCODE -ne 0) {
-              throw "Draft release dry-run verification failed (exit $LASTEXITCODE)."
-            }
-          }
-          finally {
-            if (Test-Path -LiteralPath $tempDir) { Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue }
-          }
-
-      - name: Verify every published release body (dry run)
-        if: github.event_name == 'workflow_dispatch' && inputs.dry_run_check_all_releases == true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          & pwsh tools/Test-AllPublishedReleaseNotes.ps1 -Repository '${{ github.repository }}' -MinExpectedCount 18
-          if ($LASTEXITCODE -ne 0) {
-            throw "Published release notes validation failed (exit $LASTEXITCODE)."
-          }
-
-      - name: Dry-run completion (no build or publish on workflow_dispatch)
-        if: github.event_name == 'workflow_dispatch'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Write-Host "DRY_RUN_RELEASE_GATE_PASSED=True main_ci_run_url=${{ steps.push_gate.outputs.main_ci_run_url }}"
-
-      - name: Verify git tag matches Directory.Build.props version
-        if: github.event_name == 'push'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $tagVersion = '${{ github.ref_name }}'.TrimStart('v')
           [xml]$props = Get-Content 'Directory.Build.props'
           $propsVersion = ($props.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ } | Select-Object -First 1).Trim()
-          if ($tagVersion -ne $propsVersion) {
-            throw "Git tag 'v$tagVersion' does not match <Version>$propsVersion</Version> in Directory.Build.props."
+          if ([string]::IsNullOrWhiteSpace($propsVersion)) {
+            throw "Could not read <Version> from Directory.Build.props."
           }
-          Write-Host "Verified tag v$tagVersion matches Directory.Build.props."
+          if ('${{ github.event_name }}' -eq 'push') {
+            $tagVersion = '${{ github.ref_name }}'.TrimStart('v')
+            if ($tagVersion -ne $propsVersion) {
+              throw "Git tag 'v$tagVersion' does not match <Version>$propsVersion</Version> in Directory.Build.props."
+            }
+            $expectedUtcDate = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
+            Write-Host "Verified tag v$tagVersion matches Directory.Build.props (expected UTC date $expectedUtcDate)."
+          } else {
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+              $existingRaw = & gh api "repos/${{ github.repository }}/releases/tags/v$propsVersion" 2>&1
+              $existingExit = $LASTEXITCODE
+            }
+            finally {
+              $ErrorActionPreference = $prevEap
+            }
+            if ($existingExit -eq 0) {
+              $existing = ($existingRaw | Out-String) | ConvertFrom-Json
+              if ($existing.draft -eq $false -and -not [string]::IsNullOrWhiteSpace([string]$existing.published_at)) {
+                $expectedUtcDate = ([DateTimeOffset]::Parse([string]$existing.published_at)).ToUniversalTime().ToString('yyyy-MM-dd')
+                Write-Host "Version v$propsVersion is already published ($expectedUtcDate UTC); validating CHANGELOG.md date against its published UTC date."
+              } else {
+                $expectedUtcDate = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
+                Write-Host "Version v$propsVersion is not yet published; validating CHANGELOG.md date against today's UTC date ($expectedUtcDate)."
+              }
+            } elseif (($existingRaw | Out-String) -match '404|Not Found') {
+              $expectedUtcDate = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
+              Write-Host "Version v$propsVersion has no published release yet; validating CHANGELOG.md date against today's UTC date ($expectedUtcDate)."
+            } else {
+              throw "Failed to check existing release tag v$propsVersion (exit $existingExit): $existingRaw"
+            }
+          }
+          $precheckFile = 'artifacts/changelog-precheck.md'
+          pwsh tools/Get-ReleaseNotes.ps1 -Version $propsVersion -ExpectedUtcDate $expectedUtcDate -OutFile $precheckFile
+          if ($LASTEXITCODE -ne 0) {
+            throw "Changelog validation failed for version $propsVersion (expected UTC date $expectedUtcDate)."
+          }
+          Remove-Item -LiteralPath $precheckFile -Force -ErrorAction SilentlyContinue
+          "version=$propsVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "expected_utc_date=$expectedUtcDate" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true
         with:
           global-json-file: global.json
           cache: true
           cache-dependency-path: Directory.Packages.props
 
       - name: Restore
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true
         run: dotnet restore MediaPlayer.sln
 
       - name: Vulnerable package gate
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true
         shell: pwsh
         run: |
           $report = dotnet list MediaPlayer.sln package --vulnerable --include-transitive --format json | ConvertFrom-Json
@@ -214,23 +198,23 @@ jobs:
           Write-Host 'No known vulnerable packages.'
 
       - name: Build (warnings are errors)
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true
         run: dotnet build MediaPlayer.sln -c Release --no-restore
 
       - name: Cache verified ONNX models
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/AppData/Local/MediaPlayer/Models
           key: windows-${{ env.FACE_MODELS_CACHE_KEY }}
 
       - name: Ensure SHA-256-verified ONNX models
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true
         shell: pwsh
         run: pwsh tools/Ensure-FaceModels.ps1
 
       - name: Ensure pinned FFmpeg on PATH for chapter integration tests
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -241,7 +225,7 @@ jobs:
           ffmpeg -version | Select-Object -First 1
 
       - name: Test (zero skipped) with coverage
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true
         run: >
           dotnet test MediaPlayer.sln -c Release --no-build
           --collect:"XPlat Code Coverage"
@@ -250,7 +234,7 @@ jobs:
 
       - name: Verify zero skipped tests in results.trx
         id: trx_summary
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -265,10 +249,11 @@ jobs:
             throw "Release test gate failed: total=$total passed=$passed failed=$failed skipped=$skipped"
           }
           "test_summary=$passed/$total passed ($skipped skipped)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "test_total=$total" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Summarize code coverage (report only)
         id: coverage_summary
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -282,15 +267,15 @@ jobs:
           "coverage_summary=$($solLine.Trim())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Upload release test results and coverage
-        if: always() && github.event_name == 'push'
+        if: always() && (github.event_name == 'push' || inputs.dry_run_check_all_releases != true)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-test-results
+          name: ${{ github.event_name == 'push' && 'release-test-results' || 'dry-run-test-results' }}
           path: TestResults
           retention-days: 14
 
       - name: Run FaceEval accuracy floor gate
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -304,11 +289,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "FaceEval accuracy floor gate failed." }
 
       - name: Package and smoke-test extracted release zip
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = '${{ github.ref_name }}'.TrimStart('v')
+          $version = '${{ steps.version_check.outputs.version }}'.Trim()
           dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64 -p:Version=$version
           if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE." }
 
@@ -361,7 +346,7 @@ jobs:
           }
 
       - name: Clean-profile UI Automation check (extracted release zip)
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -381,28 +366,61 @@ jobs:
         with:
           subject-path: 'MediaPlayer-*-win-x64.zip'
 
-      - name: Create draft release, verify downloaded zip, and publish
-        if: github.event_name == 'push'
+      - name: Generate and validate final release notes
+        if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = '${{ github.ref_name }}'.TrimStart('v')
-          $ciRunUrl = "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          $version = '${{ steps.version_check.outputs.version }}'.Trim()
+          $expectedUtcDate = '${{ steps.version_check.outputs.expected_utc_date }}'.Trim()
+          $targetSha = '${{ steps.target.outputs.sha }}'.Trim()
           $mainCiRunUrl = '${{ steps.push_gate.outputs.main_ci_run_url }}'.Trim()
-          if ([string]::IsNullOrWhiteSpace($mainCiRunUrl)) {
-            throw "Missing verified main CI push run URL; refusing to publish release."
+          $mainCiRunId = '${{ steps.push_gate.outputs.main_ci_run_id }}'.Trim()
+          $relTotal = [int]'${{ steps.trx_summary.outputs.test_total }}'
+          if ([string]::IsNullOrWhiteSpace($mainCiRunUrl) -or [string]::IsNullOrWhiteSpace($mainCiRunId)) {
+            throw "Missing verified CI run URL/ID; refusing to publish release."
           }
 
-          $allRuns = gh api "repos/${{ github.repository }}/actions/runs?head_sha=${{ github.sha }}&per_page=100" | ConvertFrom-Json
+          $ciResultsDir = 'artifacts/ci-test-results'
+          if (Test-Path $ciResultsDir) { Remove-Item $ciResultsDir -Recurse -Force }
+          gh run download $mainCiRunId --name test-results --dir $ciResultsDir
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download test-results artifact from CI run $mainCiRunId (exit $LASTEXITCODE)." }
+          $ciTrxFile = Get-ChildItem -Path $ciResultsDir -Filter 'results.trx' -Recurse -File | Select-Object -First 1
+          if (-not $ciTrxFile) {
+            throw "No results.trx found in downloaded test-results artifact from CI run $mainCiRunId."
+          }
+          [xml]$ciTrx = Get-Content -LiteralPath $ciTrxFile.FullName
+          $ciCounters = $ciTrx.TestRun.ResultSummary.Counters
+          $ciTotal = [int]$ciCounters.total
+          $ciPassed = [int]$ciCounters.passed
+          $ciFailed = [int]$ciCounters.failed
+          $ciSkipped = $ciTotal - $ciPassed - $ciFailed
+          if ($ciTotal -le 0 -or $ciFailed -ne 0 -or $ciSkipped -ne 0) {
+            throw "CI run $mainCiRunId test results gate failed: total=$ciTotal passed=$ciPassed failed=$ciFailed skipped=$ciSkipped"
+          }
+          if ($ciTotal -ne $relTotal) {
+            throw "Test count mismatch between verified CI run $mainCiRunId ($ciTotal) and release build ($relTotal)."
+          }
+          $ciTestSummary = "$ciPassed/$ciTotal passed ($ciSkipped skipped)"
+
+          $ciCovLines = pwsh tools/Write-CoverageSummary.ps1 -ResultsDirectory $ciResultsDir
+          if ($LASTEXITCODE -ne 0) { throw "Write-CoverageSummary.ps1 failed on CI run $mainCiRunId results (exit $LASTEXITCODE)." }
+          $ciCoverageSummary = [string]($ciCovLines | Where-Object { $_ -like 'Coverage summary (solution):*' } | Select-Object -First 1)
+          if ([string]::IsNullOrWhiteSpace($ciCoverageSummary)) {
+            throw "Missing CI coverage summary line from run $mainCiRunId; refusing to publish release notes with a missing figure."
+          }
+          $ciCoverageSummary = $ciCoverageSummary.Trim()
+
+          $allRuns = gh api "repos/${{ github.repository }}/actions/runs?head_sha=$targetSha&per_page=100" | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { throw "gh api actions/runs exited with $LASTEXITCODE." }
           $mutRun = $allRuns.workflow_runs |
             Where-Object { $_.path -eq '.github/workflows/mutation.yml' -and $_.status -eq 'completed' -and $_.conclusion -eq 'success' } |
             Sort-Object -Property @{ Expression = { [int64]$_.id }; Descending = $true } |
             Select-Object -First 1
           if (-not $mutRun) {
-            throw "No completed successful Mutation testing run found on tagged commit ${{ github.sha }}; dispatch mutation.yml on this commit before tagging."
+            throw "No completed successful Mutation testing run found on commit $targetSha; dispatch mutation.yml on this commit before running release/dry-run."
           }
           $mutDir = 'artifacts/mutation-release'
           if (Test-Path $mutDir) { Remove-Item $mutDir -Recurse -Force }
@@ -413,25 +431,123 @@ jobs:
             throw "Format-MutationReleaseSummary.ps1 failed or returned empty summary (exit $LASTEXITCODE)."
           }
 
-          $testSummary = '${{ steps.trx_summary.outputs.test_summary }}'.Trim()
-          $coverageSummary = '${{ steps.coverage_summary.outputs.coverage_summary }}'.Trim()
-          if ([string]::IsNullOrWhiteSpace($testSummary) -or [string]::IsNullOrWhiteSpace($coverageSummary)) {
-            throw "Missing required test or coverage summary; refusing to publish release notes with a missing figure."
-          }
-          pwsh tools/Get-ReleaseNotes.ps1 -Version $version -CiRunUrl $ciRunUrl -MainCiRunUrl $mainCiRunUrl -UiaVerifiedInRelease -UiaLogPath artifacts/uia-release.log -TestSummary $testSummary -CoverageSummary $coverageSummary -MutationSummary $mutationSummary -OutFile release-notes.md
+          pwsh tools/Get-ReleaseNotes.ps1 `
+            -Version $version `
+            -ExpectedUtcDate $expectedUtcDate `
+            -TargetCommitSha $targetSha `
+            -MainCiRunUrl $mainCiRunUrl `
+            -UiaVerifiedInRelease `
+            -UiaLogPath artifacts/uia-release.log `
+            -TestSummary $ciTestSummary `
+            -CoverageSummary $ciCoverageSummary `
+            -MutationSummary $mutationSummary `
+            -OutFile release-notes.md
           if ($LASTEXITCODE -ne 0) { throw "Get-ReleaseNotes.ps1 exited with $LASTEXITCODE." }
-          pwsh tools/Test-ReleaseNotesText.ps1 -Path release-notes.md -Repository '${{ github.repository }}' -CurrentRunId '${{ github.run_id }}' -CheckCitedRuns
+
+          $notesBytes = (Get-Item -LiteralPath 'release-notes.md').Length
+          $notesHash = (Get-FileHash -LiteralPath 'release-notes.md' -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "RELEASE_NOTES_SHA256=$notesHash bytes=$notesBytes version=$version sha=$targetSha"
+
+          if ('${{ github.event_name }}' -eq 'workflow_dispatch') {
+            $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
+            if ('${{ inputs.dry_run_inject_control_char }}' -eq 'true') {
+              Write-Host "DRY_RUN_INJECT_CONTROL_CHAR=True"
+              [System.IO.File]::AppendAllText((Join-Path $PWD 'release-notes.md'), "Injected control character: " + [char]0x0B + "1.8.0`n", $utf8NoBom)
+            }
+            $citedId = '${{ inputs.dry_run_cited_run_id }}'.Trim()
+            if (-not [string]::IsNullOrWhiteSpace($citedId)) {
+              Write-Host "DRY_RUN_APPEND_CITED_RUN_ID=$citedId"
+              [System.IO.File]::AppendAllText((Join-Path $PWD 'release-notes.md'), "Cited run: https://github.com/${{ github.repository }}/actions/runs/$citedId`n", $utf8NoBom)
+            }
+          }
+
+          pwsh tools/Test-ReleaseNotesText.ps1 -Path release-notes.md -Repository '${{ github.repository }}' -CheckCitedRuns
           if ($LASTEXITCODE -ne 0) { throw "Test-ReleaseNotesText.ps1 rejected release-notes.md (exit $LASTEXITCODE); refusing to publish." }
-          & pwsh -NoProfile -File tools/Invoke-DraftReleaseVerifyAndPublish.ps1 `
-            -Repository '${{ github.repository }}' `
-            -TagName '${{ github.ref_name }}' `
-            -TargetCommitish '${{ github.sha }}' `
-            -Title "Media Player $version" `
-            -NotesFile release-notes.md `
-            -ZipPath "MediaPlayer-$version-win-x64.zip" `
-            -ChecksumsPath 'SHA256SUMS.txt'
+
+      - name: Upload generated release notes
+        if: always() && (github.event_name == 'push' || inputs.dry_run_check_all_releases != true)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.event_name == 'push' && 'release-notes' || 'dry-run-release-notes' }}
+          path: release-notes.md
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Create draft release, verify downloaded zip, and publish
+        if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '${{ steps.version_check.outputs.version }}'.Trim()
+          $targetSha = '${{ steps.target.outputs.sha }}'.Trim()
+          if ('${{ github.event_name }}' -eq 'push') {
+            & pwsh -NoProfile -File tools/Invoke-DraftReleaseVerifyAndPublish.ps1 `
+              -Repository '${{ github.repository }}' `
+              -TagName '${{ github.ref_name }}' `
+              -TargetCommitish '${{ github.sha }}' `
+              -Title "Media Player $version" `
+              -NotesFile release-notes.md `
+              -ZipPath "MediaPlayer-$version-win-x64.zip" `
+              -ChecksumsPath 'SHA256SUMS.txt'
+          } else {
+            $invokeArgs = @(
+              '-Repository', '${{ github.repository }}',
+              '-TagName', 'dry-run-${{ github.run_id }}',
+              '-TargetCommitish', $targetSha,
+              '-Title', "Dry Run ${{ github.run_id }} (Media Player $version)",
+              '-NotesFile', 'release-notes.md',
+              '-ZipPath', "MediaPlayer-$version-win-x64.zip",
+              '-ChecksumsPath', 'SHA256SUMS.txt',
+              '-DryRun'
+            )
+            if ('${{ inputs.dry_run_corrupt_zip }}' -eq 'true') {
+              $invokeArgs += '-CorruptUpload'
+            }
+            & pwsh -NoProfile -File tools/Invoke-DraftReleaseVerifyAndPublish.ps1 @invokeArgs
+          }
           if ($LASTEXITCODE -ne 0) {
             throw "Draft release verification/publish failed with exit code $LASTEXITCODE."
+          }
+
+      - name: Verify no dry-run draft remains (dry run)
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.dry_run_check_all_releases != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dryTag = 'dry-run-${{ github.run_id }}'
+          $rawPages = & gh api "repos/${{ github.repository }}/releases?per_page=100" --paginate --slurp 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to list releases for dry-run cleanup verification: $rawPages"
+          }
+          $pages = (($rawPages | Out-String) | ConvertFrom-Json)
+          $leftover = @()
+          foreach ($page in @($pages)) {
+            foreach ($rel in @($page)) {
+              if ($null -ne $rel -and [string]$rel.tag_name -eq $dryTag) {
+                $leftover += $rel
+              }
+            }
+          }
+          if ($leftover.Count -gt 0) {
+            $ids = ($leftover | ForEach-Object { [string]$_.id }) -join ', '
+            throw "Dry-run draft release(s) still remain for '$dryTag': ids=$ids"
+          }
+          Write-Host "DRY_RUN_DRAFT_CLEANUP_VERIFIED=True run_id=${{ github.run_id }}"
+
+      - name: Verify every published release body (dry run)
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run_check_all_releases == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & pwsh tools/Test-AllPublishedReleaseNotes.ps1 -Repository '${{ github.repository }}' -MinExpectedCount 21
+          if ($LASTEXITCODE -ne 0) {
+            throw "Published release notes validation failed (exit $LASTEXITCODE)."
           }
 
       - name: Verify every published release body (post-publish)
@@ -441,7 +557,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & pwsh -NoProfile -File tools/Test-AllPublishedReleaseNotes.ps1 -Repository '${{ github.repository }}' -MinExpectedCount 19
+          & pwsh -NoProfile -File tools/Test-AllPublishedReleaseNotes.ps1 -Repository '${{ github.repository }}' -MinExpectedCount 21
           if ($LASTEXITCODE -ne 0) {
             throw "Post-publish all-releases notes validation failed (exit $LASTEXITCODE)."
           }

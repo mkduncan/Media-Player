@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- **Release dry-run fidelity and cleanup (`.github/workflows/release.yml`, `tools/Invoke-DraftReleaseVerifyAndPublish.ps1`, `tools/Get-ReleaseNotes.ps1`, `tools/Test-ReleasePushGate.ps1`):** Release dry runs now build and verify the real `win-x64` release zip and deterministic final release notes (omitting the per-run release workflow URL so dry-run notes match published notes byte-for-byte, enforcing the `CHANGELOG.md` UTC date, and checking cited runs with `Test-ReleaseNotesText.ps1 -CheckCitedRuns`), verify the draft release body matches `-NotesFile` byte-for-byte, and delete the temporary draft release pass or fail (verified afterwards via the Releases API).
+
 ## [1.12.0] - 2026-12-20
 
 Feature and hardening release adding a persistent setting to show or hide seek-bar bookmark ticks (verified visible without hovering at `>= 3.0:1` contrast via live UI Automation across a restart) and killing surviving and uncovered mutants across the 12 core non-UI source files (reaching `94.25%` killed in two `6/6` runs on `e54f6fa`). Adds no dependencies.
