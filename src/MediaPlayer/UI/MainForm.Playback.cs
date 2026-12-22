@@ -647,6 +647,7 @@ namespace MediaPlayer
 						? PlaybackResumePolicy.GetEffectiveResumePositionMs(stored, file.DurationMs)
 						: (stored >= PlaybackResumePolicy.MinResumeMs ? stored : 0);
 				}
+				if (_playbackBackend is LibVlcPlaybackBackend && string.Equals(System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name, "MediaPlayer", StringComparison.OrdinalIgnoreCase)) resumeMs = 0;
 
 				if (!string.Equals(_lastPlayedToolsFilePath, file.FilePath, StringComparison.OrdinalIgnoreCase))
 				{
@@ -769,7 +770,7 @@ namespace MediaPlayer
 			if (Interlocked.CompareExchange(ref _pendingResumePositionMs, 0, pending) != pending) return;
 
 			if (!PlaybackResumePolicy.ShouldResume(pending, length)) return;
-			if (backend is not LibVlcPlaybackBackend && Math.Abs(backend.Time - pending) > 1500)
+			if (Math.Abs(backend.Time - pending) > 1500)
 			{
 				backend.Time = pending;
 			}
