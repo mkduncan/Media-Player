@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Runs published baseline release zips (v1.10.0, v1.11.0, v1.12.0) through the real UI
+    Runs published baseline release zips (v1.10.0, v1.11.0, v1.12.0, v1.12.1) through the real UI
     to save settings, bookmarks, and resume positions, then opens that exact profile in
     the new build and verifies every setting, bookmark, and resume position survives.
 #>
@@ -9,7 +9,7 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$NewExePath,
     [string]$Repository = 'mkduncan/Media-Player',
-    [string[]]$BaselineTags = @('v1.10.0', 'v1.11.0', 'v1.12.0'),
+    [string[]]$BaselineTags = @('v1.10.0', 'v1.11.0', 'v1.12.0', 'v1.12.1'),
     [string]$LogFile = ''
 )
 
@@ -243,7 +243,7 @@ function Wait-AppReady {
                 return $hwnd
             }
         }
-        Start-Sleep -Milliseconds 150
+        Start-Sleep -Milliseconds 50
     }
     throw "Timed out waiting for MainForm ready count >= $MinReadyCount in $ProfileDir."
 }
@@ -380,13 +380,37 @@ function Add-BookmarkViaUi {
     return $sec
 }
 
+function Get-SeekBarValue {
+    param([System.Windows.Automation.AutomationElement]$MainEl, [string]$Label = '')
+    $seekEl = Find-NamedControl -MainEl $MainEl -Name 'Seek' -ControlType ([System.Windows.Automation.ControlType]::Slider)
+    if (-not $seekEl) { throw "[$Label] Could not find 'Seek' slider to read ValuePattern." }
+    $vpObj = $null
+    if (-not $seekEl.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vpObj)) {
+        $supported = ($seekEl.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) -join ','
+        throw "[$Label] 'Seek' slider does not expose ValuePattern (supported: $supported)."
+    }
+    $raw = [string]([System.Windows.Automation.ValuePattern]$vpObj).Current.Value
+    $parsed = 0.0
+    if (-not [double]::TryParse($raw, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed) -or
+        [double]::IsNaN($parsed) -or [double]::IsInfinity($parsed)) {
+        throw "[$Label] 'Seek' slider ValuePattern returned empty or non-numeric value '$raw'."
+    }
+    return $parsed
+}
+
 function Ensure-Paused {
-    param([IntPtr]$Hwnd, [System.Windows.Automation.AutomationElement]$MainEl)
-    for ($attempt = 1; $attempt -le 2; $attempt++) {
+    param([IntPtr]$Hwnd, [System.Windows.Automation.AutomationElement]$MainEl, [string]$Label = '')
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
         $t0 = (Get-ElapsedAndDuration -MainEl $MainEl).Elapsed
-        Start-Sleep -Milliseconds 500
+        $rv0 = Get-SeekBarValue -MainEl $MainEl -Label $Label
+        $playBtn0 = Find-NamedControl -MainEl $MainEl -Name 'Play' -ControlType ([System.Windows.Automation.ControlType]::Button)
+        Start-Sleep -Milliseconds 600
         $t1 = (Get-ElapsedAndDuration -MainEl $MainEl).Elapsed
-        if ($t1 -eq $t0) { return $t1 }
+        $rv1 = Get-SeekBarValue -MainEl $MainEl -Label $Label
+        $playBtn1 = Find-NamedControl -MainEl $MainEl -Name 'Play' -ControlType ([System.Windows.Automation.ControlType]::Button)
+        if ($t1 -eq $t0 -and $null -ne $rv0 -and $null -ne $rv1 -and $rv0 -eq $rv1 -and $playBtn0 -and $playBtn1) {
+            return $t1
+        }
         $stopBtn = Find-NamedControl -MainEl $MainEl -Name 'Stop' -ControlType ([System.Windows.Automation.ControlType]::Button)
         if ($stopBtn) {
             [void][UpgradeUiaHelper]::SetForegroundWindow($Hwnd)
@@ -395,9 +419,18 @@ function Ensure-Paused {
         }
         [void][UpgradeUiaHelper]::SetForegroundWindow($Hwnd)
         [UpgradeUiaHelper]::SendCtrlKey(0x50) # Ctrl+P -> pause
-        Start-Sleep -Milliseconds 300
+        Start-Sleep -Milliseconds 350
     }
-    return (Get-ElapsedAndDuration -MainEl $MainEl).Elapsed
+    $tFinal0 = (Get-ElapsedAndDuration -MainEl $MainEl).Elapsed
+    $rvFinal0 = Get-SeekBarValue -MainEl $MainEl -Label $Label
+    Start-Sleep -Milliseconds 600
+    $tFinal1 = (Get-ElapsedAndDuration -MainEl $MainEl).Elapsed
+    $rvFinal1 = Get-SeekBarValue -MainEl $MainEl -Label $Label
+    $playFinal = Find-NamedControl -MainEl $MainEl -Name 'Play' -ControlType ([System.Windows.Automation.ControlType]::Button)
+    if ($tFinal1 -ne $tFinal0 -or $null -eq $rvFinal0 -or $null -eq $rvFinal1 -or $rvFinal0 -ne $rvFinal1 -or -not $playFinal) {
+        throw "[$Label] Could not confirm paused state (elapsed ${tFinal0}s -> ${tFinal1}s, seekVal $rvFinal0 -> $rvFinal1, playButton=$([bool]$playFinal))."
+    }
+    return $tFinal1
 }
 
 function Read-PlaylistDbState {
@@ -555,8 +588,8 @@ try {
         }
         if (-not $mutedOk) { throw "[$tag] M key did not toggle Mute -> Unmute." }
 
-        # On v1.12.0, toggle Show Seek Bar Bookmark Ticks OFF via keyboard.
-        if ($tag -eq 'v1.12.0') {
+        # On v1.12.0 and v1.12.1, toggle Show Seek Bar Bookmark Ticks OFF via keyboard.
+        if ($tag -in @('v1.12.0', 'v1.12.1')) {
             $tickElOld = Open-ShowTicksMenuItem -Hwnd $hwndOld -PidVal $pOld.Id -MainEl $mainOld -Label $tag
             $tpOld = $tickElOld.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
             if ($tpOld.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
@@ -589,7 +622,7 @@ try {
             if ($curEl -ge ($bm1Sec + 4) -and $curEl -ge 6) { break }
             Start-Sleep -Milliseconds 150
         }
-        $pausedSec = Ensure-Paused -Hwnd $hwndOld -MainEl $mainOld
+        $pausedSec = Ensure-Paused -Hwnd $hwndOld -MainEl $mainOld -Label $tag
         if ($pausedSec -lt 6 -or $pausedSec -gt 18) {
             throw "[$tag] Expected paused elapsed in 6..18s before bookmark 2, got ${pausedSec}s."
         }
@@ -600,8 +633,8 @@ try {
         if ([int]$oldSettings.VolumePercent -ne 45 -or $oldSettings.IsMuted -ne $true -or [int]$oldSettings.ShuffleMode -eq 0 -or [int]$oldSettings.LoopMode -eq 0) {
             throw "[$tag] Old settings mismatch: vol=$($oldSettings.VolumePercent) muted=$($oldSettings.IsMuted) shuffle=$($oldSettings.ShuffleMode) loop=$($oldSettings.LoopMode)"
         }
-        if ($tag -eq 'v1.12.0' -and $oldSettings.ShowSeekBarBookmarkTicks -ne $false) {
-            throw "[$tag] Expected old v1.12.0 ShowSeekBarBookmarkTicks=false, got $($oldSettings.ShowSeekBarBookmarkTicks)."
+        if ($tag -in @('v1.12.0', 'v1.12.1') -and $oldSettings.ShowSeekBarBookmarkTicks -ne $false) {
+            throw "[$tag] Expected old $tag ShowSeekBarBookmarkTicks=false, got $($oldSettings.ShowSeekBarBookmarkTicks)."
         }
         $oldShuffle = [int]$oldSettings.ShuffleMode
         $oldLoop = [int]$oldSettings.LoopMode
@@ -625,18 +658,28 @@ try {
         $hwndNew = Wait-AppReady -Proc $pNew -ProfileDir $profileDir -MinReadyCount 2 -TimeoutSeconds 60
         $mainNew = [System.Windows.Automation.AutomationElement]::FromHandle($hwndNew)
 
+        # Record the VERY FIRST non-zero position shown after upgrade and require it within 1.0s of the saved resume position.
         $resDl = [DateTime]::UtcNow.AddSeconds(20)
-        $resOk = $false
-        $resActual = -1
+        $firstShownSec = -1
         while ([DateTime]::UtcNow -lt $resDl) {
-            $resActual = (Get-ElapsedAndDuration -MainEl $mainNew).Elapsed
-            if ($resActual -ge 5 -and [Math]::Abs($resActual - $oldResumeSec) -le 4) { $resOk = $true; break }
-            Start-Sleep -Milliseconds 150
+            $curPos = (Get-ElapsedAndDuration -MainEl $mainNew).Elapsed
+            if ($curPos -gt 0) {
+                $firstShownSec = $curPos
+                break
+            }
+            Start-Sleep -Milliseconds 50
         }
-        if (-not $resOk) {
-            throw "[$tag] New build did not resume near ${oldResumeSec}s within 20s (last=${resActual}s)."
+        if ($firstShownSec -le 0) {
+            throw "[$tag] New build did not display any non-zero playback position within 20s (saved=${oldResumeSec}s)."
         }
-        [void](Ensure-Paused -Hwnd $hwndNew -MainEl $mainNew)
+        $savedSecExact = $oldResumeMs / 1000.0
+        $resumeDelta = [Math]::Abs($firstShownSec - $savedSecExact)
+        $inv = [System.Globalization.CultureInfo]::InvariantCulture
+        Write-UpgLog "[$tag] First shown position after upgrade: ${firstShownSec}s (saved=$($savedSecExact.ToString('F3', $inv))s, delta=$($resumeDelta.ToString('F3', $inv))s)"
+        if ($resumeDelta -gt 1.0) {
+            throw "[$tag] First shown position after upgrade (${firstShownSec}s) differed from saved resume position ($($savedSecExact.ToString('F3', $inv))s) by $($resumeDelta.ToString('F3', $inv))s (> 1.0s)."
+        }
+        [void](Ensure-Paused -Hwnd $hwndNew -MainEl $mainNew -Label "$tag-new")
 
         # Verify Seek HelpText exposes the nearest saved bookmark at the resumed position (bm2).
         $seekNew = Find-NamedControl -MainEl $mainNew -Name 'Seek' -ControlType ([System.Windows.Automation.ControlType]::Slider)
@@ -731,8 +774,8 @@ try {
         }
         if (-not $h2Ok) { throw "[$tag] Seek HelpText after F2 missing '$bm2Name': '$lastH2'." }
 
-        # On v1.12.0, confirm Show Seek Bar Bookmark Ticks stayed Off.
-        if ($tag -eq 'v1.12.0') {
+        # On v1.12.0 and v1.12.1, confirm Show Seek Bar Bookmark Ticks stayed Off.
+        if ($tag -in @('v1.12.0', 'v1.12.1')) {
             $tickElNew = Open-ShowTicksMenuItem -Hwnd $hwndNew -PidVal $pNew.Id -MainEl $mainNew -Label "$tag-new"
             $tpNew = $tickElNew.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
             if ($tpNew.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) {
@@ -747,7 +790,7 @@ try {
         Close-AppCleanly -Proc $pNew -Label "$tag-new"
 
         $newSettings = Get-Content -LiteralPath (Join-Path $profileDir 'settings.json') -Raw | ConvertFrom-Json
-        $expectedTicks = ($tag -ne 'v1.12.0')
+        $expectedTicks = ($tag -notin @('v1.12.0', 'v1.12.1'))
         if ([int]$newSettings.SettingsVersion -ne 11 -or
             [int]$newSettings.VolumePercent -ne 45 -or
             $newSettings.IsMuted -ne $true -or
