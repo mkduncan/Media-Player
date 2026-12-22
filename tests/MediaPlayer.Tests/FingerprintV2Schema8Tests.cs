@@ -257,11 +257,11 @@ namespace MediaPlayer.Tests
 					bPath.Value = $"fingerprint:{parkedV1}"; bName.Value = "Parked Mark"; bPos.Value = 22_000L; bFp.Value = parkedV1!; insBm.ExecuteNonQuery();
 				}
 
-				// Opening under schema 8 preserves EVERY bookmark and playback position intact
+				// Opening under schema 9 preserves EVERY bookmark and playback position intact
 				using (var db = new PlaylistDatabase(dbPath))
 				{
-					Assert.Equal(8, PlaylistDatabase.CurrentSchemaVersion);
-					Assert.Equal(8, db.GetSchemaVersion());
+					Assert.Equal(9, PlaylistDatabase.CurrentSchemaVersion);
+					Assert.Equal(9, db.GetSchemaVersion());
 					Assert.Equal(2, (await db.GetBookmarksAsync(unmovedFile)).Count);
 					Assert.Single(await db.GetBookmarksAsync(oldMovedFile));
 					Assert.Single(await db.GetBookmarksAsync(copySrcFile));

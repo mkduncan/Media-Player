@@ -148,8 +148,8 @@ namespace MediaPlayer.Tests
 				}
 
 				using var db = new PlaylistDatabase(dbPath);
-				Assert.Equal(8, PlaylistDatabase.CurrentSchemaVersion);
-				Assert.Equal(8, db.GetSchemaVersion());
+				Assert.Equal(9, PlaylistDatabase.CurrentSchemaVersion);
+				Assert.Equal(9, db.GetSchemaVersion());
 				Assert.Equal(45_000L, await db.GetPlaybackPositionAsync(@"C:\v\legacy.mkv"));
 				var legacyMarks = await db.GetBookmarksAsync(@"C:\v\legacy.mkv");
 				Assert.Single(legacyMarks);

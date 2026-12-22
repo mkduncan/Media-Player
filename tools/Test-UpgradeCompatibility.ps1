@@ -801,8 +801,8 @@ try {
         }
 
         $newDb = Read-PlaylistDbState -DbPath (Join-Path $profileDir 'playlist.db')
-        if ([int]$newDb.user_version -ne 8) {
-            throw "[$tag] Expected upgraded playlist.db user_version=8, got $($newDb.user_version)."
+        if ([int]$newDb.user_version -ne 9) {
+            throw "[$tag] Expected upgraded playlist.db user_version=9, got $($newDb.user_version)."
         }
         $newBms = $newDb.bookmarks
         if ($newBms.Count -ne 2 -or

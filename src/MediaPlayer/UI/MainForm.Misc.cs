@@ -158,10 +158,14 @@ namespace MediaPlayer
 		{
 			_lastKnownPositionMs = 0;
 			_activeFileBookmarks.Clear();
+			_activeTrackPreference = null;
+			_hasActiveTrackPreferenceChanges = false;
+			ClearPendingTrackPreferences();
 			_seekBar?.SetBookmarkMarkers(null, 0);
 			if (_playlistDatabase == null) return 0;
 			int cleared = await _playlistDatabase.ClearAllPlaybackPositionsAsync().ConfigureAwait(true);
 			await _playlistDatabase.ClearAllBookmarksAsync().ConfigureAwait(true);
+			await _playlistDatabase.ClearAllTrackPreferencesAsync().ConfigureAwait(true);
 			return cleared;
 		}
 
@@ -287,6 +291,7 @@ namespace MediaPlayer
 				{
 					await _playlistDatabase.ClearAllPlaybackPositionsAsync().ConfigureAwait(false);
 					await _playlistDatabase.ClearAllBookmarksAsync().ConfigureAwait(false);
+					await _playlistDatabase.ClearAllTrackPreferencesAsync().ConfigureAwait(false);
 				}
 
 				var after = await GetCacheUsageAsync(ct).ConfigureAwait(false);
@@ -294,6 +299,9 @@ namespace MediaPlayer
 				var summary = UiStrings.Format("Cache_DeletedAll", VideoFileInfo.FormatFileSize(freedBytes));
 				UiHelpers.SafeInvoke(this, () =>
 				{
+					_activeTrackPreference = null;
+					_hasActiveTrackPreferenceChanges = false;
+					ClearPendingTrackPreferences();
 					SetStatus(summary);
 					if (failed == 0)
 					{

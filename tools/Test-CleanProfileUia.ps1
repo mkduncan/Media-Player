@@ -2865,12 +2865,12 @@ try {
     }
 
     $userVer = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('PRAGMA user_version').fetchone()[0])")
-    if ($userVer -ne 8) {
-        throw "Expected playlist.db user_version == 8, got $userVer."
+    if ($userVer -ne 9) {
+        throw "Expected playlist.db user_version == 9, got $userVer."
     }
-    $posTableExists = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM sqlite_master WHERE type=? AND name IN (?, ?)', ('table', 'PlaybackPositions', 'Bookmarks')).fetchone()[0])")
-    if ($posTableExists -ne 2) {
-        throw "Expected PlaybackPositions and Bookmarks tables in playlist.db (found $posTableExists)."
+    $posTableExists = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM sqlite_master WHERE type=? AND name IN (?, ?, ?)', ('table', 'PlaybackPositions', 'Bookmarks', 'MediaTrackPreferences')).fetchone()[0])")
+    if ($posTableExists -ne 3) {
+        throw "Expected PlaybackPositions, Bookmarks, and MediaTrackPreferences tables in playlist.db (found $posTableExists)."
     }
 
     $s1Settings = Get-Content -Path $s1SettingsPath -Encoding UTF8 | ConvertFrom-Json
