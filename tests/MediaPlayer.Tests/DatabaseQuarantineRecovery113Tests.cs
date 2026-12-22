@@ -1381,7 +1381,7 @@ namespace MediaPlayer.Tests
 						using var rTxn = readerConn.BeginTransaction();
 						using (var sel = new SqliteCommand("SELECT COUNT(*) FROM T;", readerConn, rTxn)) { _ = sel.ExecuteScalar(); }
 						rReady.Set();
-						await Task.Delay(70).ConfigureAwait(false);
+						await Task.Delay(180).ConfigureAwait(false);
 					});
 					rReady.Wait();
 					using (var ins = new SqliteCommand("INSERT INTO T VALUES (2);", conn)) { ins.ExecuteNonQuery(); }
@@ -1422,6 +1422,59 @@ namespace MediaPlayer.Tests
 
 			var ex = Record.Exception(() => PlaylistDatabase.SafeDisposeStep(() => throw new InvalidOperationException("expected")));
 			Assert.Null(ex);
+		}
+
+		[Fact]
+		public async Task ImportBookmarks_ExistingV2Fingerprint_IsNotOverwrittenByDuplicateImport()
+		{
+			var dir = CreateTempDir("dbrec_imp_v2");
+			try
+			{
+				var clipPath = Path.Combine(dir, "clip.mkv");
+				var bytes = new byte[4096];
+				for (int i = 0; i < bytes.Length; i++) bytes[i] = unchecked((byte)((i * 37) + 1));
+				File.WriteAllBytes(clipPath, bytes);
+				var (localCurrent, _) = ContentFingerprintHelper.ComputeFingerprintsForFile(clipPath);
+				Assert.NotNull(localCurrent);
+				Assert.StartsWith("v2:", localCurrent, StringComparison.Ordinal);
+
+				var dbPath = Path.Combine(dir, "playlist.db");
+				using var db = new PlaylistDatabase(dbPath);
+				var added = await db.AddBookmarkAsync(clipPath, "Scene A", 12_000, localCurrent);
+				Assert.NotNull(added);
+
+				// Set a distinct v2 fingerprint directly so any unintended backfill overwrite is detectable.
+				const string existingFp = "v2:custom-existing";
+				using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder($"Data Source={dbPath}") { Mode = SqliteOpenMode.ReadWrite, Pooling = false }.ConnectionString))
+				{
+					conn.Open();
+					using var upd = new SqliteCommand("UPDATE Bookmarks SET ContentFingerprint = @Fp WHERE Id = @Id;", conn);
+					upd.Parameters.AddWithValue("@Fp", existingFp);
+					upd.Parameters.AddWithValue("@Id", added!.Id);
+					Assert.Equal(1, upd.ExecuteNonQuery());
+				}
+
+				var imported = await db.ImportBookmarksAsync(new[]
+				{
+					new PlaylistDatabase.BookmarkImportItem(
+						clipPath,
+						localCurrent,
+						new[] { new PlaylistBookmarkEntry { Name = "Scene A", PositionMs = 12_000, CreatedUtc = DateTime.UtcNow.ToString("O") } })
+				});
+				Assert.Equal(0, imported);
+
+				using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder($"Data Source={dbPath}") { Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ConnectionString))
+				{
+					conn.Open();
+					using var cmd = new SqliteCommand("SELECT ContentFingerprint FROM Bookmarks WHERE Id = @Id;", conn);
+					cmd.Parameters.AddWithValue("@Id", added!.Id);
+					Assert.Equal(existingFp, Convert.ToString(cmd.ExecuteScalar()));
+				}
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
 		}
 	}
 }

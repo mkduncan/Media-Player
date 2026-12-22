@@ -20,6 +20,7 @@
       "low": 60,
       "break": 0
     },
-    "concurrency": 4
+    "concurrency": 4,
+    "additional-timeout": 20000
   }
 }
