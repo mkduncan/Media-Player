@@ -391,6 +391,63 @@ namespace MediaPlayer.Tests
 			}
 		}
 
+		[Fact]
+		public void CleanProfileUiaScript_SeekBarPauseCheck_FailsOnEmptyValuePatternAndParsesCleanly()
+		{
+			var repoRoot = FindRepoRoot();
+			var uiaScriptPath = Path.Combine(repoRoot, "tools", "Test-CleanProfileUia.ps1");
+			var contrastScriptPath = Path.Combine(repoRoot, "tools", "Measure-SeekBarTickContrast.ps1");
+			Assert.True(File.Exists(uiaScriptPath), $"Missing {uiaScriptPath}");
+			Assert.True(File.Exists(contrastScriptPath), $"Missing {contrastScriptPath}");
+
+			// Parse both scripts with PowerShell AST parser to ensure zero syntax errors.
+			var psi = new ProcessStartInfo("powershell.exe")
+			{
+				UseShellExecute = false,
+				RedirectStandardOutput = true,
+				RedirectStandardError = true,
+				CreateNoWindow = true
+			};
+			psi.ArgumentList.Add("-NoProfile");
+			psi.ArgumentList.Add("-Command");
+			psi.ArgumentList.Add(
+				"$ErrorActionPreference = 'Stop'; " +
+				"foreach ($p in @('" + uiaScriptPath.Replace("'", "''") + "', '" + contrastScriptPath.Replace("'", "''") + "')) { " +
+				"  $tokens = $null; $errs = $null; " +
+				"  [void][System.Management.Automation.Language.Parser]::ParseFile($p, [ref]$tokens, [ref]$errs); " +
+				"  if ($errs -and $errs.Count -gt 0) { throw \"Parse errors in ${p}: $($errs[0].Message)\" } " +
+				"} " +
+				"Write-Host 'AST_OK'");
+			using (var proc = Process.Start(psi)!)
+			{
+				var stdout = proc.StandardOutput.ReadToEnd();
+				var stderr = proc.StandardError.ReadToEnd();
+				proc.WaitForExit();
+				Assert.True(proc.ExitCode == 0 && stdout.Contains("AST_OK", StringComparison.Ordinal),
+					$"PowerShell AST check failed (exit={proc.ExitCode}): {stdout} {stderr}");
+			}
+
+			var text = File.ReadAllText(uiaScriptPath);
+
+			int fnStart = text.IndexOf("function Get-SeekBarRangeValue", StringComparison.Ordinal);
+			Assert.True(fnStart >= 0, "Could not locate Get-SeekBarRangeValue.");
+			int fnEnd = text.IndexOf("function Get-ExpectedBookmarkTickGeometry", fnStart, StringComparison.Ordinal);
+			Assert.True(fnEnd > fnStart, "Could not locate end of Get-SeekBarRangeValue.");
+			var fnBody = text.Substring(fnStart, fnEnd - fnStart);
+			Assert.DoesNotContain("return $null", fnBody, StringComparison.Ordinal);
+			Assert.Contains("throw \"[S4] Could not find 'Seek' slider", fnBody, StringComparison.Ordinal);
+			Assert.Contains("ValuePattern returned empty or non-numeric value", fnBody, StringComparison.Ordinal);
+
+			int pauseStart = text.IndexOf("function Ensure-SessionPaused", StringComparison.Ordinal);
+			Assert.True(pauseStart >= 0, "Could not locate Ensure-SessionPaused.");
+			int pauseEnd = text.IndexOf("Ensure-SessionPaused -MainEl $main4", pauseStart, StringComparison.Ordinal);
+			Assert.True(pauseEnd > pauseStart, "Could not locate end of Ensure-SessionPaused.");
+			var pauseBody = text.Substring(pauseStart, pauseEnd - pauseStart);
+			Assert.DoesNotContain("$null -eq $rv", pauseBody, StringComparison.Ordinal);
+			Assert.Contains("$null -ne $rv0 -and $null -ne $rv1 -and $rv0 -eq $rv1", pauseBody, StringComparison.Ordinal);
+			Assert.Contains("$null -ne $rvFinal0 -and $null -ne $rvFinal1 -and $rvFinal0 -eq $rvFinal1", pauseBody, StringComparison.Ordinal);
+		}
+
 		private static string FindRepoRoot()
 		{
 			var dir = new DirectoryInfo(AppContext.BaseDirectory);

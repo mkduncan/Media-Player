@@ -3584,7 +3584,7 @@ function Set-SeekAtZeroStoppedForAudit {
         $seekCond = New-Object System.Windows.Automation.PropertyCondition(
             [System.Windows.Automation.AutomationElement]::NameProperty, 'Seek')
         $seekEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $seekCond)
-        if (-not $seekEl) { return $null }
+        if (-not $seekEl) { throw "[S4] Could not find 'Seek' slider to read ValuePattern." }
         $vpObj = $null
         if (-not $seekEl.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vpObj)) {
             $pats = ($seekEl.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) -join ','
@@ -3592,10 +3592,11 @@ function Set-SeekAtZeroStoppedForAudit {
         }
         $rawVal = [string]([System.Windows.Automation.ValuePattern]$vpObj).Current.Value
         $parsed = 0.0
-        if ([double]::TryParse($rawVal, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed)) {
-            return $parsed
+        if (-not [double]::TryParse($rawVal, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed) -or
+            [double]::IsNaN($parsed) -or [double]::IsInfinity($parsed)) {
+            throw "[S4] Seek Slider ValuePattern returned empty or non-numeric value '$rawVal'."
         }
-        return $null
+        return $parsed
     }
 
     function Get-ExpectedBookmarkTickGeometry {
@@ -3682,7 +3683,7 @@ function Set-SeekAtZeroStoppedForAudit {
             Start-Sleep -Milliseconds 600
             $t1 = (Get-ElapsedSecondsFromUi -MainEl $MainEl).Elapsed
             $rv1 = Get-SeekBarRangeValue -MainEl $MainEl
-            $rvStable = ($null -eq $rv0 -or $null -eq $rv1 -or $rv0 -eq $rv1)
+            $rvStable = ($null -ne $rv0 -and $null -ne $rv1 -and $rv0 -eq $rv1)
             if ($t1 -eq $t0 -and $rvStable) {
                 return
             }
@@ -3701,7 +3702,7 @@ function Set-SeekAtZeroStoppedForAudit {
         Start-Sleep -Milliseconds 600
         $tFinal1 = (Get-ElapsedSecondsFromUi -MainEl $MainEl).Elapsed
         $rvFinal1 = Get-SeekBarRangeValue -MainEl $MainEl
-        $rvFinalStable = ($null -eq $rvFinal0 -or $null -eq $rvFinal1 -or $rvFinal0 -eq $rvFinal1)
+        $rvFinalStable = ($null -ne $rvFinal0 -and $null -ne $rvFinal1 -and $rvFinal0 -eq $rvFinal1)
         if ($tFinal1 -ne $tFinal0 -or -not $rvFinalStable) {
             throw "[S4] Could not stabilize paused playback for $Context (elapsed ${tFinal0}s -> ${tFinal1}s, seekRange $rvFinal0 -> $rvFinal1)."
         }
