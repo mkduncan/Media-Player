@@ -659,13 +659,13 @@ namespace MediaPlayer
 			return string.IsNullOrEmpty(value) ? null : value;
 		}
 
-		private static int ReadInt32OrZero(SqliteDataReader reader, int ordinal) =>
+		internal static int ReadInt32OrZero(SqliteDataReader reader, int ordinal) =>
 			ordinal < reader.FieldCount && !reader.IsDBNull(ordinal) ? reader.GetInt32(ordinal) : 0;
 
 		private static long ReadInt64OrZero(SqliteDataReader reader, int ordinal) =>
 			reader.IsDBNull(ordinal) ? 0L : reader.GetInt64(ordinal);
 
-		private static float ReadFloatOrZero(SqliteDataReader reader, int ordinal) =>
+		internal static float ReadFloatOrZero(SqliteDataReader reader, int ordinal) =>
 			reader.IsDBNull(ordinal) ? 0f : Convert.ToSingle(reader.GetDouble(ordinal));
 
 		private static float[] ReadEmbeddingOrEmpty(SqliteDataReader reader, int ordinal) =>
@@ -697,7 +697,7 @@ namespace MediaPlayer
 			};
 		}
 
-		private static void SafeDisposeStep(Action action)
+		internal static void SafeDisposeStep(Action action)
 		{
 			try { action(); }
 			catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Database dispose step failed: {ex.Message}"); }

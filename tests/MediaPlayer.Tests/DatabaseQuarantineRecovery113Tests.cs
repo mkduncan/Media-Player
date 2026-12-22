@@ -665,6 +665,7 @@ namespace MediaPlayer.Tests
 				Assert.False(File.Exists(jnlPath));
 
 				var tempDb = Path.Combine(dir, "temp.db");
+				File.WriteAllText(tempDb, "stale-db");
 				foreach (var suffix in new[] { "-wal", "-shm", "-journal" })
 				{
 					File.WriteAllText(tempDb + suffix, "stale");
@@ -1158,6 +1159,269 @@ namespace MediaPlayer.Tests
 			{
 				SafeDeleteDir(dir);
 			}
+		}
+
+		[Fact]
+		public async Task RecoverBookmarksAndPositions_PartialTableHitInWal_DoesNotRunFallbackWithoutWal()
+		{
+			var dir = CreateTempDir("dbrec_wal_partial");
+			try
+			{
+				// Case A: base has position only; WAL deletes position and adds bookmark -> expect (1, 0) for both Attempt 1 and Attempt 3-with-WAL.
+				var seedBmPath = Path.Combine(dir, "seed_bm.db");
+				var baseBmCopy = Path.Combine(dir, "base_bm_only.db");
+				var walBmCopy = Path.Combine(dir, "wal_bm_only.bin");
+				var badHdrBmCopy = Path.Combine(dir, "badhdr_bm_only.db");
+				const string baseDeletedVid = @"C:\media\base_deleted.mkv";
+				const string walBmVid = @"C:\media\wal_only_bm.mkv";
+
+				using (var seed = new PlaylistDatabase(seedBmPath))
+				{
+					await seed.SavePlaybackPositionAsync(baseDeletedVid, 50_000, 120_000);
+					CheckpointAndClose(seedBmPath);
+
+					using var readerConn = new SqliteConnection(new SqliteConnectionStringBuilder($"Data Source={seedBmPath}") { Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ConnectionString);
+					readerConn.Open();
+					using var readerTxn = readerConn.BeginTransaction();
+					using (var c = new SqliteCommand("SELECT COUNT(*) FROM PlaybackPositions;", readerConn, readerTxn)) { _ = c.ExecuteScalar(); }
+
+					using (var writerConn = new SqliteConnection(new SqliteConnectionStringBuilder($"Data Source={seedBmPath}") { Mode = SqliteOpenMode.ReadWrite, Pooling = false }.ConnectionString))
+					{
+						writerConn.Open();
+						using var delCmd = new SqliteCommand("DELETE FROM PlaybackPositions;", writerConn);
+						delCmd.ExecuteNonQuery();
+						using var insCmd = new SqliteCommand("INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (@p, 'wal_only_bm', 12000, '', '');", writerConn);
+						insCmd.Parameters.AddWithValue("@p", walBmVid);
+						insCmd.ExecuteNonQuery();
+					}
+
+					Assert.True(File.Exists(seedBmPath + "-wal"));
+					File.Copy(seedBmPath, baseBmCopy, overwrite: true);
+					File.Copy(seedBmPath + "-wal", walBmCopy, overwrite: true);
+				}
+
+				using (var targetA1 = new PlaylistDatabase(Path.Combine(dir, "target_a1.db")))
+				{
+					var (bm, pos) = targetA1.RecoverBookmarksAndPositionsFromQuarantinedCopy(baseBmCopy, walBmCopy);
+					Assert.Equal((1, 0), (bm, pos));
+					Assert.Equal(0L, await targetA1.GetPlaybackPositionAsync(baseDeletedVid));
+				}
+
+				File.Copy(baseBmCopy, badHdrBmCopy, overwrite: true);
+				CorruptHeaderMagic(badHdrBmCopy, new byte[16]);
+				using (var targetA3 = new PlaylistDatabase(Path.Combine(dir, "target_a3.db")))
+				{
+					var (bm, pos) = targetA3.RecoverBookmarksAndPositionsFromQuarantinedCopy(badHdrBmCopy, walBmCopy);
+					Assert.Equal((1, 0), (bm, pos));
+					Assert.Equal(0L, await targetA3.GetPlaybackPositionAsync(baseDeletedVid));
+				}
+
+				// Case B: base has bookmark only; WAL deletes bookmark and adds position -> expect (0, 1) for both Attempt 1 and Attempt 3-with-WAL.
+				var seedPosPath = Path.Combine(dir, "seed_pos.db");
+				var basePosCopy = Path.Combine(dir, "base_pos_only.db");
+				var walPosCopy = Path.Combine(dir, "wal_pos_only.bin");
+				var badHdrPosCopy = Path.Combine(dir, "badhdr_pos_only.db");
+				const string baseDeletedBmVid = @"C:\media\base_deleted_bm.mkv";
+				const string walPosVid = @"C:\media\wal_only_pos.mkv";
+
+				using (var seed = new PlaylistDatabase(seedPosPath))
+				{
+					Assert.NotNull(await seed.AddBookmarkAsync(baseDeletedBmVid, "base_deleted_bm", 10_000));
+					CheckpointAndClose(seedPosPath);
+
+					using var readerConn = new SqliteConnection(new SqliteConnectionStringBuilder($"Data Source={seedPosPath}") { Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ConnectionString);
+					readerConn.Open();
+					using var readerTxn = readerConn.BeginTransaction();
+					using (var c = new SqliteCommand("SELECT COUNT(*) FROM Bookmarks;", readerConn, readerTxn)) { _ = c.ExecuteScalar(); }
+
+					using (var writerConn = new SqliteConnection(new SqliteConnectionStringBuilder($"Data Source={seedPosPath}") { Mode = SqliteOpenMode.ReadWrite, Pooling = false }.ConnectionString))
+					{
+						writerConn.Open();
+						using var delCmd = new SqliteCommand("DELETE FROM Bookmarks;", writerConn);
+						delCmd.ExecuteNonQuery();
+						using var insCmd = new SqliteCommand("INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint) VALUES (@p, 30000, 90000, '', '');", writerConn);
+						insCmd.Parameters.AddWithValue("@p", walPosVid);
+						insCmd.ExecuteNonQuery();
+					}
+
+					Assert.True(File.Exists(seedPosPath + "-wal"));
+					File.Copy(seedPosPath, basePosCopy, overwrite: true);
+					File.Copy(seedPosPath + "-wal", walPosCopy, overwrite: true);
+				}
+
+				using (var targetB1 = new PlaylistDatabase(Path.Combine(dir, "target_b1.db")))
+				{
+					var (bm, pos) = targetB1.RecoverBookmarksAndPositionsFromQuarantinedCopy(basePosCopy, walPosCopy);
+					Assert.Equal((0, 1), (bm, pos));
+					Assert.Empty(await targetB1.GetBookmarksAsync(baseDeletedBmVid));
+					Assert.Equal(30_000L, await targetB1.GetPlaybackPositionAsync(walPosVid));
+				}
+
+				File.Copy(basePosCopy, badHdrPosCopy, overwrite: true);
+				CorruptHeaderMagic(badHdrPosCopy, new byte[16]);
+				using (var targetB3 = new PlaylistDatabase(Path.Combine(dir, "target_b3.db")))
+				{
+					var (bm, pos) = targetB3.RecoverBookmarksAndPositionsFromQuarantinedCopy(badHdrPosCopy, walPosCopy);
+					Assert.Equal((0, 1), (bm, pos));
+					Assert.Empty(await targetB3.GetBookmarksAsync(baseDeletedBmVid));
+					Assert.Equal(30_000L, await targetB3.GetPlaybackPositionAsync(walPosVid));
+				}
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public void RecoverBookmarksAndPositions_LockedSourceFile_CatchesIoExceptionAndReturnsZero()
+		{
+			var dir = CreateTempDir("dbrec_locked");
+			try
+			{
+				var srcDb = Path.Combine(dir, "locked.db");
+				using (var seed = new PlaylistDatabase(srcDb))
+				{
+					seed.Dispose();
+				}
+
+				using var target = new PlaylistDatabase(Path.Combine(dir, "target.db"));
+				using var exclusiveLock = new FileStream(srcDb, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+				Assert.Equal((0, 0), target.RecoverBookmarksAndPositionsFromQuarantinedCopy(srcDb, null));
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public void RecoverBookmarksAndPositions_ReadOnlySourceFile_CatchesSqliteExceptionAndReturnsZero()
+		{
+			var dir = CreateTempDir("dbrec_readonly");
+			var roDb = Path.Combine(dir, "readonly.db");
+			var beforeDirs = Directory.GetDirectories(Path.GetTempPath(), "mp-dbrec-*")
+				.ToHashSet(StringComparer.OrdinalIgnoreCase);
+			try
+			{
+				using (var seed = new PlaylistDatabase(roDb))
+				{
+					seed.Dispose();
+				}
+				CheckpointAndClose(roDb);
+				File.SetAttributes(roDb, FileAttributes.ReadOnly);
+
+				using var target = new PlaylistDatabase(Path.Combine(dir, "target.db"));
+				Assert.Equal((0, 0), target.RecoverBookmarksAndPositionsFromQuarantinedCopy(roDb, null));
+			}
+			finally
+			{
+				SqliteConnection.ClearAllPools();
+				if (File.Exists(roDb))
+				{
+					try { File.SetAttributes(roDb, FileAttributes.Normal); } catch { }
+				}
+				foreach (var d in Directory.GetDirectories(Path.GetTempPath(), "mp-dbrec-*"))
+				{
+					if (beforeDirs.Contains(d)) continue;
+					try
+					{
+						foreach (var f in Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories))
+						{
+							try { File.SetAttributes(f, FileAttributes.Normal); } catch { }
+						}
+						Directory.Delete(d, recursive: true);
+					}
+					catch { }
+				}
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public async Task CheckpointWalTruncateOrThrow_UncheckpointedWal_BusyRetry_AndTimeoutRestore()
+		{
+			var dir = CreateTempDir("dbrec_ckpt");
+			try
+			{
+				var dbPath = Path.Combine(dir, "wal_ckpt.db");
+				var csb = new SqliteConnectionStringBuilder($"Data Source={dbPath}") { Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false }.ConnectionString;
+				using var conn = new SqliteConnection(csb);
+				conn.Open();
+				using (var jm = new SqliteCommand("PRAGMA journal_mode = WAL;", conn)) { jm.ExecuteNonQuery(); }
+				using (var bt = new SqliteCommand("PRAGMA busy_timeout = 12345;", conn)) { bt.ExecuteNonQuery(); }
+				using (var ct = new SqliteCommand("CREATE TABLE T (x INT);", conn)) { ct.ExecuteNonQuery(); }
+
+				// Restores custom busy_timeout.
+				PlaylistDatabase.CheckpointWalTruncateOrThrow(conn, maxAttempts: 2);
+				using (var readBt = new SqliteCommand("PRAGMA busy_timeout;", conn))
+				{
+					Assert.Equal(12345L, Convert.ToInt64(readBt.ExecuteScalar()));
+				}
+
+				// Uncheckpointed WAL frames (busy=0, log>0, checkpointed==log) succeed and truncate WAL to 0 bytes.
+				using (var readerConn = new SqliteConnection(new SqliteConnectionStringBuilder($"Data Source={dbPath}") { Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ConnectionString))
+				{
+					readerConn.Open();
+					using var rTxn = readerConn.BeginTransaction();
+					using (var sel = new SqliteCommand("SELECT COUNT(*) FROM T;", readerConn, rTxn)) { _ = sel.ExecuteScalar(); }
+					using (var ins = new SqliteCommand("INSERT INTO T VALUES (1);", conn)) { ins.ExecuteNonQuery(); }
+				}
+				Assert.True(new FileInfo(dbPath + "-wal").Length > 0);
+				PlaylistDatabase.CheckpointWalTruncateOrThrow(conn, maxAttempts: 2);
+				Assert.True(!File.Exists(dbPath + "-wal") || new FileInfo(dbPath + "-wal").Length == 0);
+
+				// Brief reader lock forces busy retry + Thread.Sleep(40) then succeeds.
+				using (var rReady = new ManualResetEventSlim(false))
+				{
+					var releaseTask = Task.Run(async () =>
+					{
+						using var readerConn = new SqliteConnection(new SqliteConnectionStringBuilder($"Data Source={dbPath}") { Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ConnectionString);
+						readerConn.Open();
+						using var rTxn = readerConn.BeginTransaction();
+						using (var sel = new SqliteCommand("SELECT COUNT(*) FROM T;", readerConn, rTxn)) { _ = sel.ExecuteScalar(); }
+						rReady.Set();
+						await Task.Delay(70).ConfigureAwait(false);
+					});
+					rReady.Wait();
+					using (var ins = new SqliteCommand("INSERT INTO T VALUES (2);", conn)) { ins.ExecuteNonQuery(); }
+					PlaylistDatabase.CheckpointWalTruncateOrThrow(conn, maxAttempts: 6);
+					await releaseTask;
+				}
+
+				// Continuous reader lock exhausts retries and throws IOException.
+				using (var readerConn = new SqliteConnection(new SqliteConnectionStringBuilder($"Data Source={dbPath}") { Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ConnectionString))
+				{
+					readerConn.Open();
+					using var rTxn = readerConn.BeginTransaction();
+					using (var sel = new SqliteCommand("SELECT COUNT(*) FROM T;", readerConn, rTxn)) { _ = sel.ExecuteScalar(); }
+					using (var ins = new SqliteCommand("INSERT INTO T VALUES (3);", conn)) { ins.ExecuteNonQuery(); }
+
+					Assert.Throws<IOException>(() => PlaylistDatabase.CheckpointWalTruncateOrThrow(conn, maxAttempts: 2));
+				}
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public void PlaylistDatabase_ReaderAndDisposeHelpers_HandleNullOutOfRangeAndExceptions()
+		{
+			using var conn = new SqliteConnection("Data Source=:memory:");
+			conn.Open();
+			using var cmd = new SqliteCommand("SELECT NULL, 42, 3.5;", conn);
+			using var reader = cmd.ExecuteReader();
+			Assert.True(reader.Read());
+			Assert.Equal(0, PlaylistDatabase.ReadInt32OrZero(reader, 0));
+			Assert.Equal(42, PlaylistDatabase.ReadInt32OrZero(reader, 1));
+			Assert.Equal(0, PlaylistDatabase.ReadInt32OrZero(reader, 3));
+			Assert.Equal(0f, PlaylistDatabase.ReadFloatOrZero(reader, 0));
+			Assert.Equal(3.5f, PlaylistDatabase.ReadFloatOrZero(reader, 2));
+
+			var ex = Record.Exception(() => PlaylistDatabase.SafeDisposeStep(() => throw new InvalidOperationException("expected")));
+			Assert.Null(ex);
 		}
 	}
 }
