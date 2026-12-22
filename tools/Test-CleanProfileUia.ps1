@@ -3339,7 +3339,152 @@ function Set-SeekAtZeroStoppedForAudit {
         throw "[S4] Expected settings.json ShowSeekBarBookmarkTicks=true after re-enable, got $($s4SettingsOn.ShowSeekBarBookmarkTicks)."
     }
     $tickContrastStr = ([Math]::Min($tickContrastBefore, $tickContrastAfter)).ToString('F2', [System.Globalization.CultureInfo]::InvariantCulture)
-    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True BOOKMARKS_LIST_UIA_OK=True SCAN_ANNOUNCE_UIA_OK=True SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=$tickContrastStr"
+    # 6) Damaged-profile recovery test: copy s4Profile, overwrite MediaFiles rootpage via Python sqlite3,
+    #    relaunch with no video arg to verify recovery notice and .corrupt.* backup, then relaunch with the
+    #    chaptered clip to verify both bookmarks and the resume position survived the rebuild.
+    $s4CorruptProfile = Join-Path $workRoot 's4-corrupt-recovery'
+    Copy-Item -Path $s4Profile -Destination $s4CorruptProfile -Recurse -Force
+    $s4CorruptLog = Join-Path $s4CorruptProfile 'app.log'
+    if (Test-Path $s4CorruptLog) { Remove-Item -LiteralPath $s4CorruptLog -Force }
+    $s4CorruptDb = Join-Path $s4CorruptProfile 'playlist.db'
+    $corruptPy = @'
+import json, sqlite3, sys
+db_path = sys.argv[1]
+con = sqlite3.connect(db_path)
+try:
+    con.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+    page_size = con.execute("PRAGMA page_size;").fetchone()[0]
+    rows = con.execute("SELECT name, rootpage FROM sqlite_master WHERE rootpage IS NOT NULL;").fetchall()
+    media_page = None
+    other_pages = set()
+    for name, rp in rows:
+        if name.lower() == "mediafiles":
+            media_page = int(rp)
+        else:
+            other_pages.add(int(rp))
+    bm_count = con.execute("SELECT COUNT(*) FROM Bookmarks;").fetchone()[0]
+    pos_count = con.execute("SELECT COUNT(*) FROM PlaybackPositions;").fetchone()[0]
+    media_count = con.execute("SELECT COUNT(*) FROM MediaFiles;").fetchone()[0]
+finally:
+    con.close()
+if media_page is None or media_page <= 1 or media_page in other_pages:
+    raise SystemExit(f"Invalid MediaFiles rootpage={media_page}, other={sorted(other_pages)}")
+if media_count < 1:
+    raise SystemExit(f"Expected >= 1 MediaFiles row before corruption, got {media_count}")
+if bm_count < 2:
+    raise SystemExit(f"Expected >= 2 Bookmarks rows before corruption, got {bm_count}")
+if pos_count < 1:
+    raise SystemExit(f"Expected >= 1 PlaybackPositions row before corruption, got {pos_count}")
+with open(db_path, "r+b") as f:
+    f.seek((media_page - 1) * page_size)
+    f.write(b"\xff" * page_size)
+    f.flush()
+print(json.dumps({"page": media_page, "bookmarks": int(bm_count), "positions": int(pos_count)}))
+'@
+    $corruptInfoJson = ($corruptPy | & python - $s4CorruptDb)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($corruptInfoJson)) {
+        throw "[S4] Failed to corrupt MediaFiles rootpage in $s4CorruptDb (exit=$LASTEXITCODE)."
+    }
+    $corruptInfo = $corruptInfoJson | ConvertFrom-Json
+    $expectedBmCount = [int]$corruptInfo.bookmarks
+    $expectedPosCount = [int]$corruptInfo.positions
+    $bmPhrase = if ($expectedBmCount -eq 1) { '1 bookmark' } else { "$expectedBmCount bookmarks" }
+    $posPhrase = if ($expectedPosCount -eq 1) { '1 resume position' } else { "$expectedPosCount resume positions" }
+    Write-UiaLog "[S4] Corrupted MediaFiles rootpage=$($corruptInfo.page) in $s4CorruptProfile (expecting $bmPhrase, $posPhrase)"
+
+    $s4CorruptLog = Join-Path (Join-Path $s4CorruptProfile 'Logs') 'app.log'
+    if (Test-Path -LiteralPath $s4CorruptLog) { Remove-Item -LiteralPath $s4CorruptLog -Force }
+
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4CorruptProfile, 'Process')
+    $p4c = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4c)
+    $hwnd4c = Wait-UntilReady -Proc $p4c -ProfileDir $s4CorruptProfile -TimeoutSeconds 60 -MinReadyCount 1
+    $main4c = Get-MainAutomationElement -Hwnd $hwnd4c -ProcessId $p4c.Id
+    $recoveryStatus = Wait-StatusBarContains -MainEl $main4c -Substring 'recovered' -TimeoutMs 10000 -Context 'corrupt DB recovery notice'
+    if ($recoveryStatus.IndexOf($bmPhrase, [System.StringComparison]::OrdinalIgnoreCase) -lt 0 -or
+        $recoveryStatus.IndexOf($posPhrase, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) {
+        throw "[S4] Recovery notice '$recoveryStatus' did not contain expected '$bmPhrase' and '$posPhrase'."
+    }
+    $corruptBackups = @(Get-ChildItem -Path $s4CorruptProfile -Filter 'playlist.db.corrupt.*' -ErrorAction SilentlyContinue)
+    if ($corruptBackups.Count -lt 1) {
+        throw "[S4] Expected quarantined playlist.db.corrupt.* file in $s4CorruptProfile."
+    }
+    Write-UiaLog "[S4] Corrupt DB recovery notice verified: '$recoveryStatus' (backups=$($corruptBackups.Count))"
+    Close-Cleanly -Proc $p4c -Hwnd $hwnd4c
+
+    $recoveredPosPy = @'
+import sqlite3, sys
+db_path = sys.argv[1]
+con = sqlite3.connect(db_path)
+try:
+    bm = con.execute("SELECT Name, PositionMs FROM Bookmarks ORDER BY PositionMs ASC;").fetchall()
+    pos = con.execute("SELECT PositionMs FROM PlaybackPositions;").fetchall()
+finally:
+    con.close()
+print(f"{len(bm)}|{len(pos)}|{max((int(r[0]) for r in pos), default=0)}")
+'@
+    $recoveredStats = ($recoveredPosPy | & python - $s4CorruptDb).Trim()
+    if ($LASTEXITCODE -ne 0) {
+        throw "[S4] Failed to inspect rebuilt playlist.db after recovery (exit=$LASTEXITCODE)."
+    }
+    $recParts = $recoveredStats -split '\|'
+    if ([int]$recParts[0] -ne $expectedBmCount -or [int]$recParts[1] -ne $expectedPosCount -or [int]$recParts[2] -lt 5000) {
+        throw "[S4] Recovered DB counts mismatch: expected bm=$expectedBmCount pos=$expectedPosCount (>=5000ms), got '$recoveredStats'."
+    }
+
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4CorruptProfile, 'Process')
+    $p4c2 = Start-Process -FilePath $resolvedExe -ArgumentList "`"$chapterVideo`"" -PassThru
+    $spawnedProcs.Add($p4c2)
+    $hwnd4c2 = Wait-UntilReady -Proc $p4c2 -ProfileDir $s4CorruptProfile -TimeoutSeconds 60 -MinReadyCount 2
+    $main4c2 = Get-MainAutomationElement -Hwnd $hwnd4c2 -ProcessId $p4c2.Id
+    $recHelpDl = [DateTime]::UtcNow.AddSeconds(20)
+    $recHelpOk = $false
+    while ([DateTime]::UtcNow -lt $recHelpDl) {
+        $seekCondC = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Seek')
+        $seekElC = $main4c2.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $seekCondC)
+        if ($seekElC) {
+            $helpC = [string]$seekElC.Current.HelpText
+            if ($helpC.Contains($bm1Name) -or $helpC.Contains($bm2Name)) { $recHelpOk = $true; break }
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    if (-not $recHelpOk) {
+        throw "[S4] Relaunched clip on recovered profile did not expose '$bm1Name' or '$bm2Name' in Seek HelpText."
+    }
+    $stopBtn4c2 = $main4c2.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Stop')))
+    if (-not $stopBtn4c2) { throw "[S4] Could not find 'Stop' button on recovered profile window." }
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4c2)
+    $stopBtn4c2.SetFocus()
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendShiftKey(0x71) # Shift+F2
+    $recJumpStatus = Wait-StatusBarContains -MainEl $main4c2 -Substring 'Jumped to bookmark: ' -Context 'recovered Shift+F2'
+    if ($recJumpStatus.Contains("Jumped to bookmark: $bm2Name")) {
+        Start-Sleep -Milliseconds 150
+        [UiaWin32Helper]::SendShiftKey(0x71) # Shift+F2 -> bm1 (past 500ms back-tolerance)
+        [void](Wait-StatusBarContains -MainEl $main4c2 -Substring "Jumped to bookmark: $bm1Name" -Context 'recovered Shift+F2 (2nd)')
+    }
+    elseif (-not $recJumpStatus.Contains("Jumped to bookmark: $bm1Name")) {
+        throw "[S4] Recovered Shift+F2 jumped to unexpected bookmark status: '$recJumpStatus'."
+    }
+    $recH1Ok = $false
+    $recH1Dl = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $recH1Dl) {
+        if ($seekElC -and ([string]$seekElC.Current.HelpText).Contains($bm1Name)) { $recH1Ok = $true; break }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $recH1Ok) { throw "[S4] Recovered Seek HelpText after Shift+F2 missing '$bm1Name'." }
+    [UiaWin32Helper]::SendKey(0x71) # F2 -> Next Bookmark
+    [void](Wait-StatusBarContains -MainEl $main4c2 -Substring "Jumped to bookmark: $bm2Name" -Context 'recovered F2')
+    $recH2Ok = $false
+    $recH2Dl = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $recH2Dl) {
+        if ($seekElC -and ([string]$seekElC.Current.HelpText).Contains($bm2Name)) { $recH2Ok = $true; break }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $recH2Ok) { throw "[S4] Recovered Seek HelpText after F2 missing '$bm2Name'." }
+    Close-Cleanly -Proc $p4c2 -Hwnd $hwnd4c2
+    Write-UiaLog "[S4] Corrupt DB recovery end-to-end verified (DB_RECOVERY_UIA_OK=True; stats=$recoveredStats)"
+    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True BOOKMARKS_LIST_UIA_OK=True SCAN_ANNOUNCE_UIA_OK=True SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=$tickContrastStr DB_RECOVERY_UIA_OK=True"
 
     if (-not [string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
         Invoke-PseudoLocaleSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs -SampleVideoPath $sampleVideo

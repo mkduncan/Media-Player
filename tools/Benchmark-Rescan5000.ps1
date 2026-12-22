@@ -121,16 +121,85 @@ function Wait-StatusBarRegex {
     throw "Timed out waiting for status bar matching '$Pattern' ($Context). Last status: [$last]"
 }
 
+function Send-WindowClose {
+    param(
+        [System.Diagnostics.Process]$Proc,
+        [System.Windows.Automation.AutomationElement]$MainEl
+    )
+    $sent = New-Object System.Collections.Generic.List[string]
+    if ($MainEl) {
+        try {
+            $wpObj = $null
+            if ($MainEl.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern, [ref]$wpObj)) {
+                ([System.Windows.Automation.WindowPattern]$wpObj).Close()
+                $sent.Add('WindowPattern.Close')
+            }
+        }
+        catch {
+            $sent.Add("WindowPatternError:$($_.Exception.Message)")
+        }
+    }
+    try {
+        $Proc.Refresh()
+        if (-not $Proc.HasExited -and $Proc.CloseMainWindow()) {
+            $sent.Add('CloseMainWindow=True')
+        }
+        else {
+            $sent.Add('CloseMainWindow=False')
+        }
+    }
+    catch {
+        $sent.Add("CloseMainWindowError:$($_.Exception.Message)")
+    }
+    return ($sent -join ';')
+}
+
 function Close-AppCleanly {
-    param([System.Diagnostics.Process]$Proc)
+    param(
+        [System.Diagnostics.Process]$Proc,
+        [System.Windows.Automation.AutomationElement]$MainEl = $null,
+        [string]$ProfileDir = '',
+        [string]$Label = ''
+    )
     if (-not $Proc -or $Proc.HasExited) { return }
-    [void]$Proc.CloseMainWindow()
-    if (-not $Proc.WaitForExit(20000)) {
-        $Proc.Kill()
-        throw "MediaPlayer.exe did not exit cleanly within 20s."
+    $closeSent = Send-WindowClose -Proc $Proc -MainEl $MainEl
+    if (-not $Proc.WaitForExit(3000)) {
+        if (-not $Proc.HasExited) {
+            $closeSentRetry = Send-WindowClose -Proc $Proc -MainEl $MainEl
+            $closeSent = "$closeSent | retry: $closeSentRetry"
+        }
+        if (-not $Proc.WaitForExit(17000)) {
+            $diagStatus = ''
+            if ($MainEl) {
+                try { $diagStatus = (Get-StatusBarTexts -MainEl $MainEl) -join ' || ' } catch { }
+            }
+            $resp = 'unknown'; $hwndStr = '0'; $title = ''
+            try {
+                $Proc.Refresh()
+                $resp = [string]$Proc.Responding
+                $hwndStr = [string]$Proc.MainWindowHandle
+                $title = [string]$Proc.MainWindowTitle
+            }
+            catch { }
+            Write-BenchLog "[$Label] SHUTDOWN_TIMEOUT responding=$resp hwnd=$hwndStr title='$title' closeSent=[$closeSent] status=[$diagStatus]"
+            if (-not [string]::IsNullOrWhiteSpace($ProfileDir)) {
+                $logPath = Join-Path (Join-Path $ProfileDir 'Logs') 'app.log'
+                if (Test-Path -LiteralPath $logPath) {
+                    $tail = Get-Content -LiteralPath $logPath -Tail 25 -ErrorAction SilentlyContinue
+                    foreach ($line in $tail) {
+                        Write-BenchLog "[$Label] app.log: $line"
+                    }
+                }
+                else {
+                    Write-BenchLog "[$Label] app.log missing at $logPath"
+                }
+            }
+            $Proc.Kill()
+            throw "[$Label] MediaPlayer.exe did not exit cleanly within 20s (responding=$resp, hwnd=$hwndStr, closeSent=[$closeSent])."
+        }
     }
     if ($Proc.ExitCode -ne 0) {
-        throw "MediaPlayer.exe exited with non-zero code $($Proc.ExitCode)."
+        throw "[$Label] MediaPlayer.exe exited with non-zero code $($Proc.ExitCode)."
     }
 }
 
@@ -177,11 +246,14 @@ function Invoke-RescanRun {
         $matched = Wait-StatusBarRegex -MainEl $mainEl -Pattern $AddedPattern -TimeoutSeconds 180 -PollMs 15 -Context $Label
         $sw.Stop()
         $elapsedMs = $sw.Elapsed.TotalMilliseconds
+        Write-BenchLog ("[$Label] rescan_ms={0:F1} status='{1}'" -f $elapsedMs, $matched)
 
         if ($secProc -and -not $secProc.HasExited) {
             [void]$secProc.WaitForExit(5000)
         }
-        Close-AppCleanly -Proc $mainProc
+        # Allow OnBackgroundWorkCompleted to release _scanGate outside the timed window before closing.
+        Start-Sleep -Milliseconds 250
+        Close-AppCleanly -Proc $mainProc -MainEl $mainEl -ProfileDir $ProfileDir -Label $Label
 
         $rows = Get-PlaylistRowCount -DbPath (Join-Path $ProfileDir 'playlist.db')
         if ($rows -ne $ExpectedCount) {
@@ -256,7 +328,7 @@ try {
     [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $seedProfile, 'Process')
     $seedProc = Start-Process -FilePath $baseExe -ArgumentList "`"$clip0`"" -PassThru
     try {
-        [void](Wait-UntilAppReady -Proc $seedProc -ProfileDir $seedProfile -TimeoutSeconds 60)
+        $seedEl = Wait-UntilAppReady -Proc $seedProc -ProfileDir $seedProfile -TimeoutSeconds 60
         $seedCacheDir = Join-Path $seedProfile 'DiskCache'
         $seeded = $false
         $seedDl = [DateTime]::UtcNow.AddSeconds(30)
@@ -276,7 +348,7 @@ try {
         if (-not $seeded) {
             throw "Baseline $BaselineTag did not cache clip_0000.mp4 within 30s."
         }
-        Close-AppCleanly -Proc $seedProc
+        Close-AppCleanly -Proc $seedProc -MainEl $seedEl -ProfileDir $seedProfile -Label "seed-$BaselineTag"
     }
     finally {
         if ($seedProc -and -not $seedProc.HasExited) {
