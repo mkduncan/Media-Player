@@ -28,7 +28,13 @@ param(
     [string]$OutMarkdownPath,
 
     [Parameter(Mandatory = $true)]
-    [string]$OutJsonPath
+    [string]$OutJsonPath,
+
+    [string]$PreviousTestSummary = '',
+
+    [string]$PreviousCoverageSummary = '',
+
+    [string]$BaselineMutationKilledPcts = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -164,14 +170,33 @@ function Format-SignedPp([double]$Value) {
     return "$($rounded.ToString('F2', $inv)) pp"
 }
 
-$prevTests = Parse-TestMetrics -Text $prevBody -Label "release '$prevTag'" -PreferFullSuite $true
+if (-not [string]::IsNullOrWhiteSpace($PreviousTestSummary)) {
+    $prevTests = Parse-TestMetrics -Text $PreviousTestSummary -Label "previous CI TestSummary" -PreferFullSuite $false
+}
+else {
+    $prevTests = Parse-TestMetrics -Text $prevBody -Label "release '$prevTag'" -PreferFullSuite $true
+}
 $currTests = Parse-TestMetrics -Text $TestSummary -Label "current TestSummary" -PreferFullSuite $false
 
-$prevCov = Parse-CoverageMetrics -Text $prevBody -Label "release '$prevTag'"
+if (-not [string]::IsNullOrWhiteSpace($PreviousCoverageSummary)) {
+    $prevCov = Parse-CoverageMetrics -Text $PreviousCoverageSummary -Label "previous CI CoverageSummary"
+}
+else {
+    $prevCov = Parse-CoverageMetrics -Text $prevBody -Label "release '$prevTag'"
+}
 $currCov = Parse-CoverageMetrics -Text $CoverageSummary -Label "current CoverageSummary"
 
 $prevMut = Parse-MutationMetrics -Text $prevBody -Label "release '$prevTag'"
 $currMut = Parse-MutationMetrics -Text $MutationSummary -Label "current MutationSummary"
+
+$baselineMutPcts = New-Object System.Collections.Generic.List[double]
+if (-not [string]::IsNullOrWhiteSpace($BaselineMutationKilledPcts)) {
+    foreach ($tok in ($BaselineMutationKilledPcts -split '[,;\s]+')) {
+        $trimmed = $tok.Trim()
+        if ([string]::IsNullOrWhiteSpace($trimmed)) { continue }
+        $baselineMutPcts.Add([double]::Parse($trimmed, $inv))
+    }
+}
 
 $prevZipAsset = $null
 if ($null -ne $prev.assets) {
@@ -235,17 +260,34 @@ $metrics.Add([pscustomobject]@{
 })
 
 # 4. Mutation score (killed)
-$mutDiff = [Math]::Round($currMut.KilledPct, 2) - [Math]::Round($prevMut.KilledPct, 2)
+$currMutRounded = [Math]::Round($currMut.KilledPct, 2)
+$prevMutRounded = [Math]::Round($prevMut.KilledPct, 2)
+$mutDiff = $currMutRounded - $prevMutRounded
 $mutTotDelta = $currMut.Total - $prevMut.Total
-$mutReg = [Math]::Round($currMut.KilledPct, 2) -lt [Math]::Round($prevMut.KilledPct, 2)
-$mutSuffix = if ($mutReg) { ', regression' } else { '' }
-$mutLine = "- **Mutation score (killed):** ``$($currMut.KilledPct.ToString('F2', $inv))%`` (``$($currMut.Killed)/$($currMut.Total)``) vs ``$($prevMut.KilledPct.ToString('F2', $inv))%`` (``$($prevMut.Killed)/$($prevMut.Total)``) (``$(Format-SignedPp $mutDiff)``, ``$(Format-SignedInt $mutTotDelta)`` total mutants$mutSuffix)"
+$mutReg = $currMutRounded -lt $prevMutRounded
+$mutWithinVariation = $false
+$mutRangeNote = ''
+$mutRangeText = ''
+if ($baselineMutPcts.Count -ge 2) {
+    $mutMin = [Math]::Round(($baselineMutPcts | Measure-Object -Minimum).Minimum, 2)
+    $mutMax = [Math]::Round(($baselineMutPcts | Measure-Object -Maximum).Maximum, 2)
+    $mutRangeText = "$($mutMin.ToString('F2', $inv))%-$($mutMax.ToString('F2', $inv))%"
+    $mutRangeNote = "; last $($baselineMutPcts.Count) baseline runs: $mutRangeText"
+    if ($mutReg -and $currMutRounded -ge $mutMin) {
+        $mutWithinVariation = $true
+        $mutReg = $false
+    }
+}
+$mutSuffix = if ($mutReg) { ', regression' } elseif ($mutWithinVariation) { ', run-to-run variation' } else { '' }
+$mutLine = "- **Mutation score (killed):** ``$($currMut.KilledPct.ToString('F2', $inv))%`` (``$($currMut.Killed)/$($currMut.Total)``) vs ``$($prevMut.KilledPct.ToString('F2', $inv))%`` (``$($prevMut.Killed)/$($prevMut.Total)``) (``$(Format-SignedPp $mutDiff)``, ``$(Format-SignedInt $mutTotDelta)`` total mutants$mutRangeNote$mutSuffix)"
 $metrics.Add([pscustomobject]@{
     key = 'mutation_killed'
     label = 'Mutation score (killed)'
     current = "$($currMut.KilledPct.ToString('F2', $inv))%"
     previous = "$($prevMut.KilledPct.ToString('F2', $inv))%"
     isRegression = [bool]$mutReg
+    withinVariation = [bool]$mutWithinVariation
+    recentRange = $mutRangeText
     markdownLine = $mutLine
 })
 
@@ -270,7 +312,7 @@ $heading = "### Comparison with $prevTag"
 $mdLines = New-Object System.Collections.Generic.List[string]
 $mdLines.Add($heading)
 $mdLines.Add('')
-$mdLines.Add("Measured against published release ``$prevTag``:")
+$mdLines.Add("Measured against published release ``$prevTag`` (CI vs CI):")
 $mdLines.Add('')
 foreach ($m in $metrics) {
     $mdLines.Add($m.markdownLine)

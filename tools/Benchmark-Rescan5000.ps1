@@ -28,19 +28,25 @@ function Write-BenchLog {
     Write-Host $line
 }
 
-function Get-StatusBarTexts {
+function Get-StatusBarElement {
     param([System.Windows.Automation.AutomationElement]$MainEl)
-    if (-not $MainEl) { return @() }
+    if (-not $MainEl) { return $null }
     $sbCond = New-Object System.Windows.Automation.PropertyCondition(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
         [System.Windows.Automation.ControlType]::StatusBar)
-    $sb = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $sbCond)
+    # _statusStrip is a direct child of MainForm; never use TreeScope.Descendants here so UIA never traverses 5,000 ListView items.
+    return $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Children, $sbCond)
+}
+
+function Get-StatusBarTexts {
+    param([System.Windows.Automation.AutomationElement]$MainEl)
+    $sb = Get-StatusBarElement -MainEl $MainEl
     if (-not $sb) { return @() }
     $txtCond = New-Object System.Windows.Automation.PropertyCondition(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
         [System.Windows.Automation.ControlType]::Text)
     $texts = New-Object System.Collections.Generic.List[string]
-    foreach ($ch in $sb.FindAll([System.Windows.Automation.TreeScope]::Descendants, $txtCond)) {
+    foreach ($ch in $sb.FindAll([System.Windows.Automation.TreeScope]::Children, $txtCond)) {
         try {
             $n = [string]$ch.Current.Name
             if (-not [string]::IsNullOrWhiteSpace($n)) { $texts.Add($n.Trim()) }

@@ -985,6 +985,8 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			Assert.Contains("tools/Get-ReleaseNotes.ps1", notesSection, StringComparison.Ordinal);
 			Assert.DoesNotContain("-CiRunUrl", notesSection, StringComparison.Ordinal);
 			Assert.Contains("tools/Get-ReleaseComparison.ps1", notesSection, StringComparison.Ordinal);
+			Assert.Contains("head_sha -ne $targetSha", notesSection, StringComparison.Ordinal);
+			Assert.DoesNotContain("[int64]$_.id -le [int64]$mutRun.id", notesSection, StringComparison.Ordinal);
 			Assert.Contains("-ComparisonMarkdownPath", notesSection, StringComparison.Ordinal);
 			Assert.Contains("RELEASE_NOTES_SHA256=", notesSection, StringComparison.Ordinal);
 			Assert.Contains("tools/Test-ReleaseNotesText.ps1", notesSection, StringComparison.Ordinal);
@@ -1229,6 +1231,56 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 					Assert.False(step3[$"strip_{key}"].Passed, $"Expected stripping '{key}' regression line to fail gate.");
 					Assert.Contains($"'{key}'", step3[$"strip_{key}"].Output, StringComparison.Ordinal);
 				}
+
+				// Case 3: like-with-like CI summaries + baseline mutation range classification
+				var varMd = Path.Combine(tempDir, "var.md");
+				var varJson = Path.Combine(tempDir, "var.json");
+				var dropMd = Path.Combine(tempDir, "drop.md");
+				var dropJson = Path.Combine(tempDir, "drop.json");
+				var step4 = RunPowerShellBatch(tempDir, new List<(string Id, string ScriptPath, System.Collections.Generic.Dictionary<string, object> Params)>
+				{
+					("cmp_variation", cmpScript, new System.Collections.Generic.Dictionary<string, object>
+					{
+						["PreviousReleaseJsonPath"] = prevJsonPath,
+						["PreviousTestSummary"] = "656/656 passed (0 skipped)",
+						["PreviousCoverageSummary"] = "Coverage summary (solution): Lines 80.98% (17370/21453), Branches 68.50% (7229/10552)",
+						["TestSummary"] = "665/665 passed (0 skipped)",
+						["CoverageSummary"] = "Coverage summary (solution): Lines 80.98% (17370/21453), Branches 68.52% (7231/10552)",
+						["MutationSummary"] = "Mutation testing (report-only, 12 files): 94.17% killed (2179/2314, 25 timeouts; 95.25% detected, 2204/2314)",
+						["BaselineMutationKilledPcts"] = "94.25,94.17,94.25",
+						["ZipBytes"] = 204560231L,
+						["OutMarkdownPath"] = varMd,
+						["OutJsonPath"] = varJson
+					}),
+					("cmp_real_drop", cmpScript, new System.Collections.Generic.Dictionary<string, object>
+					{
+						["PreviousReleaseJsonPath"] = prevJsonPath,
+						["PreviousTestSummary"] = "656/656 passed (0 skipped)",
+						["PreviousCoverageSummary"] = "Coverage summary (solution): Lines 80.98% (17370/21453), Branches 68.50% (7229/10552)",
+						["TestSummary"] = "665/665 passed (0 skipped)",
+						["CoverageSummary"] = "Coverage summary (solution): Lines 80.98% (17370/21453), Branches 68.52% (7231/10552)",
+						["MutationSummary"] = "Mutation testing (report-only, 12 files): 93.50% killed (2164/2314, 25 timeouts; 94.50% detected, 2187/2314)",
+						["BaselineMutationKilledPcts"] = "94.25,94.17,94.25",
+						["ZipBytes"] = 204560231L,
+						["OutMarkdownPath"] = dropMd,
+						["OutJsonPath"] = dropJson
+					})
+				});
+				Assert.True(step4["cmp_variation"].Passed, $"cmp_variation failed: {step4["cmp_variation"].Output}");
+				Assert.Contains("regressions=0", step4["cmp_variation"].Output, StringComparison.Ordinal);
+				var varText = File.ReadAllText(varMd);
+				Assert.Contains("(CI vs CI):", varText, StringComparison.Ordinal);
+				Assert.Contains("80.98%", varText, StringComparison.Ordinal);
+				Assert.Contains("last 3 baseline runs: 94.17%-94.25%", varText, StringComparison.Ordinal);
+				Assert.Contains("run-to-run variation", varText, StringComparison.Ordinal);
+				Assert.DoesNotContain(", regression)", varText, StringComparison.Ordinal);
+
+				Assert.True(step4["cmp_real_drop"].Passed, $"cmp_real_drop failed: {step4["cmp_real_drop"].Output}");
+				Assert.Contains("regressions=1", step4["cmp_real_drop"].Output, StringComparison.Ordinal);
+				Assert.Contains("metrics=mutation_killed", step4["cmp_real_drop"].Output, StringComparison.Ordinal);
+				var dropText = File.ReadAllText(dropMd);
+				Assert.Contains("last 3 baseline runs: 94.17%-94.25%", dropText, StringComparison.Ordinal);
+				Assert.Contains(", regression)", dropText, StringComparison.Ordinal);
 			}
 			finally
 			{
