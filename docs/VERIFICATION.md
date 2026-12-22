@@ -538,6 +538,62 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-22 | `17ad34c` | CodeQL (PR #96, final head) | https://github.com/mkduncan/Media-Player/actions/runs/50951286746 | 1/1 | `0` open alerts |
 | 2026-12-22 | `4e3e042` | CI (PR #97, `fix/last-english-resources`, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/50951763464 | 0/3 | FAILED: 3 test-side guard assertions in `LocalizationAndPseudoLocaleTests.cs` (`PlaylistFiles.cs:238` `.Element()`, composite `IsPseudoLocalized`, `StripIgnoredInvocationsPreservingLines` stripping throws); `672/675` passed |
 | 2026-12-22 | `4e3e042` | CodeQL (PR #97, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/50951763485 | 1/1 | `0` open alerts |
+| 2026-12-22 | `fd6a20d` | CI (`main`, PR #101 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50975473800 | 3/3 | Fixed `Benchmark-Rescan5000.ps1` sqlite3 stderr flake; all checks passed |
+| 2026-12-22 | `fd6a20d` | CodeQL (`main`, PR #101 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50975473792 | 1/1 | `0` open alerts |
+| 2026-12-22 | `0672be6` | CI (PR #100, `feat/go-to-time`) | https://github.com/mkduncan/Media-Player/actions/runs/50976609257 | 3/3 | Go to a time (`Ctrl+G`), `_activeMediaGeneration` guard (Codex P2 fixed & resolved); `GOTO_TIME_KB_OK=True GOTO_TIME_FFMPEG_OK=True` |
+| 2026-12-22 | `0672be6` | CodeQL (PR #100) | https://github.com/mkduncan/Media-Player/actions/runs/50976609317 | 1/1 | `0` open alerts |
+| 2026-12-22 | `8a498cf` | CI (`main`, PR #100 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50982452936 | 3/3 | All checks passed |
+| 2026-12-22 | `8a498cf` | CodeQL (`main`, PR #100 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50982452909 | 1/1 | `0` open alerts |
+| 2026-12-22 | `f405e8c` | CI (PR #99, earlier head) | https://github.com/mkduncan/Media-Player/actions/runs/50976213931 | 3/3 | Superseded by `220b69b` |
+| 2026-12-22 | `f405e8c` | CodeQL (PR #99, earlier head) | https://github.com/mkduncan/Media-Player/actions/runs/50976213833 | 1/1 | `0` open alerts |
+| 2026-12-22 | `220b69b` | CI (PR #99, `fix/tick-gate-positions`) | https://github.com/mkduncan/Media-Player/actions/runs/50982638997 | 3/3 | Empty `ValuePattern` seek reading fails; `SEEK_BM_TICKS_CONTRAST=3.40` |
+| 2026-12-22 | `220b69b` | CodeQL (PR #99) | https://github.com/mkduncan/Media-Player/actions/runs/50982639054 | 1/1 | `0` open alerts |
+| 2026-12-22 | `4c02b46` | CI (Proof PR #103, `proof/item3-hide-ticks-after-restart`) | https://github.com/mkduncan/Media-Player/actions/runs/50982808912 | 2/3 | EXPECTED FAIL: passed before-restart (`60/60`, `3.40:1`), failed after-restart (`0` in-position changed pixels); closed unmerged |
+| 2026-12-22 | `4c02b46` | CodeQL (Proof PR #103) | https://github.com/mkduncan/Media-Player/actions/runs/50982808837 | 1/1 | `0` open alerts |
+| 2026-12-22 | `d7282af` | CI (`main`, PR #99 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50989246313 | 3/3 | All checks passed |
+| 2026-12-22 | `d7282af` | CodeQL (`main`, PR #99 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50989246262 | 1/1 | `0` open alerts |
+| 2026-12-22 | `45316c5` | CI (PR #104, `feat/upgrade-resume-strict`) | https://github.com/mkduncan/Media-Player/actions/runs/50989936025 | 3/3 | Added `v1.12.1` baseline, `ValuePattern`, strict `Ensure-Paused`, and first-shown position within `1.0s` (`v1.10.0` `0.253s`, `v1.11.0` `0.251s`, `v1.12.0` `0.253s`, `v1.12.1` `0.253s`, `UPGRADE_COMPAT_ALL_PASSED=True`) |
+| 2026-12-22 | `45316c5` | CodeQL (PR #104) | https://github.com/mkduncan/Media-Player/actions/runs/50989936038 | 1/1 | `0` open alerts |
+| 2026-12-22 | `a22bf17` | CI (Proof PR #105, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/50990083914 | 3/3 | Passed because `:start-time=` still seeked LibVLC; superseded by `cee2cf6` |
+| 2026-12-22 | `a22bf17` | CodeQL (Proof PR #105, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/50990084012 | 1/1 | `0` open alerts |
+| 2026-12-22 | `cee2cf6` | CI (Proof PR #105, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/50995172337 | 2/3 | Failed earlier in `Test-CleanProfileUia.ps1` `s4-corrupt-recovery` (`0` saved positions); superseded by `416a15d` |
+| 2026-12-22 | `cee2cf6` | CodeQL (Proof PR #105, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/50995172409 | 1/1 | `0` open alerts |
+| 2026-12-22 | `416a15d` | CI (Proof PR #105, `proof/item2-ignore-saved-position`) | https://github.com/mkduncan/Media-Player/actions/runs/51003029937 | 2/3 | EXPECTED FAIL in `Test-UpgradeCompatibility.ps1` (`[v1.10.0]` first shown `1s` vs saved `9.253s`, `8.253s > 1.0s`); closed unmerged |
+| 2026-12-22 | `416a15d` | CodeQL (Proof PR #105, final) | https://github.com/mkduncan/Media-Player/actions/runs/51003029946 | 1/1 | `0` open alerts |
+| 2026-12-22 | `f213d83` | CI (`main`, PR #104 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51009738695 | 3/3 | All checks passed |
+| 2026-12-22 | `f213d83` | CodeQL (`main`, PR #104 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51009738681 | 1/1 | `0` open alerts |
+| 2026-12-22 | `fa1f554` | CI (PR #106, earlier head) | https://github.com/mkduncan/Media-Player/actions/runs/51010144977 | 3/3 | Superseded after Codex P1 `PRRT_kwDOWF5rkc7HcAtH` |
+| 2026-12-22 | `fa1f554` | CodeQL (PR #106, earlier head) | https://github.com/mkduncan/Media-Player/actions/runs/51010144889 | 1/1 | `0` open alerts |
+| 2026-12-22 | `1d825ff` | CI (PR #106, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/51014958918 | 2/3 | FAILED: `tools/Test-CleanProfileUia.ps1:1801` expected `41` pseudo-localized shortcut rows, found `43` |
+| 2026-12-22 | `1d825ff` | CodeQL (PR #106, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/51014959045 | 1/1 | `0` open alerts |
+| 2026-12-22 | `d501efc` | CI (PR #106, `feat/long-bookmark-names`) | https://github.com/mkduncan/Media-Player/actions/runs/51018357822 | 3/3 | `685/685` passed (`0` skipped); UIA Session 5 `43/43` shortcuts; rescan median `830.7 ms` vs `3949.0 ms` (`0.210`, PASS) |
+| 2026-12-22 | `d501efc` | CodeQL (PR #106) | https://github.com/mkduncan/Media-Player/actions/runs/51018357950 | 1/1 | `0` open alerts |
+| 2026-12-22 | `1218d5a` | CI (`main`, PR #106 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51025498463 | 3/3 | All checks passed |
+| 2026-12-22 | `1218d5a` | CodeQL (`main`, PR #106 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51025498445 | 1/1 | `0` open alerts |
+| 2026-12-22 | `0fcb3f2` | Mutation (PR #102, cancelled) | https://github.com/mkduncan/Media-Player/actions/runs/50976182122 | — | Cancelled at 40m timeout on unsplit `mutation-database-core` (682 mutants); triggered split into `PlaylistDatabase.Recovery.cs` |
+| 2026-12-22 | `0fcb3f2` | CI (PR #102, earlier head) | https://github.com/mkduncan/Media-Player/actions/runs/50976184129 | 3/3 | Superseded by `c0c00c7` |
+| 2026-12-22 | `0fcb3f2` | CodeQL (PR #102, earlier head) | https://github.com/mkduncan/Media-Player/actions/runs/50976184109 | 1/1 | `0` open alerts |
+| 2026-12-22 | `c0c00c7` | Mutation (PR #102, earlier head) | https://github.com/mkduncan/Media-Player/actions/runs/50989785109 | 9/9 | DB killed-only `1285/1407` (`91.33%`), below `92%` floor |
+| 2026-12-22 | `c0c00c7` | CI / CodeQL (PR #102, earlier head) | https://github.com/mkduncan/Media-Player/actions/runs/50989785356 / https://github.com/mkduncan/Media-Player/actions/runs/50989785386 | 3/3, 1/1 | Superseded by `75e2c34` |
+| 2026-12-22 | `75e2c34` | Mutation (PR #102, earlier head) | https://github.com/mkduncan/Media-Player/actions/runs/50995534703 | 9/9 | DB killed-only `1285/1407` (`91.33%`, 38 timeouts), below `92%` floor |
+| 2026-12-22 | `75e2c34` | CI / CodeQL (PR #102, earlier head) | https://github.com/mkduncan/Media-Player/actions/runs/50995542705 / https://github.com/mkduncan/Media-Player/actions/runs/50995542719 | 3/3, 1/1 | Superseded by `d8660bf` |
+| 2026-12-22 | `d8660bf` | Mutation (PR #102, earlier head) | https://github.com/mkduncan/Media-Player/actions/runs/51003320625 | 9/9 | DB killed-only `1287/1407` (`91.47%`; `Bookmarks 318/335`, `Core 326/379`, `Faces 361/377`, `Recovery 282/316`), 8 kills short of `92%` |
+| 2026-12-22 | `d8660bf` | CI / CodeQL (PR #102, earlier head) | https://github.com/mkduncan/Media-Player/actions/runs/51003322977 / https://github.com/mkduncan/Media-Player/actions/runs/51003323038 | 3/3, 1/1 | `DB_RECOVERY_UIA_OK=True DB_RECOVERY_EXACT_TIMES_OK=True`; superseded by `26cafb1` |
+| 2026-12-22 | `26cafb1` | Mutation Run #1 (PR #102, `feat/db-recovery-tests`) | https://github.com/mkduncan/Media-Player/actions/runs/51025766421 | 9/9 | **DB killed-only `1307/1407` (`92.89%`)**: `Bookmarks 319/335`, `Core 336/379`, `Faces 361/377`, `Recovery 291/316`; all 9 jobs `2444/2586` (`94.51%`) |
+| 2026-12-22 | `26cafb1` | Mutation Run #2 (PR #102, `feat/db-recovery-tests`) | https://github.com/mkduncan/Media-Player/actions/runs/51036803137 | 9/9 | **DB killed-only `1305/1407` (`92.75%`)**: `Bookmarks 316/335`, `Core 336/379`, `Faces 361/377`, `Recovery 292/316`; all 9 jobs `2449/2586` (`94.70%`) |
+| 2026-12-22 | `26cafb1` | CI (PR #102, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51025779368 | 3/3 | `713/713` passed (`0` skipped); `DB_RECOVERY_UIA_OK=True DB_RECOVERY_EXACT_TIMES_OK=True`; `UPGRADE_COMPAT_ALL_PASSED=True`; rescan median `558.7 ms` vs `4859.6 ms` (`0.115`, PASS) |
+| 2026-12-22 | `26cafb1` | CodeQL (PR #102, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51025779073 | 1/1 | `0` open alerts |
+| 2026-12-22 | `76888fc` | CI (`main`, PR #102 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51047658227 | 3/3 | All checks passed |
+| 2026-12-22 | `76888fc` | CodeQL (`main`, PR #102 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51047658134 | 1/1 | `0` open alerts |
+| 2026-12-22 | `53c9732` | CI (PR #107, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51048530182 | 2/3 | FAILED: PowerShell 5.1 quote stripping in Session 5f-A `python -c` |
+| 2026-12-22 | `53c9732` | CodeQL (PR #107, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51048530164 | 1/1 | `0` open alerts |
+| 2026-12-22 | `9e0c0b9` | CI (Proof PR #108, `proof/item4-planted-literal`) | https://github.com/mkduncan/Media-Player/actions/runs/51048725281 | 0/3 | EXPECTED FAIL (`713/714`, `0` skipped) on `Forms_ContainNoHardcodedUserVisibleLiterals` citing `src/MediaPlayer/Infrastructure/BackgroundWorkCoordinator.cs:365`; closed unmerged |
+| 2026-12-22 | `9e0c0b9` | CodeQL (Proof PR #108) | https://github.com/mkduncan/Media-Player/actions/runs/51048725384 | 1/1 | `0` open alerts |
+| 2026-12-22 | `bd521b6` | CI (PR #107, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/51052736464 | 2/3 | FAILED: single `Test-IsPseudoLocalized` rejected composed Session 5f-A string ending in `)` (rendered all 5 accented segments) |
+| 2026-12-22 | `bd521b6` | CodeQL (PR #107, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/51052736581 | 1/1 | `0` open alerts |
+| 2026-12-22 | `c091571` | CI (PR #107, `feat/remaining-l10n-guard`) | https://github.com/mkduncan/Media-Player/actions/runs/51057959429 | 3/3 | `714/714` passed (`0` skipped); `80.71%` lines (`18,306/22,681`) / `68.79%` branches (`7,762/11,283`); `FACE_LABEL_PSEUDO_OK=True SCAN_ERROR_PSEUDO_OK=True`; `ALL_UIA_CHECKS_PASSED=True`; rescan median `993.8 ms` vs `5089.0 ms` (`0.195`, PASS) |
+| 2026-12-22 | `c091571` | CodeQL (PR #107, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51057959463 | 1/1 | `0` open alerts |
+| 2026-12-22 | `4213762` | CI / CodeQL (`main`, PR #107 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51062074301 / https://github.com/mkduncan/Media-Player/actions/runs/51062074412 | pending | Started on merge; tracked before `v1.13.0` release |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -555,6 +611,13 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 ### Post-Release & Record Corrections (`2026-12-21 UTC`)
 
 - **`v1.12.0`, `v1.11.0`, and `v1.9.2` GitHub Release notes:** Appended dated `### Correction (2026-12-21 UTC)` sections verbatim (without replacing or deleting any original text) disclosing: (`v1.12.0`) `e54f6fa` vs tagged `f4ba567` and `-70` mutants (`2,181/2,384 = 91.48%`), `MoveDisplayIndex` had no user-triggerable path (distinguished by `MutationKillHardening112Tests.PlaylistColumnLayout_AndSortStack_EdgeCases`), no current test distinguishes `SeekTrackBar` focus/mouse-leave repaints, and checksum check ran before `RELEASE_PUBLISHED`; (`v1.11.0`) remaining hard-coded English status/progress text moved in `v1.12.1`, `README.md` at `v1.11.0` tag still showed `623`, and checksum check ran before `RELEASE_PUBLISHED`; (`v1.9.2`) pre-extraction checksum check was circular. Verified across all published releases with `tools/Test-AllPublishedReleaseNotes.ps1` (`ALL_PUBLISHED_RELEASE_NOTES_OK=True checked=21 failed=0`).
+
+### Post-Release & Record Corrections (`2026-12-22 UTC`)
+
+- **`v1.12.1` GitHub Release notes & `CHANGELOG.md`:** Appended dated `2026-12-22 UTC` corrections verbatim (without replacing original text) noting that "the remaining" status text had not all moved (gender, ethnicity, and `uncertain` labels in `FaceModelLabelSet.cs`, default `Subject N` names in `FaceAnalysisTypes.cs`, and raw `MediaScanner` exception text remained in English until `v1.13.0`, and outside `UI/` the literal guard checked only a fixed file list), and that `Ensure-SessionPaused` did not verify a stable seek position (`ValuePattern` vs `RangeValuePattern` returned empty and was treated as stable until `v1.13.0`). Validated with `tools/Test-ReleaseNotesText.ps1` (`RELEASE_NOTES_TEXT_OK=True`, `chars=12009`).
+- **PR #91 & PR #92 open review comments:** All 3 review threads on PR #91 (`PRRT_kwDOWF5rkc7HOQyZ`, `PRRT_kwDOWF5rkc7HOQyj`, `PRRT_kwDOWF5rkc7HOQyx`) and the 1 review thread on PR #92 (`PRRT_kwDOWF5rkc7HP_Kw`) were answered and resolved (`isResolved: true`) citing PR #104 and PR #106 merge commits.
+- **Dynamic published-release count:** Removed hardcoded `-MinExpectedCount 21` from `.github/workflows/release.yml` (both dry-run and post-publish steps), deriving `$expectedCount` from the live non-draft releases list and verifying `-RequireTag '${{ github.ref_name }}'` post-publish via `tools/Test-AllPublishedReleaseNotes.ps1`.
+- **`README.md` Development Approach:** Updated test counts to `536` test methods / `714` test cases (`0` skipped) and Stryker scope to `9-job` across `15` core non-UI source files.
 
 ### Branch Disposition
 
@@ -638,6 +701,16 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `feat/db-quarantine-recovery` | `8efb408` | #94 | Corrupt `playlist.db` quarantine recovery preserving WAL on header repair and original bookmark IDs (`DB_RECOVERY_UIA_OK=True`, `674/674`, Codex P2s fixed & replied); merged to `main` (`7877c41`); remote branch deleted |
 | `fix/compare-like-with-like` | `17ad34c` | #96 | CI-vs-CI release comparison and 3-run baseline mutation variation classification (Codex P1 fixed & replied); merged to `main` (`d26f89d`); remote branch deleted |
 | `proof/item5-planted-facial-literal` | `e3c56f1` | #98 | Throwaway proof PR planting `"No faces detected"` inside `FacialAnalyzer.BuildSummaryLine` (CI `50955383299` failed as expected `674/675`); closed unmerged to keep `refs/pull/98/head`; remote branch deleted |
+| `fix/bench-seed-poll-stderr` | `9c47a47` | #101 | Handled `sqlite3.Error` during `Benchmark-Rescan5000.ps1` seed poll; merged to `main` (`fd6a20d`); remote branch deleted |
+| `feat/go-to-time` | `0672be6` | #100 | Go to a time (`Ctrl+G`) with `_activeMediaGeneration` guard (Codex P2 resolved); merged to `main` (`8a498cf`); remote branch deleted |
+| `fix/tick-gate-positions` | `220b69b` | #99 | Empty `ValuePattern` seek reading fails (`SEEK_BM_TICKS_CONTRAST=3.40`, proved by PR #103); merged to `main` (`d7282af`); remote branch deleted |
+| `proof/item3-hide-ticks-after-restart` | `4c02b46` | #103 | Throwaway proof PR hiding ticks only after restart (CI `50982808912` passed before-restart `60/60`, failed after-restart `0` pixels); closed unmerged to keep `refs/pull/103/head`; remote branch deleted |
+| `feat/upgrade-resume-strict` | `45316c5` | #104 | Added `v1.12.1` upgrade baseline, `ValuePattern`, strict `Ensure-Paused`, and first-shown position within `1.0s` (proved by PR #105; PR #91 3/3 threads resolved); merged to `main` (`f213d83`); remote branch deleted |
+| `proof/item2-ignore-saved-position` | `416a15d` | #105 | Throwaway proof PR ignoring saved resume position on `UpgradeCompat_` profiles (CI `51003029937` failed in `Test-UpgradeCompatibility.ps1` `8.253s > 1.0s`); closed unmerged to keep `refs/pull/105/head`; remote branch deleted |
+| `feat/long-bookmark-names` | `d501efc` | #106 | `BookmarkHelper.MaxNameLength` `120 -> 256`, `BookmarkListBox` horizontal scrolling with keyboard/mouse, F1/README/accessibility/UIA `43` shortcuts (PR #106 P1 & PR #92 P2 resolved); merged to `main` (`1218d5a`); remote branch deleted |
+| `feat/db-recovery-tests` | `26cafb1` | #102 | Split `PlaylistDatabase.Recovery.cs`, 9-job Stryker (`additional-timeout: 20000`), `1307/1407 = 92.89%` & `1305/1407 = 92.75%` killed-only across 2 consecutive runs, `DB_RECOVERY_EXACT_TIMES_OK=True`; merged to `main` (`76888fc`); remote branch deleted |
+| `feat/remaining-l10n-guard` | `c091571` | #107 | Localized face labels, default `Subject N`, scanner errors; recursive guard across all `src/MediaPlayer/**/*.cs` files (2-file exception list); Session 5f live UIA checks (proved by PR #108); merged to `main` (`4213762`); remote branch deleted |
+| `proof/item4-planted-literal` | `9e0c0b9` | #108 | Throwaway proof PR planting literal in `BackgroundWorkCoordinator.cs:365` (CI `51048725281` failed `713/714` on `Forms_ContainNoHardcodedUserVisibleLiterals`); closed unmerged to keep `refs/pull/108/head`; remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 

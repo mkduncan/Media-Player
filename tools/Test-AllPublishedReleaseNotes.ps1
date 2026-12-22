@@ -9,7 +9,9 @@ param(
 
     [string]$ReleasesJsonPath = '',
 
-    [int]$MinExpectedCount = 1
+    [int]$MinExpectedCount = 1,
+
+    [string]$RequireTag = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -66,6 +68,9 @@ else {
 $published = @($allReleases | Where-Object { -not $_.draft } | Sort-Object -Property published_at, tag_name)
 if ($published.Count -lt $MinExpectedCount) {
     throw "Expected at least $MinExpectedCount published releases, found $($published.Count)."
+}
+if (-not [string]::IsNullOrWhiteSpace($RequireTag) -and -not ($published | Where-Object { [string]$_.tag_name -eq $RequireTag })) {
+    throw "Required published release tag '$RequireTag' was not found among $($published.Count) published release(s)."
 }
 
 $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("AllReleaseNotes_" + [Guid]::NewGuid().ToString('N'))
