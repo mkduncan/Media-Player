@@ -220,21 +220,15 @@ namespace MediaPlayer
 					"-loglevel", "error",
 					"-i", normSource,
 					"-i", metaTempPath,
-					"-map", "0"
-				};
-				if (isQuickTime)
-				{
-					// Replace any pre-existing QuickTime bin_data chapter track cleanly on re-export.
-					args.Add("-map");
-					args.Add("-0:d");
-				}
-				args.AddRange(new[]
-				{
+					"-map", "0",
+					// Exclude obsolete source data/chapter tracks (e.g. QuickTime bin_data) for both MP4/MOV
+					// re-exports and MP4/MOV -> Matroska exports where matroskaenc rejects data streams.
+					"-map", "-0:d",
 					"-map_metadata", "0",
 					"-map_chapters", "1",
 					"-c", "copy",
 					tempOutPath
-				});
+				};
 
 				var result = await FfmpegProcessRunner.RunAsync(
 					ffmpegPath,

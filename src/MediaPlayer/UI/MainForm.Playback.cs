@@ -2652,16 +2652,18 @@ namespace MediaPlayer
 
 		internal Task<BookmarkChapterExportResult> ExportBookmarksAsChaptersForTestsAsync(
 			string destinationPath,
-			System.Threading.CancellationToken cancellationToken = default)
+			System.Threading.CancellationToken cancellationToken = default,
+			string? sourcePathOverride = null,
+			IReadOnlyList<VideoBookmark>? bookmarksOverride = null)
 		{
-			var sourcePath = _activeMediaFilePath;
+			var sourcePath = sourcePathOverride ?? _activeMediaFilePath;
 			if (string.IsNullOrWhiteSpace(sourcePath))
 			{
 				var msg = UiStrings.Get("Status_OpenVideoBeforeManageBookmarks");
 				SetStatus(msg);
 				return Task.FromResult(new BookmarkChapterExportResult(false, null, 0, msg));
 			}
-			var bookmarks = _activeFileBookmarks.ToList();
+			var bookmarks = bookmarksOverride ?? _activeFileBookmarks.ToList();
 			return ExportBookmarksAsChaptersCoreAsync(sourcePath, destinationPath, bookmarks, cancellationToken);
 		}
 
@@ -2672,10 +2674,14 @@ namespace MediaPlayer
 			System.Threading.CancellationToken cancellationToken)
 		{
 			SetStatus(UiStrings.Get("Status_ExportingBookmarksAsChapters"));
-			long knownDurationMs = GetPlaybackLengthMs();
-			if (knownDurationMs <= 0)
+			long knownDurationMs = 0L;
+			if (string.Equals(_activeMediaFilePath, sourcePath, StringComparison.OrdinalIgnoreCase))
 			{
-				knownDurationMs = _lastKnownDurationMs;
+				knownDurationMs = GetPlaybackLengthMs();
+				if (knownDurationMs <= 0)
+				{
+					knownDurationMs = _lastKnownDurationMs;
+				}
 			}
 			var result = await BookmarkChapterExporter.ExportAsync(
 				sourcePath,

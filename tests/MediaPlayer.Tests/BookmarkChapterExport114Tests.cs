@@ -343,6 +343,86 @@ namespace MediaPlayer.Tests
 					double diffMs = Math.Abs(secondProbed[i].StartMs - secondBookmarks[i].PositionMs);
 					Assert.True(diffMs <= 1.0, $"Re-exported MP4 chapter {i} drift {diffMs:F3} ms > 1.0 ms (expected {secondBookmarks[i].PositionMs}, got {secondProbed[i].StartMs:F3}).");
 				}
+
+				// Exporting an MP4 with an existing QuickTime bin_data chapter stream to Matroska must succeed
+				// by excluding the obsolete data track while preserving the new chapters verbatim.
+				var mkvFromMp4 = Path.Combine(tempDir, "from_mp4.mkv");
+				var mkvRes = await BookmarkChapterExporter.ExportAsync(firstCopy, mkvFromMp4, secondBookmarks, 20_000, CancellationToken.None);
+				Assert.True(mkvRes.Succeeded, mkvRes.Message);
+				Assert.Equal(firstCopyHash, ComputeSha256Hex(firstCopy));
+				var mkvProbed = await ProbeChaptersAsync(ffprobe!, mkvFromMp4);
+				Assert.Equal(secondBookmarks.Count, mkvProbed.Count);
+				for (int i = 0; i < secondBookmarks.Count; i++)
+				{
+					Assert.Equal(secondBookmarks[i].Name, mkvProbed[i].Title);
+					double diffMs = Math.Abs(mkvProbed[i].StartMs - secondBookmarks[i].PositionMs);
+					Assert.True(diffMs <= 1.0, $"MP4->MKV chapter {i} drift {diffMs:F3} ms > 1.0 ms (expected {secondBookmarks[i].PositionMs}, got {mkvProbed[i].StartMs:F3}).");
+				}
+			}
+			finally
+			{
+				SafeDeleteDir(tempDir);
+			}
+		}
+
+		[Fact]
+		public async Task ExportBookmarksAsChapters_WhenActiveMediaChanges_ProbesCapturedSourceDuration()
+		{
+			var ffmpeg = FfmpegBinaryResolver.GetFfmpegPath();
+			var ffprobe = FfmpegBinaryResolver.GetFfprobePath();
+			Assert.False(string.IsNullOrWhiteSpace(ffmpeg), "ffmpeg.exe is required for duration probe verification.");
+			Assert.False(string.IsNullOrWhiteSpace(ffprobe), "ffprobe.exe is required for duration probe verification.");
+
+			var tempDir = CreateTempDir("active_change");
+			try
+			{
+				var clipA = Path.Combine(tempDir, "clipA.mkv");
+				var clipB = Path.Combine(tempDir, "clipB.mkv");
+				var destMkv = Path.Combine(tempDir, "clipA_chapters.mkv");
+				RunFfmpeg(
+					ffmpeg!,
+					"-y", "-hide_banner", "-loglevel", "error",
+					"-f", "lavfi", "-i", "testsrc2=duration=10:size=160x120:rate=25",
+					"-f", "lavfi", "-i", "sine=frequency=440:duration=10",
+					"-c:v", "libx264", "-pix_fmt", "yuv420p",
+					"-c:a", "aac",
+					clipA);
+				await File.WriteAllBytesAsync(clipB, new byte[] { 1, 2, 3, 4 });
+
+				var capturedBookmarks = new List<VideoBookmark>
+				{
+					new(1, clipA, "Only Chapter", 2_000, "u")
+				};
+
+				BookmarkChapterExportResult? exportResult = null;
+				StaTestHelper.Run(() =>
+				{
+					using var dataOverride = AppPaths.OverrideDataDirectoryForTests(Path.Combine(tempDir, "data"));
+					using var db = new PlaylistDatabase(Path.Combine(tempDir, "playlist.db"));
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+					form.AttachPlaylistDatabaseForTests(db);
+					form.Show();
+					Application.DoEvents();
+
+					// Simulate playback having moved to another video with a completely different duration (99s).
+					var other = new VideoFileInfo { FilePath = clipB, Filename = "clipB.mkv", Directory = tempDir, DurationMs = 99_000 };
+					form.SetPlaylistForTests(new[] { other });
+					StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+					backend.Length = 99_000;
+
+					exportResult = StaTestHelper.WaitPumping(
+						form.ExportBookmarksAsChaptersForTestsAsync(destMkv, CancellationToken.None, sourcePathOverride: clipA, bookmarksOverride: capturedBookmarks));
+				});
+
+				Assert.NotNull(exportResult);
+				Assert.True(exportResult!.Succeeded, exportResult.Message);
+				var probed = await ProbeChaptersAsync(ffprobe!, destMkv);
+				Assert.Single(probed);
+				Assert.Equal("Only Chapter", probed[0].Title);
+				Assert.True(Math.Abs(probed[0].StartMs - 2_000.0) <= 1.0, $"Expected start ~2000 ms, got {probed[0].StartMs:F3} ms.");
+				Assert.InRange(probed[0].EndMs, 9_500.0, 12_000.0);
 			}
 			finally
 			{
