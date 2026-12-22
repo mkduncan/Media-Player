@@ -1797,13 +1797,13 @@ function Invoke-PseudoLocaleSession {
         if ($groupsPseudoOk -ne 5) {
             throw "[S5] Expected 5 pseudo-localized shortcut group headers, found $groupsPseudoOk (rows=$rowCount)."
         }
-        if ($shortcutsPseudoOk -ne 41) {
-            throw "[S5] Expected 41 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
+        if ($shortcutsPseudoOk -ne 43) {
+            throw "[S5] Expected 43 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
         }
         [void][UiaWin32Helper]::SetForegroundWindow($scWin.Hwnd)
         [UiaWin32Helper]::SendKey(0x1B)
         Start-Sleep -Milliseconds 200
-        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/41 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
+        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/43 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
 
         if ($clippedAll.Count -gt 0) {
             throw "[S5] Found $($clippedAll.Count) clipped text control(s): $($clippedAll -join '; ')"
