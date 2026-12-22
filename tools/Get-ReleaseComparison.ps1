@@ -272,7 +272,7 @@ if ($baselineMutPcts.Count -ge 2) {
     $mutMin = [Math]::Round(($baselineMutPcts | Measure-Object -Minimum).Minimum, 2)
     $mutMax = [Math]::Round(($baselineMutPcts | Measure-Object -Maximum).Maximum, 2)
     $mutRangeText = "$($mutMin.ToString('F2', $inv))%-$($mutMax.ToString('F2', $inv))%"
-    $mutRangeNote = "; last $($baselineMutPcts.Count) baseline runs: $mutRangeText"
+    $mutRangeNote = "; last $($baselineMutPcts.Count) released baseline runs: $mutRangeText"
     if ($mutReg -and $currMutRounded -ge $mutMin) {
         $mutWithinVariation = $true
         $mutReg = $false
