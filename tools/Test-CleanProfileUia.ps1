@@ -4712,8 +4712,16 @@ print(json.dumps([{'name': r[0], 'pos_ms': int(r[1])} for r in rows]))
     }
 
     # Play the restored bookmark clip (index 250, inside removed 500) and verify Manage Bookmarks UIA list.
+    # Deselect the 500-item multi-selection first by selecting unselected index 0; in Win32 SysListView32,
+    # calling SelectionItemPattern.Select() on an already-selected item leaves the entire multi-selection active.
+    $restoredItems[0].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
     $bmItemPat = $restoredItems[250].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
     $bmItemPat.Select()
+    $singleSel = $plSelPattern.Current.GetSelection()
+    if ($singleSel.Length -ne 1 -or [string]$singleSel[0].Current.Name -ne 'clip_0250_bm.mkv') {
+        $gotSelName = if ($singleSel.Length -gt 0) { [string]$singleSel[0].Current.Name } else { '' }
+        throw "[S4u] Expected single selection 'clip_0250_bm.mkv' before Enter, got count=$($singleSel.Length) first='$gotSelName'."
+    }
     [void][UiaWin32Helper]::SetForegroundWindow($hwndUndo)
     $plEl.SetFocus()
     Start-Sleep -Milliseconds 100

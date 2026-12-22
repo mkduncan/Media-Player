@@ -612,6 +612,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-22 | `26bcd10` | CodeQL (PR #111, attempt 3) | https://github.com/mkduncan/Media-Player/actions/runs/51099989492 | 1/1 | `0` open alerts |
 | 2026-12-22 | `19c7e35` | CI (PR #111, attempt 4) | https://github.com/mkduncan/Media-Player/actions/runs/51107863505 | 2/3 | Session 4d `Wait-StatusBarContains` default 5s timeout expired during 500-item rebuild under UIA (`Last status texts: [Ready]`; local repro passed in `1.56s`) |
 | 2026-12-22 | `19c7e35` | CodeQL (PR #111, attempt 4) | https://github.com/mkduncan/Media-Player/actions/runs/51107863580 | 1/1 | `0` open alerts |
+| 2026-12-22 | `682c541` | CI (PR #111, attempt 5) | https://github.com/mkduncan/Media-Player/actions/runs/51114422807 | 2/3 | Session 4d passed 1000-item load, 500-item `Delete`, `Ctrl+Z` restore of all 1000 items & 500-item selection, and all 4 SQLite bookmarks; failed playing clip #250 because `SelectionItemPattern.Select()` on an already-selected item left `100..599` selected so `Enter` played `entry_0100_r0713.mp4` |
+| 2026-12-22 | `682c541` | CodeQL (PR #111, attempt 5) | https://github.com/mkduncan/Media-Player/actions/runs/51114422789 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
