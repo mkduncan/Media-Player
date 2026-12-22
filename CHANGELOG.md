@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Screen-reader browsable bookmark list (`ManageBookmarksForm.cs`, `tests/MediaPlayer.Tests/ManageBookmarksUia113Tests.cs`, `tools/Test-CleanProfileUia.ps1`):** Exposed each bookmark in **Manage Bookmarks** as a single UI Automation `ListItem` named with its timestamp and label (`"<time> - <name>"`) in time order, verified in Session 4 of `tools/Test-CleanProfileUia.ps1` (`BOOKMARKS_LIST_UIA_OK=True`).
 - **End-of-scan UI Automation announcement (`MainForm.Playlist.cs`, `Resources/Strings.resx`, `tests/MediaPlayer.Tests/ScanAnnouncement113Tests.cs`, `tools/Test-CleanProfileUia.ps1`):** Raises a UI Automation notification via `RaiseAutomationNotification` when a folder scan completes (reporting the added file count and any skipped/failed counts via localized `.resx` strings), verified by the live `IUIAutomation5` listener in Session 4 (`SCAN_ANNOUNCE_UIA_OK=True`).
 
+### Changed
+- **Like-with-like release comparison (`tools/Get-ReleaseComparison.ps1`, `.github/workflows/release.yml`, `tests/MediaPlayer.Tests/ReleaseNotesScriptTests.cs`):** Compares the previous release's CI `test-results` artifact against the current commit's CI `test-results` (falling back to release notes only when the prior artifact has expired), prints the killed-percentage range across the last 3 baseline mutation runs, and labels drops inside that range as `run-to-run variation` rather than regressions.
+
 ## [1.12.1] - 2026-12-21
 
 Maintenance and verification release covering release dry-run fidelity and draft cleanup, pre-publish regression comparison checks, moving remaining status and progress strings into resources with a literal guard, strict seek-bar bookmark tick contrast enforcement, three-way split database mutation testing, post-publish release zip digest verification, `AGENTS.md` alignment, and dated record corrections. Changes no feature and adds no dependencies.
