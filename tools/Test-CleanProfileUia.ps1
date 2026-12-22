@@ -4712,19 +4712,36 @@ print(json.dumps([{'name': r[0], 'pos_ms': int(r[1])} for r in rows]))
     }
 
     # Play the restored bookmark clip (index 250, inside removed 500) and verify Manage Bookmarks UIA list.
-    # Deselect the 500-item multi-selection first by selecting unselected index 0; in Win32 SysListView32,
-    # calling SelectionItemPattern.Select() on an already-selected item leaves the entire multi-selection active.
-    $restoredItems[0].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
-    $bmItemPat = $restoredItems[250].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
-    $bmItemPat.Select()
+    # Win32 SysListView32 SelectionItemPattern.Select() adds to multi-selection instead of clearing it,
+    # so filter the playlist view to the single restored clip and select it via Home before pressing Enter.
+    $fltEl = $mainUndo.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Playlist metadata filter')))
+    if (-not $fltEl) { throw "[S4u] Could not find 'Playlist metadata filter' box." }
+    $fltEl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('clip_0250_bm.mkv')
+    $fltDl = [DateTime]::UtcNow.AddSeconds(10)
+    $filteredItems = $null
+    while ([DateTime]::UtcNow -lt $fltDl) {
+        $plEl = $mainUndo.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond)
+        if ($plEl) {
+            $filteredItems = & $getPlaylistItems $plEl
+            if ($filteredItems.Count -eq 1 -and [string]$filteredItems[0].Current.Name -eq 'clip_0250_bm.mkv') { break }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $plEl -or $null -eq $filteredItems -or $filteredItems.Count -ne 1 -or [string]$filteredItems[0].Current.Name -ne 'clip_0250_bm.mkv') {
+        $fCnt = if ($filteredItems) { $filteredItems.Count } else { -1 }
+        throw "[S4u] Expected filtered playlist to show only 'clip_0250_bm.mkv', got count=$fCnt."
+    }
+    [void][UiaWin32Helper]::SetForegroundWindow($hwndUndo)
+    $plEl.SetFocus()
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendKey(0x24) # Home -> single-select clip_0250_bm.mkv
+    Start-Sleep -Milliseconds 120
+    $plSelPattern = $plEl.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern)
     $singleSel = $plSelPattern.Current.GetSelection()
     if ($singleSel.Length -ne 1 -or [string]$singleSel[0].Current.Name -ne 'clip_0250_bm.mkv') {
         $gotSelName = if ($singleSel.Length -gt 0) { [string]$singleSel[0].Current.Name } else { '' }
         throw "[S4u] Expected single selection 'clip_0250_bm.mkv' before Enter, got count=$($singleSel.Length) first='$gotSelName'."
     }
-    [void][UiaWin32Helper]::SetForegroundWindow($hwndUndo)
-    $plEl.SetFocus()
-    Start-Sleep -Milliseconds 100
     [UiaWin32Helper]::SendKey(0x0D) # Enter -> play selected
 
     $seekCondU = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Seek')
