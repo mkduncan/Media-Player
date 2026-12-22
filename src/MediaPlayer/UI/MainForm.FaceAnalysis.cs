@@ -460,6 +460,7 @@ namespace MediaPlayer
 			{
 				await UpdatePlaylistRowsForPathsAsync(clearedPaths).ConfigureAwait(false);
 			}
+			ClearPlaylistUndoHistory();
 
 			return (Math.Max(Math.Max(playlistDbCleared, cacheDbCleared), clearedPaths.Count), errors);
 		}

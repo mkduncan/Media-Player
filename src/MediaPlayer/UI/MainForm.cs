@@ -36,6 +36,8 @@ namespace MediaPlayer
 		private bool _hasCustomSplitterDistance;
 		private readonly CancellationTokenSource _formCts = new();
 		private readonly SemaphoreSlim _scanGate = new(1, 1);
+		private readonly SemaphoreSlim _playlistEditGate = new(1, 1);
+		private readonly PlaylistUndoHistory _playlistUndoHistory = new();
 
 		private LibVLC? _libVLC;
 		private VlcMediaPlayer? _mediaPlayer;
@@ -117,6 +119,8 @@ namespace MediaPlayer
 		private ToolStripMenuItem _openDirMenuItem = null!;
 		private ToolStripMenuItem _loadPlaylistMenuItem = null!;
 		private ToolStripMenuItem _savePlaylistMenuItem = null!;
+		private ToolStripMenuItem _undoPlaylistEditMenuItem = null!;
+		private ToolStripMenuItem _undoPlaylistContextMenuItem = null!;
 		private ToolStripMenuItem _rescanMenuItem = null!;
 		private ToolStripMenuItem _scanPlaylistFacesMenuItem = null!;
 		private ToolStripMenuItem _rescanPlaylistFacesMenuItem = null!;
@@ -519,6 +523,13 @@ namespace MediaPlayer
 			fileMenu.DropDownItems.Add(WithIcon(_loadPlaylistMenuItem, IconType.OpenPlaylist));
 			fileMenu.DropDownItems.Add(WithIcon(_savePlaylistMenuItem, IconType.SavePlaylist));
 			fileMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_File_ClearPlaylist"), null, async (_, __) => await ConfirmAndClearPlaylistAsync()), IconType.Trash));
+			_undoPlaylistEditMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_File_UndoPlaylistEdit"), null, async (_, __) => await UndoPlaylistEditAsync())
+			{
+				ShortcutKeyDisplayString = "Ctrl+Z",
+				AccessibleName = UiStrings.Get("Menu_File_UndoPlaylistEditAcc"),
+				Enabled = false
+			};
+			fileMenu.DropDownItems.Add(_undoPlaylistEditMenuItem);
 			fileMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_File_OpenFileLocation"), null, (_, __) => OpenPlaylistItemFileLocation()), IconType.Folder));
 			fileMenu.DropDownItems.Add(new ToolStripSeparator());
 			fileMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_File_Exit"), null, (_, __) => Close())
@@ -974,7 +985,7 @@ namespace MediaPlayer
 				View = View.Details,
 				HeaderStyle = ColumnHeaderStyle.Clickable,
 				FullRowSelect = true,
-				MultiSelect = false,
+				MultiSelect = true,
 				HideSelection = false,
 				AllowColumnReorder = true,
 				AccessibleName = UiStrings.Get("Control_Playlist"),
@@ -1305,6 +1316,13 @@ namespace MediaPlayer
 		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Context_RemoveFromPlaylist"), null, async (_, __) => await RemoveSelectedFromPlaylistAsync()), IconType.RemoveFromList));
 		_playlistContextMenuStrip.Items.Add(new ToolStripSeparator());
 		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_File_ClearPlaylist"), null, async (_, __) => await ConfirmAndClearPlaylistAsync()), IconType.Trash));
+		_undoPlaylistContextMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_File_UndoPlaylistEdit"), null, async (_, __) => await UndoPlaylistEditAsync())
+		{
+			ShortcutKeyDisplayString = "Ctrl+Z",
+			AccessibleName = UiStrings.Get("Menu_File_UndoPlaylistEditAcc"),
+			Enabled = false
+		};
+		_playlistContextMenuStrip.Items.Add(_undoPlaylistContextMenuItem);
 		_playlistContextMenuStrip.Items.Add(new ToolStripSeparator());
 			_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Tools_ScanFaces"), null, (_, __) => StartPlaylistFaceScan()), IconType.FaceScan));
 			_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_File_OpenFileLocation"), null, (_, __) => OpenPlaylistItemFileLocation()), IconType.Folder));
@@ -1812,6 +1830,7 @@ namespace MediaPlayer
 
 			PersistentDiskDatabase.AnyDatabaseQuarantined -= OnDiskDatabaseQuarantined;
 			try { _scanGate.Dispose(); } catch { }
+			try { _playlistEditGate.Dispose(); } catch { }
 			if (_thumbnailCache != null) _thumbnailCache.FfmpegMissing -= OnFfmpegMissing;
 			if (_scanner != null) _scanner.FfmpegMissing -= OnFfmpegMissing;
 			_searchDebounceCts?.Cancel();

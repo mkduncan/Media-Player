@@ -1797,13 +1797,13 @@ function Invoke-PseudoLocaleSession {
         if ($groupsPseudoOk -ne 5) {
             throw "[S5] Expected 5 pseudo-localized shortcut group headers, found $groupsPseudoOk (rows=$rowCount)."
         }
-        if ($shortcutsPseudoOk -ne 43) {
-            throw "[S5] Expected 43 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
+        if ($shortcutsPseudoOk -ne 44) {
+            throw "[S5] Expected 44 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
         }
         [void][UiaWin32Helper]::SetForegroundWindow($scWin.Hwnd)
         [UiaWin32Helper]::SendKey(0x1B)
         Start-Sleep -Milliseconds 200
-        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/43 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
+        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/44 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
 
         if ($clippedAll.Count -gt 0) {
             throw "[S5] Found $($clippedAll.Count) clipped text control(s): $($clippedAll -join '; ')"
@@ -4478,6 +4478,367 @@ print(json.dumps({
     Close-Cleanly -Proc $p4c2 -Hwnd $hwnd4c2
     Write-UiaLog "[S4] Corrupt DB recovery end-to-end verified (DB_RECOVERY_UIA_OK=True DB_RECOVERY_EXACT_TIMES_OK=True; stats=$recoveredStats)"
     Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True BOOKMARKS_LIST_UIA_OK=True SCAN_ANNOUNCE_UIA_OK=True GOTO_TIME_KB_OK=True GOTO_TIME_FFMPEG_OK=True SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=$tickContrastStr DB_RECOVERY_UIA_OK=True DB_RECOVERY_EXACT_TIMES_OK=True"
+
+    # ================================================================
+    # Session 4d: Playlist Undo (Ctrl+Z) — remove 500 of 1,000 entries and restore exact order, selection & bookmarks
+    # ================================================================
+    $sUndoProfile = Join-Path $workRoot 's_undo_profile'
+    $sUndoMediaDir = Join-Path $workRoot 's_undo_media'
+    New-Item -ItemType Directory -Force -Path $sUndoProfile, $sUndoMediaDir | Out-Null
+    $undoBmVideo = Join-Path $sUndoMediaDir 'clip_0250_bm.mkv'
+    [System.IO.File]::Copy($chapterVideo, $undoBmVideo, $true)
+    $sUndoDb = Join-Path $sUndoProfile 'playlist.db'
+    [System.IO.File]::Copy((Join-Path $s1Profile 'playlist.db'), $sUndoDb, $true)
+
+    $seedUndoPy = @'
+import json, os, sqlite3
+db_path = os.environ['UIA_DB_PATH']
+media_dir = os.environ['UIA_MEDIA_DIR']
+bm_video = os.environ['UIA_BM_VIDEO']
+con = sqlite3.connect(db_path)
+try:
+    cur = con.cursor()
+    cur.execute('DELETE FROM MediaFiles')
+    cur.execute('DELETE FROM Bookmarks')
+    cur.execute('DELETE FROM PlaybackPositions')
+    order = []
+    rows = []
+    for i in range(1000):
+        r = (i * 37 + 13) % 1000
+        if i == 250:
+            fp = bm_video
+            fn = os.path.basename(bm_video)
+        else:
+            fn = f'entry_{i:04d}_r{r:04d}.mp4'
+            fp = os.path.join(media_dir, fn)
+            with open(fp, 'wb'):
+                pass
+        order.append(fn)
+        rows.append((fp, fn, media_dir, 24000, '2026-12-22T00:00:00.0000000Z', '', '', '', 1))
+    cur.executemany(
+        'INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata, InPlaylist) VALUES (?,?,?,?,?,?,?,?,?)',
+        rows
+    )
+    bm_rows = [
+        (bm_video, 'Undo Mark A', 4000, '2026-12-22T00:00:00.0000000Z', ''),
+        (bm_video, 'Undo Mark B', 12000, '2026-12-22T00:00:00.0000000Z', ''),
+        (os.path.join(media_dir, order[100]), 'Removed Clip Mark', 2500, '2026-12-22T00:00:00.0000000Z', ''),
+        (os.path.join(media_dir, order[750]), 'Kept Clip Mark', 6000, '2026-12-22T00:00:00.0000000Z', ''),
+    ]
+    cur.executemany(
+        'INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (?,?,?,?,?)',
+        bm_rows
+    )
+    con.commit()
+finally:
+    con.close()
+print(json.dumps(order))
+'@
+    [Environment]::SetEnvironmentVariable('UIA_DB_PATH', $sUndoDb, 'Process')
+    [Environment]::SetEnvironmentVariable('UIA_MEDIA_DIR', $sUndoMediaDir, 'Process')
+    [Environment]::SetEnvironmentVariable('UIA_BM_VIDEO', $undoBmVideo, 'Process')
+    $expectedUndoJson = ($seedUndoPy | & python -)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($expectedUndoJson)) {
+        throw "[S4u] Failed to seed 1,000-entry undo playlist.db (exit=$LASTEXITCODE)."
+    }
+    $expectedUndoOrder = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($uItem in ($expectedUndoJson | ConvertFrom-Json)) { $expectedUndoOrder.Add([string]$uItem) }
+    if ($expectedUndoOrder.Count -ne 1000) {
+        throw "[S4u] Expected 1000 seeded playlist entries, got $($expectedUndoOrder.Count)."
+    }
+
+    $getPlaylistItems = {
+        param($PlEl)
+        $cond = New-Object System.Windows.Automation.OrCondition(
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)),
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))
+        $raw = $PlEl.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)
+        $list = New-Object System.Collections.Generic.List[System.Windows.Automation.AutomationElement]
+        for ($idx = 0; $idx -lt $raw.Count; $idx++) {
+            $list.Add($raw.Item($idx))
+        }
+        return ,$list
+    }
+
+    Write-UiaLog "Starting Session 4d (Playlist Undo Ctrl+Z — 500 of 1,000 entries) with MEDIAPLAYER_DATA_DIR=$sUndoProfile"
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $sUndoProfile, 'Process')
+    $pUndo = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($pUndo)
+    $hwndUndo = Wait-UntilReady -Proc $pUndo -ProfileDir $sUndoProfile -TimeoutSeconds 60
+    $mainUndo = Get-MainAutomationElement -Hwnd $hwndUndo -ProcessId $pUndo.Id
+
+    $plCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Playlist')
+    $plEl = $null
+    $undoItems = $null
+    $plDl = [DateTime]::UtcNow.AddSeconds(30)
+    while ([DateTime]::UtcNow -lt $plDl) {
+        $plEl = $mainUndo.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond)
+        if ($plEl) {
+            $undoItems = & $getPlaylistItems $plEl
+            if ($undoItems.Count -eq 1000) { break }
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    if (-not $plEl -or $null -eq $undoItems -or $undoItems.Count -ne 1000) {
+        $cnt = if ($undoItems) { $undoItems.Count } else { -1 }
+        throw "[S4u] Expected 1000 UIA playlist items on load, got $cnt."
+    }
+    for ($ui = 0; $ui -lt 1000; $ui++) {
+        $actName = [string]$undoItems[$ui].Current.Name
+        if ($actName -ne $expectedUndoOrder[$ui]) {
+            throw "[S4u] Initial UIA playlist order mismatch at index ${ui}: expected '$($expectedUndoOrder[$ui])', got '$actName'."
+        }
+    }
+
+    # Select indices 100..599 (500 entries) via UIA SelectionItemPattern.
+    $firstSelPat = $undoItems[100].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+    $firstSelPat.Select()
+    for ($si = 101; $si -lt 600; $si++) {
+        $selPat = $undoItems[$si].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+        $selPat.AddToSelection()
+    }
+    $plSelPattern = $plEl.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern)
+    $preDeleteSel = $plSelPattern.Current.GetSelection()
+    if ($preDeleteSel.Length -ne 500) {
+        throw "[S4u] Expected 500 selected UIA items before Delete, got $($preDeleteSel.Length)."
+    }
+
+    # Focus playlist and press Delete (0x2E).
+    Write-UiaLog "[S4u] Selected 500 items; sending Delete"
+    [void][UiaWin32Helper]::SetForegroundWindow($hwndUndo)
+    $plEl.SetFocus()
+    Start-Sleep -Milliseconds 120
+    [UiaWin32Helper]::SendKey(0x2E)
+    [void](Wait-StatusBarContains -MainEl $mainUndo -Substring 'Removed 500 items from playlist' -TimeoutMs 45000 -Context 'S4u Delete')
+
+    $delDl = [DateTime]::UtcNow.AddSeconds(20)
+    $afterDelUiaCount = -1
+    $afterDelDbCount = -1
+    while ([DateTime]::UtcNow -lt $delDl) {
+        $plEl = $mainUndo.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond)
+        if ($plEl) {
+            $curItems = & $getPlaylistItems $plEl
+            $afterDelUiaCount = $curItems.Count
+        }
+        $afterDelDbCount = [int](Invoke-SqliteQueryJson -DbPath $sUndoDb -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM MediaFiles WHERE InPlaylist=1').fetchone()[0])")
+        if ($afterDelUiaCount -eq 500 -and $afterDelDbCount -eq 500) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    if ($afterDelUiaCount -ne 500 -or $afterDelDbCount -ne 500) {
+        throw "[S4u] After Delete expected UIA=500 and DB=500, got UIA=$afterDelUiaCount DB=$afterDelDbCount EXITED=$($pUndo.HasExited)."
+    }
+
+    # Press Ctrl+Z (0x5A) to undo the 500-item removal.
+    Write-UiaLog "[S4u] Delete verified (UIA=500, DB=500); sending Ctrl+Z"
+    [void][UiaWin32Helper]::SetForegroundWindow($hwndUndo)
+    $plEl.SetFocus()
+    Start-Sleep -Milliseconds 120
+    [UiaWin32Helper]::SendCtrlKey(0x5A)
+    [void](Wait-StatusBarContains -MainEl $mainUndo -Substring 'Undid removal of 500 playlist items' -TimeoutMs 45000 -Context 'S4u Ctrl+Z')
+
+    $restDl = [DateTime]::UtcNow.AddSeconds(20)
+    $restoredItems = $null
+    $afterUndoUiaCount = -1
+    $afterUndoDbCount = -1
+    while ([DateTime]::UtcNow -lt $restDl) {
+        $plEl = $mainUndo.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond)
+        if ($plEl) {
+            $restoredItems = & $getPlaylistItems $plEl
+            $afterUndoUiaCount = $restoredItems.Count
+        }
+        $afterUndoDbCount = [int](Invoke-SqliteQueryJson -DbPath $sUndoDb -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM MediaFiles WHERE InPlaylist=1').fetchone()[0])")
+        if ($afterUndoUiaCount -eq 1000 -and $afterUndoDbCount -eq 1000) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    if ($null -eq $restoredItems -or $afterUndoUiaCount -ne 1000 -or $afterUndoDbCount -ne 1000) {
+        throw "[S4u] After Ctrl+Z expected UIA=1000 and DB=1000, got UIA=$afterUndoUiaCount DB=$afterUndoDbCount EXITED=$($pUndo.HasExited)."
+    }
+
+    # Verify exact restored order across all 1,000 UIA items.
+    for ($ui = 0; $ui -lt 1000; $ui++) {
+        $actName = [string]$restoredItems[$ui].Current.Name
+        if ($actName -ne $expectedUndoOrder[$ui]) {
+            throw "[S4u] Restored UIA playlist order mismatch at index ${ui}: expected '$($expectedUndoOrder[$ui])', got '$actName'."
+        }
+    }
+
+    # Verify exact restored 500-item selection via UIA SelectionPattern.
+    $plSelPattern = $plEl.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern)
+    $postUndoSel = $plSelPattern.Current.GetSelection()
+    if ($postUndoSel.Length -ne 500) {
+        throw "[S4u] Expected 500 selected UIA items after Ctrl+Z, got $($postUndoSel.Length)."
+    }
+    $selNamesSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    for ($si = 0; $si -lt $postUndoSel.Length; $si++) {
+        [void]$selNamesSet.Add([string]$postUndoSel[$si].Current.Name)
+    }
+    for ($ei = 100; $ei -lt 600; $ei++) {
+        $expSel = $expectedUndoOrder[$ei]
+        if (-not $selNamesSet.Contains($expSel)) {
+            throw "[S4u] Restored selection missing expected item '$expSel' (index $ei)."
+        }
+    }
+
+    # Verify all 4 bookmarks remain intact in SQLite.
+    Write-UiaLog "[S4u] Ctrl+Z verified (UIA=1000, DB=1000, sel=500); checking bookmarks"
+    $bmVerifyPy = @'
+import json, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+try:
+    rows = con.execute('SELECT Name, PositionMs FROM Bookmarks ORDER BY Name ASC').fetchall()
+finally:
+    con.close()
+print(json.dumps([{'name': r[0], 'pos_ms': int(r[1])} for r in rows]))
+'@
+    $bmAfterUndoJson = ($bmVerifyPy | & python - $sUndoDb)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($bmAfterUndoJson)) {
+        throw "[S4u] Failed to query bookmarks after undo (exit=$LASTEXITCODE)."
+    }
+    $bmAfterUndo = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($bItem in ($bmAfterUndoJson | ConvertFrom-Json)) { $bmAfterUndo.Add($bItem) }
+    if ($bmAfterUndo.Count -ne 4) {
+        throw "[S4u] Expected 4 bookmarks preserved after undo, got $($bmAfterUndo.Count)."
+    }
+    $expBms = @(
+        @{ name = 'Kept Clip Mark'; pos_ms = 6000L },
+        @{ name = 'Removed Clip Mark'; pos_ms = 2500L },
+        @{ name = 'Undo Mark A'; pos_ms = 4000L },
+        @{ name = 'Undo Mark B'; pos_ms = 12000L }
+    )
+    for ($bi = 0; $bi -lt $expBms.Count; $bi++) {
+        if ($bmAfterUndo[$bi].name -ne $expBms[$bi].name -or [long]$bmAfterUndo[$bi].pos_ms -ne $expBms[$bi].pos_ms) {
+            throw "[S4u] Bookmark[$bi] mismatch after undo: expected '$($expBms[$bi].name)'@$($expBms[$bi].pos_ms), got '$($bmAfterUndo[$bi].name)'@$($bmAfterUndo[$bi].pos_ms)."
+        }
+    }
+
+    # Play the restored bookmark clip (index 250, inside removed 500) and verify Manage Bookmarks UIA list.
+    # Win32 SysListView32 SelectionItemPattern.Select() adds to multi-selection instead of clearing it,
+    # so filter the playlist view to the single restored clip and select it via Home before pressing Enter.
+    $fltEl = $mainUndo.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Playlist metadata filter')))
+    if (-not $fltEl) { throw "[S4u] Could not find 'Playlist metadata filter' box." }
+    $fltEl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('clip_0250_bm.mkv')
+    $fltDl = [DateTime]::UtcNow.AddSeconds(45)
+    $filteredItems = $null
+    while ([DateTime]::UtcNow -lt $fltDl) {
+        try {
+            $plEl = $mainUndo.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond)
+            if ($plEl) {
+                $filteredItems = & $getPlaylistItems $plEl
+                if ($filteredItems.Count -eq 1 -and [string]$filteredItems[0].Current.Name -eq 'clip_0250_bm.mkv') { break }
+            }
+        }
+        catch { }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $plEl -or $null -eq $filteredItems -or $filteredItems.Count -ne 1 -or [string]$filteredItems[0].Current.Name -ne 'clip_0250_bm.mkv') {
+        $fCnt = if ($null -ne $filteredItems) { $filteredItems.Count } else { -1 }
+        throw "[S4u] Expected filtered playlist to show only 'clip_0250_bm.mkv', got count=$fCnt."
+    }
+    [void][UiaWin32Helper]::SetForegroundWindow($hwndUndo)
+    $plEl.SetFocus()
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendKey(0x24) # Home -> single-select clip_0250_bm.mkv
+    Start-Sleep -Milliseconds 120
+    $plSelPattern = $plEl.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern)
+    $singleSel = $plSelPattern.Current.GetSelection()
+    if ($singleSel.Length -ne 1 -or [string]$singleSel[0].Current.Name -ne 'clip_0250_bm.mkv') {
+        $gotSelName = if ($singleSel.Length -gt 0) { [string]$singleSel[0].Current.Name } else { '' }
+        throw "[S4u] Expected single selection 'clip_0250_bm.mkv' before Enter, got count=$($singleSel.Length) first='$gotSelName'."
+    }
+    [UiaWin32Helper]::SendKey(0x0D) # Enter -> play selected
+
+    $seekCondU = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Seek')
+    $seekUndoOk = $false
+    $seekUndoDl = [DateTime]::UtcNow.AddSeconds(20)
+    while ([DateTime]::UtcNow -lt $seekUndoDl) {
+        $seekElU = $mainUndo.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $seekCondU)
+        if ($seekElU) {
+            $htU = [string]$seekElU.Current.HelpText
+            if ($htU.Contains('Undo Mark A') -or $htU.Contains('Undo Mark B')) { $seekUndoOk = $true; break }
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    if (-not $seekUndoOk) {
+        throw "[S4u] Restored clip index 250 did not surface 'Undo Mark A'/'Undo Mark B' in Seek HelpText."
+    }
+
+    $stopBtnUndo = $mainUndo.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Stop')))
+    if (-not $stopBtnUndo) { throw "[S4u] Could not find 'Stop' button on undo session window." }
+    [void][UiaWin32Helper]::SetForegroundWindow($hwndUndo)
+    $stopBtnUndo.SetFocus()
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendCtrlShiftKey(0x42) # Ctrl+Shift+B -> Manage Bookmarks
+    $mgrBmWinU = $null
+    $mgrBmDlU = [DateTime]::UtcNow.AddSeconds(8)
+    while ([DateTime]::UtcNow -lt $mgrBmDlU) {
+        $mgrBmWinU = [UiaWin32Helper]::GetVisibleWindowsForProcess($pUndo.Id) |
+            Where-Object { $_.Hwnd -ne $hwndUndo -and $_.Title -eq 'Manage Bookmarks' } |
+            Select-Object -First 1
+        if ($mgrBmWinU) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $mgrBmWinU) {
+        throw "[S4u] Ctrl+Shift+B did not open 'Manage Bookmarks' dialog in undo session."
+    }
+    $mgrBmElU = [System.Windows.Automation.AutomationElement]::FromHandle($mgrBmWinU.Hwnd)
+    $bmListCondU = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::List)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Bookmarks list')))
+    $bmListElU = $null
+    $bmListItemsU = @()
+    $bmListDlU = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $bmListDlU) {
+        $bmListElU = $mgrBmElU.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $bmListCondU)
+        if ($bmListElU) {
+            $rawChildrenU = $bmListElU.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+            $nonScrollU = @()
+            for ($ci = 0; $ci -lt $rawChildrenU.Count; $ci++) {
+                $ch = $rawChildrenU.Item($ci)
+                if ($ch.Current.ControlType -ne [System.Windows.Automation.ControlType]::ScrollBar) {
+                    $nonScrollU += $ch
+                }
+            }
+            if ($nonScrollU.Count -ge 2) { $bmListItemsU = $nonScrollU; break }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($bmListItemsU.Count -ne 2 -or
+        [string]$bmListItemsU[0].Current.Name -ne '00:04 - Undo Mark A' -or
+        [string]$bmListItemsU[1].Current.Name -ne '00:12 - Undo Mark B') {
+        $gotStr = ($bmListItemsU | ForEach-Object { [string]$_.Current.Name }) -join '; '
+        throw "[S4u] Manage Bookmarks mismatch after undo (got: $gotStr)."
+    }
+    [void][UiaWin32Helper]::SetForegroundWindow($mgrBmWinU.Hwnd)
+    [UiaWin32Helper]::SendKey(0x1B) # Esc
+    Start-Sleep -Milliseconds 150
+
+    Close-Cleanly -Proc $pUndo -Hwnd $hwndUndo
+
+    # Verify DB rowid order persists cleanly after shutdown.
+    $dbOrderPy = @'
+import json, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+try:
+    rows = [r[0] for r in con.execute('SELECT Filename FROM MediaFiles WHERE InPlaylist = 1 ORDER BY rowid ASC').fetchall()]
+finally:
+    con.close()
+print(json.dumps(rows))
+'@
+    $dbOrderJson = ($dbOrderPy | & python - $sUndoDb)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($dbOrderJson)) {
+        throw "[S4u] Failed to query DB rowid order after undo+close (exit=$LASTEXITCODE)."
+    }
+    $dbOrderAfter = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($dItem in ($dbOrderJson | ConvertFrom-Json)) { $dbOrderAfter.Add([string]$dItem) }
+    if ($dbOrderAfter.Count -ne 1000) {
+        throw "[S4u] Expected 1000 DB rows after close, got $($dbOrderAfter.Count)."
+    }
+    for ($di = 0; $di -lt 1000; $di++) {
+        if ($dbOrderAfter[$di] -ne $expectedUndoOrder[$di]) {
+            throw "[S4u] DB rowid order mismatch after undo+close at index ${di}: expected '$($expectedUndoOrder[$di])', got '$($dbOrderAfter[$di])'."
+        }
+    }
+    Write-UiaLog "UNDO_PLAYLIST_UIA_OK=True ITEMS=1000 REMOVED=500 RESTORED=1000 SELECTION_RESTORED=500 BOOKMARKS_INTACT=4"
 
     if (-not [string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
         Invoke-PseudoLocaleSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs -SampleVideoPath $sampleVideo

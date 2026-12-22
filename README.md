@@ -107,7 +107,7 @@ Press `Ctrl+F` to focus the filter input and choose a target column (or **All fi
 ![Media Player in Light theme showing themed title bar, crisp input borders, metadata columns, and live playback](docs/images/light-theme.png)
 
 ### Keyboard Shortcuts Reference (`F1`)
-![Keyboard Shortcuts dialog captured when 19 grouped keyboard bindings existed; the app dialog and table below list all 43](docs/images/keyboard-shortcuts.png)
+![Keyboard Shortcuts dialog captured when 19 grouped keyboard bindings existed; the app dialog and table below list all 44](docs/images/keyboard-shortcuts.png)
 
 ## Keyboard Shortcuts
 
@@ -151,6 +151,7 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playlist | `Ctrl+F` | Focus playlist filter |
 | Playlist | `Enter` | Play the selected file |
 | Playlist | `Delete` | Remove the selected file |
+| Playlist | `Ctrl+Z` | Undo playlist edit |
 | Playlist | `Ctrl+Shift+Left` | Move playlist column left |
 | Playlist | `Ctrl+Shift+Right` | Move playlist column right |
 | Files | `Ctrl+O` | Add files |

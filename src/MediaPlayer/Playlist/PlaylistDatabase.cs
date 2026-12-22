@@ -545,6 +545,81 @@ namespace MediaPlayer
 				return deleted;
 			}, CorruptionHandling.Recover);
 
+		/// <summary>
+		/// Deletes multiple entries from <c>MediaFiles</c> in one transaction without touching
+		/// bookmarks, playback positions, or face subject records.
+		/// </summary>
+		public Task<int> DeleteMediaFilesAsync(IReadOnlyList<string> filePaths)
+		{
+			if (filePaths == null || filePaths.Count == 0) return Task.FromResult(0);
+			return RunLockedAsync("DeleteMediaFiles", 0, conn =>
+			{
+				int deleted = 0;
+				using var txn = conn.BeginTransaction();
+				using var cmd = new SqliteCommand("DELETE FROM MediaFiles WHERE FilePath = @FilePath;", conn, txn);
+				var pathParam = cmd.Parameters.Add("@FilePath", SqliteType.Text);
+				for (int i = 0; i < filePaths.Count; i++)
+				{
+					var path = filePaths[i];
+					if (string.IsNullOrWhiteSpace(path)) continue;
+					pathParam.Value = path;
+					deleted += cmd.ExecuteNonQuery();
+				}
+				txn.Commit();
+				return deleted;
+			}, CorruptionHandling.Recover);
+		}
+
+		/// <summary>
+		/// Replaces <c>MediaFiles</c> with <paramref name="orderedFiles"/> in exact sequence inside one
+		/// transaction (preserving <c>rowid</c> order across restarts) without touching bookmarks,
+		/// playback positions, or face subject records.
+		/// </summary>
+		public Task<int> ReplaceAllMediaFilesAsync(IReadOnlyList<VideoFileInfo> orderedFiles) =>
+			RunLockedAsync("ReplaceAllMediaFiles", 0, conn =>
+			{
+				int inserted = 0;
+				using var txn = conn.BeginTransaction();
+				using (var clearCmd = new SqliteCommand("DELETE FROM MediaFiles;", conn, txn))
+				{
+					clearCmd.ExecuteNonQuery();
+				}
+				if (orderedFiles != null && orderedFiles.Count > 0)
+				{
+					const string sql = @"
+						INSERT OR REPLACE INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata, InPlaylist)
+						VALUES (@FilePath, @Filename, @Directory, @DurationMs, @LastPlayed, @FaceScanHash, @FaceSubjectsSummary, @Metadata, 1);";
+					using var cmd = new SqliteCommand(sql, conn, txn);
+					var filePathParam = cmd.Parameters.Add("@FilePath", SqliteType.Text);
+					var filenameParam = cmd.Parameters.Add("@Filename", SqliteType.Text);
+					var directoryParam = cmd.Parameters.Add("@Directory", SqliteType.Text);
+					var durationParam = cmd.Parameters.Add("@DurationMs", SqliteType.Integer);
+					var lastPlayedParam = cmd.Parameters.Add("@LastPlayed", SqliteType.Text);
+					var faceScanHashParam = cmd.Parameters.Add("@FaceScanHash", SqliteType.Text);
+					var faceSubjectsSummaryParam = cmd.Parameters.Add("@FaceSubjectsSummary", SqliteType.Text);
+					var metadataParam = cmd.Parameters.Add("@Metadata", SqliteType.Text);
+					var lastPlayed = DateTime.UtcNow.ToString("O");
+					for (int i = 0; i < orderedFiles.Count; i++)
+					{
+						var info = orderedFiles[i];
+						filePathParam.Value = info.FilePath;
+						filenameParam.Value = info.Filename;
+						directoryParam.Value = info.Directory;
+						durationParam.Value = info.DurationMs;
+						lastPlayedParam.Value = lastPlayed;
+						faceScanHashParam.Value = FaceScanMetadata.GetScanHash(info);
+						faceSubjectsSummaryParam.Value = FaceScanMetadata.GetCanonicalSubjectsDisplay(info);
+						metadataParam.Value = info.Metadata.Count > 0
+							? JsonSerializer.Serialize(info.Metadata)
+							: string.Empty;
+						cmd.ExecuteNonQuery();
+						inserted++;
+					}
+				}
+				txn.Commit();
+				return inserted;
+			}, CorruptionHandling.RecoverAndRetry);
+
 		private void PruneOrphanedFaceSubjectsCore(SqliteTransaction txn, HashSet<string>? candidateKeys = null)
 		{
 			if (candidateKeys == null)
