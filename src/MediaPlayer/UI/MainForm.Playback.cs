@@ -769,7 +769,7 @@ namespace MediaPlayer
 			if (Interlocked.CompareExchange(ref _pendingResumePositionMs, 0, pending) != pending) return;
 
 			if (!PlaybackResumePolicy.ShouldResume(pending, length)) return;
-			if (Math.Abs(backend.Time - pending) > 1500)
+			if (backend is not LibVlcPlaybackBackend && Math.Abs(backend.Time - pending) > 1500)
 			{
 				backend.Time = pending;
 			}
