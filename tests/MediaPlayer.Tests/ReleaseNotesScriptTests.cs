@@ -1367,8 +1367,9 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			var configNames = Regex.Matches(yaml, @"--config-file\s+([^\s]+)")
 				.Select(m => m.Groups[1].Value)
 				.ToList();
-			Assert.Equal(8, configNames.Count);
+			Assert.Equal(9, configNames.Count);
 			Assert.Contains("stryker-db-core.json", configNames);
+			Assert.Contains("stryker-db-recovery.json", configNames);
 			Assert.Contains("stryker-db-bookmarks.json", configNames);
 			Assert.Contains("stryker-db-faces.json", configNames);
 			Assert.False(File.Exists(Path.Combine(testsDir, "stryker-db.json")), "Old monolithic stryker-db.json should be removed.");
@@ -1380,7 +1381,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 				.OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
 				.ToList();
 			Assert.Equal(
-				new[] { "PlaylistDatabase.Bookmarks.cs", "PlaylistDatabase.cs", "PlaylistDatabase.FaceSubjects.cs" },
+				new[] { "PlaylistDatabase.Bookmarks.cs", "PlaylistDatabase.cs", "PlaylistDatabase.FaceSubjects.cs", "PlaylistDatabase.Recovery.cs" },
 				dbFilesOnDisk);
 
 			var dbCoverageCounts = dbFilesOnDisk.ToDictionary(n => n, _ => 0, StringComparer.OrdinalIgnoreCase);
@@ -1460,6 +1461,18 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 				  }
 				}
 				""");
+				WriteReport("database-recovery", """
+				{
+				  "files": {
+				    "src/PlaylistDatabase.Recovery.cs": {
+				      "mutants": [
+				        { "status": "Killed" },
+				        { "status": "Killed" }
+				      ]
+				    }
+				  }
+				}
+				""");
 				WriteReport("other", """
 				{
 				  "files": {
@@ -1495,7 +1508,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 				var stderr = proc.StandardError.ReadToEnd();
 				Assert.True(proc.WaitForExit(30_000));
 				Assert.True(proc.ExitCode == 0, $"Format-MutationReleaseSummary failed: {stderr}");
-				Assert.Contains("4 files): 62.50% killed (5/8, 1 timeouts; 75.00% detected, 6/8; `PlaylistDatabase*.cs` 50.00% killed (3/6, 1 timeouts; 66.67% detected, 4/6)) (https://example.invalid/mut/10)", stdout, StringComparison.Ordinal);
+				Assert.Contains("5 files): 70.00% killed (7/10, 1 timeouts; 80.00% detected, 8/10; `PlaylistDatabase*.cs` 62.50% killed (5/8, 1 timeouts; 75.00% detected, 6/8)) (https://example.invalid/mut/10)", stdout, StringComparison.Ordinal);
 			}
 			finally
 			{
