@@ -485,16 +485,36 @@ try {
         }
         if (-not $loaded) { throw "[$tag] Clip did not load duration >= 20s in $tag." }
 
-        # Lower volume 100% -> 45% (11x Ctrl+Down on Playlist).
+        # Lower volume 100% -> 45% via Ctrl+Down (5% per step), verifying RangeValuePattern after each key.
+        $volOld = Find-NamedControl -MainEl $mainOld -Name 'Volume' -ControlType ([System.Windows.Automation.ControlType]::Slider)
+        if (-not $volOld) { throw "[$tag] Could not find 'Volume' Slider control." }
+        $volRv = $volOld.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
         $plEl = Find-NamedControl -MainEl $mainOld -Name 'Playlist'
         if (-not $plEl) { throw "[$tag] Could not find 'Playlist' control." }
         [void][UpgradeUiaHelper]::SetForegroundWindow($hwndOld)
         $plEl.SetFocus()
         Start-Sleep -Milliseconds 100
-        for ($i = 0; $i -lt 11; $i++) {
-            [UpgradeUiaHelper]::SendCtrlKey(0x28) # Ctrl+Down
-            Start-Sleep -Milliseconds 40
+        $curVol = [int][Math]::Round($volRv.Current.Value)
+        for ($i = 0; $i -lt 30 -and $curVol -ne 45; $i++) {
+            $prevVol = $curVol
+            $stepVk = if ($curVol -gt 45) { 0x28 } else { 0x26 } # Ctrl+Down / Ctrl+Up
+            [UpgradeUiaHelper]::SendCtrlKey($stepVk)
+            $stepDl = [DateTime]::UtcNow.AddMilliseconds(400)
+            while ([DateTime]::UtcNow -lt $stepDl) {
+                $curVol = [int][Math]::Round($volRv.Current.Value)
+                if ($curVol -ne $prevVol) { break }
+                Start-Sleep -Milliseconds 25
+            }
+            if ($curVol -eq $prevVol) {
+                [void][UpgradeUiaHelper]::SetForegroundWindow($hwndOld)
+                $plEl.SetFocus()
+                Start-Sleep -Milliseconds 60
+            }
         }
+        if ($curVol -ne 45) {
+            throw "[$tag] Could not set volume to 45% via Ctrl+Down/Ctrl+Up (final=$curVol)."
+        }
+        Write-UpgLog "[$tag] Volume verified at $curVol% via RangeValuePattern."
 
         # Toggle Shuffle and Repeat via UIA InvokePattern.
         $shuffleBtn = Find-NamedControl -MainEl $mainOld -Name 'Shuffle' -ControlType ([System.Windows.Automation.ControlType]::Button)
