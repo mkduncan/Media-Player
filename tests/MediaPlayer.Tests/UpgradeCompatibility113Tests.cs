@@ -33,6 +33,7 @@ namespace MediaPlayer.Tests
 					(Name: "v1.10.0.json", Json: "{\"SettingsVersion\":\"9\",\"VolumePercent\":45,\"IsMuted\":true,\"ShuffleMode\":1,\"LoopMode\":2}", ExpectedTicks: true),
 					(Name: "v1.11.0.json", Json: "{\"SettingsVersion\":\"10\",\"VolumePercent\":45,\"IsMuted\":true,\"ShuffleMode\":1,\"LoopMode\":2}", ExpectedTicks: true),
 					(Name: "v1.12.0.json", Json: "{\"SettingsVersion\":\"11\",\"VolumePercent\":45,\"IsMuted\":true,\"ShuffleMode\":1,\"LoopMode\":2,\"ShowSeekBarBookmarkTicks\":false}", ExpectedTicks: false),
+					(Name: "v1.12.1.json", Json: "{\"SettingsVersion\":\"11\",\"VolumePercent\":45,\"IsMuted\":true,\"ShuffleMode\":1,\"LoopMode\":2,\"ShowSeekBarBookmarkTicks\":false}", ExpectedTicks: false),
 				};
 
 				foreach (var (name, json, expectedTicks) in cases)
@@ -55,17 +56,44 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void UpgradeCompatibilityScript_CoversAllThreeBaselineTagsAndIsWiredInCi()
+		public void UpgradeCompatibilityScript_CoversAllFourBaselineTags_ChecksFirstShownPositionWithin1s_AndParsesCleanly()
 		{
 			var root = FindRepoRoot();
-			var script = File.ReadAllText(Path.Combine(root, "tools", "Test-UpgradeCompatibility.ps1"));
+			var scriptPath = Path.Combine(root, "tools", "Test-UpgradeCompatibility.ps1");
+			var script = File.ReadAllText(scriptPath);
 			var ciYaml = File.ReadAllText(Path.Combine(root, ".github", "workflows", "ci.yml"));
 
 			Assert.Contains("v1.10.0", script, StringComparison.Ordinal);
 			Assert.Contains("v1.11.0", script, StringComparison.Ordinal);
 			Assert.Contains("v1.12.0", script, StringComparison.Ordinal);
+			Assert.Contains("v1.12.1", script, StringComparison.Ordinal);
 			Assert.Contains("Test-ReleaseZipChecksum.ps1", script, StringComparison.Ordinal);
 			Assert.Contains("tools/Test-UpgradeCompatibility.ps1", ciYaml, StringComparison.Ordinal);
+			Assert.Contains("First shown position after upgrade", script, StringComparison.Ordinal);
+			Assert.Contains("$resumeDelta -gt 1.0", script, StringComparison.Ordinal);
+			Assert.Contains("Get-SeekBarValue", script, StringComparison.Ordinal);
+			Assert.Contains("-Name 'Play'", script, StringComparison.Ordinal);
+
+			// Parse script via PowerShell AST parser to ensure zero syntax errors.
+			var psi = new System.Diagnostics.ProcessStartInfo("powershell.exe")
+			{
+				UseShellExecute = false,
+				RedirectStandardOutput = true,
+				RedirectStandardError = true,
+				CreateNoWindow = true
+			};
+			psi.ArgumentList.Add("-NoProfile");
+			psi.ArgumentList.Add("-Command");
+			psi.ArgumentList.Add(
+				"$ErrorActionPreference = 'Stop'; $t = $null; $e = $null; " +
+				"[void][System.Management.Automation.Language.Parser]::ParseFile('" + scriptPath.Replace("'", "''") + "', [ref]$t, [ref]$e); " +
+				"if ($e -and $e.Count -gt 0) { throw $e[0].Message }; Write-Host 'AST_OK'");
+			using var proc = System.Diagnostics.Process.Start(psi)!;
+			var stdout = proc.StandardOutput.ReadToEnd();
+			var stderr = proc.StandardError.ReadToEnd();
+			proc.WaitForExit();
+			Assert.True(proc.ExitCode == 0 && stdout.Contains("AST_OK", StringComparison.Ordinal),
+				$"PowerShell AST check failed (exit={proc.ExitCode}): {stdout} {stderr}");
 		}
 	}
 }
