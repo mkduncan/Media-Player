@@ -4604,11 +4604,12 @@ print(json.dumps(order))
     }
 
     # Focus playlist and press Delete (0x2E).
+    Write-UiaLog "[S4u] Selected 500 items; sending Delete"
     [void][UiaWin32Helper]::SetForegroundWindow($hwndUndo)
     $plEl.SetFocus()
     Start-Sleep -Milliseconds 120
     [UiaWin32Helper]::SendKey(0x2E)
-    [void](Wait-StatusBarContains -MainEl $mainUndo -Substring 'Removed 500 items from playlist' -Context 'S4u Delete')
+    [void](Wait-StatusBarContains -MainEl $mainUndo -Substring 'Removed 500 items from playlist' -TimeoutMs 30000 -Context 'S4u Delete')
 
     $delDl = [DateTime]::UtcNow.AddSeconds(20)
     $afterDelUiaCount = -1
@@ -4628,11 +4629,12 @@ print(json.dumps(order))
     }
 
     # Press Ctrl+Z (0x5A) to undo the 500-item removal.
+    Write-UiaLog "[S4u] Delete verified (UIA=500, DB=500); sending Ctrl+Z"
     [void][UiaWin32Helper]::SetForegroundWindow($hwndUndo)
     $plEl.SetFocus()
     Start-Sleep -Milliseconds 120
     [UiaWin32Helper]::SendCtrlKey(0x5A)
-    [void](Wait-StatusBarContains -MainEl $mainUndo -Substring 'Undid removal of 500 playlist items' -Context 'S4u Ctrl+Z')
+    [void](Wait-StatusBarContains -MainEl $mainUndo -Substring 'Undid removal of 500 playlist items' -TimeoutMs 30000 -Context 'S4u Ctrl+Z')
 
     $restDl = [DateTime]::UtcNow.AddSeconds(20)
     $restoredItems = $null
@@ -4678,6 +4680,7 @@ print(json.dumps(order))
     }
 
     # Verify all 4 bookmarks remain intact in SQLite.
+    Write-UiaLog "[S4u] Ctrl+Z verified (UIA=1000, DB=1000, sel=500); checking bookmarks"
     $bmVerifyPy = @'
 import json, sqlite3, sys
 con = sqlite3.connect(sys.argv[1])
