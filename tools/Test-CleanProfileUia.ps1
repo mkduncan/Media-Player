@@ -53,6 +53,7 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+try { [System.Windows.Forms.Application]::EnableVisualStyles() } catch { }
 
 Add-Type -ReferencedAssemblies @('UIAutomationClient', 'UIAutomationTypes') -TypeDefinition @"
 using System;
@@ -413,6 +414,80 @@ public static class UiaWin32Helper
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, StringBuilder lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessageRect(IntPtr hWnd, int msg, IntPtr wParam, ref NativeRect lParam);
+
+    private const int TBM_GETTHUMBRECT = 0x0419;
+    private const int TBM_GETCHANNELRECT = 0x041A;
+
+    public static void GetTrackBarTickGeometry(
+        IntPtr hWnd,
+        int clientWidth,
+        int clientHeight,
+        out int trackLeft,
+        out int trackWidth,
+        out int aboveTop,
+        out int aboveBottom,
+        out int belowTop,
+        out int belowBottom)
+    {
+        int chTop;
+        int chBottom;
+        uint winPid;
+        GetWindowThreadProcessId(hWnd, out winPid);
+        if (hWnd == IntPtr.Zero || winPid != (uint)System.Diagnostics.Process.GetCurrentProcess().Id)
+        {
+            throw new InvalidOperationException("GetTrackBarTickGeometry requires an in-process TrackBar HWND (TBM_GETCHANNELRECT/TBM_GETTHUMBRECT cannot cross process boundaries).");
+        }
+        NativeRect channel = new NativeRect();
+        NativeRect thumb = new NativeRect();
+        SendMessageRect(hWnd, TBM_GETCHANNELRECT, IntPtr.Zero, ref channel);
+        SendMessageRect(hWnd, TBM_GETTHUMBRECT, IntPtr.Zero, ref thumb);
+        if (channel.Right > channel.Left)
+        {
+            int halfThumb = Math.Max(0, (thumb.Right - thumb.Left) / 2);
+            trackLeft = channel.Left + halfThumb;
+            trackWidth = Math.Max(1, (channel.Right - channel.Left) - (halfThumb * 2));
+            chTop = channel.Top;
+            chBottom = channel.Bottom;
+        }
+        else
+        {
+            int margin = Math.Min(8, Math.Max(0, clientWidth / 4));
+            trackLeft = margin;
+            trackWidth = Math.Max(1, clientWidth - (margin * 2));
+            chTop = Math.Max(0, (clientHeight / 2) - 2);
+            chBottom = Math.Min(clientHeight - 1, (clientHeight / 2) + 2);
+        }
+
+        aboveTop = Math.Max(1, chTop - 5);
+        int aboveHeight = Math.Max(0, chTop - aboveTop);
+        belowTop = Math.Max(chBottom, aboveTop + aboveHeight);
+        int rawBelowBottom = Math.Min(clientHeight - 2, belowTop + 4);
+        int belowHeight = Math.Max(0, rawBelowBottom - belowTop + 1);
+        if (aboveHeight + belowHeight < 4)
+        {
+            aboveTop = Math.Max(1, chTop - 5);
+            aboveBottom = Math.Min(clientHeight - 2, chBottom + 4);
+            belowTop = 0;
+            belowBottom = -1;
+        }
+        else
+        {
+            aboveBottom = aboveTop + aboveHeight - 1;
+            belowBottom = rawBelowBottom;
+        }
+    }
 
     private const uint WM_GETTEXT = 0x000D;
 
@@ -1722,13 +1797,13 @@ function Invoke-PseudoLocaleSession {
         if ($groupsPseudoOk -ne 5) {
             throw "[S5] Expected 5 pseudo-localized shortcut group headers, found $groupsPseudoOk (rows=$rowCount)."
         }
-        if ($shortcutsPseudoOk -ne 40) {
-            throw "[S5] Expected 40 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
+        if ($shortcutsPseudoOk -ne 41) {
+            throw "[S5] Expected 41 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
         }
         [void][UiaWin32Helper]::SetForegroundWindow($scWin.Hwnd)
         [UiaWin32Helper]::SendKey(0x1B)
         Start-Sleep -Milliseconds 200
-        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/40 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
+        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/41 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
 
         if ($clippedAll.Count -gt 0) {
             throw "[S5] Found $($clippedAll.Count) clipped text control(s): $($clippedAll -join '; ')"
@@ -3509,12 +3584,95 @@ function Set-SeekAtZeroStoppedForAudit {
         $seekCond = New-Object System.Windows.Automation.PropertyCondition(
             [System.Windows.Automation.AutomationElement]::NameProperty, 'Seek')
         $seekEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $seekCond)
-        if (-not $seekEl) { return $null }
-        $rvObj = $null
-        if ($seekEl.TryGetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern, [ref]$rvObj)) {
-            return [double]$rvObj.Current.Value
+        if (-not $seekEl) { throw "[S4] Could not find 'Seek' slider to read ValuePattern." }
+        $vpObj = $null
+        if (-not $seekEl.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vpObj)) {
+            $pats = ($seekEl.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) -join ','
+            throw "[S4] Seek Slider does not expose ValuePattern (supported: $pats)."
         }
-        return $null
+        $rawVal = [string]([System.Windows.Automation.ValuePattern]$vpObj).Current.Value
+        $parsed = 0.0
+        if (-not [double]::TryParse($rawVal, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed) -or
+            [double]::IsNaN($parsed) -or [double]::IsInfinity($parsed)) {
+            throw "[S4] Seek Slider ValuePattern returned empty or non-numeric value '$rawVal'."
+        }
+        return $parsed
+    }
+
+    function Get-ExpectedBookmarkTickGeometry {
+        param(
+            [System.Windows.Automation.AutomationElement]$MainEl,
+            [string]$ProfileDir,
+            [int]$ExpectedCount = 2
+        )
+        $seekCond = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::NameProperty, 'Seek')
+        $seekEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $seekCond)
+        if (-not $seekEl) { throw "[S4] Could not find Seek slider for expected tick geometry." }
+        $rect = $seekEl.Current.BoundingRectangle
+        $w = [int][Math]::Ceiling($rect.Width)
+        $h = [int][Math]::Ceiling($rect.Height)
+
+        $dbPath = Join-Path $ProfileDir 'playlist.db'
+        $pyOut = (& python -c "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); dur = c.execute('SELECT DurationMs FROM MediaFiles WHERE DurationMs > 0 LIMIT 1').fetchone(); bms = [str(r[0]) for r in c.execute('SELECT PositionMs FROM Bookmarks ORDER BY PositionMs ASC').fetchall()]; c.close(); print((str(dur[0]) if dur else '0') + '|' + ','.join(bms))" $dbPath).Trim()
+        if ($LASTEXITCODE -ne 0 -or $pyOut -notmatch '^(\d+)\|(.*)$') {
+            throw "[S4] Could not read bookmark positions and duration from $dbPath (out='$pyOut', exit=$LASTEXITCODE)."
+        }
+        $durMs = [double]$Matches[1]
+        $bmList = @($Matches[2] -split ',' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { [double]$_ })
+        if ($durMs -le 0 -or $bmList.Count -ne $ExpectedCount) {
+            throw "[S4] Expected duration > 0 and $ExpectedCount bookmark(s) in $dbPath, got durMs=$durMs count=$($bmList.Count)."
+        }
+
+        [int]$trackLeft = 0; [int]$trackWidth = 0
+        [int]$aboveTop = 0; [int]$aboveBottom = 0
+        [int]$belowTop = 0; [int]$belowBottom = 0
+        # Use an in-process TrackBar matching SeekTrackBar's properties; never send TBM_GETCHANNELRECT/TBM_GETTHUMBRECT cross-process.
+        $probeTb = New-Object System.Windows.Forms.TrackBar
+        try {
+            $probeTb.AutoSize = $false
+            $probeTb.Minimum = 0
+            $probeTb.Maximum = 1000
+            $probeTb.TickStyle = [System.Windows.Forms.TickStyle]::None
+            $probeTb.Size = New-Object System.Drawing.Size ($w, $h)
+            $probeTb.CreateControl()
+            [UiaWin32Helper]::GetTrackBarTickGeometry($probeTb.Handle, $w, $h, [ref]$trackLeft, [ref]$trackWidth, [ref]$aboveTop, [ref]$aboveBottom, [ref]$belowTop, [ref]$belowBottom)
+        }
+        finally {
+            $probeTb.Dispose()
+        }
+
+        $thumbDiag = 'n/a'
+        try {
+            $thumbCond = New-Object System.Windows.Automation.PropertyCondition(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [System.Windows.Automation.ControlType]::Thumb)
+            $thumbEl = $seekEl.FindFirst([System.Windows.Automation.TreeScope]::Children, $thumbCond)
+            if ($thumbEl) {
+                $tr = $thumbEl.Current.BoundingRectangle
+                $thumbDiag = ("w={0:F0} top={1:F0} bot={2:F0}" -f $tr.Width, ($tr.Top - $rect.Top), ($tr.Bottom - $rect.Top))
+            }
+        }
+        catch { }
+        Write-UiaLog "[S4] In-process TrackBar geometry: size=${w}x${h} trackLeft=$trackLeft trackWidth=$trackWidth above=$aboveTop-$aboveBottom below=$belowTop-$belowBottom liveThumb=($thumbDiag)"
+
+        $centers = New-Object System.Collections.Generic.List[string]
+        foreach ($posMs in $bmList) {
+            $frac = [Math]::Max(0.0, [Math]::Min(1.0, $posMs / $durMs))
+            $cx = $trackLeft + [int][Math]::Round($frac * $trackWidth)
+            $centers.Add([string]$cx)
+        }
+        $yRanges = New-Object System.Collections.Generic.List[string]
+        if ($aboveBottom -ge $aboveTop) {
+            $yRanges.Add("$([Math]::Max(0, $aboveTop - 1))-$([Math]::Min($h - 1, $aboveBottom + 1))")
+        }
+        if ($belowBottom -ge $belowTop) {
+            $yRanges.Add("$([Math]::Max(0, $belowTop - 1))-$([Math]::Min($h - 1, $belowBottom + 1))")
+        }
+        return [pscustomobject]@{
+            CentersPx = ($centers.ToArray() -join ',')
+            YRanges   = ($yRanges.ToArray() -join ',')
+        }
     }
 
     function Ensure-SessionPaused {
@@ -3525,7 +3683,7 @@ function Set-SeekAtZeroStoppedForAudit {
             Start-Sleep -Milliseconds 600
             $t1 = (Get-ElapsedSecondsFromUi -MainEl $MainEl).Elapsed
             $rv1 = Get-SeekBarRangeValue -MainEl $MainEl
-            $rvStable = ($null -eq $rv0 -or $null -eq $rv1 -or $rv0 -eq $rv1)
+            $rvStable = ($null -ne $rv0 -and $null -ne $rv1 -and $rv0 -eq $rv1)
             if ($t1 -eq $t0 -and $rvStable) {
                 return
             }
@@ -3544,19 +3702,249 @@ function Set-SeekAtZeroStoppedForAudit {
         Start-Sleep -Milliseconds 600
         $tFinal1 = (Get-ElapsedSecondsFromUi -MainEl $MainEl).Elapsed
         $rvFinal1 = Get-SeekBarRangeValue -MainEl $MainEl
-        $rvFinalStable = ($null -eq $rvFinal0 -or $null -eq $rvFinal1 -or $rvFinal0 -eq $rvFinal1)
+        $rvFinalStable = ($null -ne $rvFinal0 -and $null -ne $rvFinal1 -and $rvFinal0 -eq $rvFinal1)
         if ($tFinal1 -ne $tFinal0 -or -not $rvFinalStable) {
             throw "[S4] Could not stabilize paused playback for $Context (elapsed ${tFinal0}s -> ${tFinal1}s, seekRange $rvFinal0 -> $rvFinal1)."
         }
     }
 
+    # 5b) Exercise Ctrl+G Go to Time: F1 lists Ctrl+G, past-end is refused, and 3 jumps match FFmpeg-decoded frames.
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4)
+    $stopBtn4.SetFocus()
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendKey(0x70) # F1 -> Keyboard Shortcuts
+    $f1Win = $null
+    $f1Dl = [DateTime]::UtcNow.AddSeconds(6)
+    while ([DateTime]::UtcNow -lt $f1Dl) {
+        $f1Win = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4.Id) |
+            Where-Object { $_.Hwnd -ne $hwnd4 -and $_.Title -eq 'Keyboard Shortcuts' } |
+            Select-Object -First 1
+        if ($f1Win) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $f1Win) { throw "[S4] F1 did not open 'Keyboard Shortcuts' dialog within 6s." }
+    $f1El = [System.Windows.Automation.AutomationElement]::FromHandle($f1Win.Hwnd)
+    $f1RowCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)
+    $f1ListCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+    $f1HasCtrlG = $false
+    foreach ($f1Item in $f1El.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.OrCondition($f1RowCond, $f1ListCond)))) {
+        $rowText = [string]$f1Item.Current.Name
+        if ($rowText.IndexOf('Ctrl+G', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            $f1HasCtrlG = $true
+            break
+        }
+        $tCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+        foreach ($cell in $f1Item.FindAll([System.Windows.Automation.TreeScope]::Descendants, $tCond)) {
+            if (([string]$cell.Current.Name).IndexOf('Ctrl+G', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                $f1HasCtrlG = $true
+                break
+            }
+        }
+        if ($f1HasCtrlG) { break }
+    }
+    [void][UiaWin32Helper]::SetForegroundWindow($f1Win.Hwnd)
+    [UiaWin32Helper]::SendKey(0x1B) # Esc
+    Start-Sleep -Milliseconds 150
+    if (-not $f1HasCtrlG) { throw "[S4] F1 Keyboard Shortcuts dialog did not list 'Ctrl+G'." }
+    Write-UiaLog "[S4] F1 Keyboard Shortcuts dialog lists Ctrl+G"
+
+    Ensure-SessionPaused -MainEl $main4 -Hwnd $hwnd4 -Context 'before Ctrl+G frame check'
+
+    # Locate the video viewport (Control_Video = 'Video', fallback to Panel_VideoContainer = 'Video container').
+    $videoEl4 = $main4.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Video')))
+    if (-not $videoEl4) {
+        $videoEl4 = $main4.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Video container')))
+    }
+    if (-not $videoEl4) { throw "[S4] Could not locate video viewport element for Ctrl+G FFmpeg frame verification." }
+
+    function Get-FrameMaeTo160x120 {
+        param([System.Drawing.Bitmap]$Captured160, [System.Drawing.Bitmap]$Reference160)
+        $sum = 0.0
+        $count = 0
+        for ($y = 6; $y -lt 114; $y += 3) {
+            for ($x = 6; $x -lt 154; $x += 3) {
+                $c1 = $Captured160.GetPixel($x, $y)
+                $c2 = $Reference160.GetPixel($x, $y)
+                $sum += [Math]::Abs([int]$c1.R - [int]$c2.R) + [Math]::Abs([int]$c1.G - [int]$c2.G) + [Math]::Abs([int]$c1.B - [int]$c2.B)
+                $count += 3
+            }
+        }
+        return ($sum / $count)
+    }
+
+    function Capture-VideoFrame160x120 {
+        param([System.Windows.Automation.AutomationElement]$VideoEl, [IntPtr]$Hwnd)
+        [void][UiaWin32Helper]::SetForegroundWindow($Hwnd)
+        [void][UiaWin32Helper]::SetCursorPos(5, 5)
+        Start-Sleep -Milliseconds 60
+        $vr = $VideoEl.Current.BoundingRectangle
+        $vx = [int][Math]::Round($vr.Left)
+        $vy = [int][Math]::Round($vr.Top)
+        $vw = [int][Math]::Round($vr.Width)
+        $vh = [int][Math]::Round($vr.Height)
+        if ($vw -lt 80 -or $vh -lt 60) {
+            throw "[S4] Video viewport bounds invalid for frame capture: ${vw}x${vh} at ($vx,$vy)."
+        }
+        # Fit 4:3 frame (160x120) centered inside viewport.
+        $fitW = $vw
+        $fitH = [int][Math]::Round($vw * 3.0 / 4.0)
+        if ($fitH -gt $vh) {
+            $fitH = $vh
+            $fitW = [int][Math]::Round($vh * 4.0 / 3.0)
+        }
+        $cx = $vx + [int][Math]::Floor(($vw - $fitW) / 2.0)
+        $cy = $vy + [int][Math]::Floor(($vh - $fitH) / 2.0)
+        $fullBmp = New-Object System.Drawing.Bitmap ($fitW, $fitH)
+        $smallBmp = New-Object System.Drawing.Bitmap (160, 120)
+        try {
+            $gFull = [System.Drawing.Graphics]::FromImage($fullBmp)
+            try { $gFull.CopyFromScreen($cx, $cy, 0, 0, (New-Object System.Drawing.Size ($fitW, $fitH))) } finally { $gFull.Dispose() }
+            $gSmall = [System.Drawing.Graphics]::FromImage($smallBmp)
+            try {
+                $gSmall.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::Bilinear
+                $gSmall.DrawImage($fullBmp, 0, 0, 160, 120)
+            }
+            finally { $gSmall.Dispose() }
+            return $smallBmp
+        }
+        catch {
+            $smallBmp.Dispose()
+            throw
+        }
+        finally {
+            $fullBmp.Dispose()
+        }
+    }
+
+    function Open-GoToTimeDialog {
+        param([IntPtr]$Hwnd, [int]$PidVal, [System.Windows.Automation.AutomationElement]$FocusEl)
+        [void][UiaWin32Helper]::SetForegroundWindow($Hwnd)
+        $FocusEl.SetFocus()
+        Start-Sleep -Milliseconds 100
+        [UiaWin32Helper]::SendCtrlKey(0x47) # Ctrl+G
+        $dl = [DateTime]::UtcNow.AddSeconds(8)
+        while ([DateTime]::UtcNow -lt $dl) {
+            $win = [UiaWin32Helper]::GetVisibleWindowsForProcess($PidVal) |
+                Where-Object { $_.Hwnd -ne $Hwnd -and $_.Title -eq 'Go to Time' } |
+                Select-Object -First 1
+            if ($win) { return $win }
+            Start-Sleep -Milliseconds 100
+        }
+        throw "[S4] Ctrl+G did not open 'Go to Time' dialog within 8s."
+    }
+
+    $gotoTargets = @(
+        @{ Sec = 4;  Label = '00:04' },
+        @{ Sec = 20; Label = '00:20' },
+        @{ Sec = 12; Label = '00:12' }
+    )
+    $gotoRefBmps = @{}
+    try {
+        foreach ($gt in $gotoTargets) {
+            $refPath = Join-Path $workRoot ("goto_ref_{0:D2}.png" -f $gt.Sec)
+            & $ffmpegCmd.Source -y -hide_banner -loglevel error -ss $gt.Sec -i $chapterVideo -frames:v 1 $refPath
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $refPath)) {
+                throw "[S4] ffmpeg failed to extract reference frame at $($gt.Label) -> $refPath."
+            }
+            $gotoRefBmps[$gt.Sec] = New-Object System.Drawing.Bitmap ($refPath)
+        }
+
+        $gotoBoxCond = New-Object System.Windows.Automation.AndCondition(
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)),
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Target time'))
+        )
+        $gotoErrCond = New-Object System.Windows.Automation.AndCondition(
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)),
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Validation message'))
+        )
+
+        # Jump 1 checks past-end refusal first before entering 00:04.
+        $pastEndChecked = $false
+        $gotoSummary = New-Object System.Collections.Generic.List[string]
+        foreach ($gt in $gotoTargets) {
+            $gotoWin = Open-GoToTimeDialog -Hwnd $hwnd4 -PidVal $p4.Id -FocusEl $stopBtn4
+            $gotoEl = [System.Windows.Automation.AutomationElement]::FromHandle($gotoWin.Hwnd)
+            $gotoBox = $gotoEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $gotoBoxCond)
+            if (-not $gotoBox) { throw "[S4] Could not find 'Target time' Edit box in 'Go to Time' dialog." }
+            $gotoVal = $gotoBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+
+            if (-not $pastEndChecked) {
+                $gotoVal.SetValue('00:59')
+                [void][UiaWin32Helper]::SetForegroundWindow($gotoWin.Hwnd)
+                [UiaWin32Helper]::SendKey(0x0D) # Enter -> must refuse past-end
+                $errDl = [DateTime]::UtcNow.AddSeconds(4)
+                $errOk = $false
+                $errText = ''
+                while ([DateTime]::UtcNow -lt $errDl) {
+                    $errNode = $gotoEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $gotoErrCond)
+                    if ($errNode) {
+                        $errHwnd = [IntPtr]$errNode.Current.NativeWindowHandle
+                        if ($errHwnd -ne [IntPtr]::Zero) { $errText = [UiaWin32Helper]::GetControlText($errHwnd).Trim() }
+                        if ($errText.IndexOf('past the end', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { $errOk = $true; break }
+                    }
+                    Start-Sleep -Milliseconds 100
+                }
+                if (-not $errOk) { throw "[S4] 'Go to Time' dialog did not reject past-end time '00:59' (validation='$errText')." }
+                $pastEndChecked = $true
+            }
+
+            $gotoVal.SetValue($gt.Label)
+            [void][UiaWin32Helper]::SetForegroundWindow($gotoWin.Hwnd)
+            [UiaWin32Helper]::SendKey(0x0D) # Enter -> jump
+            [void](Wait-StatusBarContains -MainEl $main4 -Substring ("Jumped to " + $gt.Label) -Context ("Ctrl+G jump to " + $gt.Label))
+
+            $frameDl = [DateTime]::UtcNow.AddSeconds(5)
+            $matched = $false
+            $lastMaes = @{}
+            $lastElapsed = -1
+            while ([DateTime]::UtcNow -lt $frameDl) {
+                $lastElapsed = (Get-ElapsedSecondsFromUi -MainEl $main4).Elapsed
+                $capBmp = Capture-VideoFrame160x120 -VideoEl $videoEl4 -Hwnd $hwnd4
+                try {
+                    foreach ($cand in $gotoTargets) {
+                        $lastMaes[$cand.Sec] = Get-FrameMaeTo160x120 -Captured160 $capBmp -Reference160 $gotoRefBmps[$cand.Sec]
+                    }
+                }
+                finally {
+                    $capBmp.Dispose()
+                }
+                $targetMae = $lastMaes[$gt.Sec]
+                $strictlyBest = $true
+                foreach ($cand in $gotoTargets) {
+                    if ($cand.Sec -ne $gt.Sec -and $lastMaes[$cand.Sec] -le $targetMae) {
+                        $strictlyBest = $false
+                    }
+                }
+                if ($strictlyBest -and $targetMae -lt 25.0 -and [Math]::Abs($lastElapsed - $gt.Sec) -le 1) {
+                    $matched = $true
+                    break
+                }
+                Start-Sleep -Milliseconds 200
+            }
+            $scoreStr = (($gotoTargets | ForEach-Object { "{0:D2}={1:F1}" -f $_.Sec, $lastMaes[$_.Sec] }) -join ' ')
+            if (-not $matched) {
+                throw "[S4] Ctrl+G jump to $($gt.Label) did not match FFmpeg frame (elapsed=${lastElapsed}s; MAE: $scoreStr)."
+            }
+            Write-UiaLog "[S4] Ctrl+G jump $($gt.Label) matched FFmpeg frame (elapsed=${lastElapsed}s; MAE: $scoreStr)"
+            $gotoSummary.Add("$($gt.Label)=${lastElapsed}s[$($lastMaes[$gt.Sec].ToString('F1', [System.Globalization.CultureInfo]::InvariantCulture))]")
+        }
+        Write-UiaLog "[S4] Go to Time keyboard flow verified (F1 Ctrl+G, past-end refused, 3 FFmpeg frames: $($gotoSummary -join ', '))"
+    }
+    finally {
+        foreach ($bmpRef in $gotoRefBmps.Values) {
+            if ($bmpRef) { $bmpRef.Dispose() }
+        }
+    }
+
     Ensure-SessionPaused -MainEl $main4 -Hwnd $hwnd4 -Context 'before tick capture'
+    $tickGeomBefore = Get-ExpectedBookmarkTickGeometry -MainEl $main4 -ProfileDir $s4Profile -ExpectedCount 2
+    Write-UiaLog "[S4] Expected tick geometry (before restart): centersX=[$($tickGeomBefore.CentersPx)] yRanges=[$($tickGeomBefore.YRanges)]"
     $bmpTicksOn = Capture-SeekBarBitmap -MainEl $main4 -Hwnd $hwnd4 -Context 'ticks ON before hide'
     try {
         Toggle-ShowBookmarkTicksByKeyboard -Hwnd $hwnd4 -PidVal $p4.Id -MainEl $main4 -ExpectedChecked $true -Context 'hide ticks'
         $bmpTicksOff = Capture-SeekBarBitmap -MainEl $main4 -Hwnd $hwnd4 -Context 'ticks OFF after hide'
         try {
-            $tickContrastBefore = Measure-SeekBarTickContrast -OnBmp $bmpTicksOn -OffBmp $bmpTicksOff -Context 'ON vs OFF' -BookmarkCount 2 -LogCallback { param($m) Write-UiaLog $m }
+            $tickContrastBefore = Measure-SeekBarTickContrast -OnBmp $bmpTicksOn -OffBmp $bmpTicksOff -Context 'ON vs OFF' -BookmarkCount 2 -ExpectedTickCentersPx $tickGeomBefore.CentersPx -ExpectedTickYRanges $tickGeomBefore.YRanges -MaxChangedFraction 1.10 -LogCallback { param($m) Write-UiaLog $m }
         }
         finally {
             $bmpTicksOff.Dispose()
@@ -3595,12 +3983,14 @@ function Set-SeekAtZeroStoppedForAudit {
         throw "[S4] Relaunched chaptered clip did not load saved bookmarks into Seek slider HelpText within 20s."
     }
     Ensure-SessionPaused -MainEl $main4r -Hwnd $hwnd4r -Context 'after restart'
+    $tickGeomAfter = Get-ExpectedBookmarkTickGeometry -MainEl $main4r -ProfileDir $s4Profile -ExpectedCount 2
+    Write-UiaLog "[S4] Expected tick geometry (after restart): centersX=[$($tickGeomAfter.CentersPx)] yRanges=[$($tickGeomAfter.YRanges)]"
     $bmpRestartOff = Capture-SeekBarBitmap -MainEl $main4r -Hwnd $hwnd4r -Context 'ticks OFF after restart'
     try {
         Toggle-ShowBookmarkTicksByKeyboard -Hwnd $hwnd4r -PidVal $p4r.Id -MainEl $main4r -ExpectedChecked $false -Context 're-enable ticks after restart'
         $bmpRestartOn = Capture-SeekBarBitmap -MainEl $main4r -Hwnd $hwnd4r -Context 'ticks ON after restart'
         try {
-            $tickContrastAfter = Measure-SeekBarTickContrast -OnBmp $bmpRestartOn -OffBmp $bmpRestartOff -Context 'restart OFF -> ON' -BookmarkCount 2 -LogCallback { param($m) Write-UiaLog $m }
+            $tickContrastAfter = Measure-SeekBarTickContrast -OnBmp $bmpRestartOn -OffBmp $bmpRestartOff -Context 'restart OFF -> ON' -BookmarkCount 2 -ExpectedTickCentersPx $tickGeomAfter.CentersPx -ExpectedTickYRanges $tickGeomAfter.YRanges -MaxChangedFraction 1.10 -LogCallback { param($m) Write-UiaLog $m }
         }
         finally {
             $bmpRestartOn.Dispose()
@@ -3797,7 +4187,7 @@ print(f"{len(bm)}|{len(pos)}|{max((int(r[0]) for r in pos), default=0)}")
     if (-not $recH2Ok) { throw "[S4] Recovered Seek HelpText after F2 missing '$bm2Name'." }
     Close-Cleanly -Proc $p4c2 -Hwnd $hwnd4c2
     Write-UiaLog "[S4] Corrupt DB recovery end-to-end verified (DB_RECOVERY_UIA_OK=True; stats=$recoveredStats)"
-    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True BOOKMARKS_LIST_UIA_OK=True SCAN_ANNOUNCE_UIA_OK=True SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=$tickContrastStr DB_RECOVERY_UIA_OK=True"
+    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True BOOKMARKS_LIST_UIA_OK=True SCAN_ANNOUNCE_UIA_OK=True GOTO_TIME_KB_OK=True GOTO_TIME_FFMPEG_OK=True SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=$tickContrastStr DB_RECOVERY_UIA_OK=True"
 
     if (-not [string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
         Invoke-PseudoLocaleSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs -SampleVideoPath $sampleVideo

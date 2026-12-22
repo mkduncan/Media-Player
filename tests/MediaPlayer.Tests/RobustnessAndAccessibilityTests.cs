@@ -74,7 +74,7 @@ namespace MediaPlayer.Tests
 		public void KeyboardShortcuts_ListsAllDocumentedShortcutsWithoutDuplicates_AndMatchesReadmeTable()
 		{
 			var shortcuts = MainForm.KeyboardShortcuts;
-			Assert.Equal(40, shortcuts.Count);
+			Assert.Equal(41, shortcuts.Count);
 			Assert.All(shortcuts, s =>
 			{
 				Assert.False(string.IsNullOrWhiteSpace(s.Group));
@@ -115,7 +115,7 @@ namespace MediaPlayer.Tests
 		public void KeyboardShortcuts_AllKeysAppearInAccessibilityDocTable()
 		{
 			var shortcuts = MainForm.KeyboardShortcuts;
-			Assert.Equal(40, shortcuts.Count);
+			Assert.Equal(41, shortcuts.Count);
 
 			var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
 			var docPath = Path.Combine(repoRoot, "docs", "accessibility.md");

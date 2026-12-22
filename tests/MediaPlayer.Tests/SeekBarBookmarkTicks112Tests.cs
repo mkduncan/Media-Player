@@ -265,7 +265,7 @@ namespace MediaPlayer.Tests
 					offBmp.Save(offPath, ImageFormat.Png);
 				}
 
-				(int ExitCode, string Output) RunScript(string onPath, string offPath, string ctx)
+				(int ExitCode, string Output) RunScript(string onPath, string offPath, string ctx, string? expectedCenters = null, string? expectedYRanges = null, double? maxChangedFraction = null)
 				{
 					var psi = new ProcessStartInfo("powershell.exe")
 					{
@@ -291,6 +291,21 @@ namespace MediaPlayer.Tests
 					psi.ArgumentList.Add("10");
 					psi.ArgumentList.Add("-Context");
 					psi.ArgumentList.Add(ctx);
+					if (!string.IsNullOrWhiteSpace(expectedCenters))
+					{
+						psi.ArgumentList.Add("-ExpectedTickCentersPx");
+						psi.ArgumentList.Add(expectedCenters);
+					}
+					if (!string.IsNullOrWhiteSpace(expectedYRanges))
+					{
+						psi.ArgumentList.Add("-ExpectedTickYRanges");
+						psi.ArgumentList.Add(expectedYRanges);
+					}
+					if (maxChangedFraction.HasValue)
+					{
+						psi.ArgumentList.Add("-MaxChangedFraction");
+						psi.ArgumentList.Add(maxChangedFraction.Value.ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
+					}
 					using var proc = Process.Start(psi)!;
 					var stdout = proc.StandardOutput.ReadToEnd();
 					var stderr = proc.StandardError.ReadToEnd();
@@ -298,7 +313,7 @@ namespace MediaPlayer.Tests
 					return (proc.ExitCode, stdout + stderr);
 				}
 
-				// 1. pass_full: 2 full 3x10 ticks (60 px) at > 3:1
+				// 1. pass_full: 2 full 3x10 ticks (60 px) at > 3:1 in exact expected positions
 				SaveCase("pass_full", onBmp =>
 				{
 					using var g = Graphics.FromImage(onBmp);
@@ -306,7 +321,7 @@ namespace MediaPlayer.Tests
 					g.FillRectangle(b, 20, 10, 3, 10);
 					g.FillRectangle(b, 80, 10, 3, 10);
 				}, out var on1, out var off1);
-				var r1 = RunScript(on1, off1, "pass_full");
+				var r1 = RunScript(on1, off1, "pass_full", expectedCenters: "21,81", expectedYRanges: "10-19");
 				Assert.True(r1.ExitCode == 0, $"pass_full failed: {r1.Output}");
 				Assert.Contains("60/60 px (required>=48)", r1.Output, StringComparison.Ordinal);
 
@@ -320,7 +335,7 @@ namespace MediaPlayer.Tests
 				}, out var on2, out var off2);
 				var r2 = RunScript(on2, off2, "fail_invisible_track_color");
 				Assert.NotEqual(0, r2.ExitCode);
-				Assert.Contains("0 changed pixels", r2.Output, StringComparison.Ordinal);
+				Assert.Contains("0 in-position changed pixels", r2.Output, StringComparison.Ordinal);
 
 				// 3. fail_ten_pixel_decoy: only 10 changed pixels at high contrast (old >=10 gate passed)
 				SaveCase("fail_ten_pixel_decoy", onBmp =>
@@ -341,14 +356,96 @@ namespace MediaPlayer.Tests
 					g.FillRectangle(goodBrush, 80, 10, 3, 10);
 					g.FillRectangle(lowBrush, 35, 10, 8, 10);
 				}, out var on4, out var off4);
-				var r4 = RunScript(on4, off4, "fail_low_contrast_majority");
+				var r4 = RunScript(on4, off4, "fail_low_contrast_majority", maxChangedFraction: 5.0);
 				Assert.NotEqual(0, r4.ExitCode);
 				Assert.Contains("median contrast across all 140 changed pixels below 3.0:1", r4.Output, StringComparison.Ordinal);
+
+				// 5. fail_off_position_ticks: 60 passing pixels, all outside expected tick X positions
+				SaveCase("fail_off_position_ticks", onBmp =>
+				{
+					using var g = Graphics.FromImage(onBmp);
+					using var b = new SolidBrush(goodTick);
+					g.FillRectangle(b, 50, 10, 3, 10);
+					g.FillRectangle(b, 100, 10, 3, 10);
+				}, out var on5, out var off5);
+				var r5 = RunScript(on5, off5, "fail_off_position_ticks", expectedCenters: "21,81", expectedYRanges: "10-19");
+				Assert.NotEqual(0, r5.ExitCode);
+				Assert.Contains("0 in-position changed pixels", r5.Output, StringComparison.Ordinal);
+
+				// 6. fail_above_110_percent: 60 valid tick pixels + 10 extra changed pixels (70 > 66 max allowed)
+				SaveCase("fail_above_110_percent", onBmp =>
+				{
+					using var g = Graphics.FromImage(onBmp);
+					using var b = new SolidBrush(goodTick);
+					g.FillRectangle(b, 20, 10, 3, 10);
+					g.FillRectangle(b, 80, 10, 3, 10);
+					g.FillRectangle(b, 50, 10, 1, 10);
+				}, out var on6, out var off6);
+				var r6 = RunScript(on6, off6, "fail_above_110_percent", expectedCenters: "21,81", expectedYRanges: "10-19");
+				Assert.NotEqual(0, r6.ExitCode);
+				Assert.Contains("exceeds max allowed 66 px", r6.Output, StringComparison.Ordinal);
 			}
 			finally
 			{
 				try { Directory.Delete(tempDir, recursive: true); } catch { }
 			}
+		}
+
+		[Fact]
+		public void CleanProfileUiaScript_SeekBarPauseCheck_FailsOnEmptyValuePatternAndParsesCleanly()
+		{
+			var repoRoot = FindRepoRoot();
+			var uiaScriptPath = Path.Combine(repoRoot, "tools", "Test-CleanProfileUia.ps1");
+			var contrastScriptPath = Path.Combine(repoRoot, "tools", "Measure-SeekBarTickContrast.ps1");
+			Assert.True(File.Exists(uiaScriptPath), $"Missing {uiaScriptPath}");
+			Assert.True(File.Exists(contrastScriptPath), $"Missing {contrastScriptPath}");
+
+			// Parse both scripts with PowerShell AST parser to ensure zero syntax errors.
+			var psi = new ProcessStartInfo("powershell.exe")
+			{
+				UseShellExecute = false,
+				RedirectStandardOutput = true,
+				RedirectStandardError = true,
+				CreateNoWindow = true
+			};
+			psi.ArgumentList.Add("-NoProfile");
+			psi.ArgumentList.Add("-Command");
+			psi.ArgumentList.Add(
+				"$ErrorActionPreference = 'Stop'; " +
+				"foreach ($p in @('" + uiaScriptPath.Replace("'", "''") + "', '" + contrastScriptPath.Replace("'", "''") + "')) { " +
+				"  $tokens = $null; $errs = $null; " +
+				"  [void][System.Management.Automation.Language.Parser]::ParseFile($p, [ref]$tokens, [ref]$errs); " +
+				"  if ($errs -and $errs.Count -gt 0) { throw \"Parse errors in ${p}: $($errs[0].Message)\" } " +
+				"} " +
+				"Write-Host 'AST_OK'");
+			using (var proc = Process.Start(psi)!)
+			{
+				var stdout = proc.StandardOutput.ReadToEnd();
+				var stderr = proc.StandardError.ReadToEnd();
+				proc.WaitForExit();
+				Assert.True(proc.ExitCode == 0 && stdout.Contains("AST_OK", StringComparison.Ordinal),
+					$"PowerShell AST check failed (exit={proc.ExitCode}): {stdout} {stderr}");
+			}
+
+			var text = File.ReadAllText(uiaScriptPath);
+
+			int fnStart = text.IndexOf("function Get-SeekBarRangeValue", StringComparison.Ordinal);
+			Assert.True(fnStart >= 0, "Could not locate Get-SeekBarRangeValue.");
+			int fnEnd = text.IndexOf("function Get-ExpectedBookmarkTickGeometry", fnStart, StringComparison.Ordinal);
+			Assert.True(fnEnd > fnStart, "Could not locate end of Get-SeekBarRangeValue.");
+			var fnBody = text.Substring(fnStart, fnEnd - fnStart);
+			Assert.DoesNotContain("return $null", fnBody, StringComparison.Ordinal);
+			Assert.Contains("throw \"[S4] Could not find 'Seek' slider", fnBody, StringComparison.Ordinal);
+			Assert.Contains("ValuePattern returned empty or non-numeric value", fnBody, StringComparison.Ordinal);
+
+			int pauseStart = text.IndexOf("function Ensure-SessionPaused", StringComparison.Ordinal);
+			Assert.True(pauseStart >= 0, "Could not locate Ensure-SessionPaused.");
+			int pauseEnd = text.IndexOf("Ensure-SessionPaused -MainEl $main4", pauseStart, StringComparison.Ordinal);
+			Assert.True(pauseEnd > pauseStart, "Could not locate end of Ensure-SessionPaused.");
+			var pauseBody = text.Substring(pauseStart, pauseEnd - pauseStart);
+			Assert.DoesNotContain("$null -eq $rv", pauseBody, StringComparison.Ordinal);
+			Assert.Contains("$null -ne $rv0 -and $null -ne $rv1 -and $rv0 -eq $rv1", pauseBody, StringComparison.Ordinal);
+			Assert.Contains("$null -ne $rvFinal0 -and $null -ne $rvFinal1 -and $rvFinal0 -eq $rvFinal1", pauseBody, StringComparison.Ordinal);
 		}
 
 		private static string FindRepoRoot()
