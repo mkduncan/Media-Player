@@ -625,7 +625,8 @@ namespace MediaPlayer.FaceAnalysis
 			return -1;
 		}
 
-		public static string GetSubjectsDisplay(VideoFileInfo file)
+		/// <summary>Returns the canonical invariant English display summary for database persistence.</summary>
+		public static string GetCanonicalSubjectsDisplay(VideoFileInfo file)
 		{
 			var count = GetSubjectCount(file);
 			if (count < 0)
@@ -641,6 +642,124 @@ namespace MediaPlayer.FaceAnalysis
 			var summary = TryGetValueIgnoreCase(file.Metadata, SubjectsSummaryKey, out var s) ? s : string.Empty;
 			var prefix = count == 1 ? "1 subject" : $"{count} subjects";
 			return string.IsNullOrWhiteSpace(summary) ? prefix : $"{prefix}: {summary}";
+		}
+
+		/// <summary>Returns the localized display summary for UI rendering, translating stored canonical tags on display.</summary>
+		public static string GetSubjectsDisplay(VideoFileInfo file)
+		{
+			var count = GetSubjectCount(file);
+			if (count < 0)
+			{
+				return string.Empty;
+			}
+
+			if (count == 0)
+			{
+				return UiStrings.Get("FaceMeta_ZeroSubjects");
+			}
+
+			var summary = TryGetValueIgnoreCase(file.Metadata, SubjectsSummaryKey, out var s) ? s : string.Empty;
+			var prefix = count == 1
+				? UiStrings.Get("FaceMeta_OneSubject")
+				: UiStrings.Format("FaceMeta_ManySubjects", count);
+			if (string.IsNullOrWhiteSpace(summary))
+			{
+				return prefix;
+			}
+
+			return $"{prefix}: {LocalizeStoredSummaryText(summary)}";
+		}
+
+		private static readonly System.Text.RegularExpressions.Regex s_confSuffixRegex =
+			new(@"^(?<core>.+?)(?<suffix>\s+\[\d+%\])?$", System.Text.RegularExpressions.RegexOptions.Compiled);
+		private static readonly System.Text.RegularExpressions.Regex s_ageRangeTokenRegex =
+			new(@"^Age\s+(?<lo>\d+)-(?<hi>\d+)$", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+		private static readonly System.Text.RegularExpressions.Regex s_ageSingleTokenRegex =
+			new(@"^Age\s+(?<val>\d+)$", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+		private static readonly System.Text.RegularExpressions.Regex s_manyFramesTokenRegex =
+			new(@"^(?<n>\d+)\s+frames$", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+		internal static string LocalizeStoredSummaryText(string canonicalSummary)
+		{
+			if (string.IsNullOrWhiteSpace(canonicalSummary))
+			{
+				return canonicalSummary;
+			}
+
+			if (string.Equals(canonicalSummary, "None", StringComparison.Ordinal))
+			{
+				return UiStrings.Get("FaceMeta_None");
+			}
+
+			var entries = canonicalSummary.Split("; ");
+			for (int i = 0; i < entries.Length; i++)
+			{
+				var entry = entries[i];
+				int openIdx = entry.LastIndexOf(" (", StringComparison.Ordinal);
+				if (openIdx <= 0 || !entry.EndsWith(')'))
+				{
+					continue;
+				}
+
+				var namePart = entry[..openIdx];
+				var attrsRaw = entry[(openIdx + 2)..^1];
+				var tokens = attrsRaw.Split(", ");
+				for (int j = 0; j < tokens.Length; j++)
+				{
+					tokens[j] = LocalizeSummaryAttributeToken(tokens[j]);
+				}
+
+				entries[i] = $"{namePart} ({string.Join(", ", tokens)})";
+			}
+
+			return string.Join("; ", entries);
+		}
+
+		private static string LocalizeSummaryAttributeToken(string token)
+		{
+			var m = s_confSuffixRegex.Match(token);
+			if (!m.Success)
+			{
+				return token;
+			}
+
+			var core = m.Groups["core"].Value;
+			var suffix = m.Groups["suffix"].Value;
+			string localizedCore;
+			if (string.Equals(core, "Age uncertain", StringComparison.Ordinal))
+			{
+				localizedCore = UiStrings.Get("FaceMeta_AgeUncertain");
+			}
+			else if (string.Equals(core, "Gender uncertain", StringComparison.Ordinal))
+			{
+				localizedCore = UiStrings.Get("FaceMeta_GenderUncertain");
+			}
+			else if (string.Equals(core, "Race uncertain", StringComparison.Ordinal))
+			{
+				localizedCore = UiStrings.Get("FaceMeta_RaceUncertain");
+			}
+			else if (string.Equals(core, "1 frame", StringComparison.Ordinal))
+			{
+				localizedCore = UiStrings.Get("FaceMeta_OneFrame");
+			}
+			else if (s_ageRangeTokenRegex.Match(core) is { Success: true } ar)
+			{
+				localizedCore = UiStrings.Format("FaceMeta_AgeRange", ar.Groups["lo"].Value, ar.Groups["hi"].Value);
+			}
+			else if (s_ageSingleTokenRegex.Match(core) is { Success: true } ag)
+			{
+				localizedCore = UiStrings.Format("FaceMeta_AgeSingle", ag.Groups["val"].Value);
+			}
+			else if (s_manyFramesTokenRegex.Match(core) is { Success: true } fr)
+			{
+				localizedCore = UiStrings.Format("FaceMeta_ManyFrames", int.Parse(fr.Groups["n"].Value, CultureInfo.InvariantCulture));
+			}
+			else
+			{
+				return token;
+			}
+
+			return localizedCore + suffix;
 		}
 
 		public static string GetSearchableSubjectsText(VideoFileInfo file)

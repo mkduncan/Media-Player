@@ -863,7 +863,7 @@ namespace MediaPlayer
 						durationParam.Value = info.DurationMs;
 						lastPlayedParam.Value = lastPlayed;
 						faceScanHashParam.Value = FaceScanMetadata.GetScanHash(info);
-						faceSubjectsSummaryParam.Value = FaceScanMetadata.GetSubjectsDisplay(info);
+						faceSubjectsSummaryParam.Value = FaceScanMetadata.GetCanonicalSubjectsDisplay(info);
 						metadataParam.Value = info.Metadata.Count > 0
 							? JsonSerializer.Serialize(info.Metadata)
 							: string.Empty;

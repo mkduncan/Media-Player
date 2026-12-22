@@ -6,6 +6,7 @@ using Microsoft.Data.Sqlite;
 using MediaPlayer.Resources;
 using System.Globalization;
 using System.IO;
+using System.IO.Enumeration;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -650,6 +651,12 @@ namespace MediaPlayer
 			}
 		}
 
+		private const string MediaCacheSelectColumns =
+			"FilePath, Filename, Extension, Directory, FileSize, LastModified, LastAccessed, CreationDate, LastScanned, FileHash, " +
+			"DurationMs, Width, Height, FrameRate, VideoBitrate, VideoCodec, FormatName, PixelFormat, AspectRatio, HasAudio, " +
+			"AudioChannels, AudioSampleRate, AudioBitrate, AudioCodec, Title, Artist, Album, Genre, Comment, ThumbnailPath, " +
+			"Metadata, ProbingError, ProbeErrorMessage, ScanCount";
+
 		/// <summary>
 		/// Retrieves a cached video file info from disk cache if available and valid.
 		/// </summary>
@@ -665,20 +672,136 @@ namespace MediaPlayer
 			{
 				var fileInfo = new FileInfo(filePath);
 				if (!fileInfo.Exists) return null;
-				const string sql = "SELECT * FROM MediaCache WHERE FilePath = @FilePath AND IsValid = 1";
+				const string sql = $"SELECT {MediaCacheSelectColumns} FROM MediaCache WHERE FilePath = @FilePath AND IsValid = 1";
 				using var cmd = new SqliteCommand(sql, _connection);
 				cmd.Parameters.AddWithValue("@FilePath", filePath);
 				using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
 				if (await reader.ReadAsync().ConfigureAwait(false))
 				{
-					var lastModifiedDb = GetSafeDateTime(reader, "LastModified");
-					if (Math.Abs((fileInfo.LastWriteTimeUtc - lastModifiedDb).TotalSeconds) < 1)
+					var info = ReadFileFromKnownColumns(reader);
+					if (Math.Abs((fileInfo.LastWriteTimeUtc - info.LastModified).TotalSeconds) < 1)
 					{
-						return ReadFileFromDatabase(reader);
+						return info;
 					}
 				}
 				return null;
 			}).ConfigureAwait(false);
+		}
+
+		/// <summary>
+		/// Retrieves cached entries for a batch of file paths in a single read lock, using directory-scoped
+		/// queries first and falling back to chunked exact-path lookups for any unmatched entries.
+		/// </summary>
+		internal async Task<Dictionary<string, VideoFileInfo>> GetCachedFilesBatchAsync(
+			IReadOnlyList<string> filePaths,
+			IReadOnlyDictionary<string, DateTime>? knownLastWriteUtc = null)
+		{
+			var results = new Dictionary<string, VideoFileInfo>(StringComparer.OrdinalIgnoreCase);
+			if (_disposed || filePaths.Count == 0) return results;
+
+			var requested = new HashSet<string>(filePaths, StringComparer.OrdinalIgnoreCase);
+			var directories = new List<string>();
+			var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			foreach (var path in requested)
+			{
+				var dir = Path.GetDirectoryName(path);
+				if (!string.IsNullOrEmpty(dir) && seenDirs.Add(dir))
+				{
+					directories.Add(dir);
+				}
+			}
+
+			return await WithReadLockAsync(async () =>
+			{
+				const int dirChunkSize = 200;
+				for (int offset = 0; offset < directories.Count; offset += dirChunkSize)
+				{
+					int count = Math.Min(dirChunkSize, directories.Count - offset);
+					var sql = new StringBuilder($"SELECT {MediaCacheSelectColumns} FROM MediaCache WHERE IsValid = 1 AND Directory IN (");
+					using var cmd = new SqliteCommand { Connection = _connection };
+					for (int i = 0; i < count; i++)
+					{
+						if (i > 0) sql.Append(',');
+						var pName = $"@d{i}";
+						sql.Append(pName);
+						cmd.Parameters.AddWithValue(pName, directories[offset + i]);
+					}
+					sql.Append(')');
+					cmd.CommandText = sql.ToString();
+
+					using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
+					while (await reader.ReadAsync().ConfigureAwait(false))
+					{
+						var path = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
+						if (!requested.Contains(path) || results.ContainsKey(path)) continue;
+						var info = ReadFileFromKnownColumns(reader);
+						if (TryMatchLastWriteTime(path, info.LastModified, knownLastWriteUtc))
+						{
+							results[info.FilePath] = info;
+						}
+					}
+				}
+
+				if (results.Count < requested.Count)
+				{
+					var missing = new List<string>(requested.Count - results.Count);
+					foreach (var path in requested)
+					{
+						if (!results.ContainsKey(path)) missing.Add(path);
+					}
+
+					const int pathChunkSize = 400;
+					for (int offset = 0; offset < missing.Count; offset += pathChunkSize)
+					{
+						int count = Math.Min(pathChunkSize, missing.Count - offset);
+						var sql = new StringBuilder($"SELECT {MediaCacheSelectColumns} FROM MediaCache WHERE IsValid = 1 AND FilePath IN (");
+						using var cmd = new SqliteCommand { Connection = _connection };
+						for (int i = 0; i < count; i++)
+						{
+							if (i > 0) sql.Append(',');
+							var pName = $"@p{i}";
+							sql.Append(pName);
+							cmd.Parameters.AddWithValue(pName, missing[offset + i]);
+						}
+						sql.Append(')');
+						cmd.CommandText = sql.ToString();
+
+						using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
+						while (await reader.ReadAsync().ConfigureAwait(false))
+						{
+							var path = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
+							if (results.ContainsKey(path)) continue;
+							var info = ReadFileFromKnownColumns(reader);
+							if (TryMatchLastWriteTime(path, info.LastModified, knownLastWriteUtc))
+							{
+								results[info.FilePath] = info;
+							}
+						}
+					}
+				}
+
+				return results;
+			}, results).ConfigureAwait(false);
+		}
+
+		private static bool TryMatchLastWriteTime(
+			string path,
+			DateTime cachedLastModifiedUtc,
+			IReadOnlyDictionary<string, DateTime>? knownLastWriteUtc)
+		{
+			DateTime lastWriteUtc;
+			if (knownLastWriteUtc != null && knownLastWriteUtc.TryGetValue(path, out var known))
+			{
+				lastWriteUtc = known;
+			}
+			else
+			{
+				var fi = new FileInfo(path);
+				if (!fi.Exists) return false;
+				lastWriteUtc = fi.LastWriteTimeUtc;
+			}
+
+			return Math.Abs((lastWriteUtc - cachedLastModifiedUtc).TotalSeconds) < 1;
 		}
 
 		/// <summary>
@@ -693,23 +816,23 @@ namespace MediaPlayer
 			{
 				if (!string.IsNullOrWhiteSpace(fileHash))
 				{
-					const string byHashSql = "SELECT * FROM MediaCache WHERE FileHash = @FileHash AND IsValid = 1 ORDER BY LastScanned DESC LIMIT 1";
+					const string byHashSql = $"SELECT {MediaCacheSelectColumns} FROM MediaCache WHERE FileHash = @FileHash AND IsValid = 1 ORDER BY LastScanned DESC LIMIT 1";
 					using var hashCmd = new SqliteCommand(byHashSql, _connection);
 					hashCmd.Parameters.AddWithValue("@FileHash", fileHash);
 					using var hashReader = await hashCmd.ExecuteReaderAsync().ConfigureAwait(false);
 					if (await hashReader.ReadAsync().ConfigureAwait(false))
 					{
-						return ReadFileFromDatabase(hashReader);
+						return ReadFileFromKnownColumns(hashReader);
 					}
 				}
 
-				const string byPathSql = "SELECT * FROM MediaCache WHERE FilePath = @FilePath AND IsValid = 1 LIMIT 1";
+				const string byPathSql = $"SELECT {MediaCacheSelectColumns} FROM MediaCache WHERE FilePath = @FilePath AND IsValid = 1 LIMIT 1";
 				using var pathCmd = new SqliteCommand(byPathSql, _connection);
 				pathCmd.Parameters.AddWithValue("@FilePath", filePath);
 				using var pathReader = await pathCmd.ExecuteReaderAsync().ConfigureAwait(false);
 				if (await pathReader.ReadAsync().ConfigureAwait(false))
 				{
-					return ReadFileFromDatabase(pathReader);
+					return ReadFileFromKnownColumns(pathReader);
 				}
 
 				return null;
@@ -1060,14 +1183,9 @@ namespace MediaPlayer
 			return Convert.ToInt64(cmd.ExecuteScalar());
 		}
 
-		private static VideoFileInfo ReadFileFromDatabase(IDataRecord reader)
+		private static VideoFileInfo ReadFileFromKnownColumns(SqliteDataReader reader)
 		{
-			var thumbPath = GetSafeString(reader, "ThumbnailPath");
-			if (string.IsNullOrWhiteSpace(thumbPath))
-			{
-				thumbPath = GetSafeString(reader, "ThumbnailBase64");
-			}
-			var metadataJson = GetSafeString(reader, "Metadata");
+			var metadataJson = ReadKnownString(reader, 30);
 			var metadata = new Dictionary<string, string>();
 			if (!string.IsNullOrWhiteSpace(metadataJson))
 			{
@@ -1080,44 +1198,64 @@ namespace MediaPlayer
 					metadata = new Dictionary<string, string>();
 				}
 			}
-			var info = new VideoFileInfo
+
+			return new VideoFileInfo
 			{
-				FilePath = GetSafeString(reader, "FilePath"),
-				Filename = GetSafeString(reader, "Filename"),
-				Extension = GetSafeString(reader, "Extension"),
-				Directory = GetSafeString(reader, "Directory"),
-				FileSize = GetSafeLong(reader, "FileSize"),
-				LastModified = GetSafeDateTime(reader, "LastModified"),
-				LastAccessed = GetSafeDateTime(reader, "LastAccessed"),
-				CreationDate = GetSafeDateTime(reader, "CreationDate"),
-				LastScanned = GetSafeDateTime(reader, "LastScanned"),
-				DurationMs = GetSafeLong(reader, "DurationMs"),
-				Width = (int)GetSafeLong(reader, "Width"),
-				Height = (int)GetSafeLong(reader, "Height"),
-				FrameRate = GetSafeDouble(reader, "FrameRate"),
-				VideoBitrate = GetSafeLong(reader, "VideoBitrate"),
-				VideoCodec = GetSafeString(reader, "VideoCodec"),
-				FormatName = GetSafeString(reader, "FormatName"),
-				PixelFormat = GetSafeString(reader, "PixelFormat"),
-				AspectRatio = GetSafeString(reader, "AspectRatio"),
-				HasAudio = GetSafeLong(reader, "HasAudio") == 1,
-				AudioChannels = (int)GetSafeLong(reader, "AudioChannels"),
-				AudioSampleRate = (int)GetSafeLong(reader, "AudioSampleRate"),
-				AudioBitrate = GetSafeLong(reader, "AudioBitrate"),
-				AudioCodec = GetSafeString(reader, "AudioCodec"),
-				Title = GetSafeString(reader, "Title"),
-				Artist = GetSafeString(reader, "Artist"),
-				Album = GetSafeString(reader, "Album"),
-				Genre = GetSafeString(reader, "Genre"),
-				Comment = GetSafeString(reader, "Comment"),
-				ThumbnailPath = thumbPath,
-				FileHash = GetSafeString(reader, "FileHash"),
-				ScanCount = (int)GetSafeLong(reader, "ScanCount"),
+				FilePath = ReadKnownString(reader, 0),
+				Filename = ReadKnownString(reader, 1),
+				Extension = ReadKnownString(reader, 2),
+				Directory = ReadKnownString(reader, 3),
+				FileSize = ReadKnownLong(reader, 4),
+				LastModified = ReadKnownDateTime(reader, 5),
+				LastAccessed = ReadKnownDateTime(reader, 6),
+				CreationDate = ReadKnownDateTime(reader, 7),
+				LastScanned = ReadKnownDateTime(reader, 8),
+				FileHash = ReadKnownString(reader, 9),
+				DurationMs = ReadKnownLong(reader, 10),
+				Width = (int)ReadKnownLong(reader, 11),
+				Height = (int)ReadKnownLong(reader, 12),
+				FrameRate = ReadKnownDouble(reader, 13),
+				VideoBitrate = ReadKnownLong(reader, 14),
+				VideoCodec = ReadKnownString(reader, 15),
+				FormatName = ReadKnownString(reader, 16),
+				PixelFormat = ReadKnownString(reader, 17),
+				AspectRatio = ReadKnownString(reader, 18),
+				HasAudio = ReadKnownLong(reader, 19) == 1,
+				AudioChannels = (int)ReadKnownLong(reader, 20),
+				AudioSampleRate = (int)ReadKnownLong(reader, 21),
+				AudioBitrate = ReadKnownLong(reader, 22),
+				AudioCodec = ReadKnownString(reader, 23),
+				Title = ReadKnownString(reader, 24),
+				Artist = ReadKnownString(reader, 25),
+				Album = ReadKnownString(reader, 26),
+				Genre = ReadKnownString(reader, 27),
+				Comment = ReadKnownString(reader, 28),
+				ThumbnailPath = ReadKnownString(reader, 29),
 				Metadata = metadata,
-				ProbingError = GetSafeLong(reader, "ProbingError") == 1,
-				ProbeErrorMessage = GetSafeString(reader, "ProbeErrorMessage")
+				ProbingError = ReadKnownLong(reader, 31) == 1,
+				ProbeErrorMessage = ReadKnownString(reader, 32),
+				ScanCount = (int)ReadKnownLong(reader, 33)
 			};
-			return info;
+		}
+
+		private static string ReadKnownString(SqliteDataReader reader, int ordinal) =>
+			reader.IsDBNull(ordinal) ? string.Empty : reader.GetString(ordinal);
+
+		private static long ReadKnownLong(SqliteDataReader reader, int ordinal) =>
+			reader.IsDBNull(ordinal) ? 0L : Convert.ToInt64(reader.GetValue(ordinal), CultureInfo.InvariantCulture);
+
+		private static double ReadKnownDouble(SqliteDataReader reader, int ordinal) =>
+			reader.IsDBNull(ordinal) ? 0d : Convert.ToDouble(reader.GetValue(ordinal), CultureInfo.InvariantCulture);
+
+		private static DateTime ReadKnownDateTime(SqliteDataReader reader, int ordinal)
+		{
+			if (reader.IsDBNull(ordinal)) return DateTime.MinValue;
+			var value = reader.GetValue(ordinal)?.ToString();
+			if (DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var parsed))
+			{
+				return parsed;
+			}
+			return DateTime.MinValue;
 		}
 
 		private static int GetOrdinalSafe(IDataRecord reader, string column)
@@ -1139,69 +1277,71 @@ namespace MediaPlayer
 			return reader.GetString(ordinal);
 		}
 
-		private static long GetSafeLong(IDataRecord reader, string column)
+		private static (List<(string Name, long Length, long LastWriteTicks)> Files, List<(string Name, long LastWriteTicks)> Directories) EnumerateTopLevelEntries(
+			string directoryPath,
+			CancellationToken cancellationToken)
 		{
-			var ordinal = GetOrdinalSafe(reader, column);
-			if (ordinal < 0 || reader.IsDBNull(ordinal)) return 0;
-			return Convert.ToInt64(reader.GetValue(ordinal));
-		}
+			var files = new List<(string Name, long Length, long LastWriteTicks)>();
+			var directories = new List<(string Name, long LastWriteTicks)>();
+			if (!Directory.Exists(directoryPath)) return (files, directories);
 
-		private static double GetSafeDouble(IDataRecord reader, string column)
-		{
-			var ordinal = GetOrdinalSafe(reader, column);
-			if (ordinal < 0 || reader.IsDBNull(ordinal)) return 0;
-			return Convert.ToDouble(reader.GetValue(ordinal), CultureInfo.InvariantCulture);
-		}
+			var enumerable = new FileSystemEnumerable<(string Name, long Length, long LastWriteTicks, bool IsDirectory)>(
+				directoryPath,
+				static (ref FileSystemEntry entry) => (
+					entry.FileName.ToString(),
+					entry.IsDirectory ? 0L : entry.Length,
+					entry.LastWriteTimeUtc.UtcTicks,
+					entry.IsDirectory),
+				TopLevelEnumerationOptions);
 
-		private static DateTime GetSafeDateTime(IDataRecord reader, string column)
-		{
-			var ordinal = GetOrdinalSafe(reader, column);
-			if (ordinal < 0 || reader.IsDBNull(ordinal)) return DateTime.MinValue;
-			var value = reader.GetValue(ordinal)?.ToString();
-			if (DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var parsed))
+			foreach (var item in enumerable)
 			{
-				return parsed;
-			}
-			return DateTime.MinValue;
-		}
-
-		private static async Task<string> ComputeDirectoryHashAsync(string directoryPath, CancellationToken cancellationToken)
-		{
-			using var sha = SHA256.Create();
-			var buffer = new List<byte>();
-			var info = new DirectoryInfo(directoryPath);
-			if (!info.Exists) return string.Empty;
-
-			using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(Constants.DirectoryScanTimeoutSeconds));
-			using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
-			foreach (var file in GetTopLevelFilesSorted(info))
-			{
-				linked.Token.ThrowIfCancellationRequested();
-				var nameBytes = Encoding.UTF8.GetBytes(file.Name);
-				var sizeBytes = BitConverter.GetBytes(file.Length);
-				var timeBytes = BitConverter.GetBytes(file.LastWriteTimeUtc.Ticks);
-				buffer.AddRange(nameBytes);
-				buffer.AddRange(sizeBytes);
-				buffer.AddRange(timeBytes);
-				if (buffer.Count > 8192)
+				cancellationToken.ThrowIfCancellationRequested();
+				if (item.IsDirectory)
 				{
-					sha.TransformBlock(buffer.ToArray(), 0, buffer.Count, null, 0);
-					buffer.Clear();
-					await Task.Yield();
+					directories.Add((item.Name, item.LastWriteTicks));
+				}
+				else
+				{
+					files.Add((item.Name, item.Length, item.LastWriteTicks));
 				}
 			}
-			foreach (var directory in GetTopLevelDirectoriesSorted(info))
+
+			files.Sort(static (a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
+			directories.Sort(static (a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
+			return (files, directories);
+		}
+
+		private static Task<string> ComputeDirectoryHashAsync(string directoryPath, CancellationToken cancellationToken)
+		{
+			if (!Directory.Exists(directoryPath)) return Task.FromResult(string.Empty);
+
+			using var sha = SHA256.Create();
+			var buffer = new List<byte>();
+			using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(Constants.DirectoryScanTimeoutSeconds));
+			using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+			var (files, directories) = EnumerateTopLevelEntries(directoryPath, linked.Token);
+			foreach (var file in files)
 			{
 				linked.Token.ThrowIfCancellationRequested();
-				var nameBytes = Encoding.UTF8.GetBytes(directory.Name);
-				var timeBytes = BitConverter.GetBytes(directory.LastWriteTimeUtc.Ticks);
-				buffer.AddRange(nameBytes);
-				buffer.AddRange(timeBytes);
+				buffer.AddRange(Encoding.UTF8.GetBytes(file.Name));
+				buffer.AddRange(BitConverter.GetBytes(file.Length));
+				buffer.AddRange(BitConverter.GetBytes(file.LastWriteTicks));
 				if (buffer.Count > 8192)
 				{
 					sha.TransformBlock(buffer.ToArray(), 0, buffer.Count, null, 0);
 					buffer.Clear();
-					await Task.Yield();
+				}
+			}
+			foreach (var directory in directories)
+			{
+				linked.Token.ThrowIfCancellationRequested();
+				buffer.AddRange(Encoding.UTF8.GetBytes(directory.Name));
+				buffer.AddRange(BitConverter.GetBytes(directory.LastWriteTicks));
+				if (buffer.Count > 8192)
+				{
+					sha.TransformBlock(buffer.ToArray(), 0, buffer.Count, null, 0);
+					buffer.Clear();
 				}
 			}
 			if (buffer.Count > 0)
@@ -1209,7 +1349,7 @@ namespace MediaPlayer
 				sha.TransformBlock(buffer.ToArray(), 0, buffer.Count, null, 0);
 			}
 			sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-			return Convert.ToHexString(sha.Hash ?? Array.Empty<byte>());
+			return Task.FromResult(Convert.ToHexString(sha.Hash ?? Array.Empty<byte>()));
 		}
 
 		private static bool IsDriveReady(string root)
@@ -1234,29 +1374,27 @@ namespace MediaPlayer
 		private static string SerializeSentinel(DirectorySentinel sentinel) =>
 			$"{sentinel.FileCount}|{sentinel.MaxWriteUtcTicks}|{sentinel.TopLevelFingerprint}";
 
-		private static async Task<DirectorySentinel> ComputeDirectorySentinelAsync(string directoryPath, CancellationToken cancellationToken)
+		private static Task<DirectorySentinel> ComputeDirectorySentinelAsync(string directoryPath, CancellationToken cancellationToken)
 		{
-			var info = new DirectoryInfo(directoryPath);
-			if (!info.Exists) return new DirectorySentinel(0, 0, string.Empty);
+			if (!Directory.Exists(directoryPath)) return Task.FromResult(new DirectorySentinel(0, 0, string.Empty));
 
+			var (files, directories) = EnumerateTopLevelEntries(directoryPath, cancellationToken);
 			int fileCount = 0;
 			long maxTicks = 0;
 			var fingerprint = new StringBuilder();
-			foreach (var file in GetTopLevelFilesSorted(info))
+			foreach (var file in files)
 			{
 				cancellationToken.ThrowIfCancellationRequested();
 				fileCount++;
-				var ticks = file.LastWriteTimeUtc.Ticks;
-				if (ticks > maxTicks) maxTicks = ticks;
+				if (file.LastWriteTicks > maxTicks) maxTicks = file.LastWriteTicks;
 				fingerprint.Append(file.Name).Append('|').Append(file.Length).Append(';');
 			}
-			foreach (var directory in GetTopLevelDirectoriesSorted(info))
+			foreach (var directory in directories)
 			{
 				cancellationToken.ThrowIfCancellationRequested();
-				fingerprint.Append('[').Append(directory.Name).Append('|').Append(directory.LastWriteTimeUtc.Ticks).Append(']');
+				fingerprint.Append('[').Append(directory.Name).Append('|').Append(directory.LastWriteTicks).Append(']');
 			}
-			await Task.Yield();
-			return new DirectorySentinel(fileCount, maxTicks, fingerprint.ToString());
+			return Task.FromResult(new DirectorySentinel(fileCount, maxTicks, fingerprint.ToString()));
 		}
 
 		private static EnumerationOptions TopLevelEnumerationOptions => new()
@@ -1265,14 +1403,6 @@ namespace MediaPlayer
 			IgnoreInaccessible = true,
 			AttributesToSkip = FileAttributes.System | FileAttributes.ReparsePoint
 		};
-
-		private static IEnumerable<FileInfo> GetTopLevelFilesSorted(DirectoryInfo info) =>
-			info.EnumerateFiles("*", TopLevelEnumerationOptions)
-				.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase);
-
-		private static IEnumerable<DirectoryInfo> GetTopLevelDirectoriesSorted(DirectoryInfo info) =>
-			info.EnumerateDirectories("*", TopLevelEnumerationOptions)
-				.OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase);
 
 		private Task<T> WithReadLockAsync<T>(Func<Task<T>> action, T defaultValue = default!) =>
 			WithConnectionAsync(action, defaultValue);
