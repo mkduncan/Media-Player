@@ -2222,10 +2222,16 @@ function Invoke-PseudoLocaleSession {
         if ([string]::IsNullOrWhiteSpace($faceLabelCell)) {
             throw "[S5] Could not locate displayed faceSubjects cell for face_label_clip.mp4 via UIA within 20s."
         }
-        if (-not (Test-IsPseudoLocalized $faceLabelCell)) {
-            throw "[S5] Displayed face label cell was not pseudo-localized: '$faceLabelCell'."
+        $pseudoSegments = [regex]::Matches($faceLabelCell, '\[[^\]]*[\u00C0-\u024F][^\]]*\]')
+        if ($pseudoSegments.Count -lt 5) {
+            throw "[S5] Expected at least 5 pseudo-localized segments (count, subject, age, gender, ethnicity) in face label cell, found $($pseudoSegments.Count): '$faceLabelCell'."
         }
-        foreach ($rawLbl in @('Subject 1', 'Female', 'East Asian', 'Age 32')) {
+        foreach ($seg in $pseudoSegments) {
+            if (-not (Test-IsPseudoLocalized $seg.Value)) {
+                throw "[S5] Face label segment was not pseudo-localized: '$($seg.Value)' in '$faceLabelCell'."
+            }
+        }
+        foreach ($rawLbl in @('1 subject', 'Subject 1', 'Female', 'East Asian', 'Age 32')) {
             if ($faceLabelCell.IndexOf($rawLbl, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
                 throw "[S5] Displayed face label cell contained raw English '$rawLbl': '$faceLabelCell'."
             }
@@ -2258,22 +2264,24 @@ function Invoke-PseudoLocaleSession {
             if ($plTable) {
                 $tpObj = $null
                 if ($plTable.TryGetCurrentPattern([System.Windows.Automation.TablePattern]::Pattern, [ref]$tpObj)) {
-                    $hdrs = @(([System.Windows.Automation.TablePattern]$tpObj).Current.GetColumnHeaders() | Sort-Object { [double]$_.Current.BoundingRectangle.Left })
+                    $hdrs = @(([System.Windows.Automation.TablePattern]$tpObj).Current.GetColumnHeaders())
                     if ($hdrs.Count -ge 2) {
-                        $errHdrRect = $hdrs[1].Current.BoundingRectangle
                         $rows = $plTable.FindAll([System.Windows.Automation.TreeScope]::Children, $liCond5f)
                         foreach ($row in $rows) {
                             if ([string]$row.Current.Name -like '*corrupt_probe.mp4*') {
-                                $cells = $row.FindAll([System.Windows.Automation.TreeScope]::Children, $txtCond5f)
-                                foreach ($cell in $cells) {
-                                    $ct = ([string]$cell.Current.Name).Trim()
-                                    if ([string]::IsNullOrWhiteSpace($ct)) { continue }
-                                    $cr = $cell.Current.BoundingRectangle
-                                    if ($cr.Left -ge ($errHdrRect.Left - 6) -and $cr.Left -le ($errHdrRect.Right + 6)) {
-                                        $scanErrCell = $ct
+                                $cells = @($row.FindAll([System.Windows.Automation.TreeScope]::Children, $txtCond5f))
+                                if ($cells.Count -ge 2) {
+                                    $cand = ([string]$cells[1].Current.Name).Trim()
+                                    if (-not [string]::IsNullOrWhiteSpace($cand)) {
+                                        $scanErrCell = $cand
                                         break
                                     }
-                                    if (-not $seenErrCells.Contains($ct)) { [void]$seenErrCells.Add($ct) }
+                                }
+                                foreach ($cell in $cells) {
+                                    $ct = ([string]$cell.Current.Name).Trim()
+                                    if (-not [string]::IsNullOrWhiteSpace($ct) -and -not $seenErrCells.Contains($ct)) {
+                                        [void]$seenErrCells.Add($ct)
+                                    }
                                 }
                             }
                             if (-not [string]::IsNullOrWhiteSpace($scanErrCell)) { break }
