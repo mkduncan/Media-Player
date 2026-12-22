@@ -2463,7 +2463,7 @@ try {
     Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Timing & Delay' -ExpectedChildNames @('Subtitle Delay -50 ms', 'Subtitle Delay +50 ms', 'Audio Delay -50 ms', 'Audio Delay +50 ms', 'Reset Delays') -SessionLabel 'S1'
     Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Subtitles' -ExpectedChildNames @('Auto-Load Sidecar Subtitles', 'Extra Subtitle Folders...') -ExpectedDisabledChildNames @('Load Subtitle File...') -SessionLabel 'S1'
     Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Deinterlace' -ExpectedChildNames @('Off', 'Auto', 'Blend', 'Bob', 'Yadif', 'Yadif 2x') -SessionLabel 'S1'
-    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Bookmarks' -ExpectedChildNames @('Show Seek Bar Bookmark Ticks') -ExpectedDisabledChildNames @('Add Bookmark...', 'Manage Bookmarks...', 'Next Bookmark', 'Previous Bookmark') -SessionLabel 'S1'
+    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd1 -PidVal $p1.Id -MainEl $main1 -SubmenuName 'Bookmarks' -ExpectedChildNames @('Show Seek Bar Bookmark Ticks') -ExpectedDisabledChildNames @('Add Bookmark...', 'Manage Bookmarks...', 'Next Bookmark', 'Previous Bookmark', 'Export Bookmarks as Chapters...') -SessionLabel 'S1'
 
     $playEl.SetFocus()
     $playFocusDeadline = (Get-Date).AddMilliseconds(1500)
@@ -3498,7 +3498,7 @@ function Set-SeekAtZeroStoppedForAudit {
     }
     $bm2Sec = Add-BookmarkByKeyboard -Label 'second' -BookmarkName $bm2Name
 
-    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd4 -PidVal $p4.Id -MainEl $main4 -SubmenuName 'Bookmarks' -ExpectedChildNames @('Add Bookmark...', 'Manage Bookmarks...', 'Next Bookmark', 'Previous Bookmark', 'Show Seek Bar Bookmark Ticks') -SessionLabel 'S4'
+    Test-PlaybackSubmenuByKeyboard -Hwnd $hwnd4 -PidVal $p4.Id -MainEl $main4 -SubmenuName 'Bookmarks' -ExpectedChildNames @('Add Bookmark...', 'Manage Bookmarks...', 'Next Bookmark', 'Previous Bookmark', 'Export Bookmarks as Chapters...', 'Show Seek Bar Bookmark Ticks') -SessionLabel 'S4'
 
     function Wait-BookmarkNotification {
         param(

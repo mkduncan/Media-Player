@@ -19,6 +19,7 @@ namespace MediaPlayer
 		private readonly string _filePath;
 		private readonly Func<VideoBookmark, Task> _onJump;
 		private readonly Action? _onBookmarksChanged;
+		private readonly Func<IReadOnlyList<VideoBookmark>, Task<BookmarkChapterExportResult?>>? _onExportChapters;
 		private ThemeColors _theme;
 		private ThemeColors _baseCustomTheme;
 		private bool _userPreferenceSubscribed;
@@ -28,9 +29,11 @@ namespace MediaPlayer
 		private Button _jumpButton = null!;
 		private Button _renameButton = null!;
 		private Button _deleteButton = null!;
+		private Button _exportChaptersButton = null!;
 		private Button _closeButton = null!;
 		private Label _statusLabel = null!;
 		private List<VideoBookmark> _bookmarks = new();
+		private bool _isExporting;
 
 		private sealed class BookmarkListBox : ListBox
 		{
@@ -199,12 +202,14 @@ namespace MediaPlayer
 			string filePath,
 			ThemeColors theme,
 			Func<VideoBookmark, Task> onJump,
-			Action? onBookmarksChanged = null)
+			Action? onBookmarksChanged = null,
+			Func<IReadOnlyList<VideoBookmark>, Task<BookmarkChapterExportResult?>>? onExportChapters = null)
 		{
 			_database = database ?? throw new ArgumentNullException(nameof(database));
 			_filePath = filePath ?? throw new ArgumentNullException(nameof(filePath));
 			_onJump = onJump ?? throw new ArgumentNullException(nameof(onJump));
 			_onBookmarksChanged = onBookmarksChanged;
+			_onExportChapters = onExportChapters;
 			_baseCustomTheme = !theme.IsHighContrast ? theme : ThemeManager.GetThemeColors(UITheme.ModernDark);
 			_theme = theme;
 
@@ -228,6 +233,7 @@ namespace MediaPlayer
 		internal Button JumpButtonForTests => _jumpButton;
 		internal Button RenameButtonForTests => _renameButton;
 		internal Button DeleteButtonForTests => _deleteButton;
+		internal Button ExportChaptersButtonForTests => _exportChaptersButton;
 		internal Button CloseButtonForTests => _closeButton;
 		internal int GetListHorizontalScrollOffsetForTests() => _bookmarkList.GetHorizontalScrollOffset();
 		internal int GetListMaxHorizontalScrollOffsetForTests() => _bookmarkList.GetMaxHorizontalScrollOffset();
@@ -382,6 +388,20 @@ namespace MediaPlayer
 			};
 			_deleteButton.Click += async (_, __) => await DeleteSelectedAsync();
 
+			_exportChaptersButton = new Button
+			{
+				Text = UiStrings.Get("Bookmarks_ExportChaptersMnemonic"),
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				MinimumSize = new Size(110, 26),
+				Padding = new Padding(8, 0, 8, 0),
+				Enabled = false,
+				AccessibleName = UiStrings.Get("Bookmarks_ExportChaptersAcc"),
+				Margin = new Padding(0, 1, 6, 1),
+				TabStop = true
+			};
+			_exportChaptersButton.Click += async (_, __) => await ExportChaptersAsync();
+
 			_closeButton = new Button
 			{
 				Text = UiStrings.Get("Common_CloseMnemonic"),
@@ -411,6 +431,7 @@ namespace MediaPlayer
 				_jumpButton,
 				_renameButton,
 				_deleteButton,
+				_exportChaptersButton,
 				_closeButton
 			});
 			bottomPanel.Controls.Add(actionRow, 0, 0);
@@ -485,7 +506,7 @@ namespace MediaPlayer
 			var border = _theme.IsHighContrast
 				? _theme.Border
 				: ThemeManager.Blend(_theme.ControlBackground, _theme.Foreground, 0.25f);
-			foreach (var btn in new[] { _jumpButton, _renameButton, _deleteButton, _closeButton })
+			foreach (var btn in new[] { _jumpButton, _renameButton, _deleteButton, _exportChaptersButton, _closeButton })
 			{
 				btn.FlatStyle = FlatStyle.Flat;
 				btn.BackColor = _theme.ControlBackground;
@@ -538,9 +559,35 @@ namespace MediaPlayer
 			_jumpButton.Enabled = hasSelection;
 			_renameButton.Enabled = hasSelection;
 			_deleteButton.Enabled = hasSelection;
+			_exportChaptersButton.Enabled = !_isExporting && _bookmarks.Count > 0 && _onExportChapters != null;
 			if (selected != null)
 			{
 				_nameTextBox.Text = selected.Name;
+			}
+		}
+
+		internal async Task ExportChaptersAsync()
+		{
+			if (_isExporting || _onExportChapters == null || _bookmarks.Count == 0) return;
+			_isExporting = true;
+			_exportChaptersButton.Enabled = false;
+			_statusLabel.Text = UiStrings.Get("Bookmarks_ExportingChapters");
+			try
+			{
+				var result = await _onExportChapters(_bookmarks.ToList());
+				if (result != null)
+				{
+					_statusLabel.Text = result.Message;
+				}
+				else
+				{
+					_statusLabel.Text = UiStrings.Format("Bookmarks_CountSaved", _bookmarks.Count, UiStrings.Get(_bookmarks.Count == 1 ? "Bookmarks_Singular" : "Bookmarks_Plural"));
+				}
+			}
+			finally
+			{
+				_isExporting = false;
+				UpdateActionStates();
 			}
 		}
 

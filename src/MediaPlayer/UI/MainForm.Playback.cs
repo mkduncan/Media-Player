@@ -2414,6 +2414,11 @@ namespace MediaPlayer
 				ShortcutKeyDisplayString = "Shift+F2",
 				AccessibleName = UiStrings.Get("Menu_Playback_PreviousBookmark")
 			});
+			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ExportBookmarksAsChapters"), null, async (_, __) => await PromptExportBookmarksAsChaptersAsync())
+			{
+				Enabled = hasBookmarks,
+				AccessibleName = UiStrings.Get("Menu_Playback_ExportBookmarksAsChapters")
+			});
 			_bookmarksMenu.DropDownItems.Add(new ToolStripSeparator());
 			var showTicksItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ShowSeekBarBookmarkTicks"))
 			{
@@ -2593,10 +2598,94 @@ namespace MediaPlayer
 				filePath,
 				_themeColors,
 				bm => JumpToBookmarkAsync(bm),
-				() => _ = RefreshActiveBookmarksAsync(filePath));
+				() => _ = RefreshActiveBookmarksAsync(filePath),
+				bookmarks => PromptExportBookmarksAsChaptersAsync(filePath, bookmarks));
 			dialog.Owner = this;
 			dialog.ShowDialog(this);
 			_ = RefreshActiveBookmarksAsync(filePath);
+		}
+
+		private async Task<BookmarkChapterExportResult?> PromptExportBookmarksAsChaptersAsync(
+			string? filePathOverride = null,
+			IReadOnlyList<VideoBookmark>? bookmarksOverride = null)
+		{
+			var sourcePath = filePathOverride ?? _activeMediaFilePath;
+			if (string.IsNullOrWhiteSpace(sourcePath))
+			{
+				var msg = UiStrings.Get("Status_OpenVideoBeforeManageBookmarks");
+				SetStatus(msg);
+				return new BookmarkChapterExportResult(false, null, 0, msg);
+			}
+			var bookmarks = bookmarksOverride ?? _activeFileBookmarks.ToList();
+			if (bookmarks.Count == 0)
+			{
+				var msg = UiStrings.Get("Status_NoBookmarksForVideo");
+				SetStatus(msg);
+				return new BookmarkChapterExportResult(false, null, 0, msg);
+			}
+
+			var defaultOut = BookmarkChapterExporter.BuildDefaultOutputPath(sourcePath);
+			var defaultExt = System.IO.Path.GetExtension(defaultOut);
+			int filterIndex = defaultExt.Equals(".mp4", StringComparison.OrdinalIgnoreCase)
+				? 2
+				: defaultExt.Equals(".mov", StringComparison.OrdinalIgnoreCase)
+					? 3
+					: 1;
+
+			using var dlg = new SaveFileDialog
+			{
+				Title = UiStrings.Get("Bookmarks_ExportDialogTitle"),
+				Filter = UiStrings.Get("Bookmarks_ExportDialogFilter"),
+				FilterIndex = filterIndex,
+				InitialDirectory = System.IO.Path.GetDirectoryName(sourcePath) ?? string.Empty,
+				FileName = System.IO.Path.GetFileName(defaultOut),
+				OverwritePrompt = true,
+				AddExtension = true
+			};
+			if (dlg.ShowDialog(this) != DialogResult.OK)
+			{
+				return null;
+			}
+
+			return await ExportBookmarksAsChaptersCoreAsync(sourcePath, dlg.FileName, bookmarks, _formCts.Token).ConfigureAwait(true);
+		}
+
+		internal Task<BookmarkChapterExportResult> ExportBookmarksAsChaptersForTestsAsync(
+			string destinationPath,
+			System.Threading.CancellationToken cancellationToken = default)
+		{
+			var sourcePath = _activeMediaFilePath;
+			if (string.IsNullOrWhiteSpace(sourcePath))
+			{
+				var msg = UiStrings.Get("Status_OpenVideoBeforeManageBookmarks");
+				SetStatus(msg);
+				return Task.FromResult(new BookmarkChapterExportResult(false, null, 0, msg));
+			}
+			var bookmarks = _activeFileBookmarks.ToList();
+			return ExportBookmarksAsChaptersCoreAsync(sourcePath, destinationPath, bookmarks, cancellationToken);
+		}
+
+		private async Task<BookmarkChapterExportResult> ExportBookmarksAsChaptersCoreAsync(
+			string sourcePath,
+			string destinationPath,
+			IReadOnlyList<VideoBookmark> bookmarks,
+			System.Threading.CancellationToken cancellationToken)
+		{
+			SetStatus(UiStrings.Get("Status_ExportingBookmarksAsChapters"));
+			long knownDurationMs = GetPlaybackLengthMs();
+			if (knownDurationMs <= 0)
+			{
+				knownDurationMs = _lastKnownDurationMs;
+			}
+			var result = await BookmarkChapterExporter.ExportAsync(
+				sourcePath,
+				destinationPath,
+				bookmarks,
+				knownDurationMs,
+				cancellationToken).ConfigureAwait(true);
+			SetStatus(result.Message);
+			AnnouncePlaylistAction(result.Message);
+			return result;
 		}
 
 		private Task JumpToBookmarkAsync(VideoBookmark bookmark) =>
