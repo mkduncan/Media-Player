@@ -54,11 +54,15 @@ function Wait-UntilAppReady {
     param(
         [System.Diagnostics.Process]$Proc,
         [string]$ProfileDir,
-        [int]$TimeoutSeconds = 60
+        [int]$TimeoutSeconds = 60,
+        [switch]$RequireReadyStatus
     )
     $logPath = Join-Path (Join-Path $ProfileDir 'Logs') 'app.log'
     $dl = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $mainEl = $null
+    $lastLogReady = $false
+    $lastHwnd = [IntPtr]::Zero
+    $lastStatus = ''
     while ([DateTime]::UtcNow -lt $dl) {
         if ($Proc.HasExited) {
             throw "MediaPlayer.exe exited prematurely with code $($Proc.ExitCode)."
@@ -70,11 +74,17 @@ function Wait-UntilAppReady {
                 $logReady = $true
             }
         }
+        $lastLogReady = $logReady
         $Proc.Refresh()
+        $lastHwnd = $Proc.MainWindowHandle
         if ($logReady -and $Proc.MainWindowHandle -ne [IntPtr]::Zero) {
             try {
                 $mainEl = [System.Windows.Automation.AutomationElement]::FromHandle($Proc.MainWindowHandle)
+                if (-not $RequireReadyStatus) {
+                    return $mainEl
+                }
                 $sbTexts = Get-StatusBarTexts -MainEl $mainEl
+                $lastStatus = $sbTexts -join ' || '
                 foreach ($t in $sbTexts) {
                     if ($t.IndexOf('Ready', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
                         return $mainEl
@@ -85,7 +95,7 @@ function Wait-UntilAppReady {
         }
         Start-Sleep -Milliseconds 100
     }
-    throw "Timed out waiting for MediaPlayer.exe ready state in $ProfileDir."
+    throw "Timed out waiting for MediaPlayer.exe ready state in $ProfileDir (logReady=$lastLogReady, hwnd=$lastHwnd, status=[$lastStatus])."
 }
 
 function Wait-StatusBarRegex {
@@ -161,7 +171,7 @@ function Invoke-RescanRun {
     $mainProc = Start-Process -FilePath $ExePath -PassThru
     $secProc = $null
     try {
-        $mainEl = Wait-UntilAppReady -Proc $mainProc -ProfileDir $ProfileDir -TimeoutSeconds 60
+        $mainEl = Wait-UntilAppReady -Proc $mainProc -ProfileDir $ProfileDir -TimeoutSeconds 60 -RequireReadyStatus
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         $secProc = Start-Process -FilePath $ExePath -ArgumentList "`"$MediaDir`"" -PassThru
         $matched = Wait-StatusBarRegex -MainEl $mainEl -Pattern $AddedPattern -TimeoutSeconds 180 -PollMs 15 -Context $Label
@@ -318,7 +328,8 @@ try:
         if "LastScanned" in idx:
             vals[idx["LastScanned"]] = now_iso
         if "FileHash" in idx:
-            vals[idx["FileHash"]] = hashlib.sha256(f"{fp}|{st.st_size}|{st.st_mtime_ns // 100}".encode("utf-8")).hexdigest().upper()
+            dotnet_ticks = (st.st_mtime_ns // 100) + 621355968000000000
+            vals[idx["FileHash"]] = hashlib.sha256(f"{fp}|{st.st_size}|{dotnet_ticks}".encode("utf-8")).hexdigest().upper()
         batch.append(tuple(vals))
     con.execute("DELETE FROM MediaCache;")
     con.execute("DELETE FROM DirectoryCache;")
