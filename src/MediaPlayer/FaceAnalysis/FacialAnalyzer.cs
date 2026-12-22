@@ -32,12 +32,12 @@ namespace MediaPlayer.FaceAnalysis
 
 	/// <summary>
 	/// Orchestrates local face detection, recognition embeddings, tracking, and optional demographic attribute estimation:
-	///   • Detection        — <c>face_detection_yunet_2023mar.onnx</c> (<see cref="YuNetFaceDetector"/>, MIT) or
+	///   â€¢ Detection        â€” <c>face_detection_yunet_2023mar.onnx</c> (<see cref="YuNetFaceDetector"/>, MIT) or
 	///                        <c>det_10g.onnx</c> (<see cref="ScfrdFaceDetector"/>)
-	///   • Recognition      — <c>face_recognition_sface_2021dec.onnx</c> (SFace 128-d, Apache-2.0, default) or
+	///   â€¢ Recognition      â€” <c>face_recognition_sface_2021dec.onnx</c> (SFace 128-d, Apache-2.0, default) or
 	///                        <c>w600k_r50.onnx</c> (ArcFace 512-d)
-	///   • Age &amp; Gender — <c>genderage.onnx</c> (optional, off by default; float32 RGB 96×96)
-	///   • Race / Ethnicity — <c>fairface_ethnicity.onnx</c> (optional, off by default; float32 RGB 224×224)
+	///   â€¢ Age &amp; Gender â€” <c>genderage.onnx</c> (optional, off by default; float32 RGB 96Ã—96)
+	///   â€¢ Race / Ethnicity â€” <c>fairface_ethnicity.onnx</c> (optional, off by default; float32 RGB 224Ã—224)
 	/// </summary>
 	public sealed class FacialAnalyzer : IVideoFrameFaceAnalyzer, IDisposable
 	{
@@ -74,19 +74,19 @@ namespace MediaPlayer.FaceAnalysis
 		public bool HasGenderAgeModel => _genderAgeSession != null;
 		public bool HasEthnicityModel => _fairFaceSession != null;
 
-		/// <summary>5-point alignment zoom for FairFace 224×224 crops.</summary>
+		/// <summary>5-point alignment zoom for FairFace 224Ã—224 crops.</summary>
 		public float FairFaceAlignmentZoom { get; set; } = FaceAligner.DefaultFairFaceZoom;
 
-		/// <summary>5-point alignment horizontal offset (pixels) for FairFace 224×224 crops.</summary>
+		/// <summary>5-point alignment horizontal offset (pixels) for FairFace 224Ã—224 crops.</summary>
 		public float FairFaceAlignmentOffsetX { get; set; } = FaceAligner.DefaultFairFaceOffsetX;
 
-		/// <summary>5-point alignment vertical offset (pixels) for FairFace 224×224 crops.</summary>
+		/// <summary>5-point alignment vertical offset (pixels) for FairFace 224Ã—224 crops.</summary>
 		public float FairFaceAlignmentOffsetY { get; set; } = FaceAligner.DefaultFairFaceOffsetY;
 
-		/// <summary>5-point alignment vertical stretch multiplier for FairFace 224×224 crops.</summary>
+		/// <summary>5-point alignment vertical stretch multiplier for FairFace 224Ã—224 crops.</summary>
 		public float FairFaceAlignmentVerticalStretch { get; set; } = FaceAligner.DefaultFairFaceVerticalStretch;
 
-		/// <summary>Canonical 5-point template used for FairFace 224×224 alignment.</summary>
+		/// <summary>Canonical 5-point template used for FairFace 224Ã—224 alignment.</summary>
 		public FairFaceAlignmentTemplate FairFaceAlignmentTemplate { get; set; } = FaceAligner.DefaultFairFaceTemplate;
 
 		/// <summary>Creates a <see cref="FacialAnalyzer"/> configured identically to the production playlist scanner (EVL-R6).</summary>
@@ -135,7 +135,7 @@ namespace MediaPlayer.FaceAnalysis
 		/// <summary>Minimum face box size (px) for offline playlist face scanning.</summary>
 		public float ScanMinFaceSizePx { get; set; } = Constants.FaceScanMinFaceSizePx;
 
-		/// <summary>Enables the 2×2 overlapping tiled pass on high-resolution frames for small/distant faces.</summary>
+		/// <summary>Enables the 2Ã—2 overlapping tiled pass on high-resolution frames for small/distant faces.</summary>
 		public bool EnableSmallFaceTiling { get; set; } = true;
 
 		/// <summary>When true, skips expensive attribute models on blurry, tiny, dark, or extreme-pose detections.</summary>
@@ -989,7 +989,7 @@ namespace MediaPlayer.FaceAnalysis
 		}
 
 		/// <summary>
-		/// Runs 5-point similarity alignment to 224×224 and evaluates all three FairFace heads
+		/// Runs 5-point similarity alignment to 224Ã—224 and evaluates all three FairFace heads
 		/// (race [7], gender [2], and age [9]) in a single forward pass.
 		/// </summary>
 		internal FairFacePrediction? InferFairFace(Bitmap snapshot, FaceBox box)
@@ -1242,7 +1242,7 @@ namespace MediaPlayer.FaceAnalysis
 		{
 			if (tracks.Count == 0)
 			{
-				return UiStrings.Get("FaceSummary_NoFaces");
+				return "No faces detected";
 			}
 
 			if (!includeAgeGender && !includeRace)
