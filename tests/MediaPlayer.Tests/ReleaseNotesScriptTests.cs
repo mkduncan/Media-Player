@@ -1,6 +1,9 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Xunit;
 
 namespace MediaPlayer.Tests
@@ -939,34 +942,565 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 
 			var yaml = File.ReadAllText(workflowPath, System.Text.Encoding.UTF8);
 			Assert.DoesNotContain("gh release create", yaml, StringComparison.Ordinal);
+			Assert.DoesNotContain("payload.txt", yaml, StringComparison.Ordinal);
+			Assert.DoesNotContain("Media Player dry-run release notes", yaml, StringComparison.Ordinal);
 
-			var dryRunMarker = "- name: Verify draft release upload, download, and checksum (dry run)";
 			var packageMarker = "- name: Package and smoke-test extracted release zip";
-			var nextAfterPackageMarker = "- name: Clean-profile UI Automation check (extracted release zip)";
+			var uiaMarker = "- name: Clean-profile UI Automation check (extracted release zip)";
+			var attestMarker = "- name: Attest build provenance";
+			var notesMarker = "- name: Generate and validate final release notes";
 			var publishMarker = "- name: Create draft release, verify downloaded zip, and publish";
-
-			var dryRunIdx = yaml.IndexOf(dryRunMarker, StringComparison.Ordinal);
-			var packageIdx = yaml.IndexOf(packageMarker, StringComparison.Ordinal);
-			var afterPackageIdx = yaml.IndexOf(nextAfterPackageMarker, StringComparison.Ordinal);
-			var publishIdx = yaml.IndexOf(publishMarker, StringComparison.Ordinal);
-
-			Assert.True(dryRunIdx >= 0, "Missing dry-run draft release verification step in release.yml.");
-			Assert.True(packageIdx >= 0 && afterPackageIdx > packageIdx, "Could not locate Package and smoke-test step bounds in release.yml.");
-			Assert.True(publishIdx > afterPackageIdx, "Missing draft release verify/publish step in release.yml.");
-
-			var dryRunSection = yaml.Substring(dryRunIdx, packageIdx - dryRunIdx);
-			var packageSection = yaml.Substring(packageIdx, afterPackageIdx - packageIdx);
-			var publishSection = yaml.Substring(publishIdx);
+			var cleanupMarker = "- name: Verify no dry-run draft remains (dry run)";
 			var postPublishMarker = "- name: Verify every published release body (post-publish)";
+
+			var packageIdx = yaml.IndexOf(packageMarker, StringComparison.Ordinal);
+			var uiaIdx = yaml.IndexOf(uiaMarker, StringComparison.Ordinal);
+			var attestIdx = yaml.IndexOf(attestMarker, StringComparison.Ordinal);
+			var notesIdx = yaml.IndexOf(notesMarker, StringComparison.Ordinal);
+			var publishIdx = yaml.IndexOf(publishMarker, StringComparison.Ordinal);
+			var cleanupIdx = yaml.IndexOf(cleanupMarker, StringComparison.Ordinal);
 			var postPublishIdx = yaml.IndexOf(postPublishMarker, StringComparison.Ordinal);
-			Assert.True(postPublishIdx > publishIdx, "Missing post-publish all-releases notes validation step in release.yml.");
+
+			Assert.True(packageIdx >= 0 && uiaIdx > packageIdx, "Could not locate Package and smoke-test step bounds in release.yml.");
+			Assert.True(attestIdx > uiaIdx && notesIdx > attestIdx, "Could not locate Attest build provenance step bounds in release.yml.");
+			Assert.True(publishIdx > notesIdx, "Missing draft release verify/publish step in release.yml.");
+			Assert.True(cleanupIdx > publishIdx, "Missing dry-run draft cleanup verification step in release.yml.");
+			Assert.True(postPublishIdx > cleanupIdx, "Missing post-publish all-releases notes validation step in release.yml.");
+
+			var packageSection = yaml.Substring(packageIdx, uiaIdx - packageIdx);
+			var uiaSection = yaml.Substring(uiaIdx, attestIdx - uiaIdx);
+			var attestSection = yaml.Substring(attestIdx, notesIdx - attestIdx);
+			var notesSection = yaml.Substring(notesIdx, publishIdx - notesIdx);
+			var publishSection = yaml.Substring(publishIdx, cleanupIdx - publishIdx);
+			var cleanupSection = yaml.Substring(cleanupIdx, postPublishIdx - cleanupIdx);
 			var postPublishSection = yaml.Substring(postPublishIdx);
 
-			Assert.Contains("tools/Invoke-DraftReleaseVerifyAndPublish.ps1", dryRunSection, StringComparison.Ordinal);
+			const string fullRunCondition = "if: github.event_name == 'push' || inputs.dry_run_check_all_releases != true";
+			Assert.Contains(fullRunCondition, packageSection, StringComparison.Ordinal);
+			Assert.DoesNotContain("Test-ReleaseZipChecksum.ps1", packageSection, StringComparison.Ordinal);
+			Assert.Contains(fullRunCondition, uiaSection, StringComparison.Ordinal);
+			Assert.Contains("if: github.event_name == 'push'", attestSection, StringComparison.Ordinal);
+			Assert.DoesNotContain("inputs.dry_run_check_all_releases", attestSection, StringComparison.Ordinal);
+			Assert.Contains(fullRunCondition, notesSection, StringComparison.Ordinal);
+			Assert.Contains("tools/Get-ReleaseNotes.ps1", notesSection, StringComparison.Ordinal);
+			Assert.DoesNotContain("-CiRunUrl", notesSection, StringComparison.Ordinal);
+			Assert.Contains("tools/Get-ReleaseComparison.ps1", notesSection, StringComparison.Ordinal);
+			Assert.Contains("head_sha -ne $targetSha", notesSection, StringComparison.Ordinal);
+			Assert.DoesNotContain("[int64]$_.id -le [int64]$mutRun.id", notesSection, StringComparison.Ordinal);
+			Assert.Contains("-ComparisonMarkdownPath", notesSection, StringComparison.Ordinal);
+			Assert.Contains("RELEASE_NOTES_SHA256=", notesSection, StringComparison.Ordinal);
+			Assert.Contains("tools/Test-ReleaseNotesText.ps1", notesSection, StringComparison.Ordinal);
+			Assert.Contains("-CheckCitedRuns", notesSection, StringComparison.Ordinal);
+			Assert.Contains("tools/Test-ReleaseRegressionsInNotes.ps1", notesSection, StringComparison.Ordinal);
+			Assert.Contains("dry_run_strip_regression_line", notesSection, StringComparison.Ordinal);
+			var dispatchBlockIdx = notesSection.IndexOf("github.event_name", StringComparison.Ordinal);
+			var stripIdx = notesSection.IndexOf("dry_run_strip_regression_line", StringComparison.Ordinal);
+			Assert.True(dispatchBlockIdx >= 0 && stripIdx > dispatchBlockIdx, "dry_run_strip_regression_line must only run inside workflow_dispatch.");
+			Assert.Contains(fullRunCondition, publishSection, StringComparison.Ordinal);
 			Assert.Contains("tools/Invoke-DraftReleaseVerifyAndPublish.ps1", publishSection, StringComparison.Ordinal);
+			Assert.Contains("-DryRun", publishSection, StringComparison.Ordinal);
+			Assert.Contains("if: always()", cleanupSection, StringComparison.Ordinal);
+			Assert.Contains("DRY_RUN_DRAFT_CLEANUP_VERIFIED=True", cleanupSection, StringComparison.Ordinal);
 			Assert.Contains("github.event_name == 'push'", postPublishSection, StringComparison.Ordinal);
 			Assert.Contains("tools/Test-AllPublishedReleaseNotes.ps1", postPublishSection, StringComparison.Ordinal);
-			Assert.DoesNotContain("Test-ReleaseZipChecksum.ps1", packageSection, StringComparison.Ordinal);
+
+			var postDigestMarker = "- name: Verify published release zip digest (post-publish)";
+			var postDigestIdx = yaml.IndexOf(postDigestMarker, StringComparison.Ordinal);
+			Assert.True(postDigestIdx > publishIdx && postDigestIdx < postPublishIdx, "Post-publish digest check must run strictly after publish and before all-releases notes check.");
+			var postDigestSection = yaml.Substring(postDigestIdx, postPublishIdx - postDigestIdx);
+			Assert.Contains("if: github.event_name == 'push'", postDigestSection, StringComparison.Ordinal);
+			Assert.Contains("tools/Test-PublishedReleaseDigest.ps1", postDigestSection, StringComparison.Ordinal);
+
+			var invokeScript = File.ReadAllText(scriptPath, System.Text.Encoding.UTF8);
+			Assert.Contains("DRAFT_NOTES_BYTE_IDENTICAL=True", invokeScript, StringComparison.Ordinal);
+			Assert.Contains("DRAFT_DRY_RUN_DELETED=True", invokeScript, StringComparison.Ordinal);
+			Assert.Single(Regex.Matches(invokeScript, Regex.Escape("$releaseId = [int64]0")).Cast<Match>());
+			var finallyIdx = invokeScript.IndexOf("finally", StringComparison.Ordinal);
+			Assert.True(finallyIdx >= 0, "Invoke-DraftReleaseVerifyAndPublish.ps1 must have a finally block.");
+			Assert.Contains("-X DELETE", invokeScript.Substring(finallyIdx), StringComparison.Ordinal);
+		}
+
+		[Fact]
+		public void GetReleaseNotesScript_ValidatesExpectedUtcDateAndProducesDeterministicNotesWithoutRunId()
+		{
+			var repoRoot = FindRepoRoot();
+			var scriptPath = Path.Combine(repoRoot, "tools", "Get-ReleaseNotes.ps1");
+			var tempDir = Path.Combine(Path.GetTempPath(), $"ReleaseNotesDeterministicTest_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				var datedChangelog = Path.Combine(tempDir, "CHANGELOG-dated.md");
+				var undatedChangelog = Path.Combine(tempDir, "CHANGELOG-undated.md");
+				var out1 = Path.Combine(tempDir, "notes1.md");
+				var out2 = Path.Combine(tempDir, "notes2.md");
+				var outMismatch = Path.Combine(tempDir, "notes-mismatch.md");
+				var outUndated = Path.Combine(tempDir, "notes-undated.md");
+				const string mainUrl = "https://github.com/mkduncan/Media-Player/actions/runs/50651576992";
+				const string commitSha = "f4ba56753e72bd6596bae034ed1859f294acd51e";
+
+				File.WriteAllText(datedChangelog, "## [1.12.1] - 2026-12-20\n\n### Fixed\n- Deterministic release notes.\n");
+				File.WriteAllText(undatedChangelog, "## [1.12.1]\n\n### Fixed\n- Missing date.\n");
+
+				var baseParams = new System.Collections.Generic.Dictionary<string, object>
+				{
+					["Version"] = "1.12.1",
+					["ChangelogPath"] = datedChangelog,
+					["ExpectedUtcDate"] = "2026-12-20",
+					["TargetCommitSha"] = commitSha,
+					["MainCiRunUrl"] = mainUrl,
+					["TestSummary"] = "656/656 passed (0 skipped)",
+					["CoverageSummary"] = "Coverage summary (solution): Lines 81.00% (17377/21453), Branches 68.50% (7229/10552)",
+					["MutationSummary"] = "Mutation testing (report-only, 12 files): 94.25% killed (2181/2314, 25 timeouts)"
+				};
+
+				var p1 = new System.Collections.Generic.Dictionary<string, object>(baseParams) { ["OutFile"] = out1 };
+				var p2 = new System.Collections.Generic.Dictionary<string, object>(baseParams) { ["OutFile"] = out2 };
+				var pMismatch = new System.Collections.Generic.Dictionary<string, object>(baseParams)
+				{
+					["ExpectedUtcDate"] = "2026-12-21",
+					["OutFile"] = outMismatch
+				};
+				var pUndated = new System.Collections.Generic.Dictionary<string, object>(baseParams)
+				{
+					["ChangelogPath"] = undatedChangelog,
+					["OutFile"] = outUndated
+				};
+
+				var results = RunPowerShellBatch(tempDir, new List<(string Id, string ScriptPath, System.Collections.Generic.Dictionary<string, object> Params)>
+				{
+					("run1", scriptPath, p1),
+					("run2", scriptPath, p2),
+					("mismatch", scriptPath, pMismatch),
+					("undated", scriptPath, pUndated)
+				});
+
+				Assert.True(results["run1"].Passed, $"Expected run1 to pass: {results["run1"].Output}");
+				Assert.True(results["run2"].Passed, $"Expected run2 to pass: {results["run2"].Output}");
+				var bytes1 = File.ReadAllBytes(out1);
+				var bytes2 = File.ReadAllBytes(out2);
+				Assert.Equal(bytes1, bytes2);
+
+				var text = File.ReadAllText(out1);
+				Assert.Contains("### Build and Verification", text, StringComparison.Ordinal);
+				Assert.Contains($"- **Verified commit:** `{commitSha}`", text, StringComparison.Ordinal);
+				Assert.Contains($"- **Verified `main` CI run on tagged commit:** {mainUrl}", text, StringComparison.Ordinal);
+				Assert.DoesNotContain("Release workflow run", text, StringComparison.Ordinal);
+
+				Assert.False(results["mismatch"].Passed, "Expected mismatched ExpectedUtcDate to fail.");
+				Assert.Contains("does not match expected UTC date", results["mismatch"].Output, StringComparison.Ordinal);
+
+				Assert.False(results["undated"].Passed, "Expected undated changelog section to fail.");
+				Assert.Contains("missing a YYYY-MM-DD UTC date", results["undated"].Output, StringComparison.Ordinal);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void GetReleaseComparisonAndRegressionsGate_GeneratesComparisonAndFailsWhenAnyRegressionIsMissing()
+		{
+			var repoRoot = FindRepoRoot();
+			var cmpScript = Path.Combine(repoRoot, "tools", "Get-ReleaseComparison.ps1");
+			var notesScript = Path.Combine(repoRoot, "tools", "Get-ReleaseNotes.ps1");
+			var gateScript = Path.Combine(repoRoot, "tools", "Test-ReleaseRegressionsInNotes.ps1");
+			var tempDir = Path.Combine(Path.GetTempPath(), $"ReleaseComparisonTest_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				var prevJsonPath = Path.Combine(tempDir, "prev-release.json");
+				var changelogPath = Path.Combine(tempDir, "CHANGELOG.md");
+				File.WriteAllText(changelogPath, "## [1.12.1] - 2026-12-21\n\n### Fixed\n- Regression comparison check.\n");
+				File.WriteAllText(prevJsonPath, """
+				[
+				  {
+				    "tag_name": "dry-run-99999",
+				    "draft": true,
+				    "prerelease": false,
+				    "published_at": "2026-12-20T19:00:00Z",
+				    "body": "placeholder",
+				    "assets": []
+				  },
+				  {
+				    "tag_name": "v1.12.0",
+				    "draft": false,
+				    "prerelease": false,
+				    "published_at": "2026-12-20T18:09:07Z",
+				    "body": "### Build and Verification\n  - Full unfiltered xUnit suite (`656/656 passed (0 skipped)`) with Coverlet Cobertura coverage report\n  - Coverage summary (solution): Lines 81.01% (17381/21453), Branches 68.52% (7231/10552)\n  - Mutation testing (report-only, 12 files): 94.25% killed (2181/2314, 25 timeouts; 95.33% detected, 2206/2314)\n",
+				    "assets": [
+				      { "name": "MediaPlayer-1.12.0-win-x64.zip", "size": 204560231 }
+				    ]
+				  }
+				]
+				""");
+
+				// Case 1: all 5 metrics regress
+				var regMd = Path.Combine(tempDir, "reg.md");
+				var regJson = Path.Combine(tempDir, "reg.json");
+				var regNotes = Path.Combine(tempDir, "reg-notes.md");
+
+				// Case 2: all 5 metrics improve / tie
+				var okMd = Path.Combine(tempDir, "ok.md");
+				var okJson = Path.Combine(tempDir, "ok.json");
+				var okNotes = Path.Combine(tempDir, "ok-notes.md");
+
+				var step1 = RunPowerShellBatch(tempDir, new List<(string Id, string ScriptPath, System.Collections.Generic.Dictionary<string, object> Params)>
+				{
+					("cmp_reg", cmpScript, new System.Collections.Generic.Dictionary<string, object>
+					{
+						["PreviousReleaseJsonPath"] = prevJsonPath,
+						["TestSummary"] = "650/650 passed (0 skipped)",
+						["CoverageSummary"] = "Coverage summary (solution): Lines 80.99% (17375/21453), Branches 68.50% (7229/10552)",
+						["MutationSummary"] = "Mutation testing (report-only, 12 files): 94.00% killed (2175/2314, 25 timeouts; 95.08% detected, 2200/2314)",
+						["ZipBytes"] = 204560770L,
+						["OutMarkdownPath"] = regMd,
+						["OutJsonPath"] = regJson
+					}),
+					("cmp_ok", cmpScript, new System.Collections.Generic.Dictionary<string, object>
+					{
+						["PreviousReleaseJsonPath"] = prevJsonPath,
+						["TestSummary"] = "660/660 passed (0 skipped)",
+						["CoverageSummary"] = "Coverage summary (solution): Lines 81.20% (17420/21453), Branches 69.00% (7280/10552)",
+						["MutationSummary"] = "Mutation testing (report-only, 12 files): 94.50% killed (2187/2314, 20 timeouts; 95.40% detected, 2207/2314)",
+						["ZipBytes"] = 204560000L,
+						["OutMarkdownPath"] = okMd,
+						["OutJsonPath"] = okJson
+					})
+				});
+				Assert.True(step1["cmp_reg"].Passed, $"cmp_reg failed: {step1["cmp_reg"].Output}");
+				Assert.True(step1["cmp_ok"].Passed, $"cmp_ok failed: {step1["cmp_ok"].Output}");
+				Assert.Contains("regressions=5", step1["cmp_reg"].Output, StringComparison.Ordinal);
+				Assert.Contains("regressions=0", step1["cmp_ok"].Output, StringComparison.Ordinal);
+
+				var step2 = RunPowerShellBatch(tempDir, new List<(string Id, string ScriptPath, System.Collections.Generic.Dictionary<string, object> Params)>
+				{
+					("notes_reg", notesScript, new System.Collections.Generic.Dictionary<string, object>
+					{
+						["Version"] = "1.12.1",
+						["ChangelogPath"] = changelogPath,
+						["ExpectedUtcDate"] = "2026-12-21",
+						["TargetCommitSha"] = "0123456789abcdef0123456789abcdef01234567",
+						["MainCiRunUrl"] = "https://github.com/mkduncan/Media-Player/actions/runs/50651576992",
+						["TestSummary"] = "650/650 passed (0 skipped)",
+						["CoverageSummary"] = "Coverage summary (solution): Lines 80.99% (17375/21453), Branches 68.50% (7229/10552)",
+						["MutationSummary"] = "Mutation testing (report-only, 12 files): 94.00% killed (2175/2314, 25 timeouts; 95.08% detected, 2200/2314)",
+						["ComparisonMarkdownPath"] = regMd,
+						["OutFile"] = regNotes
+					}),
+					("notes_ok", notesScript, new System.Collections.Generic.Dictionary<string, object>
+					{
+						["Version"] = "1.12.1",
+						["ChangelogPath"] = changelogPath,
+						["ExpectedUtcDate"] = "2026-12-21",
+						["TargetCommitSha"] = "0123456789abcdef0123456789abcdef01234567",
+						["MainCiRunUrl"] = "https://github.com/mkduncan/Media-Player/actions/runs/50651576992",
+						["TestSummary"] = "660/660 passed (0 skipped)",
+						["CoverageSummary"] = "Coverage summary (solution): Lines 81.20% (17420/21453), Branches 69.00% (7280/10552)",
+						["MutationSummary"] = "Mutation testing (report-only, 12 files): 94.50% killed (2187/2314, 20 timeouts; 95.40% detected, 2207/2314)",
+						["ComparisonMarkdownPath"] = okMd,
+						["OutFile"] = okNotes
+					})
+				});
+				Assert.True(step2["notes_reg"].Passed, $"notes_reg failed: {step2["notes_reg"].Output}");
+				Assert.True(step2["notes_ok"].Passed, $"notes_ok failed: {step2["notes_ok"].Output}");
+				Assert.Contains("No measured regressions against `v1.12.0`.", File.ReadAllText(okNotes), StringComparison.Ordinal);
+
+				var regNotesText = File.ReadAllText(regNotes);
+				var batch = new List<(string Id, string ScriptPath, System.Collections.Generic.Dictionary<string, object> Params)>
+				{
+					("gate_reg_pass", gateScript, new System.Collections.Generic.Dictionary<string, object> { ["NotesPath"] = regNotes, ["ComparisonJsonPath"] = regJson }),
+					("gate_ok_pass", gateScript, new System.Collections.Generic.Dictionary<string, object> { ["NotesPath"] = okNotes, ["ComparisonJsonPath"] = okJson })
+				};
+				var keys = new[] { ("tests", "**Tests:**"), ("line_coverage", "**Line coverage:**"), ("branch_coverage", "**Branch coverage:**"), ("mutation_killed", "**Mutation score (killed):**"), ("zip_size", "**Zip size (`win-x64`):**") };
+				foreach (var (key, marker) in keys)
+				{
+					var strippedPath = Path.Combine(tempDir, $"stripped-{key}.md");
+					var kept = System.Linq.Enumerable.Where(regNotesText.Replace("\r\n", "\n").Split('\n'), l => !l.Contains(marker, StringComparison.Ordinal));
+					File.WriteAllText(strippedPath, string.Join("\n", kept));
+					batch.Add(($"strip_{key}", gateScript, new System.Collections.Generic.Dictionary<string, object> { ["NotesPath"] = strippedPath, ["ComparisonJsonPath"] = regJson }));
+				}
+
+				var step3 = RunPowerShellBatch(tempDir, batch);
+				Assert.True(step3["gate_reg_pass"].Passed, $"gate_reg_pass failed: {step3["gate_reg_pass"].Output}");
+				Assert.Contains("RELEASE_REGRESSIONS_VERIFIED=True previous=v1.12.0 regressions=5", step3["gate_reg_pass"].Output, StringComparison.Ordinal);
+				Assert.True(step3["gate_ok_pass"].Passed, $"gate_ok_pass failed: {step3["gate_ok_pass"].Output}");
+				Assert.Contains("RELEASE_REGRESSIONS_VERIFIED=True previous=v1.12.0 regressions=0", step3["gate_ok_pass"].Output, StringComparison.Ordinal);
+				foreach (var (key, _) in keys)
+				{
+					Assert.False(step3[$"strip_{key}"].Passed, $"Expected stripping '{key}' regression line to fail gate.");
+					Assert.Contains($"'{key}'", step3[$"strip_{key}"].Output, StringComparison.Ordinal);
+				}
+
+				// Case 3: like-with-like CI summaries + baseline mutation range classification
+				var varMd = Path.Combine(tempDir, "var.md");
+				var varJson = Path.Combine(tempDir, "var.json");
+				var dropMd = Path.Combine(tempDir, "drop.md");
+				var dropJson = Path.Combine(tempDir, "drop.json");
+				var step4 = RunPowerShellBatch(tempDir, new List<(string Id, string ScriptPath, System.Collections.Generic.Dictionary<string, object> Params)>
+				{
+					("cmp_variation", cmpScript, new System.Collections.Generic.Dictionary<string, object>
+					{
+						["PreviousReleaseJsonPath"] = prevJsonPath,
+						["PreviousTestSummary"] = "656/656 passed (0 skipped)",
+						["PreviousCoverageSummary"] = "Coverage summary (solution): Lines 80.98% (17370/21453), Branches 68.50% (7229/10552)",
+						["TestSummary"] = "665/665 passed (0 skipped)",
+						["CoverageSummary"] = "Coverage summary (solution): Lines 80.98% (17370/21453), Branches 68.52% (7231/10552)",
+						["MutationSummary"] = "Mutation testing (report-only, 12 files): 94.17% killed (2179/2314, 25 timeouts; 95.25% detected, 2204/2314)",
+						["BaselineMutationKilledPcts"] = "94.25,94.17,94.25",
+						["ZipBytes"] = 204560231L,
+						["OutMarkdownPath"] = varMd,
+						["OutJsonPath"] = varJson
+					}),
+					("cmp_real_drop", cmpScript, new System.Collections.Generic.Dictionary<string, object>
+					{
+						["PreviousReleaseJsonPath"] = prevJsonPath,
+						["PreviousTestSummary"] = "656/656 passed (0 skipped)",
+						["PreviousCoverageSummary"] = "Coverage summary (solution): Lines 80.98% (17370/21453), Branches 68.50% (7229/10552)",
+						["TestSummary"] = "665/665 passed (0 skipped)",
+						["CoverageSummary"] = "Coverage summary (solution): Lines 80.98% (17370/21453), Branches 68.52% (7231/10552)",
+						["MutationSummary"] = "Mutation testing (report-only, 12 files): 93.50% killed (2164/2314, 25 timeouts; 94.50% detected, 2187/2314)",
+						["BaselineMutationKilledPcts"] = "94.25,94.17,94.25",
+						["ZipBytes"] = 204560231L,
+						["OutMarkdownPath"] = dropMd,
+						["OutJsonPath"] = dropJson
+					})
+				});
+				Assert.True(step4["cmp_variation"].Passed, $"cmp_variation failed: {step4["cmp_variation"].Output}");
+				Assert.Contains("regressions=0", step4["cmp_variation"].Output, StringComparison.Ordinal);
+				var varText = File.ReadAllText(varMd);
+				Assert.Contains("(CI vs CI):", varText, StringComparison.Ordinal);
+				Assert.Contains("80.98%", varText, StringComparison.Ordinal);
+				Assert.Contains("last 3 baseline runs: 94.17%-94.25%", varText, StringComparison.Ordinal);
+				Assert.Contains("run-to-run variation", varText, StringComparison.Ordinal);
+				Assert.DoesNotContain(", regression)", varText, StringComparison.Ordinal);
+
+				Assert.True(step4["cmp_real_drop"].Passed, $"cmp_real_drop failed: {step4["cmp_real_drop"].Output}");
+				Assert.Contains("regressions=1", step4["cmp_real_drop"].Output, StringComparison.Ordinal);
+				Assert.Contains("metrics=mutation_killed", step4["cmp_real_drop"].Output, StringComparison.Ordinal);
+				var dropText = File.ReadAllText(dropMd);
+				Assert.Contains("last 3 baseline runs: 94.17%-94.25%", dropText, StringComparison.Ordinal);
+				Assert.Contains(", regression)", dropText, StringComparison.Ordinal);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void TestPublishedReleaseDigestScript_LogsDigestMatchAndFailsOnMismatch()
+		{
+			var repoRoot = FindRepoRoot();
+			var scriptPath = Path.Combine(repoRoot, "tools", "Test-PublishedReleaseDigest.ps1");
+			Assert.True(File.Exists(scriptPath), $"Missing {scriptPath}");
+
+			var tempDir = Path.Combine(Path.GetTempPath(), $"PublishedDigestTest_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				const string zipName = "MediaPlayer-1.12.1-win-x64.zip";
+				var goodZip = Path.Combine(tempDir, zipName);
+				var badZip = Path.Combine(tempDir, "bad.zip");
+				File.WriteAllBytes(goodZip, new byte[] { 1, 2, 3, 4, 5, 6 });
+				File.WriteAllBytes(badZip, new byte[] { 1, 2, 3, 4, 5, 7 });
+
+				var goodHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(goodZip)));
+				var badHash = new string('0', 64);
+				var sumsPath = Path.Combine(tempDir, "SHA256SUMS.txt");
+				File.WriteAllText(sumsPath, $"{goodHash}  {zipName}\n");
+
+				var results = RunPowerShellBatch(tempDir, new List<(string Id, string ScriptPath, System.Collections.Generic.Dictionary<string, object> Params)>
+				{
+					("match", scriptPath, new System.Collections.Generic.Dictionary<string, object>
+					{
+						["TagName"] = "v1.12.1",
+						["ZipName"] = zipName,
+						["ChecksumsPath"] = sumsPath,
+						["LocalZipPathForTests"] = goodZip,
+						["ExpectedAssetDigestForTests"] = $"sha256:{goodHash}"
+					}),
+					("bad_zip", scriptPath, new System.Collections.Generic.Dictionary<string, object>
+					{
+						["TagName"] = "v1.12.1",
+						["ZipName"] = zipName,
+						["ChecksumsPath"] = sumsPath,
+						["LocalZipPathForTests"] = badZip,
+						["ExpectedAssetDigestForTests"] = $"sha256:{goodHash}"
+					}),
+					("bad_api", scriptPath, new System.Collections.Generic.Dictionary<string, object>
+					{
+						["TagName"] = "v1.12.1",
+						["ZipName"] = zipName,
+						["ChecksumsPath"] = sumsPath,
+						["LocalZipPathForTests"] = goodZip,
+						["ExpectedAssetDigestForTests"] = $"sha256:{badHash}"
+					})
+				});
+
+				Assert.True(results["match"].Passed, $"Expected matching digest to pass: {results["match"].Output}");
+				Assert.Contains("DIGEST_MATCH=True", results["match"].Output, StringComparison.Ordinal);
+
+				Assert.False(results["bad_zip"].Passed, "Expected mismatched zip bytes to fail.");
+				Assert.Contains("DIGEST_MATCH=False", results["bad_zip"].Output, StringComparison.Ordinal);
+
+				Assert.False(results["bad_api"].Passed, "Expected mismatched API digest to fail.");
+				Assert.Contains("DIGEST_MATCH=False", results["bad_api"].Output, StringComparison.Ordinal);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void MutationWorkflowConfigs_CoverEveryPlaylistDatabasePartialWithoutOverlap()
+		{
+			var repoRoot = FindRepoRoot();
+			var workflowPath = Path.Combine(repoRoot, ".github", "workflows", "mutation.yml");
+			var testsDir = Path.Combine(repoRoot, "tests", "MediaPlayer.Tests");
+			var playlistDir = Path.Combine(repoRoot, "src", "MediaPlayer", "Playlist");
+			Assert.True(File.Exists(workflowPath), $"Missing {workflowPath}");
+
+			var yaml = File.ReadAllText(workflowPath);
+			Assert.DoesNotContain("stryker-db.json", yaml, StringComparison.Ordinal);
+			var configNames = Regex.Matches(yaml, @"--config-file\s+([^\s]+)")
+				.Select(m => m.Groups[1].Value)
+				.ToList();
+			Assert.Equal(8, configNames.Count);
+			Assert.Contains("stryker-db-core.json", configNames);
+			Assert.Contains("stryker-db-bookmarks.json", configNames);
+			Assert.Contains("stryker-db-faces.json", configNames);
+			Assert.False(File.Exists(Path.Combine(testsDir, "stryker-db.json")), "Old monolithic stryker-db.json should be removed.");
+
+			var dbFilesOnDisk = Directory.EnumerateFiles(playlistDir, "PlaylistDatabase*.cs")
+				.Select(Path.GetFileName)
+				.Where(n => n != null)
+				.Select(n => n!)
+				.OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+				.ToList();
+			Assert.Equal(
+				new[] { "PlaylistDatabase.Bookmarks.cs", "PlaylistDatabase.cs", "PlaylistDatabase.FaceSubjects.cs" },
+				dbFilesOnDisk);
+
+			var dbCoverageCounts = dbFilesOnDisk.ToDictionary(n => n, _ => 0, StringComparer.OrdinalIgnoreCase);
+			foreach (var configName in configNames)
+			{
+				var cfgPath = Path.Combine(testsDir, configName);
+				Assert.True(File.Exists(cfgPath), $"Missing Stryker config {cfgPath}");
+				using var doc = JsonDocument.Parse(File.ReadAllText(cfgPath));
+				var mutate = doc.RootElement.GetProperty("stryker-config").GetProperty("mutate");
+				Assert.True(mutate.GetArrayLength() > 0, $"Empty mutate list in {configName}");
+				foreach (var item in mutate.EnumerateArray())
+				{
+					var pattern = item.GetString() ?? string.Empty;
+					var fileName = Path.GetFileName(pattern.Replace('\\', '/'));
+					if (dbCoverageCounts.ContainsKey(fileName))
+					{
+						dbCoverageCounts[fileName]++;
+					}
+				}
+			}
+
+			foreach (var pair in dbCoverageCounts)
+			{
+				Assert.Equal(1, pair.Value);
+			}
+		}
+
+		[Fact]
+		public void FormatMutationReleaseSummary_AggregatesSplitPlaylistDatabaseParts()
+		{
+			var repoRoot = FindRepoRoot();
+			var fmtScript = Path.Combine(repoRoot, "tools", "Format-MutationReleaseSummary.ps1");
+			var tempDir = Path.Combine(Path.GetTempPath(), $"MutSplitSummary_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				void WriteReport(string subdir, string json)
+				{
+					var dir = Path.Combine(tempDir, subdir);
+					Directory.CreateDirectory(dir);
+					File.WriteAllText(Path.Combine(dir, "mutation-report.json"), json);
+				}
+
+				WriteReport("database-core", """
+				{
+				  "files": {
+				    "src/PlaylistDatabase.cs": {
+				      "mutants": [
+				        { "status": "Killed" },
+				        { "status": "Timeout" }
+				      ]
+				    }
+				  }
+				}
+				""");
+				WriteReport("database-bookmarks", """
+				{
+				  "files": {
+				    "src/PlaylistDatabase.Bookmarks.cs": {
+				      "mutants": [
+				        { "status": "Killed" },
+				        { "status": "Survived" }
+				      ]
+				    }
+				  }
+				}
+				""");
+				WriteReport("database-faces", """
+				{
+				  "files": {
+				    "src/PlaylistDatabase.FaceSubjects.cs": {
+				      "mutants": [
+				        { "status": "Killed" },
+				        { "status": "NoCoverage" }
+				      ]
+				    }
+				  }
+				}
+				""");
+				WriteReport("other", """
+				{
+				  "files": {
+				    "src/Other.cs": {
+				      "mutants": [
+				        { "status": "Killed" },
+				        { "status": "Killed" }
+				      ]
+				    }
+				  }
+				}
+				""");
+
+				var psi = new ProcessStartInfo
+				{
+					FileName = "powershell",
+					UseShellExecute = false,
+					RedirectStandardOutput = true,
+					RedirectStandardError = true,
+					CreateNoWindow = true
+				};
+				psi.ArgumentList.Add("-NoProfile");
+				psi.ArgumentList.Add("-ExecutionPolicy");
+				psi.ArgumentList.Add("Bypass");
+				psi.ArgumentList.Add("-File");
+				psi.ArgumentList.Add(fmtScript);
+				psi.ArgumentList.Add("-ArtifactsRoot");
+				psi.ArgumentList.Add(tempDir);
+				psi.ArgumentList.Add("-RunUrl");
+				psi.ArgumentList.Add("https://example.invalid/mut/10");
+				using var proc = Process.Start(psi)!;
+				var stdout = proc.StandardOutput.ReadToEnd();
+				var stderr = proc.StandardError.ReadToEnd();
+				Assert.True(proc.WaitForExit(30_000));
+				Assert.True(proc.ExitCode == 0, $"Format-MutationReleaseSummary failed: {stderr}");
+				Assert.Contains("4 files): 62.50% killed (5/8, 1 timeouts; 75.00% detected, 6/8; `PlaylistDatabase*.cs` 50.00% killed (3/6, 1 timeouts; 66.67% detected, 4/6)) (https://example.invalid/mut/10)", stdout, StringComparison.Ordinal);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
 		}
 
 		private static string FindRepoRoot()

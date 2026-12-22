@@ -27,6 +27,12 @@ param(
 
     [string]$MutationSummary = '',
 
+    [string]$ExpectedUtcDate = '',
+
+    [string]$TargetCommitSha = '',
+
+    [string]$ComparisonMarkdownPath = '',
+
     [string]$OutFile
 )
 
@@ -55,6 +61,18 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
 
 if ($startIndex -lt 0) {
     throw "Version section '$Version' not found in $ChangelogPath."
+}
+
+if (-not [string]::IsNullOrWhiteSpace($ExpectedUtcDate)) {
+    $headingLine = $lines[$startIndex - 1]
+    if ($headingLine -notmatch "^##\s+\[?$escapedVersion\]?\s+-\s+(\d{4}-\d{2}-\d{2})\s*$") {
+        throw "Version section '$Version' in $ChangelogPath is missing a YYYY-MM-DD UTC date (heading: '$headingLine')."
+    }
+    $actualDate = $Matches[1]
+    $expectedDate = $ExpectedUtcDate.Trim()
+    if ($actualDate -ne $expectedDate) {
+        throw "Changelog date '$actualDate' for version '$Version' does not match expected UTC date '$expectedDate'."
+    }
 }
 
 $sectionLines = New-Object System.Collections.Generic.List[string]
@@ -205,17 +223,23 @@ function Get-UiaReleaseCheckLine([string]$LogPath) {
 
 $zipName = "MediaPlayer-$Version-win-x64.zip"
 $buildProvenanceSection = ''
-if (-not [string]::IsNullOrWhiteSpace($CiRunUrl)) {
+if (-not [string]::IsNullOrWhiteSpace($CiRunUrl) -or -not [string]::IsNullOrWhiteSpace($MainCiRunUrl)) {
     $uiaCheckLine = if ($UiaVerifiedInRelease) {
         Get-UiaReleaseCheckLine -LogPath $UiaLogPath
     } else {
         'Clean-profile Windows UI Automation check: **not run on hosted CI runners** (see `docs/manual-testing.md` / `docs/VERIFICATION.md`)'
     }
-    $mainCiLine = if (-not [string]::IsNullOrWhiteSpace($MainCiRunUrl)) {
-        "`n- **Verified ``main`` CI run on tagged commit:** $MainCiRunUrl"
-    } else {
-        ''
+    $headerLines = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($TargetCommitSha)) {
+        $headerLines.Add("- **Verified commit:** ``$($TargetCommitSha.Trim())``")
     }
+    if (-not [string]::IsNullOrWhiteSpace($CiRunUrl)) {
+        $headerLines.Add("- **Release workflow run (``windows-2025``):** $CiRunUrl")
+    }
+    if (-not [string]::IsNullOrWhiteSpace($MainCiRunUrl)) {
+        $headerLines.Add("- **Verified ``main`` CI run on tagged commit:** $MainCiRunUrl")
+    }
+    $headerBlock = ($headerLines -join "`n")
     $xunitBullet = if (-not [string]::IsNullOrWhiteSpace($TestSummary)) {
         "Full unfiltered xUnit suite (``$TestSummary``) with Coverlet Cobertura coverage report"
     } else {
@@ -236,7 +260,7 @@ if (-not [string]::IsNullOrWhiteSpace($CiRunUrl)) {
 
 ### Build and Verification
 
-- **Release workflow run (``windows-2025``):** $CiRunUrl$mainCiLine
+$headerBlock
 - **Checks executed in the release workflow:**
   - Git tag vs ``Directory.Build.props`` version match check
   - Live-network NuGet vulnerability audit (``0`` advisories)
@@ -249,8 +273,21 @@ if (-not [string]::IsNullOrWhiteSpace($CiRunUrl)) {
 "@
 }
 
+$comparisonSection = ''
+if (-not [string]::IsNullOrWhiteSpace($ComparisonMarkdownPath)) {
+    if (-not (Test-Path -LiteralPath $ComparisonMarkdownPath)) {
+        throw "Comparison markdown file not found: '$ComparisonMarkdownPath'."
+    }
+    $utf8Strict = New-Object System.Text.UTF8Encoding ($false, $true)
+    $comparisonBody = ([System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $ComparisonMarkdownPath).Path, $utf8Strict) -replace "`r?`n", "`n").Trim()
+    if ([string]::IsNullOrWhiteSpace($comparisonBody)) {
+        throw "Comparison markdown file is empty: '$ComparisonMarkdownPath'."
+    }
+    $comparisonSection = "`n`n$comparisonBody"
+}
+
 $notes = @"
-$sectionBody$buildProvenanceSection
+$sectionBody$buildProvenanceSection$comparisonSection
 
 ### Install and Checksum Verification
 

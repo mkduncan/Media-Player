@@ -17,8 +17,8 @@ dotnet test MediaPlayer.sln
 ```
 
 - The build must finish with 0 warnings (`TreatWarningsAsErrors` is enabled).
-- All tests must pass (401 test methods / 570 test cases, 0 skipped; keep coverage growing).
-- For UI or playback changes, also run the app (`dotnet run --project src/MediaPlayer`) and exercise the change manually, since unit tests do not cover live LibVLC rendering.
+- All tests must pass (`0` skipped; exact test counts and Cobertura coverage are reported by CI).
+- For UI or playback changes, CI exercises live LibVLC integration tests, `FaceEval` accuracy floors, and clean-profile Windows UI Automation sessions on `windows-2025`. Owner manual checklists (Windows 11 and screen-reader listening passes) are tracked in [docs/manual-testing.md](docs/manual-testing.md).
 
 ## Core Invariants
 
@@ -27,7 +27,8 @@ dotnet test MediaPlayer.sln
 - **Playback seam & serialization.** Route playback operations through `IPlaybackBackend` (`LibVlcPlaybackBackend` in production) and serialize transport, reload, and seek actions (including drag seeks) through `RunPlaybackActionAsync` / `_playbackSemaphore`.
 - **Playlist state locking.** Hold `_stateLock` only to read or mutate `_playlist`, `_currentIndex`, `_playerState`, shuffle state, `_playlistPathIndex`, or `_sortStack`. Never hold `_stateLock` across an `await` or UI call. Mutate the sort stack through `ChangeSortStack`.
 - **Play order equals view order.** Sorting reorders `_playlist` directly (do not attach a `ListViewItemSorter`), and Next/Previous follow the active filtered view when a search filter is applied.
-- **Atomic writes & DB schema versioning.** Write settings, playlists, and thumbnails to a sibling temp file and move into place. Persist settings through debounced `RequestSaveUserSettings`. Keep `playlist.db` `PRAGMA user_version` (currently `5`) and `MediaFiles`/`PlaybackPositions` synchronized with Add/Remove/Clear/Startup restore and Clean Cache (never deleting stored `FaceSubjects` on Clear/Open Playlist); encrypt stored face embeddings with Win32 `CryptProtectData` P/Invoke (`CurrentUser`, re-encrypting legacy plaintext blobs on `v4` upgrade).
+- **Atomic writes & DB schema versioning.** Write settings, playlists, and thumbnails to a sibling temp file and move into place. Persist settings through debounced `RequestSaveUserSettings` (`SettingsVersion = 11`). Keep `playlist.db` `PRAGMA user_version` (currently `8`, with `Bookmarks` and `v2` `ContentFingerprint` support) and `MediaFiles`/`PlaybackPositions` synchronized with Add/Remove/Clear/Startup restore and Clean Cache (never deleting stored `FaceSubjects` on Clear/Open Playlist); encrypt stored face embeddings with Win32 `CryptProtectData` P/Invoke (`CurrentUser`, re-encrypting legacy plaintext blobs on `v4` upgrade). `PlaylistDatabase` is split across `PlaylistDatabase.cs`, `PlaylistDatabase.Bookmarks.cs`, and `PlaylistDatabase.FaceSubjects.cs`, each covered by a matching `tests/MediaPlayer.Tests/stryker-db-*.json` config in `.github/workflows/mutation.yml`.
+- **Localization resources.** Keep all user-visible UI, status, and progress strings in `src/MediaPlayer/Resources/Strings.resx` via `UiStrings` (enforced by `LocalizationAndPseudoLocaleTests`). Never ship `qps-ploc` pseudo-locale assemblies in release publishes.
 - **Safe child processes.** Resolve `ffmpeg.exe` / `ffprobe.exe` strictly from absolute local `PATH` entries via `FfmpegBinaryResolver` (never CWD or `ffmpeg.config.json`) and pass arguments through `FfmpegProcessRunner` using `ProcessStartInfo.ArgumentList` rather than interpolated shell strings.
 - **Fail-closed models & privacy.** Every ONNX model load enforces `FaceOnnxModelManager.IsVerifiedModel`; default scans use MIT YuNet + Apache-2.0 SFace; live analysis captures frames strictly in memory (`CaptureFrameInMemory`) without writing snapshot files to disk; first-use consent is required before any model download or scan.
 - **Shortcuts.** Keep `MainForm.KeyboardShortcuts` (displayed in the `F1` dialog) in sync with every shortcut.
@@ -42,8 +43,12 @@ dotnet test MediaPlayer.sln
 - Real-model end-to-end tests (`Category=FaceModels`) verify SHA-256 pins for all 6 models (including MIT YuNet and Apache-2.0 SFace), session loading, zero-FP blank detection, and batched vs single-face ONNX equivalence on synthetic frames without committing real-person photographs.
 - UI scale tests (`Category=Scale`) exercise `RefreshPlaylistViewAsync` on a real `PlaylistListView` with 25,000 entries.
 
-## Git
+## Git and Release Rules
 
-- Use Conventional Commits with one focused, passing change per commit.
-- Stage files explicitly and never commit runtime data (`*.db`, `*.log`, `artifacts/`).
-- Do not push unless requested.
+- Work in a single workspace copy only; never create a second clone or `git worktree`.
+- Use Conventional Commits with one focused, passing change per commit. Stage files explicitly and never commit runtime data (`*.db`, `*.log`, `artifacts/`).
+- Push work branches and open pull requests. Merge a pull request into `main` once every workflow running on its head commit is green.
+- Keep only `main` on the remote, with no open pull requests and no leftover drafts. Delete work branches on merge; keep commits for unmerged experiments/proof PRs reachable via closed PR refs before deleting their branches.
+- Never force-push, rewrite or move published history, delete or move tags or releases, delete `main`, weaken tests/thresholds/floors/gates, add `continue-on-error`, use billed GitHub runners/features, or build/upload release binaries by hand.
+- Publish releases only through `.github/workflows/release.yml` after push workflows are green on the exact commit and a pre-tag dry run has verified the real zip, byte-identical final notes, pre-publish regression checks, and draft cleanup. Verify published asset digests after publish via `tools/Test-PublishedReleaseDigest.ps1`.
+- Record every cited CI run (including failures, cancellations, and branch dispositions) in `docs/VERIFICATION.md`. Use CI runs as evidence of record — never cite laptop figures as public evidence.

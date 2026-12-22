@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using System.Windows.Forms.Automation;
 using LibVLCSharp.Shared;
 using LibVLCSharp.WinForms;
 using MediaPlayer.FaceAnalysis;
@@ -279,7 +280,21 @@ namespace MediaPlayer
 			await RestoreSavedPlaylistAsync();
 			// D-17: Surface any open-time quarantine notice AFTER "Ready" so startup does not overwrite it.
 			var startupQuarantineNotice = _playlistDatabase?.StartupQuarantineNotice;
-			SetStatus(string.IsNullOrWhiteSpace(startupQuarantineNotice) ? UiStrings.Get("Common_Ready") : startupQuarantineNotice);
+			if (!string.IsNullOrWhiteSpace(startupQuarantineNotice))
+			{
+				SetStatus(startupQuarantineNotice);
+				if (IsHandleCreated)
+				{
+					AccessibilityObject.RaiseAutomationNotification(
+						AutomationNotificationKind.ActionCompleted,
+						AutomationNotificationProcessing.ImportantMostRecent,
+						startupQuarantineNotice);
+				}
+			}
+			else
+			{
+				SetStatus(UiStrings.Get("Common_Ready"));
+			}
 			IsReady = true;
 			Logger.Log(Logger.Level.Info, "MainForm ready");
 			OpenPendingExternalPaths();
@@ -389,7 +404,17 @@ namespace MediaPlayer
 						new MediaScanner());
 				}).ConfigureAwait(true);
 			_playlistDatabase = playlistDb;
-			_playlistDatabase.DatabaseQuarantined += msg => UiHelpers.SafeInvoke(this, () => SetStatus(msg), "PlaylistDbQuarantined");
+			_playlistDatabase.DatabaseQuarantined += msg => UiHelpers.SafeInvoke(this, () =>
+			{
+				SetStatus(msg);
+				if (IsHandleCreated)
+				{
+					AccessibilityObject.RaiseAutomationNotification(
+						AutomationNotificationKind.ActionCompleted,
+						AutomationNotificationProcessing.ImportantMostRecent,
+						msg);
+				}
+			}, "PlaylistDbQuarantined");
 			PersistentDiskDatabase.AnyDatabaseQuarantined += OnDiskDatabaseQuarantined;
 			_thumbnailCache = thumbCache;
 				_scanner = scanner;
