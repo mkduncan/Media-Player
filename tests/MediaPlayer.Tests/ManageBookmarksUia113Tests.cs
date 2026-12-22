@@ -1,5 +1,7 @@
 using System;
+using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Data.Sqlite;
@@ -78,6 +80,164 @@ namespace MediaPlayer.Tests
 						Assert.Equal(2, listAcc.GetChildCount());
 						Assert.Equal("00:05 - First", listAcc.GetChild(0)?.Name);
 						Assert.Equal("00:45 - Third", listAcc.GetChild(1)?.Name);
+					}
+					finally
+					{
+						if (!dlg.IsDisposed) dlg.Close();
+					}
+				});
+			}
+			finally
+			{
+				SqliteConnection.ClearAllPools();
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+		private const int WM_KEYDOWN = 0x0100;
+		private const int WM_MOUSEHWHEEL = 0x020E;
+
+		[DllImport("user32.dll")]
+		[DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+		private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+		private static int CountForegroundPixelsInRightViewport(ListBox lb, Color bg)
+		{
+			using var bmp = new Bitmap(lb.ClientSize.Width, lb.ClientSize.Height);
+			lb.DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
+			int count = 0;
+			int yEnd = Math.Min(bmp.Height, lb.ItemHeight - 3);
+			int xEnd = Math.Max(0, bmp.Width - 6);
+			for (int y = 3; y < yEnd; y++)
+			{
+				for (int x = 200; x < xEnd; x++)
+				{
+					var px = bmp.GetPixel(x, y);
+					int diff = Math.Abs(px.R - bg.R) + Math.Abs(px.G - bg.G) + Math.Abs(px.B - bg.B);
+					if (diff > 60)
+					{
+						count++;
+					}
+				}
+			}
+			return count;
+		}
+
+		[Fact]
+		public void ManageBookmarksForm_Long200CharBookmarkName_ScrollsToEndWithKeyboardAndMouseAndPreservesFullText()
+		{
+			const string headMarker = "I ";
+			const string tailMarker = "END-OF-200-CHAR";
+			var spacer = new string(' ', 200 - headMarker.Length - tailMarker.Length);
+			var longName = headMarker + spacer + tailMarker;
+			Assert.Equal(200, longName.Length);
+			Assert.Equal(longName, BookmarkHelper.SanitizeOptionalName(longName));
+
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_bm_long_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+				using var db = new PlaylistDatabase(AppPaths.PlaylistDatabasePath);
+				const string vid = @"C:\v\long_bookmark.mkv";
+
+				StaTestHelper.Run(() =>
+				{
+					StaTestHelper.WaitPumping(db.AddBookmarkAsync(vid, longName, 12_000));
+					StaTestHelper.WaitPumping(db.AddBookmarkAsync(vid, "Second bookmark", 25_000));
+
+					var theme = ThemeManager.GetThemeColors(UITheme.ModernDark);
+					using var dlg = new ManageBookmarksForm(db, vid, theme, _ => Task.CompletedTask);
+					dlg.Size = dlg.MinimumSize;
+					dlg.Show();
+					try
+					{
+						var list = dlg.BookmarksListBoxForTests;
+						Assert.True(WaitUntil(() => list.Items.Count == 2, 5_000));
+						Application.DoEvents();
+
+						var expectedDisplay = $"00:12 - {longName}";
+						Assert.Equal(256, dlg.RenameTextBoxForTests.MaxLength);
+						Assert.Equal(longName, dlg.RenameTextBoxForTests.Text);
+						Assert.Equal(200, dlg.RenameTextBoxForTests.Text.Length);
+						Assert.Equal(expectedDisplay, list.AccessibilityObject.GetChild(0)?.Name);
+
+						var measuredFullWidth = TextRenderer.MeasureText(
+							expectedDisplay,
+							list.Font,
+							new Size(int.MaxValue, int.MaxValue),
+							TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
+
+						Assert.True(list.HorizontalScrollbar);
+						Assert.True(list.HorizontalExtent > list.ClientSize.Width, $"Expected HorizontalExtent ({list.HorizontalExtent}) > ClientSize.Width ({list.ClientSize.Width}).");
+						Assert.True(list.HorizontalExtent >= measuredFullWidth, $"Expected HorizontalExtent ({list.HorizontalExtent}) >= measured text width ({measuredFullWidth}).");
+
+						int maxOffset = dlg.GetListMaxHorizontalScrollOffsetForTests();
+						Assert.True(maxOffset > 0, $"Expected positive max horizontal scroll offset, got {maxOffset}.");
+						Assert.Equal(0, dlg.GetListHorizontalScrollOffsetForTests());
+
+						// At scroll offset 0, the right side of the viewport has only spaces (tail is off-screen).
+						list.SelectedIndex = 0;
+						list.Refresh();
+						Application.DoEvents();
+						var bg = theme.Highlight;
+						Assert.Equal(0, CountForegroundPixelsInRightViewport(list, bg));
+
+						// Keyboard scrolling: Right arrow steps right without changing SelectedIndex.
+						list.Focus();
+						for (int i = 0; i < 40 && dlg.GetListHorizontalScrollOffsetForTests() < maxOffset; i++)
+						{
+							SendMessage(list.Handle, WM_KEYDOWN, (IntPtr)Keys.Right, IntPtr.Zero);
+						}
+						Application.DoEvents();
+						Assert.Equal(0, list.SelectedIndex);
+						Assert.Equal(maxOffset, dlg.GetListHorizontalScrollOffsetForTests());
+
+						list.Refresh();
+						Application.DoEvents();
+						int tailPixelsKb = CountForegroundPixelsInRightViewport(list, bg);
+						Assert.True(
+							tailPixelsKb >= 40,
+							$"Expected >= 40 visible tail foreground pixels in right viewport after keyboard scroll to end, got {tailPixelsKb}.");
+
+						// Vertical arrow navigation still moves selection to the second bookmark.
+						SendMessage(list.Handle, WM_KEYDOWN, (IntPtr)Keys.Down, IntPtr.Zero);
+						Application.DoEvents();
+						Assert.Equal(1, list.SelectedIndex);
+						list.SelectedIndex = 0;
+						Application.DoEvents();
+
+						// Left arrow steps back toward 0.
+						SendMessage(list.Handle, WM_KEYDOWN, (IntPtr)Keys.Left, IntPtr.Zero);
+						Application.DoEvents();
+						Assert.True(dlg.GetListHorizontalScrollOffsetForTests() < maxOffset);
+
+						// Mouse scrolling: scroll to 0 and back to end via WM_HSCROLL, verify pixels, then scroll left via WM_MOUSEHWHEEL.
+						dlg.SetListHorizontalScrollOffsetForTests(0);
+						list.Refresh();
+						Application.DoEvents();
+						Assert.Equal(0, dlg.GetListHorizontalScrollOffsetForTests());
+						Assert.Equal(0, CountForegroundPixelsInRightViewport(list, bg));
+
+						dlg.SetListHorizontalScrollOffsetForTests(maxOffset);
+						list.Refresh();
+						Application.DoEvents();
+						Assert.Equal(maxOffset, dlg.GetListHorizontalScrollOffsetForTests());
+						int tailPixelsMouse = CountForegroundPixelsInRightViewport(list, bg);
+						Assert.True(
+							tailPixelsMouse >= 40,
+							$"Expected >= 40 visible tail foreground pixels in right viewport after mouse scroll to end, got {tailPixelsMouse}.");
+
+						var leftWheelWParam = (IntPtr)(((int)(short)-240) << 16);
+						SendMessage(list.Handle, WM_MOUSEHWHEEL, leftWheelWParam, IntPtr.Zero);
+						Application.DoEvents();
+						Assert.True(dlg.GetListHorizontalScrollOffsetForTests() < maxOffset);
+
+						// Increasing font size updates HorizontalExtent proportionally.
+						int originalExtent = list.HorizontalExtent;
+						using var largerFont = new Font(dlg.Font.FontFamily, dlg.Font.Size * 1.5f, dlg.Font.Style);
+						dlg.Font = largerFont;
+						Application.DoEvents();
+						Assert.True(list.HorizontalExtent > originalExtent, $"Expected HorizontalExtent ({list.HorizontalExtent}) > original ({originalExtent}) after font resize.");
 					}
 					finally
 					{
