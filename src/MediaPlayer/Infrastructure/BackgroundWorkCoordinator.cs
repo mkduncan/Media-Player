@@ -361,6 +361,9 @@ namespace MediaPlayer
 		private void RaiseProgress(BackgroundWorkHandle handle, BackgroundWorkProgress progress) =>
 			ProgressChanged?.Invoke(handle, progress);
 
+		internal static void ReportPlantedLiteralForProof(IProgress<BackgroundWorkProgress> progress) =>
+			progress.Report(new BackgroundWorkProgress(0, 1, "Processing queued background item"));
+
 		private void RaiseCompleted(BackgroundWorkHandle handle, Exception? error) =>
 			WorkCompleted?.Invoke(handle, error);
 	}
