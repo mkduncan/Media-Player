@@ -709,15 +709,18 @@ namespace MediaPlayer.Tests
 
 				var results = RunPowerShellBatch(tempDir, new List<(string Id, string ScriptPath, System.Collections.Generic.Dictionary<string, object> Params)>
 				{
-					("clean", scriptPath, new() { ["ReleasesJsonPath"] = cleanJson, ["MinExpectedCount"] = 2 }),
+					("clean", scriptPath, new() { ["ReleasesJsonPath"] = cleanJson, ["MinExpectedCount"] = 2, ["RequireTag"] = "v1.1.0" }),
+					("missing_tag", scriptPath, new() { ["ReleasesJsonPath"] = cleanJson, ["MinExpectedCount"] = 2, ["RequireTag"] = "v9.9.9" }),
 					("vtab", scriptPath, new() { ["ReleasesJsonPath"] = vtabJson, ["MinExpectedCount"] = 1 }),
 					("caret", scriptPath, new() { ["ReleasesJsonPath"] = caretJson, ["MinExpectedCount"] = 1 }),
 					("empty", scriptPath, new() { ["ReleasesJsonPath"] = emptyJson, ["MinExpectedCount"] = 1 })
 				});
 
-				Assert.Equal(4, results.Count);
+				Assert.Equal(5, results.Count);
 				Assert.True(results["clean"].Passed, $"Expected clean published set to pass: {results["clean"].Output}");
 				Assert.Contains("ALL_PUBLISHED_RELEASE_NOTES_OK=True checked=2 failed=0", results["clean"].Output, StringComparison.Ordinal);
+				Assert.False(results["missing_tag"].Passed, $"Expected missing RequireTag to fail: {results["missing_tag"].Output}");
+				Assert.Contains("v9.9.9", results["missing_tag"].Output, StringComparison.Ordinal);
 				Assert.False(results["vtab"].Passed, $"Expected vtab release to fail: {results["vtab"].Output}");
 				Assert.False(results["caret"].Passed, $"Expected caret release to fail: {results["caret"].Output}");
 				Assert.False(results["empty"].Passed, $"Expected empty release set to fail: {results["empty"].Output}");
@@ -1003,6 +1006,9 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			Assert.Contains("DRY_RUN_DRAFT_CLEANUP_VERIFIED=True", cleanupSection, StringComparison.Ordinal);
 			Assert.Contains("github.event_name == 'push'", postPublishSection, StringComparison.Ordinal);
 			Assert.Contains("tools/Test-AllPublishedReleaseNotes.ps1", postPublishSection, StringComparison.Ordinal);
+			Assert.Contains("-RequireTag", postPublishSection, StringComparison.Ordinal);
+			Assert.DoesNotMatch(new System.Text.RegularExpressions.Regex(@"-MinExpectedCount\s+\d+"), yaml);
+			Assert.Contains("-MinExpectedCount $expectedCount", yaml, StringComparison.Ordinal);
 
 			var postDigestMarker = "- name: Verify published release zip digest (post-publish)";
 			var postDigestIdx = yaml.IndexOf(postDigestMarker, StringComparison.Ordinal);

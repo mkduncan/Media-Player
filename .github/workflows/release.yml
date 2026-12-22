@@ -682,7 +682,15 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & pwsh tools/Test-AllPublishedReleaseNotes.ps1 -Repository '${{ github.repository }}' -MinExpectedCount 21
+          $pages = & gh api "repos/${{ github.repository }}/releases?per_page=100" --paginate --slurp | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) {
+            throw "gh api failed while counting published releases."
+          }
+          $expectedCount = @($pages | ForEach-Object { $_ } | Where-Object { $_ -and -not $_.draft }).Count
+          if ($expectedCount -lt 1) {
+            throw "Expected at least 1 published release, found $expectedCount."
+          }
+          & pwsh tools/Test-AllPublishedReleaseNotes.ps1 -Repository '${{ github.repository }}' -MinExpectedCount $expectedCount
           if ($LASTEXITCODE -ne 0) {
             throw "Published release notes validation failed (exit $LASTEXITCODE)."
           }
@@ -711,7 +719,15 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & pwsh -NoProfile -File tools/Test-AllPublishedReleaseNotes.ps1 -Repository '${{ github.repository }}' -MinExpectedCount 21
+          $pages = & gh api "repos/${{ github.repository }}/releases?per_page=100" --paginate --slurp | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) {
+            throw "gh api failed while counting published releases."
+          }
+          $expectedCount = @($pages | ForEach-Object { $_ } | Where-Object { $_ -and -not $_.draft }).Count
+          if ($expectedCount -lt 1) {
+            throw "Expected at least 1 published release, found $expectedCount."
+          }
+          & pwsh -NoProfile -File tools/Test-AllPublishedReleaseNotes.ps1 -Repository '${{ github.repository }}' -MinExpectedCount $expectedCount -RequireTag '${{ github.ref_name }}'
           if ($LASTEXITCODE -ne 0) {
             throw "Post-publish all-releases notes validation failed (exit $LASTEXITCODE)."
           }
