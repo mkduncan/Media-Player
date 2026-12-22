@@ -360,7 +360,7 @@ namespace MediaPlayer
 		private static void QuarantineCorruptDatabaseFiles(string dbPath) =>
 			_ = QuarantineCorruptDatabaseFilesCore(dbPath);
 
-		private static (string? QuarantinedDbPath, string? QuarantinedWalPath) QuarantineCorruptDatabaseFilesCore(string dbPath)
+		internal static (string? QuarantinedDbPath, string? QuarantinedWalPath) QuarantineCorruptDatabaseFilesCore(string dbPath)
 		{
 			var suffix = $".corrupt.{DateTime.UtcNow:yyyyMMddHHmmss}";
 			string? quarantinedDbPath = null;
@@ -391,7 +391,7 @@ namespace MediaPlayer
 			return (quarantinedDbPath, quarantinedWalPath);
 		}
 
-		private static string BuildQuarantineNotice(string dbPath, int recoveredBookmarks, int recoveredPositions)
+		internal static string BuildQuarantineNotice(string dbPath, int recoveredBookmarks, int recoveredPositions)
 		{
 			var fileName = Path.GetFileName(dbPath);
 			if (recoveredBookmarks <= 0 && recoveredPositions <= 0)
@@ -404,7 +404,7 @@ namespace MediaPlayer
 			return UiStrings.Format("Db_PlaylistQuarantinedRecovered", fileName, bmText, posText);
 		}
 
-		private (int Bookmarks, int ResumePositions) RecoverBookmarksAndPositionsFromQuarantinedCopy(string? quarantinedDbPath, string? quarantinedWalPath)
+		internal (int Bookmarks, int ResumePositions) RecoverBookmarksAndPositionsFromQuarantinedCopy(string? quarantinedDbPath, string? quarantinedWalPath)
 		{
 			if (_connection == null || string.IsNullOrWhiteSpace(quarantinedDbPath) || !File.Exists(quarantinedDbPath))
 			{
@@ -568,7 +568,7 @@ namespace MediaPlayer
 			}
 		}
 
-		private static void CopyDatabaseToTemp(string srcDbPath, string? srcWalPath, string tempDbPath, bool includeWal)
+		internal static void CopyDatabaseToTemp(string srcDbPath, string? srcWalPath, string tempDbPath, bool includeWal)
 		{
 			foreach (var suffix in new[] { "-wal", "-shm", "-journal" })
 			{
@@ -586,7 +586,7 @@ namespace MediaPlayer
 			}
 		}
 
-		private static bool TryRepairSqliteHeaderMagic(string tempDbPath)
+		internal static bool TryRepairSqliteHeaderMagic(string tempDbPath)
 		{
 			var info = new FileInfo(tempDbPath);
 			if (!info.Exists || info.Length < 4096)
