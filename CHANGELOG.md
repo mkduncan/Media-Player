@@ -19,6 +19,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Position-restricted seek-bar tick contrast gate (`tools/Measure-SeekBarTickContrast.ps1`, `tools/Test-CleanProfileUia.ps1`, `SeekBarBookmarkTicks112Tests.cs`):** Restricts tick pixel counting and contrast checks to the expected bookmark X/Y positions (computed from `playlist.db` and `TBM_GETCHANNELRECT`/`TBM_GETTHUMBRECT`), fails if total changed pixels exceed `110%` of expected tick pixels (catching seek-thumb drift after restart), fixes `Get-SeekBarRangeValue` to read `ValuePattern` on WinForms `TrackBar`, and fails `Ensure-SessionPaused` on empty or unparseable Seek slider `ValuePattern` readings instead of treating them as stable.
 - **Like-with-like release comparison (`tools/Get-ReleaseComparison.ps1`, `.github/workflows/release.yml`, `tests/MediaPlayer.Tests/ReleaseNotesScriptTests.cs`):** Compares the previous release's CI `test-results` artifact against the current commit's CI `test-results` (falling back to release notes only when the prior artifact has expired), prints the killed-percentage range across the last 3 baseline mutation runs, and labels drops inside that range as `run-to-run variation` rather than regressions.
 
+### Changed behaviour
+- **Maximum bookmark name length (`PlaybackEffectsAndResume.cs`, `ManageBookmarksForm.cs`):** Increased `BookmarkHelper.MaxNameLength` from `120` to `256` characters so 200-character bookmark names are preserved in full instead of being truncated.
+
+### Fixed
+- **Horizontal scrolling for long bookmark names (`ManageBookmarksForm.cs`, `tests/MediaPlayer.Tests/ManageBookmarksUia113Tests.cs`):** Measured bookmark item widths to set `HorizontalExtent` on reload, handle creation, and font changes; removed `TextFormatFlags.EndEllipsis` so long names render to their end; and added keyboard (`Left`/`Right`/`Ctrl+Left`/`Ctrl+Right`/`Shift+Home`/`Shift+End`) and mouse (`Shift+Wheel`, horizontal wheel `WM_MOUSEHWHEEL`, scrollbar) horizontal scrolling in **Manage Bookmarks**.
+
 ## [1.12.1] - 2026-12-21
 
 Maintenance and verification release covering release dry-run fidelity and draft cleanup, pre-publish regression comparison checks, moving remaining status and progress strings into resources with a literal guard, strict seek-bar bookmark tick contrast enforcement, three-way split database mutation testing, post-publish release zip digest verification, `AGENTS.md` alignment, and dated record corrections. Changes no feature and adds no dependencies.

@@ -15,7 +15,7 @@ namespace MediaPlayer
 
 	public static class BookmarkHelper
 	{
-		public const int MaxNameLength = 120;
+		public const int MaxNameLength = 256;
 
 		public static string FormatDefaultName(long positionMs) =>
 			UiStrings.Format("Bookmark_DefaultName", VideoFileInfo.FormatTime(Math.Max(0L, positionMs)));

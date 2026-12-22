@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using MediaPlayer.Resources;
@@ -22,7 +23,7 @@ namespace MediaPlayer
 		private ThemeColors _baseCustomTheme;
 		private bool _userPreferenceSubscribed;
 
-		private ListBox _bookmarkList = null!;
+		private BookmarkListBox _bookmarkList = null!;
 		private TextBox _nameTextBox = null!;
 		private Button _jumpButton = null!;
 		private Button _renameButton = null!;
@@ -30,6 +31,159 @@ namespace MediaPlayer
 		private Button _closeButton = null!;
 		private Label _statusLabel = null!;
 		private List<VideoBookmark> _bookmarks = new();
+
+		private sealed class BookmarkListBox : ListBox
+		{
+			private const int SB_HORZ = 0;
+			private const uint SIF_RANGE = 0x1;
+			private const uint SIF_PAGE = 0x2;
+			private const uint SIF_POS = 0x4;
+			private const int WM_HSCROLL = 0x0114;
+			private const int WM_MOUSEHWHEEL = 0x020E;
+			private const int SB_THUMBPOSITION = 4;
+			private const int SB_ENDSCROLL = 8;
+
+			[StructLayout(LayoutKind.Sequential)]
+			private struct SCROLLINFO
+			{
+				public uint cbSize;
+				public uint fMask;
+				public int nMin;
+				public int nMax;
+				public uint nPage;
+				public int nPos;
+				public int nTrackPos;
+			}
+
+			[DllImport("user32.dll")]
+			[DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+			private static extern bool GetScrollInfo(IntPtr hwnd, int nBar, ref SCROLLINFO lpsi);
+
+			[DllImport("user32.dll")]
+			[DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+			private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+			internal int GetHorizontalScrollOffset()
+			{
+				if (!IsHandleCreated) return 0;
+				var si = new SCROLLINFO
+				{
+					cbSize = (uint)Marshal.SizeOf<SCROLLINFO>(),
+					fMask = SIF_RANGE | SIF_PAGE | SIF_POS
+				};
+				return GetScrollInfo(Handle, SB_HORZ, ref si) ? Math.Max(0, si.nPos) : 0;
+			}
+
+			internal int GetMaxHorizontalScrollOffset()
+			{
+				if (!IsHandleCreated) return 0;
+				var si = new SCROLLINFO
+				{
+					cbSize = (uint)Marshal.SizeOf<SCROLLINFO>(),
+					fMask = SIF_RANGE | SIF_PAGE | SIF_POS
+				};
+				if (!GetScrollInfo(Handle, SB_HORZ, ref si)) return 0;
+				int page = si.nPage > 0 ? (int)Math.Min(si.nPage, int.MaxValue) : Math.Max(0, ClientSize.Width);
+				return Math.Max(0, si.nMax - page + 1);
+			}
+
+			internal void SetHorizontalScrollOffset(int offset)
+			{
+				if (!IsHandleCreated) return;
+				int maxOffset = GetMaxHorizontalScrollOffset();
+				int clamped = Math.Clamp(offset, 0, maxOffset);
+				SendMessage(Handle, WM_HSCROLL, (IntPtr)((clamped << 16) | SB_THUMBPOSITION), IntPtr.Zero);
+				SendMessage(Handle, WM_HSCROLL, (IntPtr)SB_ENDSCROLL, IntPtr.Zero);
+				Invalidate();
+			}
+
+			private int GetSmallScrollStep() => Math.Max(32, ClientSize.Width / 6);
+			private int GetLargeScrollStep() => Math.Max(64, ClientSize.Width * 3 / 4);
+
+			protected override bool IsInputKey(Keys keyData)
+			{
+				var key = keyData & Keys.KeyCode;
+				var mods = keyData & Keys.Modifiers;
+				if ((key == Keys.Left || key == Keys.Right) && (mods == Keys.None || mods == Keys.Control))
+				{
+					return true;
+				}
+				if ((key == Keys.Home || key == Keys.End) && mods == Keys.Shift)
+				{
+					return true;
+				}
+				return base.IsInputKey(keyData);
+			}
+
+			protected override void OnKeyDown(KeyEventArgs e)
+			{
+				if (HorizontalExtent > ClientSize.Width && !e.Alt)
+				{
+					if (e.KeyCode == Keys.Right && !e.Shift)
+					{
+						int step = e.Control ? GetLargeScrollStep() : GetSmallScrollStep();
+						SetHorizontalScrollOffset(GetHorizontalScrollOffset() + step);
+						e.Handled = true;
+						e.SuppressKeyPress = true;
+						return;
+					}
+					if (e.KeyCode == Keys.Left && !e.Shift)
+					{
+						int step = e.Control ? GetLargeScrollStep() : GetSmallScrollStep();
+						SetHorizontalScrollOffset(GetHorizontalScrollOffset() - step);
+						e.Handled = true;
+						e.SuppressKeyPress = true;
+						return;
+					}
+					if (e.KeyCode == Keys.End && e.Shift && !e.Control)
+					{
+						SetHorizontalScrollOffset(GetMaxHorizontalScrollOffset());
+						e.Handled = true;
+						e.SuppressKeyPress = true;
+						return;
+					}
+					if (e.KeyCode == Keys.Home && e.Shift && !e.Control)
+					{
+						SetHorizontalScrollOffset(0);
+						e.Handled = true;
+						e.SuppressKeyPress = true;
+						return;
+					}
+				}
+				base.OnKeyDown(e);
+			}
+
+			protected override void OnMouseWheel(MouseEventArgs e)
+			{
+				if ((ModifierKeys & Keys.Shift) != 0 && HorizontalExtent > ClientSize.Width && e.Delta != 0)
+				{
+					int deltaPx = (int)Math.Round(-(e.Delta / 120.0) * GetSmallScrollStep());
+					SetHorizontalScrollOffset(GetHorizontalScrollOffset() + deltaPx);
+					if (e is HandledMouseEventArgs hme)
+					{
+						hme.Handled = true;
+					}
+					return;
+				}
+				base.OnMouseWheel(e);
+			}
+
+			protected override void WndProc(ref Message m)
+			{
+				if (m.Msg == WM_MOUSEHWHEEL && HorizontalExtent > ClientSize.Width)
+				{
+					short rawDelta = unchecked((short)((long)m.WParam >> 16));
+					if (rawDelta != 0)
+					{
+						int deltaPx = (int)Math.Round((rawDelta / 120.0) * GetSmallScrollStep());
+						SetHorizontalScrollOffset(GetHorizontalScrollOffset() + deltaPx);
+						m.Result = IntPtr.Zero;
+						return;
+					}
+				}
+				base.WndProc(ref m);
+			}
+		}
 
 		private sealed class BookmarkListEntry(VideoBookmark bookmark)
 		{
@@ -75,6 +229,9 @@ namespace MediaPlayer
 		internal Button RenameButtonForTests => _renameButton;
 		internal Button DeleteButtonForTests => _deleteButton;
 		internal Button CloseButtonForTests => _closeButton;
+		internal int GetListHorizontalScrollOffsetForTests() => _bookmarkList.GetHorizontalScrollOffset();
+		internal int GetListMaxHorizontalScrollOffsetForTests() => _bookmarkList.GetMaxHorizontalScrollOffset();
+		internal void SetListHorizontalScrollOffsetForTests(int offset) => _bookmarkList.SetHorizontalScrollOffset(offset);
 
 		public void ApplyTheme(ThemeColors theme)
 		{
@@ -107,7 +264,7 @@ namespace MediaPlayer
 			StartPosition = FormStartPosition.CenterParent;
 			KeyPreview = true;
 
-			_bookmarkList = new ListBox
+			_bookmarkList = new BookmarkListBox
 			{
 				Dock = DockStyle.Fill,
 				DrawMode = DrawMode.OwnerDrawFixed,
@@ -120,6 +277,7 @@ namespace MediaPlayer
 				TabStop = true
 			};
 			_bookmarkList.DrawItem += BookmarkList_DrawItem;
+			_bookmarkList.HandleCreated += (_, __) => UpdateBookmarkListHorizontalExtent();
 			_bookmarkList.SelectedIndexChanged += (_, __) => UpdateActionStates();
 			_bookmarkList.DoubleClick += async (_, __) => await JumpSelectedAsync();
 			_bookmarkList.KeyDown += async (_, e) =>
@@ -136,6 +294,7 @@ namespace MediaPlayer
 				if (_bookmarkList != null)
 				{
 					_bookmarkList.ItemHeight = Math.Max(22, Font.Height + 6);
+					UpdateBookmarkListHorizontalExtent();
 				}
 			};
 
@@ -270,6 +429,27 @@ namespace MediaPlayer
 			};
 		}
 
+		private void UpdateBookmarkListHorizontalExtent()
+		{
+			if (_bookmarkList == null) return;
+			int maxWidth = 0;
+			var font = _bookmarkList.Font;
+			foreach (var item in _bookmarkList.Items)
+			{
+				var text = _bookmarkList.GetItemText(item);
+				int w = TextRenderer.MeasureText(
+					text,
+					font,
+					new Size(int.MaxValue, int.MaxValue),
+					TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width + 16;
+				if (w > maxWidth)
+				{
+					maxWidth = w;
+				}
+			}
+			_bookmarkList.HorizontalExtent = maxWidth;
+		}
+
 		private void BookmarkList_DrawItem(object? sender, DrawItemEventArgs e)
 		{
 			if (e.Index < 0 || e.Index >= _bookmarkList.Items.Count) return;
@@ -281,14 +461,15 @@ namespace MediaPlayer
 				e.Graphics.FillRectangle(brush, e.Bounds);
 			}
 			var text = _bookmarkList.GetItemText(_bookmarkList.Items[e.Index]);
-			var textBounds = Rectangle.Inflate(e.Bounds, -6, 0);
+			int drawWidth = Math.Max(e.Bounds.Width, _bookmarkList.HorizontalExtent);
+			var textBounds = new Rectangle(e.Bounds.Left + 6, e.Bounds.Top, Math.Max(0, drawWidth - 12), e.Bounds.Height);
 			TextRenderer.DrawText(
 				e.Graphics,
 				text,
 				e.Font ?? _bookmarkList.Font,
 				textBounds,
 				fg,
-				TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.Left);
+				TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.Left | TextFormatFlags.NoPadding);
 			e.DrawFocusRectangle();
 		}
 
@@ -340,6 +521,7 @@ namespace MediaPlayer
 			{
 				_bookmarkList.EndUpdate();
 			}
+			UpdateBookmarkListHorizontalExtent();
 			_statusLabel.Text = _bookmarks.Count == 0
 				? UiStrings.Get("Bookmarks_NoneSaved")
 				: UiStrings.Format("Bookmarks_CountSaved", _bookmarks.Count, UiStrings.Get(_bookmarks.Count == 1 ? "Bookmarks_Singular" : "Bookmarks_Plural"));

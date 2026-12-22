@@ -568,6 +568,8 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Shortcut_ResetDelays" xml:space="preserve"><value>Reset subtitle and audio delays</value></data>
   <data name="Shortcut_AddBookmark" xml:space="preserve"><value>Add bookmark</value></data>
   <data name="Shortcut_ManageBookmarks" xml:space="preserve"><value>Manage bookmarks</value></data>
+  <data name="Shortcut_BookmarksScrollHoriz" xml:space="preserve"><value>Scroll long bookmark names (Left / Right for small steps in Manage Bookmarks)</value></data>
+  <data name="Shortcut_BookmarksScrollEnds" xml:space="preserve"><value>Jump to start / end of bookmark name (in Manage Bookmarks)</value></data>
   <data name="Shortcut_NextBookmark" xml:space="preserve"><value>Next bookmark</value></data>
   <data name="Shortcut_PrevBookmark" xml:space="preserve"><value>Previous bookmark</value></data>
   <data name="Shortcut_Fullscreen" xml:space="preserve"><value>Full screen</value></data>
