@@ -20,7 +20,11 @@ param(
     [double]$MinCoverageFraction = 0.80,
     [double]$MinContrast = 3.0,
     [int]$MinChannelDelta = 12,
-    [string]$Context = 'ON vs OFF'
+    [string]$Context = 'ON vs OFF',
+    [string]$ExpectedTickCentersPx = '',
+    [int]$PositionTolerancePx = 1,
+    [string]$ExpectedTickYRanges = '',
+    [double]$MaxChangedFraction = 1.10
 )
 
 function Get-WcagContrast {
@@ -52,6 +56,10 @@ function Measure-SeekBarTickContrast {
         [double]$MinCoverageFraction = 0.80,
         [double]$MinContrast = 3.0,
         [int]$MinChannelDelta = 12,
+        [string]$ExpectedTickCentersPx = '',
+        [int]$PositionTolerancePx = 1,
+        [string]$ExpectedTickYRanges = '',
+        [double]$MaxChangedFraction = 1.10,
         [scriptblock]$LogCallback = $null
     )
     if ($OnBmp.Width -ne $OffBmp.Width -or $OnBmp.Height -ne $OffBmp.Height) {
@@ -61,13 +69,52 @@ function Measure-SeekBarTickContrast {
         throw "[S4] Expected tick geometry must be positive for ${Context}: count=$BookmarkCount width=$TickWidthPx height=$TickHeightPx."
     }
 
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $centers = New-Object System.Collections.Generic.List[int]
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedTickCentersPx)) {
+        foreach ($tok in ($ExpectedTickCentersPx -split '[,;\s]+')) {
+            $trimmed = $tok.Trim()
+            if ([string]::IsNullOrWhiteSpace($trimmed)) { continue }
+            $centers.Add([int]::Parse($trimmed, $inv))
+        }
+        if ($centers.Count -ne $BookmarkCount) {
+            throw "[S4] Expected $BookmarkCount tick center X coordinate(s) for ${Context}, got $($centers.Count) ('$ExpectedTickCentersPx')."
+        }
+    }
+
+    $yRanges = New-Object System.Collections.Generic.List[int[]]
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedTickYRanges)) {
+        foreach ($tok in ($ExpectedTickYRanges -split '[,;\s]+')) {
+            $trimmed = $tok.Trim()
+            if ([string]::IsNullOrWhiteSpace($trimmed)) { continue }
+            if ($trimmed -match '^(\d+)-(\d+)$') {
+                $yTop = [int]::Parse($Matches[1], $inv)
+                $yBot = [int]::Parse($Matches[2], $inv)
+                if ($yBot -lt $yTop) { throw "[S4] Invalid Y range '$trimmed' for ${Context}." }
+                $yRanges.Add([int[]]@($yTop, $yBot))
+            }
+            else {
+                throw "[S4] Malformed ExpectedTickYRanges token '$trimmed' for ${Context}."
+            }
+        }
+    }
+
     $expectedPixels = $BookmarkCount * $TickWidthPx * $TickHeightPx
     $requiredPassing = [int][Math]::Ceiling($expectedPixels * $MinCoverageFraction)
+    $maxAllowedChanged = [int][Math]::Floor($expectedPixels * $MaxChangedFraction)
+    $halfWidth = [int][Math]::Floor($TickWidthPx / 2)
+    $totalChanged = 0
     $changed = 0
     $passingCount = 0
     $allRatios = New-Object System.Collections.Generic.List[double]
 
     for ($py = 0; $py -lt $OnBmp.Height; $py++) {
+        $yOk = ($yRanges.Count -eq 0)
+        if (-not $yOk) {
+            foreach ($yr in $yRanges) {
+                if ($py -ge $yr[0] -and $py -le $yr[1]) { $yOk = $true; break }
+            }
+        }
         for ($px = 0; $px -lt $OnBmp.Width; $px++) {
             $cOn = $OnBmp.GetPixel($px, $py)
             $cOff = $OffBmp.GetPixel($px, $py)
@@ -76,18 +123,34 @@ function Measure-SeekBarTickContrast {
             $dB = [Math]::Abs([int]$cOn.B - [int]$cOff.B)
             $delta = [Math]::Max($dR, [Math]::Max($dG, $dB))
             if ($delta -ge $MinChannelDelta) {
-                $changed++
-                $ratio = Get-WcagContrast -A $cOn -B $cOff
-                $allRatios.Add($ratio)
-                if ($ratio -ge $MinContrast) {
-                    $passingCount++
+                $totalChanged++
+                $inExpectedPos = ($centers.Count -eq 0)
+                if (-not $inExpectedPos -and $yOk) {
+                    foreach ($cx in $centers) {
+                        if ([Math]::Abs($px - $cx) -le ($halfWidth + $PositionTolerancePx)) {
+                            $inExpectedPos = $true
+                            break
+                        }
+                    }
+                }
+                if ($inExpectedPos) {
+                    $changed++
+                    $ratio = Get-WcagContrast -A $cOn -B $cOff
+                    $allRatios.Add($ratio)
+                    if ($ratio -ge $MinContrast) {
+                        $passingCount++
+                    }
                 }
             }
         }
     }
 
+    if ($totalChanged -gt $maxAllowedChanged) {
+        throw "[S4] Seek bar changed too many pixels ($Context): totalChanged=$totalChanged px exceeds max allowed $maxAllowedChanged px ($($MaxChangedFraction.ToString('P0', $inv)) of $expectedPixels expected; inPosChanged=$changed px)."
+    }
+
     if ($changed -eq 0) {
-        throw "[S4] Expected >= $requiredPassing of $expectedPixels expected tick pixels ($($MinCoverageFraction.ToString('P0', [System.Globalization.CultureInfo]::InvariantCulture))) to change at >= $($MinContrast.ToString('F1', [System.Globalization.CultureInfo]::InvariantCulture)):1 ($Context), got 0 changed pixels."
+        throw "[S4] Expected >= $requiredPassing of $expectedPixels expected tick pixels ($($MinCoverageFraction.ToString('P0', $inv))) to change at >= $($MinContrast.ToString('F1', $inv)):1 ($Context), got 0 in-position changed pixels (totalChanged=$totalChanged px)."
     }
 
     $allRatios.Sort()
@@ -98,16 +161,16 @@ function Measure-SeekBarTickContrast {
     else {
         $median = $allRatios[$mid]
     }
-    $summary = "[S4] Seek-bar bookmark ticks ($Context): changed=$changed px, >=$($MinContrast.ToString('F1', [System.Globalization.CultureInfo]::InvariantCulture)):1=$passingCount/$expectedPixels px (required>=$requiredPassing), median contrast (all changed)=$($median.ToString('F2', [System.Globalization.CultureInfo]::InvariantCulture)):1"
+    $summary = "[S4] Seek-bar bookmark ticks ($Context): totalChanged=$totalChanged px (max<=$maxAllowedChanged), inPosChanged=$changed px, >=$($MinContrast.ToString('F1', $inv)):1=$passingCount/$expectedPixels px (required>=$requiredPassing), median contrast (all in-position changed)=$($median.ToString('F2', $inv)):1"
     if ($LogCallback) {
         & $LogCallback $summary
     }
 
     if ($passingCount -lt $requiredPassing) {
-        throw "[S4] Bookmark tick coverage below gate ($Context): $passingCount/$expectedPixels px at >= $($MinContrast.ToString('F1', [System.Globalization.CultureInfo]::InvariantCulture)):1 (required >= $requiredPassing; changed=$changed px, median all changed=$($median.ToString('F2', [System.Globalization.CultureInfo]::InvariantCulture)):1)."
+        throw "[S4] Bookmark tick coverage below gate ($Context): $passingCount/$expectedPixels px at >= $($MinContrast.ToString('F1', $inv)):1 (required >= $requiredPassing; inPosChanged=$changed px, totalChanged=$totalChanged px, median all changed=$($median.ToString('F2', $inv)):1)."
     }
     if ($median -lt $MinContrast) {
-        throw "[S4] Bookmark tick median contrast across all $changed changed pixels below $($MinContrast.ToString('F1', [System.Globalization.CultureInfo]::InvariantCulture)):1 ($Context): $($median.ToString('F2', [System.Globalization.CultureInfo]::InvariantCulture)):1 ($passingCount/$expectedPixels px passed)."
+        throw "[S4] Bookmark tick median contrast across all $changed changed pixels below $($MinContrast.ToString('F1', $inv)):1 ($Context): $($median.ToString('F2', $inv)):1 ($passingCount/$expectedPixels px passed)."
     }
 
     return [double]$median
@@ -142,6 +205,10 @@ if ($MyInvocation.InvocationName -ne '.') {
             -MinCoverageFraction $MinCoverageFraction `
             -MinContrast $MinContrast `
             -MinChannelDelta $MinChannelDelta `
+            -ExpectedTickCentersPx $ExpectedTickCentersPx `
+            -PositionTolerancePx $PositionTolerancePx `
+            -ExpectedTickYRanges $ExpectedTickYRanges `
+            -MaxChangedFraction $MaxChangedFraction `
             -LogCallback { param($msg) Write-Host $msg }
         Write-Host "TICK_GATE_PASS=True MEDIAN=$($median.ToString('F2', [System.Globalization.CultureInfo]::InvariantCulture))"
         exit 0

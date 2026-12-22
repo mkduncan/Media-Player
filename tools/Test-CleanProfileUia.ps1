@@ -53,6 +53,7 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+try { [System.Windows.Forms.Application]::EnableVisualStyles() } catch { }
 
 Add-Type -ReferencedAssemblies @('UIAutomationClient', 'UIAutomationTypes') -TypeDefinition @"
 using System;
@@ -413,6 +414,80 @@ public static class UiaWin32Helper
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, StringBuilder lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessageRect(IntPtr hWnd, int msg, IntPtr wParam, ref NativeRect lParam);
+
+    private const int TBM_GETTHUMBRECT = 0x0419;
+    private const int TBM_GETCHANNELRECT = 0x041A;
+
+    public static void GetTrackBarTickGeometry(
+        IntPtr hWnd,
+        int clientWidth,
+        int clientHeight,
+        out int trackLeft,
+        out int trackWidth,
+        out int aboveTop,
+        out int aboveBottom,
+        out int belowTop,
+        out int belowBottom)
+    {
+        int chTop;
+        int chBottom;
+        uint winPid;
+        GetWindowThreadProcessId(hWnd, out winPid);
+        if (hWnd == IntPtr.Zero || winPid != (uint)System.Diagnostics.Process.GetCurrentProcess().Id)
+        {
+            throw new InvalidOperationException("GetTrackBarTickGeometry requires an in-process TrackBar HWND (TBM_GETCHANNELRECT/TBM_GETTHUMBRECT cannot cross process boundaries).");
+        }
+        NativeRect channel = new NativeRect();
+        NativeRect thumb = new NativeRect();
+        SendMessageRect(hWnd, TBM_GETCHANNELRECT, IntPtr.Zero, ref channel);
+        SendMessageRect(hWnd, TBM_GETTHUMBRECT, IntPtr.Zero, ref thumb);
+        if (channel.Right > channel.Left)
+        {
+            int halfThumb = Math.Max(0, (thumb.Right - thumb.Left) / 2);
+            trackLeft = channel.Left + halfThumb;
+            trackWidth = Math.Max(1, (channel.Right - channel.Left) - (halfThumb * 2));
+            chTop = channel.Top;
+            chBottom = channel.Bottom;
+        }
+        else
+        {
+            int margin = Math.Min(8, Math.Max(0, clientWidth / 4));
+            trackLeft = margin;
+            trackWidth = Math.Max(1, clientWidth - (margin * 2));
+            chTop = Math.Max(0, (clientHeight / 2) - 2);
+            chBottom = Math.Min(clientHeight - 1, (clientHeight / 2) + 2);
+        }
+
+        aboveTop = Math.Max(1, chTop - 5);
+        int aboveHeight = Math.Max(0, chTop - aboveTop);
+        belowTop = Math.Max(chBottom, aboveTop + aboveHeight);
+        int rawBelowBottom = Math.Min(clientHeight - 2, belowTop + 4);
+        int belowHeight = Math.Max(0, rawBelowBottom - belowTop + 1);
+        if (aboveHeight + belowHeight < 4)
+        {
+            aboveTop = Math.Max(1, chTop - 5);
+            aboveBottom = Math.Min(clientHeight - 2, chBottom + 4);
+            belowTop = 0;
+            belowBottom = -1;
+        }
+        else
+        {
+            aboveBottom = aboveTop + aboveHeight - 1;
+            belowBottom = rawBelowBottom;
+        }
+    }
 
     private const uint WM_GETTEXT = 0x000D;
 
@@ -3509,12 +3584,95 @@ function Set-SeekAtZeroStoppedForAudit {
         $seekCond = New-Object System.Windows.Automation.PropertyCondition(
             [System.Windows.Automation.AutomationElement]::NameProperty, 'Seek')
         $seekEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $seekCond)
-        if (-not $seekEl) { return $null }
-        $rvObj = $null
-        if ($seekEl.TryGetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern, [ref]$rvObj)) {
-            return [double]$rvObj.Current.Value
+        if (-not $seekEl) { throw "[S4] Could not find 'Seek' slider to read ValuePattern." }
+        $vpObj = $null
+        if (-not $seekEl.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vpObj)) {
+            $pats = ($seekEl.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) -join ','
+            throw "[S4] Seek Slider does not expose ValuePattern (supported: $pats)."
         }
-        return $null
+        $rawVal = [string]([System.Windows.Automation.ValuePattern]$vpObj).Current.Value
+        $parsed = 0.0
+        if (-not [double]::TryParse($rawVal, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed) -or
+            [double]::IsNaN($parsed) -or [double]::IsInfinity($parsed)) {
+            throw "[S4] Seek Slider ValuePattern returned empty or non-numeric value '$rawVal'."
+        }
+        return $parsed
+    }
+
+    function Get-ExpectedBookmarkTickGeometry {
+        param(
+            [System.Windows.Automation.AutomationElement]$MainEl,
+            [string]$ProfileDir,
+            [int]$ExpectedCount = 2
+        )
+        $seekCond = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::NameProperty, 'Seek')
+        $seekEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $seekCond)
+        if (-not $seekEl) { throw "[S4] Could not find Seek slider for expected tick geometry." }
+        $rect = $seekEl.Current.BoundingRectangle
+        $w = [int][Math]::Ceiling($rect.Width)
+        $h = [int][Math]::Ceiling($rect.Height)
+
+        $dbPath = Join-Path $ProfileDir 'playlist.db'
+        $pyOut = (& python -c "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); dur = c.execute('SELECT DurationMs FROM MediaFiles WHERE DurationMs > 0 LIMIT 1').fetchone(); bms = [str(r[0]) for r in c.execute('SELECT PositionMs FROM Bookmarks ORDER BY PositionMs ASC').fetchall()]; c.close(); print((str(dur[0]) if dur else '0') + '|' + ','.join(bms))" $dbPath).Trim()
+        if ($LASTEXITCODE -ne 0 -or $pyOut -notmatch '^(\d+)\|(.*)$') {
+            throw "[S4] Could not read bookmark positions and duration from $dbPath (out='$pyOut', exit=$LASTEXITCODE)."
+        }
+        $durMs = [double]$Matches[1]
+        $bmList = @($Matches[2] -split ',' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { [double]$_ })
+        if ($durMs -le 0 -or $bmList.Count -ne $ExpectedCount) {
+            throw "[S4] Expected duration > 0 and $ExpectedCount bookmark(s) in $dbPath, got durMs=$durMs count=$($bmList.Count)."
+        }
+
+        [int]$trackLeft = 0; [int]$trackWidth = 0
+        [int]$aboveTop = 0; [int]$aboveBottom = 0
+        [int]$belowTop = 0; [int]$belowBottom = 0
+        # Use an in-process TrackBar matching SeekTrackBar's properties; never send TBM_GETCHANNELRECT/TBM_GETTHUMBRECT cross-process.
+        $probeTb = New-Object System.Windows.Forms.TrackBar
+        try {
+            $probeTb.AutoSize = $false
+            $probeTb.Minimum = 0
+            $probeTb.Maximum = 1000
+            $probeTb.TickStyle = [System.Windows.Forms.TickStyle]::None
+            $probeTb.Size = New-Object System.Drawing.Size ($w, $h)
+            $probeTb.CreateControl()
+            [UiaWin32Helper]::GetTrackBarTickGeometry($probeTb.Handle, $w, $h, [ref]$trackLeft, [ref]$trackWidth, [ref]$aboveTop, [ref]$aboveBottom, [ref]$belowTop, [ref]$belowBottom)
+        }
+        finally {
+            $probeTb.Dispose()
+        }
+
+        $thumbDiag = 'n/a'
+        try {
+            $thumbCond = New-Object System.Windows.Automation.PropertyCondition(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [System.Windows.Automation.ControlType]::Thumb)
+            $thumbEl = $seekEl.FindFirst([System.Windows.Automation.TreeScope]::Children, $thumbCond)
+            if ($thumbEl) {
+                $tr = $thumbEl.Current.BoundingRectangle
+                $thumbDiag = ("w={0:F0} top={1:F0} bot={2:F0}" -f $tr.Width, ($tr.Top - $rect.Top), ($tr.Bottom - $rect.Top))
+            }
+        }
+        catch { }
+        Write-UiaLog "[S4] In-process TrackBar geometry: size=${w}x${h} trackLeft=$trackLeft trackWidth=$trackWidth above=$aboveTop-$aboveBottom below=$belowTop-$belowBottom liveThumb=($thumbDiag)"
+
+        $centers = New-Object System.Collections.Generic.List[string]
+        foreach ($posMs in $bmList) {
+            $frac = [Math]::Max(0.0, [Math]::Min(1.0, $posMs / $durMs))
+            $cx = $trackLeft + [int][Math]::Round($frac * $trackWidth)
+            $centers.Add([string]$cx)
+        }
+        $yRanges = New-Object System.Collections.Generic.List[string]
+        if ($aboveBottom -ge $aboveTop) {
+            $yRanges.Add("$([Math]::Max(0, $aboveTop - 1))-$([Math]::Min($h - 1, $aboveBottom + 1))")
+        }
+        if ($belowBottom -ge $belowTop) {
+            $yRanges.Add("$([Math]::Max(0, $belowTop - 1))-$([Math]::Min($h - 1, $belowBottom + 1))")
+        }
+        return [pscustomobject]@{
+            CentersPx = ($centers.ToArray() -join ',')
+            YRanges   = ($yRanges.ToArray() -join ',')
+        }
     }
 
     function Ensure-SessionPaused {
@@ -3525,7 +3683,7 @@ function Set-SeekAtZeroStoppedForAudit {
             Start-Sleep -Milliseconds 600
             $t1 = (Get-ElapsedSecondsFromUi -MainEl $MainEl).Elapsed
             $rv1 = Get-SeekBarRangeValue -MainEl $MainEl
-            $rvStable = ($null -eq $rv0 -or $null -eq $rv1 -or $rv0 -eq $rv1)
+            $rvStable = ($null -ne $rv0 -and $null -ne $rv1 -and $rv0 -eq $rv1)
             if ($t1 -eq $t0 -and $rvStable) {
                 return
             }
@@ -3544,7 +3702,7 @@ function Set-SeekAtZeroStoppedForAudit {
         Start-Sleep -Milliseconds 600
         $tFinal1 = (Get-ElapsedSecondsFromUi -MainEl $MainEl).Elapsed
         $rvFinal1 = Get-SeekBarRangeValue -MainEl $MainEl
-        $rvFinalStable = ($null -eq $rvFinal0 -or $null -eq $rvFinal1 -or $rvFinal0 -eq $rvFinal1)
+        $rvFinalStable = ($null -ne $rvFinal0 -and $null -ne $rvFinal1 -and $rvFinal0 -eq $rvFinal1)
         if ($tFinal1 -ne $tFinal0 -or -not $rvFinalStable) {
             throw "[S4] Could not stabilize paused playback for $Context (elapsed ${tFinal0}s -> ${tFinal1}s, seekRange $rvFinal0 -> $rvFinal1)."
         }
@@ -3779,12 +3937,14 @@ function Set-SeekAtZeroStoppedForAudit {
     }
 
     Ensure-SessionPaused -MainEl $main4 -Hwnd $hwnd4 -Context 'before tick capture'
+    $tickGeomBefore = Get-ExpectedBookmarkTickGeometry -MainEl $main4 -ProfileDir $s4Profile -ExpectedCount 2
+    Write-UiaLog "[S4] Expected tick geometry (before restart): centersX=[$($tickGeomBefore.CentersPx)] yRanges=[$($tickGeomBefore.YRanges)]"
     $bmpTicksOn = Capture-SeekBarBitmap -MainEl $main4 -Hwnd $hwnd4 -Context 'ticks ON before hide'
     try {
         Toggle-ShowBookmarkTicksByKeyboard -Hwnd $hwnd4 -PidVal $p4.Id -MainEl $main4 -ExpectedChecked $true -Context 'hide ticks'
         $bmpTicksOff = Capture-SeekBarBitmap -MainEl $main4 -Hwnd $hwnd4 -Context 'ticks OFF after hide'
         try {
-            $tickContrastBefore = Measure-SeekBarTickContrast -OnBmp $bmpTicksOn -OffBmp $bmpTicksOff -Context 'ON vs OFF' -BookmarkCount 2 -LogCallback { param($m) Write-UiaLog $m }
+            $tickContrastBefore = Measure-SeekBarTickContrast -OnBmp $bmpTicksOn -OffBmp $bmpTicksOff -Context 'ON vs OFF' -BookmarkCount 2 -ExpectedTickCentersPx $tickGeomBefore.CentersPx -ExpectedTickYRanges $tickGeomBefore.YRanges -MaxChangedFraction 1.10 -LogCallback { param($m) Write-UiaLog $m }
         }
         finally {
             $bmpTicksOff.Dispose()
@@ -3823,12 +3983,14 @@ function Set-SeekAtZeroStoppedForAudit {
         throw "[S4] Relaunched chaptered clip did not load saved bookmarks into Seek slider HelpText within 20s."
     }
     Ensure-SessionPaused -MainEl $main4r -Hwnd $hwnd4r -Context 'after restart'
+    $tickGeomAfter = Get-ExpectedBookmarkTickGeometry -MainEl $main4r -ProfileDir $s4Profile -ExpectedCount 2
+    Write-UiaLog "[S4] Expected tick geometry (after restart): centersX=[$($tickGeomAfter.CentersPx)] yRanges=[$($tickGeomAfter.YRanges)]"
     $bmpRestartOff = Capture-SeekBarBitmap -MainEl $main4r -Hwnd $hwnd4r -Context 'ticks OFF after restart'
     try {
         Toggle-ShowBookmarkTicksByKeyboard -Hwnd $hwnd4r -PidVal $p4r.Id -MainEl $main4r -ExpectedChecked $false -Context 're-enable ticks after restart'
         $bmpRestartOn = Capture-SeekBarBitmap -MainEl $main4r -Hwnd $hwnd4r -Context 'ticks ON after restart'
         try {
-            $tickContrastAfter = Measure-SeekBarTickContrast -OnBmp $bmpRestartOn -OffBmp $bmpRestartOff -Context 'restart OFF -> ON' -BookmarkCount 2 -LogCallback { param($m) Write-UiaLog $m }
+            $tickContrastAfter = Measure-SeekBarTickContrast -OnBmp $bmpRestartOn -OffBmp $bmpRestartOff -Context 'restart OFF -> ON' -BookmarkCount 2 -ExpectedTickCentersPx $tickGeomAfter.CentersPx -ExpectedTickYRanges $tickGeomAfter.YRanges -MaxChangedFraction 1.10 -LogCallback { param($m) Write-UiaLog $m }
         }
         finally {
             $bmpRestartOn.Dispose()
