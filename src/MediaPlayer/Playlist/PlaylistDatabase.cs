@@ -432,13 +432,26 @@ namespace MediaPlayer
 					TryReadRecoverableRows(tempDbPath, bookmarks, positions);
 				}
 
-				// Attempt 3: if only the 16-byte SQLite magic header on the temp copy is damaged, repair it and retry.
+				// Attempt 3: if only the 16-byte SQLite magic header on the temp copy is damaged, repair it and retry
+				// (with companion -wal first so uncheckpointed rows survive, then without -wal as fallback).
 				if (bookmarks.Count == 0 && positions.Count == 0)
 				{
-					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: false);
-					if (TryRepairSqliteHeaderMagic(tempDbPath))
+					if (hasWal)
 					{
-						TryReadRecoverableRows(tempDbPath, bookmarks, positions);
+						CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: true);
+						if (TryRepairSqliteHeaderMagic(tempDbPath))
+						{
+							TryReadRecoverableRows(tempDbPath, bookmarks, positions);
+						}
+					}
+
+					if (bookmarks.Count == 0 && positions.Count == 0)
+					{
+						CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: false);
+						if (TryRepairSqliteHeaderMagic(tempDbPath))
+						{
+							TryReadRecoverableRows(tempDbPath, bookmarks, positions);
+						}
 					}
 				}
 
@@ -453,23 +466,50 @@ namespace MediaPlayer
 				{
 					if (bookmarks.Count > 0)
 					{
-						using var insBm = new SqliteCommand(
+						using var insBmWithId = new SqliteCommand(
+							"INSERT OR IGNORE INTO Bookmarks (Id, FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (@Id, @FilePath, @Name, @PositionMs, @CreatedUtc, @Fp);",
+							_connection, txn);
+						var pIdW = insBmWithId.Parameters.Add("@Id", SqliteType.Integer);
+						var pPathW = insBmWithId.Parameters.Add("@FilePath", SqliteType.Text);
+						var pNameW = insBmWithId.Parameters.Add("@Name", SqliteType.Text);
+						var pPosW = insBmWithId.Parameters.Add("@PositionMs", SqliteType.Integer);
+						var pCreatedW = insBmWithId.Parameters.Add("@CreatedUtc", SqliteType.Text);
+						var pFpW = insBmWithId.Parameters.Add("@Fp", SqliteType.Text);
+
+						using var insBmAuto = new SqliteCommand(
 							"INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (@FilePath, @Name, @PositionMs, @CreatedUtc, @Fp);",
 							_connection, txn);
-						var pPath = insBm.Parameters.Add("@FilePath", SqliteType.Text);
-						var pName = insBm.Parameters.Add("@Name", SqliteType.Text);
-						var pPos = insBm.Parameters.Add("@PositionMs", SqliteType.Integer);
-						var pCreated = insBm.Parameters.Add("@CreatedUtc", SqliteType.Text);
-						var pFp = insBm.Parameters.Add("@Fp", SqliteType.Text);
+						var pPathA = insBmAuto.Parameters.Add("@FilePath", SqliteType.Text);
+						var pNameA = insBmAuto.Parameters.Add("@Name", SqliteType.Text);
+						var pPosA = insBmAuto.Parameters.Add("@PositionMs", SqliteType.Integer);
+						var pCreatedA = insBmAuto.Parameters.Add("@CreatedUtc", SqliteType.Text);
+						var pFpA = insBmAuto.Parameters.Add("@Fp", SqliteType.Text);
+
 						foreach (var bm in bookmarks)
 						{
-							pPath.Value = bm.FilePath;
-							pName.Value = bm.Name;
-							pPos.Value = bm.PositionMs;
-							pCreated.Value = bm.CreatedUtc;
-							pFp.Value = bm.ContentFingerprint;
-							insBm.ExecuteNonQuery();
-							insertedBookmarks++;
+							if (bm.Id > 0)
+							{
+								pIdW.Value = bm.Id;
+								pPathW.Value = bm.FilePath;
+								pNameW.Value = bm.Name;
+								pPosW.Value = bm.PositionMs;
+								pCreatedW.Value = bm.CreatedUtc;
+								pFpW.Value = bm.ContentFingerprint;
+								if (insBmWithId.ExecuteNonQuery() > 0)
+								{
+									insertedBookmarks++;
+								}
+							}
+							else
+							{
+								pPathA.Value = bm.FilePath;
+								pNameA.Value = bm.Name;
+								pPosA.Value = bm.PositionMs;
+								pCreatedA.Value = bm.CreatedUtc;
+								pFpA.Value = bm.ContentFingerprint;
+								insBmAuto.ExecuteNonQuery();
+								insertedBookmarks++;
+							}
 						}
 					}
 

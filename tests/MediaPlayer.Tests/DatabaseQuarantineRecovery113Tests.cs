@@ -226,5 +226,119 @@ namespace MediaPlayer.Tests
 				SafeDeleteDir(dir);
 			}
 		}
+
+		[Fact]
+		public async Task Quarantine_DamagedHeaderWithUncheckpointedWal_RecoversWalBookmarkAndPosition()
+		{
+			var dir = CreateTempDir("dbrec_wal_hdr");
+			try
+			{
+				var dbPath = Path.Combine(dir, "playlist.db");
+				var db2Path = Path.Combine(dir, "corrupt_wal.db");
+				const string targetVideo = @"C:\media\wal_clip.mp4";
+
+				using (var seed = new PlaylistDatabase(dbPath))
+				{
+					Assert.True(await seed.UpsertFileAsync(new VideoFileInfo
+					{
+						FilePath = targetVideo,
+						Filename = "wal_clip.mp4",
+						Directory = @"C:\media",
+						DurationMs = 90_000
+					}));
+					CheckpointAndClose(dbPath);
+
+					// Hold a read transaction open so subsequent writes stay in the WAL file.
+					var roCsb = new SqliteConnectionStringBuilder($"Data Source={dbPath}")
+					{
+						Mode = SqliteOpenMode.ReadOnly,
+						Pooling = false
+					};
+					using var readerConn = new SqliteConnection(roCsb.ConnectionString);
+					readerConn.Open();
+					using var readerTxn = readerConn.BeginTransaction();
+					using (var countCmd = new SqliteCommand("SELECT COUNT(*) FROM Bookmarks;", readerConn, readerTxn))
+					{
+						_ = countCmd.ExecuteScalar();
+					}
+
+					Assert.NotNull(await seed.AddBookmarkAsync(targetVideo, "WAL Mark", 7_500));
+					await seed.SavePlaybackPositionAsync(targetVideo, 14_200, 90_000);
+
+					var walPath = dbPath + "-wal";
+					Assert.True(File.Exists(walPath));
+					Assert.True(new FileInfo(walPath).Length > 0);
+
+					// Copy both DB and companion WAL to a separate path while the WAL still holds the rows.
+					File.Copy(dbPath, db2Path, overwrite: true);
+					File.Copy(walPath, db2Path + "-wal", overwrite: true);
+				}
+
+				// Corrupt only the 16-byte SQLite magic header on db2Path, leaving page size and -wal intact.
+				using (var fs = new FileStream(db2Path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+				{
+					var zeros = new byte[16];
+					fs.Seek(0, SeekOrigin.Begin);
+					fs.Write(zeros, 0, zeros.Length);
+					fs.Flush();
+				}
+
+				using var recoveredDb = new PlaylistDatabase(db2Path);
+				Assert.Equal((1, 1), recoveredDb.LastRecoveryCountsForTests);
+				var bookmarks = await recoveredDb.GetBookmarksAsync(targetVideo);
+				Assert.Single(bookmarks);
+				Assert.Equal("WAL Mark", bookmarks[0].Name);
+				Assert.Equal(7_500L, bookmarks[0].PositionMs);
+				Assert.Equal(14_200L, await recoveredDb.GetPlaybackPositionAsync(targetVideo));
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public async Task Quarantine_RecoveryRetainsOriginalBookmarkIds()
+		{
+			var dir = CreateTempDir("dbrec_ids");
+			try
+			{
+				var dbPath = Path.Combine(dir, "playlist.db");
+				const string targetVideo = @"C:\media\id_clip.mp4";
+				long id2;
+				long id3;
+				using (var seed = new PlaylistDatabase(dbPath))
+				{
+					var b1 = await seed.AddBookmarkAsync(targetVideo, "First", 1_000);
+					var b2 = await seed.AddBookmarkAsync(targetVideo, "Second", 2_000);
+					var b3 = await seed.AddBookmarkAsync(targetVideo, "Third", 3_000);
+					Assert.NotNull(b1);
+					Assert.NotNull(b2);
+					Assert.NotNull(b3);
+					id2 = b2!.Id;
+					id3 = b3!.Id;
+					Assert.True(await seed.DeleteBookmarkAsync(b1!.Id));
+				}
+
+				CheckpointAndClose(dbPath);
+				using (var fs = new FileStream(dbPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+				{
+					var badMagic = Encoding.ASCII.GetBytes("CORRUPTED_HEADER");
+					fs.Seek(0, SeekOrigin.Begin);
+					fs.Write(badMagic, 0, badMagic.Length);
+					fs.Flush();
+				}
+
+				using var recoveredDb = new PlaylistDatabase(dbPath);
+				Assert.Equal((2, 0), recoveredDb.LastRecoveryCountsForTests);
+				var recovered = await recoveredDb.GetBookmarksAsync(targetVideo);
+				Assert.Equal(new[] { id2, id3 }, recovered.Select(b => b.Id).OrderBy(x => x).ToArray());
+				Assert.Equal(new[] { "Second", "Third" }, recovered.OrderBy(b => b.Id).Select(b => b.Name).ToArray());
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
 	}
 }
