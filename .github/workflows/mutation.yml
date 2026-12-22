@@ -276,6 +276,49 @@ jobs:
           path: artifacts/stryker/database-core
           retention-days: 14
 
+  mutation-database-recovery:
+    name: Mutation (database quarantine & recovery)
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Restore solution
+        run: dotnet restore MediaPlayer.sln
+
+      - name: Install dotnet-stryker (5.2.0)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --global dotnet-stryker --version 5.2.0
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Run Stryker.NET on PlaylistDatabase quarantine & recovery
+        working-directory: tests/MediaPlayer.Tests
+        run: dotnet stryker --config-file stryker-db-recovery.json --output ../../artifacts/stryker/database-recovery
+
+      - name: Summarize mutation score
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path 'artifacts/stryker/database-recovery') {
+            pwsh tools/Write-MutationSummary.ps1 -ReportDirectory artifacts/stryker/database-recovery -SuiteName 'Mutation (PlaylistDatabase Quarantine & Recovery)'
+          }
+
+      - name: Upload mutation report (database-recovery)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stryker-database-recovery-report
+          path: artifacts/stryker/database-recovery
+          retention-days: 14
+
   mutation-database-bookmarks:
     name: Mutation (database bookmarks & positions)
     runs-on: windows-2025

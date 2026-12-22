@@ -388,6 +388,7 @@ namespace MediaPlayer.Tests
 				"src/MediaPlayer/Playlist/PlaylistDatabase.cs",
 				"src/MediaPlayer/Playlist/PlaylistDatabase.Bookmarks.cs",
 				"src/MediaPlayer/Playlist/PlaylistDatabase.FaceSubjects.cs",
+				"src/MediaPlayer/Playlist/PlaylistDatabase.Recovery.cs",
 				"src/MediaPlayer/Playlist/PlaylistColumns.cs",
 				"src/MediaPlayer/Playlist/PlaylistExtendedColumns.cs"
 			};

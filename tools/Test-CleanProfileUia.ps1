@@ -4065,9 +4065,11 @@ try:
             media_page = int(rp)
         else:
             other_pages.add(int(rp))
-    bm_count = con.execute("SELECT COUNT(*) FROM Bookmarks;").fetchone()[0]
-    pos_count = con.execute("SELECT COUNT(*) FROM PlaybackPositions;").fetchone()[0]
+    bm_rows = con.execute("SELECT Name, PositionMs FROM Bookmarks ORDER BY PositionMs ASC, Id ASC;").fetchall()
+    pos_rows = con.execute("SELECT FilePath, PositionMs FROM PlaybackPositions ORDER BY FilePath ASC;").fetchall()
     media_count = con.execute("SELECT COUNT(*) FROM MediaFiles;").fetchone()[0]
+    bm_count = len(bm_rows)
+    pos_count = len(pos_rows)
 finally:
     con.close()
 if media_page is None or media_page <= 1 or media_page in other_pages:
@@ -4082,15 +4084,39 @@ with open(db_path, "r+b") as f:
     f.seek((media_page - 1) * page_size)
     f.write(b"\xff" * page_size)
     f.flush()
-print(json.dumps({"page": media_page, "bookmarks": int(bm_count), "positions": int(pos_count)}))
+print(json.dumps({
+    "page": media_page,
+    "bookmarks": int(bm_count),
+    "positions": int(pos_count),
+    "bookmark_rows": [{"name": r[0], "pos_ms": int(r[1])} for r in bm_rows],
+    "position_rows": [{"path": r[0], "pos_ms": int(r[1])} for r in pos_rows]
+}))
 '@
     $corruptInfoJson = ($corruptPy | & python - $s4CorruptDb)
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($corruptInfoJson)) {
         throw "[S4] Failed to corrupt MediaFiles rootpage in $s4CorruptDb (exit=$LASTEXITCODE)."
     }
     $corruptInfo = $corruptInfoJson | ConvertFrom-Json
+    $expectedBmRows = @($corruptInfo.bookmark_rows)
+    $expectedPosRows = @($corruptInfo.position_rows)
     $expectedBmCount = [int]$corruptInfo.bookmarks
     $expectedPosCount = [int]$corruptInfo.positions
+    $bmFormatClock = {
+        param([long]$ms)
+        if ($ms -lt 0) { $ms = 0 }
+        $ts = [TimeSpan]::FromMilliseconds($ms)
+        if ($ts.TotalHours -ge 1) {
+            return ('{0:D2}:{1:D2}:{2:D2}' -f [long][Math]::Floor($ts.TotalHours), $ts.Minutes, $ts.Seconds)
+        }
+        return ('{0:D2}:{1:D2}' -f $ts.Minutes, $ts.Seconds)
+    }
+    $bm1RowMatch = $expectedBmRows | Where-Object { $_.name -eq $bm1Name } | Select-Object -First 1
+    $bm2RowMatch = $expectedBmRows | Where-Object { $_.name -eq $bm2Name } | Select-Object -First 1
+    if (-not $bm1RowMatch -or -not $bm2RowMatch) {
+        throw "[S4] Could not find expected bookmark rows for '$bm1Name' and '$bm2Name' before corruption."
+    }
+    $bm1ExpectedClock = & $bmFormatClock ([long]$bm1RowMatch.pos_ms)
+    $bm2ExpectedClock = & $bmFormatClock ([long]$bm2RowMatch.pos_ms)
     $bmPhrase = if ($expectedBmCount -eq 1) { '1 bookmark' } else { "$expectedBmCount bookmarks" }
     $posPhrase = if ($expectedPosCount -eq 1) { '1 resume position' } else { "$expectedPosCount resume positions" }
     Write-UiaLog "[S4] Corrupted MediaFiles rootpage=$($corruptInfo.page) in $s4CorruptProfile (expecting $bmPhrase, $posPhrase)"
@@ -4116,24 +4142,47 @@ print(json.dumps({"page": media_page, "bookmarks": int(bm_count), "positions": i
     Close-Cleanly -Proc $p4c -Hwnd $hwnd4c
 
     $recoveredPosPy = @'
-import sqlite3, sys
+import json, sqlite3, sys
 db_path = sys.argv[1]
 con = sqlite3.connect(db_path)
 try:
-    bm = con.execute("SELECT Name, PositionMs FROM Bookmarks ORDER BY PositionMs ASC;").fetchall()
-    pos = con.execute("SELECT PositionMs FROM PlaybackPositions;").fetchall()
+    bm = con.execute("SELECT Name, PositionMs FROM Bookmarks ORDER BY PositionMs ASC, Id ASC;").fetchall()
+    pos = con.execute("SELECT FilePath, PositionMs FROM PlaybackPositions ORDER BY FilePath ASC;").fetchall()
 finally:
     con.close()
-print(f"{len(bm)}|{len(pos)}|{max((int(r[0]) for r in pos), default=0)}")
+print(json.dumps({
+    "bookmark_rows": [{"name": r[0], "pos_ms": int(r[1])} for r in bm],
+    "position_rows": [{"path": r[0], "pos_ms": int(r[1])} for r in pos]
+}))
 '@
-    $recoveredStats = ($recoveredPosPy | & python - $s4CorruptDb).Trim()
-    if ($LASTEXITCODE -ne 0) {
+    $recoveredJson = ($recoveredPosPy | & python - $s4CorruptDb)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($recoveredJson)) {
         throw "[S4] Failed to inspect rebuilt playlist.db after recovery (exit=$LASTEXITCODE)."
     }
-    $recParts = $recoveredStats -split '\|'
-    if ([int]$recParts[0] -ne $expectedBmCount -or [int]$recParts[1] -ne $expectedPosCount -or [int]$recParts[2] -lt 5000) {
-        throw "[S4] Recovered DB counts mismatch: expected bm=$expectedBmCount pos=$expectedPosCount (>=5000ms), got '$recoveredStats'."
+    $recoveredInfo = $recoveredJson | ConvertFrom-Json
+    $recoveredBmRows = @($recoveredInfo.bookmark_rows)
+    $recoveredPosRows = @($recoveredInfo.position_rows)
+    if ($recoveredBmRows.Count -ne $expectedBmRows.Count -or $recoveredPosRows.Count -ne $expectedPosRows.Count) {
+        throw "[S4] Recovered DB counts mismatch: expected bm=$($expectedBmRows.Count) pos=$($expectedPosRows.Count), got bm=$($recoveredBmRows.Count) pos=$($recoveredPosRows.Count)."
     }
+    for ($ri = 0; $ri -lt $expectedBmRows.Count; $ri++) {
+        if ($recoveredBmRows[$ri].name -ne $expectedBmRows[$ri].name -or [long]$recoveredBmRows[$ri].pos_ms -ne [long]$expectedBmRows[$ri].pos_ms) {
+            throw "[S4] Recovered bookmark[$ri] mismatch: expected ('$($expectedBmRows[$ri].name)', $($expectedBmRows[$ri].pos_ms)ms), got ('$($recoveredBmRows[$ri].name)', $($recoveredBmRows[$ri].pos_ms)ms)."
+        }
+    }
+    $maxRecoveredPosMs = 0L
+    for ($ri = 0; $ri -lt $expectedPosRows.Count; $ri++) {
+        if ($recoveredPosRows[$ri].path -ne $expectedPosRows[$ri].path -or [long]$recoveredPosRows[$ri].pos_ms -ne [long]$expectedPosRows[$ri].pos_ms) {
+            throw "[S4] Recovered position[$ri] mismatch: expected ('$($expectedPosRows[$ri].path)', $($expectedPosRows[$ri].pos_ms)ms), got ('$($recoveredPosRows[$ri].path)', $($recoveredPosRows[$ri].pos_ms)ms)."
+        }
+        if ([long]$recoveredPosRows[$ri].pos_ms -gt $maxRecoveredPosMs) {
+            $maxRecoveredPosMs = [long]$recoveredPosRows[$ri].pos_ms
+        }
+    }
+    if ($maxRecoveredPosMs -lt 5000) {
+        throw "[S4] Recovered max resume position expected >= 5000ms, got ${maxRecoveredPosMs}ms."
+    }
+    $recoveredStats = "$($recoveredBmRows.Count)|$($recoveredPosRows.Count)|$maxRecoveredPosMs"
 
     [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4CorruptProfile, 'Process')
     $p4c2 = Start-Process -FilePath $resolvedExe -ArgumentList "`"$chapterVideo`"" -PassThru
@@ -4169,25 +4218,97 @@ print(f"{len(bm)}|{len(pos)}|{max((int(r[0]) for r in pos), default=0)}")
     elseif (-not $recJumpStatus.Contains("Jumped to bookmark: $bm1Name")) {
         throw "[S4] Recovered Shift+F2 jumped to unexpected bookmark status: '$recJumpStatus'."
     }
+    $expectedRecH1 = "$bm1Name ($bm1ExpectedClock)"
     $recH1Ok = $false
     $recH1Dl = [DateTime]::UtcNow.AddSeconds(5)
+    $lastRecH1 = ''
     while ([DateTime]::UtcNow -lt $recH1Dl) {
-        if ($seekElC -and ([string]$seekElC.Current.HelpText).Contains($bm1Name)) { $recH1Ok = $true; break }
+        if ($seekElC) {
+            $lastRecH1 = [string]$seekElC.Current.HelpText
+            if ($lastRecH1.Contains($expectedRecH1)) { $recH1Ok = $true; break }
+        }
         Start-Sleep -Milliseconds 150
     }
-    if (-not $recH1Ok) { throw "[S4] Recovered Seek HelpText after Shift+F2 missing '$bm1Name'." }
+    if (-not $recH1Ok) { throw "[S4] Recovered Seek HelpText after Shift+F2 missing exact '$expectedRecH1' (got '$lastRecH1')." }
     [UiaWin32Helper]::SendKey(0x71) # F2 -> Next Bookmark
     [void](Wait-StatusBarContains -MainEl $main4c2 -Substring "Jumped to bookmark: $bm2Name" -Context 'recovered F2')
+    $expectedRecH2 = "$bm2Name ($bm2ExpectedClock)"
     $recH2Ok = $false
     $recH2Dl = [DateTime]::UtcNow.AddSeconds(5)
+    $lastRecH2 = ''
     while ([DateTime]::UtcNow -lt $recH2Dl) {
-        if ($seekElC -and ([string]$seekElC.Current.HelpText).Contains($bm2Name)) { $recH2Ok = $true; break }
+        if ($seekElC) {
+            $lastRecH2 = [string]$seekElC.Current.HelpText
+            if ($lastRecH2.Contains($expectedRecH2)) { $recH2Ok = $true; break }
+        }
         Start-Sleep -Milliseconds 150
     }
-    if (-not $recH2Ok) { throw "[S4] Recovered Seek HelpText after F2 missing '$bm2Name'." }
+    if (-not $recH2Ok) { throw "[S4] Recovered Seek HelpText after F2 missing exact '$expectedRecH2' (got '$lastRecH2')." }
+
+    # Open Manage Bookmarks on recovered profile and assert exact '<clock> - <name>' for every recovered bookmark.
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4c2)
+    $stopBtn4c2.SetFocus()
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendCtrlShiftKey(0x42) # Ctrl+Shift+B -> Manage Bookmarks dialog
+    $mgrBmWinC = $null
+    $mgrBmDlC = [DateTime]::UtcNow.AddSeconds(8)
+    while ([DateTime]::UtcNow -lt $mgrBmDlC) {
+        $mgrBmWinC = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4c2.Id) |
+            Where-Object { $_.Hwnd -ne $hwnd4c2 -and $_.Title -eq 'Manage Bookmarks' } |
+            Select-Object -First 1
+        if ($mgrBmWinC) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $mgrBmWinC) {
+        throw "[S4] Recovered Ctrl+Shift+B did not open 'Manage Bookmarks' dialog within 8s."
+    }
+    Start-Sleep -Milliseconds 120
+    $mgrBmElC = [System.Windows.Automation.AutomationElement]::FromHandle($mgrBmWinC.Hwnd)
+    $bmListCondC = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::List)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Bookmarks list')))
+    $bmListElC = $null
+    $bmListItemsC = @()
+    $bmListDlC = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $bmListDlC) {
+        $bmListElC = $mgrBmElC.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $bmListCondC)
+        if ($bmListElC) {
+            $rawChildrenC = $bmListElC.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+            $nonScrollC = @()
+            for ($ci = 0; $ci -lt $rawChildrenC.Count; $ci++) {
+                $ch = $rawChildrenC.Item($ci)
+                if ($ch.Current.ControlType -ne [System.Windows.Automation.ControlType]::ScrollBar) {
+                    $nonScrollC += $ch
+                }
+            }
+            if ($nonScrollC.Count -ge $expectedBmRows.Count) {
+                $bmListItemsC = $nonScrollC
+                break
+            }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $bmListElC) {
+        throw "[S4] Recovered Manage Bookmarks dialog did not expose 'Bookmarks list' UIA List within 5s."
+    }
+    if ($bmListItemsC.Count -ne $expectedBmRows.Count) {
+        throw "[S4] Recovered Manage Bookmarks expected $($expectedBmRows.Count) ListItem(s), got $($bmListItemsC.Count)."
+    }
+    for ($bi = 0; $bi -lt $expectedBmRows.Count; $bi++) {
+        $expClock = & $bmFormatClock ([long]$expectedBmRows[$bi].pos_ms)
+        $expItemName = "$expClock - $($expectedBmRows[$bi].name)"
+        $actItemName = [string]$bmListItemsC[$bi].Current.Name
+        if ($actItemName -ne $expItemName) {
+            throw "[S4] Recovered Manage Bookmarks item[$bi] mismatch: expected '$expItemName', got '$actItemName'."
+        }
+    }
+    [void][UiaWin32Helper]::SetForegroundWindow($mgrBmWinC.Hwnd)
+    [UiaWin32Helper]::SendKey(0x1B) # Esc -> close Manage Bookmarks
+    Start-Sleep -Milliseconds 200
+
     Close-Cleanly -Proc $p4c2 -Hwnd $hwnd4c2
-    Write-UiaLog "[S4] Corrupt DB recovery end-to-end verified (DB_RECOVERY_UIA_OK=True; stats=$recoveredStats)"
-    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True BOOKMARKS_LIST_UIA_OK=True SCAN_ANNOUNCE_UIA_OK=True GOTO_TIME_KB_OK=True GOTO_TIME_FFMPEG_OK=True SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=$tickContrastStr DB_RECOVERY_UIA_OK=True"
+    Write-UiaLog "[S4] Corrupt DB recovery end-to-end verified (DB_RECOVERY_UIA_OK=True DB_RECOVERY_EXACT_TIMES_OK=True; stats=$recoveredStats)"
+    Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True BOOKMARKS_LIST_UIA_OK=True SCAN_ANNOUNCE_UIA_OK=True GOTO_TIME_KB_OK=True GOTO_TIME_FFMPEG_OK=True SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=$tickContrastStr DB_RECOVERY_UIA_OK=True DB_RECOVERY_EXACT_TIMES_OK=True"
 
     if (-not [string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
         Invoke-PseudoLocaleSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs -SampleVideoPath $sampleVideo

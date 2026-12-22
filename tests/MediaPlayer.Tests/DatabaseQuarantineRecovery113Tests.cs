@@ -282,31 +282,45 @@ namespace MediaPlayer.Tests
 				const string posVideoA = @"C:\media\pos_a.mp4";
 				const string posVideoB = @"C:\media\pos_b.mp4";
 				string earlyMarker = "BM_MARKER_0000";
-				string middleMarker = "BM_MARKER_0100";
-				string lateMarker = "BM_MARKER_0199";
-				var pad = new string('x', 100);
+				string middleMarker = "BM_MARKER_0030";
+				string lateMarker = "BM_MARKER_0059";
+				var pathPad = new string('x', 280);
+				var namePad = new string('n', 80);
 
 				using (var seed = new PlaylistDatabase(dbPath))
 				{
-					for (int i = 0; i < 200; i++)
-					{
-						var marker = $"BM_MARKER_{i:D4}";
-						var path = $@"C:\media\{marker}_{pad}.mp4";
-						var name = $"{marker}_{pad.Substring(0, 80)}";
-						Assert.NotNull(await seed.AddBookmarkAsync(path, name, (i + 1) * 1_000L));
-					}
 					await seed.SavePlaybackPositionAsync(posVideoA, 15_000, 90_000);
 					await seed.SavePlaybackPositionAsync(posVideoB, 25_000, 120_000);
+				}
+				using (var bulk = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
+				{
+					bulk.Open();
+					using var txn = bulk.BeginTransaction();
+					using var ins = new SqliteCommand(
+						"INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (@p, @n, @pos, '2026-01-01T00:00:00Z', '');",
+						bulk, txn);
+					var pPath = ins.Parameters.Add("@p", SqliteType.Text);
+					var pName = ins.Parameters.Add("@n", SqliteType.Text);
+					var pPos = ins.Parameters.Add("@pos", SqliteType.Integer);
+					for (int i = 0; i < 60; i++)
+					{
+						var marker = $"BM_MARKER_{i:D4}";
+						pPath.Value = $@"C:\media\{marker}_{pathPad}.mp4";
+						pName.Value = $"{marker}_{namePad}";
+						pPos.Value = (i + 1) * 1_000L;
+						ins.ExecuteNonQuery();
+					}
+					txn.Commit();
 				}
 
 				_ = CorruptSingleLeafPageContainingMarker(dbPath, middleMarker);
 
 				using var db = new PlaylistDatabase(dbPath);
-				_ = await db.GetBookmarksAsync($@"C:\media\{middleMarker}_{pad}.mp4");
+				_ = await db.GetBookmarksAsync($@"C:\media\{middleMarker}_{pathPad}.mp4");
 
 				Assert.NotNull(db.StartupQuarantineNotice);
 				var (recBm, recPos) = db.LastRecoveryCountsForTests;
-				Assert.InRange(recBm, 10, 199);
+				Assert.InRange(recBm, 5, 59);
 				Assert.Equal(2, recPos);
 
 				var recoveredIds = new List<long>();
@@ -381,18 +395,30 @@ namespace MediaPlayer.Tests
 				var dbPath = Path.Combine(dir, "playlist.db");
 				const string bmVideo = @"C:\media\keep_bm.mp4";
 				string earlyMarker = "POS_MARKER_0000";
-				string middleMarker = "POS_MARKER_0100";
-				string lateMarker = "POS_MARKER_0199";
-				var pad = new string('p', 120);
+				string middleMarker = "POS_MARKER_0030";
+				string lateMarker = "POS_MARKER_0059";
+				var pad = new string('p', 420);
 
 				using (var seed = new PlaylistDatabase(dbPath))
 				{
-					for (int i = 0; i < 200; i++)
-					{
-						var path = $@"C:\media\POS_MARKER_{i:D4}_{pad}.mp4";
-						await seed.SavePlaybackPositionAsync(path, 5_000L + i * 100L, 600_000L);
-					}
 					Assert.NotNull(await seed.AddBookmarkAsync(bmVideo, "Surviving Bookmark", 9_000L));
+				}
+				using (var bulk = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
+				{
+					bulk.Open();
+					using var txn = bulk.BeginTransaction();
+					using var ins = new SqliteCommand(
+						"INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint) VALUES (@p, @pos, 600000, '2026-01-01T00:00:00Z', '');",
+						bulk, txn);
+					var pPath = ins.Parameters.Add("@p", SqliteType.Text);
+					var pPos = ins.Parameters.Add("@pos", SqliteType.Integer);
+					for (int i = 0; i < 60; i++)
+					{
+						pPath.Value = $@"C:\media\POS_MARKER_{i:D4}_{pad}.mp4";
+						pPos.Value = 5_000L + i * 100L;
+						ins.ExecuteNonQuery();
+					}
+					txn.Commit();
 				}
 
 				_ = CorruptSingleLeafPageContainingMarker(dbPath, middleMarker);
@@ -403,7 +429,7 @@ namespace MediaPlayer.Tests
 				Assert.NotNull(db.StartupQuarantineNotice);
 				var (recBm, recPos) = db.LastRecoveryCountsForTests;
 				Assert.Equal(1, recBm);
-				Assert.InRange(recPos, 10, 199);
+				Assert.InRange(recPos, 5, 59);
 
 				var recoveredPaths = new List<string>();
 				using (var verify = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
