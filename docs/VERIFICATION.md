@@ -514,6 +514,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-21 | `64c893f` | CodeQL (`main`, PR #92 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50917229952 | 1/1 | `0` open alerts |
 | 2026-12-21 | `4f97824` | CI (PR #93, `feat/scan-complete-announcement`) | https://github.com/mkduncan/Media-Player/actions/runs/50917472721 | 3/3 | `669/669` passed (`0` skipped); `81.02%` lines (`17,454/21,542`) / `68.62%` branches (`7,262/10,582`); `SCAN_ANNOUNCE_UIA_OK=True` (`'5 files added'`); `BOOKMARKS_LIST_UIA_OK=True`; `UPGRADE_COMPAT_ALL_PASSED=True`; `S5_PSEUDO_PASS=True`; `ALL_UIA_CHECKS_PASSED=True`; `0` advisories |
 | 2026-12-21 | `4f97824` | CodeQL (PR #93) | https://github.com/mkduncan/Media-Player/actions/runs/50917472813 | 1/1 | `0` open alerts |
+| 2026-12-22 | `e3c56f1` | CI (PR #98, `proof/item5-planted-facial-literal`, DO NOT MERGE) | https://github.com/mkduncan/Media-Player/actions/runs/50955383299 | 0/3 | Expected FAIL (`674/675`): `Forms_ContainNoHardcodedUserVisibleLiterals` caught `src/MediaPlayer/FaceAnalysis/FacialAnalyzer.cs:1245: "No faces detected"` |
+| 2026-12-22 | `e3c56f1` | CodeQL (PR #98, DO NOT MERGE) | https://github.com/mkduncan/Media-Player/actions/runs/50955383291 | 1/1 | `0` open alerts |
 | 2026-12-21 | `8814a38` | CI (`main`, PR #93 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50921339478 | 3/3 | `669/669` passed (`0` skipped); `81.04%` lines (`17,458/21,542`) / `68.64%` branches (`7,264/10,582`); `SCAN_ANNOUNCE_UIA_OK=True`; `BOOKMARKS_LIST_UIA_OK=True`; `UPGRADE_COMPAT_ALL_PASSED=True`; `ALL_UIA_CHECKS_PASSED=True` |
 | 2026-12-21 | `8814a38` | CodeQL (`main`, PR #93 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50921339818 | 1/1 | `0` open alerts |
 | 2026-12-21 | `1162890` | CI (PR #94, `feat/db-quarantine-recovery`, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/50921470649 | 2/3 | FAILED: `s4-corrupt-recovery` inherited 2 `"MainForm ready"` lines in `Logs\app.log`, so `Wait-UntilReady` returned after `0.19s` (`UIA_DESKTOP_UNAVAILABLE`) |
@@ -618,6 +620,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `feat/upgrade-compat-tests` | `15c9222` | #91 | Live upgrade-compatibility CI check from published `v1.10.0`, `v1.11.0`, and `v1.12.0` zips (`UPGRADE_V1100_OK`/`V1110`/`V1120`/`UPGRADE_COMPAT_ALL_PASSED=True`); merged to `main` (`b630711`); remote branch deleted |
 | `feat/bookmarks-uia-list` | `c38c212` | #92 | Screen-reader browsable bookmark `ListItem` entries in Manage Bookmarks (`BOOKMARKS_LIST_UIA_OK=True`, `668/668`); merged to `main` (`64c893f`); remote branch deleted |
 | `feat/scan-complete-announcement` | `4f97824` | #93 | End-of-scan UIA notification with file count (`SCAN_ANNOUNCE_UIA_OK=True`, `'5 files added'`, `669/669`); merged to `main` (`8814a38`); remote branch deleted |
+| `proof/item5-planted-facial-literal` | `e3c56f1` | #98 | Throwaway proof PR planting `"No faces detected"` inside `FacialAnalyzer.BuildSummaryLine` (CI `50955383299` failed as expected `674/675`); closed unmerged to keep `refs/pull/98/head`; remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 
