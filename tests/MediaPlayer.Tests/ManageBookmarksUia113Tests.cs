@@ -94,7 +94,10 @@ namespace MediaPlayer.Tests
 			}
 		}
 		private const int WM_KEYDOWN = 0x0100;
+		private const int WM_HSCROLL = 0x0114;
 		private const int WM_MOUSEHWHEEL = 0x020E;
+		private const int SB_LINERIGHT = 1;
+		private const int SB_PAGERIGHT = 3;
 
 		[DllImport("user32.dll")]
 		[DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
@@ -211,12 +214,23 @@ namespace MediaPlayer.Tests
 						Application.DoEvents();
 						Assert.True(dlg.GetListHorizontalScrollOffsetForTests() < maxOffset);
 
-						// Mouse scrolling: scroll to 0 and back to end via WM_HSCROLL, verify pixels, then scroll left via WM_MOUSEHWHEEL.
+						// Mouse scrolling: scroll to 0, step right via scrollbar arrow (SB_LINERIGHT) and track click (SB_PAGERIGHT),
+						// then drag thumb to end via WM_HSCROLL, verify pixels, and scroll left via WM_MOUSEHWHEEL.
 						dlg.SetListHorizontalScrollOffsetForTests(0);
 						list.Refresh();
 						Application.DoEvents();
 						Assert.Equal(0, dlg.GetListHorizontalScrollOffsetForTests());
 						Assert.Equal(0, CountForegroundPixelsInRightViewport(list, bg));
+
+						SendMessage(list.Handle, WM_HSCROLL, (IntPtr)SB_LINERIGHT, IntPtr.Zero);
+						Application.DoEvents();
+						int afterLineRight = dlg.GetListHorizontalScrollOffsetForTests();
+						Assert.True(afterLineRight > 0, $"Expected SB_LINERIGHT to increase horizontal scroll offset from 0, got {afterLineRight}.");
+
+						SendMessage(list.Handle, WM_HSCROLL, (IntPtr)SB_PAGERIGHT, IntPtr.Zero);
+						Application.DoEvents();
+						int afterPageRight = dlg.GetListHorizontalScrollOffsetForTests();
+						Assert.True(afterPageRight > afterLineRight, $"Expected SB_PAGERIGHT to advance horizontal scroll offset beyond {afterLineRight}, got {afterPageRight}.");
 
 						dlg.SetListHorizontalScrollOffsetForTests(maxOffset);
 						list.Refresh();
