@@ -4609,7 +4609,7 @@ print(json.dumps(order))
     $plEl.SetFocus()
     Start-Sleep -Milliseconds 120
     [UiaWin32Helper]::SendKey(0x2E)
-    [void](Wait-StatusBarContains -MainEl $mainUndo -Substring 'Removed 500 items from playlist' -TimeoutMs 30000 -Context 'S4u Delete')
+    [void](Wait-StatusBarContains -MainEl $mainUndo -Substring 'Removed 500 items from playlist' -TimeoutMs 45000 -Context 'S4u Delete')
 
     $delDl = [DateTime]::UtcNow.AddSeconds(20)
     $afterDelUiaCount = -1
@@ -4634,7 +4634,7 @@ print(json.dumps(order))
     $plEl.SetFocus()
     Start-Sleep -Milliseconds 120
     [UiaWin32Helper]::SendCtrlKey(0x5A)
-    [void](Wait-StatusBarContains -MainEl $mainUndo -Substring 'Undid removal of 500 playlist items' -TimeoutMs 30000 -Context 'S4u Ctrl+Z')
+    [void](Wait-StatusBarContains -MainEl $mainUndo -Substring 'Undid removal of 500 playlist items' -TimeoutMs 45000 -Context 'S4u Ctrl+Z')
 
     $restDl = [DateTime]::UtcNow.AddSeconds(20)
     $restoredItems = $null
@@ -4717,18 +4717,21 @@ print(json.dumps([{'name': r[0], 'pos_ms': int(r[1])} for r in rows]))
     $fltEl = $mainUndo.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Playlist metadata filter')))
     if (-not $fltEl) { throw "[S4u] Could not find 'Playlist metadata filter' box." }
     $fltEl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('clip_0250_bm.mkv')
-    $fltDl = [DateTime]::UtcNow.AddSeconds(10)
+    $fltDl = [DateTime]::UtcNow.AddSeconds(45)
     $filteredItems = $null
     while ([DateTime]::UtcNow -lt $fltDl) {
-        $plEl = $mainUndo.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond)
-        if ($plEl) {
-            $filteredItems = & $getPlaylistItems $plEl
-            if ($filteredItems.Count -eq 1 -and [string]$filteredItems[0].Current.Name -eq 'clip_0250_bm.mkv') { break }
+        try {
+            $plEl = $mainUndo.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond)
+            if ($plEl) {
+                $filteredItems = & $getPlaylistItems $plEl
+                if ($filteredItems.Count -eq 1 -and [string]$filteredItems[0].Current.Name -eq 'clip_0250_bm.mkv') { break }
+            }
         }
-        Start-Sleep -Milliseconds 100
+        catch { }
+        Start-Sleep -Milliseconds 150
     }
     if (-not $plEl -or $null -eq $filteredItems -or $filteredItems.Count -ne 1 -or [string]$filteredItems[0].Current.Name -ne 'clip_0250_bm.mkv') {
-        $fCnt = if ($filteredItems) { $filteredItems.Count } else { -1 }
+        $fCnt = if ($null -ne $filteredItems) { $filteredItems.Count } else { -1 }
         throw "[S4u] Expected filtered playlist to show only 'clip_0250_bm.mkv', got count=$fCnt."
     }
     [void][UiaWin32Helper]::SetForegroundWindow($hwndUndo)

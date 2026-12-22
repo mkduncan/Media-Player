@@ -616,6 +616,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-22 | `682c541` | CodeQL (PR #111, attempt 5) | https://github.com/mkduncan/Media-Player/actions/runs/51114422789 | 1/1 | `0` open alerts |
 | 2026-12-22 | `88591d8` | CI (PR #111, attempt 6) | https://github.com/mkduncan/Media-Player/actions/runs/51118970405 | 2/3 | Session 4d passed 1000-item load, 500-item `Delete`, `Ctrl+Z` restore of all 1000 items & 500-item selection, and all 4 SQLite bookmarks; failed at line 4723 because Win32 `SysListView32` `SelectionItemPattern.Select()` adds to multi-selection (`count=501`) rather than replacing it |
 | 2026-12-22 | `88591d8` | CodeQL (PR #111, attempt 6) | https://github.com/mkduncan/Media-Player/actions/runs/51118970492 | 1/1 | `0` open alerts |
+| 2026-12-22 | `31eced0` | CI (PR #111, attempt 7) | https://github.com/mkduncan/Media-Player/actions/runs/51123991986 | 2/3 | Session 4d passed 1000-item load, 500-item `Delete` (`20.2s`), `Ctrl+Z` restore (`1.8s`, all 1000 items & 500-item selection), and all 4 SQLite bookmarks; filter poll timed out at `10s` while `Items.Clear()` disconnected 1,000 UIA providers |
+| 2026-12-22 | `31eced0` | CodeQL (PR #111, attempt 7) | https://github.com/mkduncan/Media-Player/actions/runs/51123992135 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
