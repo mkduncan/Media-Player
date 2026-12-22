@@ -502,33 +502,26 @@ jobs:
           $baselineMutPctsList = New-Object System.Collections.Generic.List[string]
           $mainMutResp = gh api "repos/${{ github.repository }}/actions/runs?branch=main&per_page=100" | ConvertFrom-Json
           if ($LASTEXITCODE -eq 0 -and $mainMutResp) {
+            # Always exclude the candidate commit ($targetSha) so a genuine regression can never widen its own baseline.
             $priorMutRuns = @($mainMutResp.workflow_runs) |
               Where-Object { $_.path -eq '.github/workflows/mutation.yml' -and $_.status -eq 'completed' -and $_.conclusion -eq 'success' -and [int64]$_.id -lt [int64]$mutRun.id -and [string]$_.head_sha -ne $targetSha } |
               Sort-Object -Property @{ Expression = { [int64]$_.id }; Descending = $true } |
               Select-Object -First 3
-            if (@($priorMutRuns).Count -lt 2) {
-              $priorMutRuns = @($mainMutResp.workflow_runs) |
-                Where-Object { $_.path -eq '.github/workflows/mutation.yml' -and $_.status -eq 'completed' -and $_.conclusion -eq 'success' -and [int64]$_.id -le [int64]$mutRun.id } |
-                Sort-Object -Property @{ Expression = { [int64]$_.id }; Descending = $true } |
-                Select-Object -First 3
-            }
             $baseMutIdx = 0
             foreach ($bmRun in @($priorMutRuns)) {
               $baseMutIdx++
-              $bmDir = if ([int64]$bmRun.id -eq [int64]$mutRun.id) { $mutDir } else { "artifacts/mutation-baseline-$baseMutIdx" }
-              if ($bmDir -ne $mutDir) {
-                if (Test-Path $bmDir) { Remove-Item $bmDir -Recurse -Force }
-                $prevEap = $ErrorActionPreference
-                $ErrorActionPreference = 'Continue'
-                try {
-                  gh run download $bmRun.id --dir $bmDir 2>$null
-                  $bmDlExit = $LASTEXITCODE
-                }
-                finally {
-                  $ErrorActionPreference = $prevEap
-                }
-                if ($bmDlExit -ne 0) { continue }
+              $bmDir = "artifacts/mutation-baseline-$baseMutIdx"
+              if (Test-Path $bmDir) { Remove-Item $bmDir -Recurse -Force }
+              $prevEap = $ErrorActionPreference
+              $ErrorActionPreference = 'Continue'
+              try {
+                gh run download $bmRun.id --dir $bmDir 2>$null
+                $bmDlExit = $LASTEXITCODE
               }
+              finally {
+                $ErrorActionPreference = $prevEap
+              }
+              if ($bmDlExit -ne 0) { continue }
               $bmSummary = (pwsh tools/Format-MutationReleaseSummary.ps1 -ArtifactsRoot $bmDir -RunUrl ([string]$bmRun.html_url) | Select-Object -Last 1).Trim()
               if ($LASTEXITCODE -eq 0 -and $bmSummary -match '(\d+\.\d+)%\s*killed') {
                 $baselineMutPctsList.Add($Matches[1])

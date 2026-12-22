@@ -985,6 +985,8 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			Assert.Contains("tools/Get-ReleaseNotes.ps1", notesSection, StringComparison.Ordinal);
 			Assert.DoesNotContain("-CiRunUrl", notesSection, StringComparison.Ordinal);
 			Assert.Contains("tools/Get-ReleaseComparison.ps1", notesSection, StringComparison.Ordinal);
+			Assert.Contains("head_sha -ne $targetSha", notesSection, StringComparison.Ordinal);
+			Assert.DoesNotContain("[int64]$_.id -le [int64]$mutRun.id", notesSection, StringComparison.Ordinal);
 			Assert.Contains("-ComparisonMarkdownPath", notesSection, StringComparison.Ordinal);
 			Assert.Contains("RELEASE_NOTES_SHA256=", notesSection, StringComparison.Ordinal);
 			Assert.Contains("tools/Test-ReleaseNotesText.ps1", notesSection, StringComparison.Ordinal);
