@@ -140,6 +140,7 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playback | `J / K` | Audio delay -50 ms / +50 ms |
 | Playback | `Shift+D` | Reset subtitle and audio delays |
 | Playback | `Ctrl+D` | Add bookmark |
+| Playback | `Ctrl+G` | Go to time |
 | Playback | `Ctrl+Shift+B` | Manage bookmarks |
 | Playback | `F2` | Next bookmark |
 | Playback | `Shift+F2` | Previous bookmark |

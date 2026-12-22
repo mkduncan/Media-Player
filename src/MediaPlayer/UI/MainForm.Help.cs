@@ -52,6 +52,7 @@ namespace MediaPlayer
 				new(grpPlayback, "J  /  K", UiStrings.Get("Shortcut_AudioDelay")),
 				new(grpPlayback, "Shift+D", UiStrings.Get("Shortcut_ResetDelays")),
 				new(grpPlayback, "Ctrl+D", UiStrings.Get("Shortcut_AddBookmark")),
+				new(grpPlayback, "Ctrl+G", UiStrings.Get("Shortcut_GoToTime")),
 				new(grpPlayback, "Ctrl+Shift+B", UiStrings.Get("Shortcut_ManageBookmarks")),
 				new(grpPlayback, "F2", UiStrings.Get("Shortcut_NextBookmark")),
 				new(grpPlayback, "Shift+F2", UiStrings.Get("Shortcut_PrevBookmark")),

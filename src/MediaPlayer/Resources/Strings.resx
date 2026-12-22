@@ -778,6 +778,19 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Face_ExtractingModels" xml:space="preserve"><value>Face analysis: extracting models…</value></data>
   <data name="Face_DownloadingModel" xml:space="preserve"><value>Face analysis: downloading {0}…</value></data>
   <data name="Face_DownloadingModelPct" xml:space="preserve"><value>Face analysis: downloading {0}… {1}%</value></data>
+  <data name="Menu_Playback_GoToTime" xml:space="preserve"><value>Go to &amp;Time...</value></data>
+  <data name="Menu_Playback_GoToTimeAcc" xml:space="preserve"><value>Go to Time</value></data>
+  <data name="Shortcut_GoToTime" xml:space="preserve"><value>Go to time</value></data>
+  <data name="GoToTime_Title" xml:space="preserve"><value>Go to Time</value></data>
+  <data name="GoToTime_Prompt" xml:space="preserve"><value>Enter time (MM:SS or HH:MM:SS, max {0}):</value></data>
+  <data name="GoToTime_PromptNoDuration" xml:space="preserve"><value>Enter time (MM:SS or HH:MM:SS):</value></data>
+  <data name="GoToTime_InputAcc" xml:space="preserve"><value>Target time</value></data>
+  <data name="GoToTime_ErrorAcc" xml:space="preserve"><value>Validation message</value></data>
+  <data name="GoToTime_InvalidFormat" xml:space="preserve"><value>Enter a valid time such as 01:30 or 01:02:03</value></data>
+  <data name="GoToTime_PastEnd" xml:space="preserve"><value>Time {0} is past the end of the video ({1})</value></data>
+  <data name="Status_OpenVideoBeforeGoToTime" xml:space="preserve"><value>Open a video before jumping to a time</value></data>
+  <data name="Status_CannotSeekMedia" xml:space="preserve"><value>Current media cannot be seeked</value></data>
+  <data name="Status_JumpedToTime" xml:space="preserve"><value>Jumped to {0}</value></data>
   <data name="FaceSummary_OneFaceTracked" xml:space="preserve"><value>1 face tracked</value></data>
   <data name="FaceSummary_ManyFacesTracked" xml:space="preserve"><value>{0} faces tracked</value></data>
   <data name="FaceSummary_AgesFormat" xml:space="preserve"><value>Ages: {{ {0} }}</value></data>
