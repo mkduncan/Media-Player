@@ -485,23 +485,37 @@ try {
         }
         if (-not $loaded) { throw "[$tag] Clip did not load duration >= 20s in $tag." }
 
-        # Lower volume 100% -> 45% via Ctrl+Down (5% per step), verifying RangeValuePattern after each key.
+        # Lower volume 100% -> 45% via Ctrl+Down (5% per step), verifying ValuePattern after each key.
+        # WinForms TrackBar exposes ValuePattern (not RangeValuePattern) in UI Automation.
         $volOld = Find-NamedControl -MainEl $mainOld -Name 'Volume' -ControlType ([System.Windows.Automation.ControlType]::Slider)
         if (-not $volOld) { throw "[$tag] Could not find 'Volume' Slider control." }
-        $volRv = $volOld.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+        $volPatObj = $null
+        if (-not $volOld.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$volPatObj)) {
+            $supported = ($volOld.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) -join ','
+            throw "[$tag] 'Volume' Slider does not expose ValuePattern (supported: $supported)."
+        }
+        $volVp = [System.Windows.Automation.ValuePattern]$volPatObj
+        $readVol = {
+            $raw = [string]$volVp.Current.Value
+            $parsed = 0.0
+            if (-not [double]::TryParse($raw, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed)) {
+                throw "[$tag] Could not parse 'Volume' ValuePattern value '$raw'."
+            }
+            return [int][Math]::Round($parsed)
+        }
         $plEl = Find-NamedControl -MainEl $mainOld -Name 'Playlist'
         if (-not $plEl) { throw "[$tag] Could not find 'Playlist' control." }
         [void][UpgradeUiaHelper]::SetForegroundWindow($hwndOld)
         $plEl.SetFocus()
         Start-Sleep -Milliseconds 100
-        $curVol = [int][Math]::Round($volRv.Current.Value)
+        $curVol = & $readVol
         for ($i = 0; $i -lt 30 -and $curVol -ne 45; $i++) {
             $prevVol = $curVol
             $stepVk = if ($curVol -gt 45) { 0x28 } else { 0x26 } # Ctrl+Down / Ctrl+Up
             [UpgradeUiaHelper]::SendCtrlKey($stepVk)
             $stepDl = [DateTime]::UtcNow.AddMilliseconds(400)
             while ([DateTime]::UtcNow -lt $stepDl) {
-                $curVol = [int][Math]::Round($volRv.Current.Value)
+                $curVol = & $readVol
                 if ($curVol -ne $prevVol) { break }
                 Start-Sleep -Milliseconds 25
             }
@@ -514,7 +528,7 @@ try {
         if ($curVol -ne 45) {
             throw "[$tag] Could not set volume to 45% via Ctrl+Down/Ctrl+Up (final=$curVol)."
         }
-        Write-UpgLog "[$tag] Volume verified at $curVol% via RangeValuePattern."
+        Write-UpgLog "[$tag] Volume verified at $curVol% via ValuePattern."
 
         # Toggle Shuffle and Repeat via UIA InvokePattern.
         $shuffleBtn = Find-NamedControl -MainEl $mainOld -Name 'Shuffle' -ControlType ([System.Windows.Automation.ControlType]::Button)
