@@ -365,37 +365,44 @@ namespace MediaPlayer.Tests
 			return Regex.Replace(text.Replace("&&", "\x01"), "&(.)", "$1").Replace("\x01", "&");
 		}
 
+		internal static readonly IReadOnlyDictionary<string, string> GuardFileExceptions =
+			new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+			{
+				["src/MediaPlayer/Resources/PseudoLocalizer.cs"] = "Test-only qps-ploc character transformation table; never runs in release builds.",
+				["src/MediaPlayer/Resources/UiStrings.cs"] = "Resource lookup wrapper for Strings.resx; contains no user-visible literal copy."
+			};
+
 		[Fact]
 		public void Forms_ContainNoHardcodedUserVisibleLiterals()
 		{
 			var repoRoot = FindRepoRoot();
+			var srcRoot = Path.Combine(repoRoot, "src", "MediaPlayer");
 			var violations = new List<string>();
-			var uiDir = Path.Combine(repoRoot, "src", "MediaPlayer", "UI");
-			foreach (var file in Directory.EnumerateFiles(uiDir, "*.cs", SearchOption.TopDirectoryOnly).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+
+			foreach (var exempted in GuardFileExceptions.Keys)
 			{
-				var rel = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
-				violations.AddRange(UiLiteralStringGuard.FindViolations(File.ReadAllText(file), rel, scanAllFormMultiWord: true));
+				var full = Path.Combine(repoRoot, exempted.Replace('/', Path.DirectorySeparatorChar));
+				Assert.True(File.Exists(full), $"Guard exception file does not exist: {exempted}");
 			}
 
-			var extraFiles = new[]
+			var allSourceFiles = Directory.EnumerateFiles(srcRoot, "*.cs", SearchOption.AllDirectories)
+				.Where(f =>
+				{
+					var norm = f.Replace('\\', '/');
+					return !norm.Contains("/bin/", StringComparison.OrdinalIgnoreCase) &&
+						!norm.Contains("/obj/", StringComparison.OrdinalIgnoreCase);
+				})
+				.OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+				.ToList();
+			Assert.True(allSourceFiles.Count >= 80, $"Expected recursive scan under src/MediaPlayer to cover >= 80 files, found {allSourceFiles.Count}.");
+
+			foreach (var file in allSourceFiles)
 			{
-				"src/MediaPlayer/Library/MediaScanner.cs",
-				"src/MediaPlayer/FaceAnalysis/PlaylistFaceScanner.cs",
-				"src/MediaPlayer/FaceAnalysis/FaceOnnxModelManager.cs",
-				"src/MediaPlayer/FaceAnalysis/FacialAnalyzer.cs",
-				"src/MediaPlayer/FaceAnalysis/FaceScanMetadata.cs",
-				"src/MediaPlayer/Playlist/PlaylistFiles.cs",
-				"src/MediaPlayer/Playlist/PlaylistDatabase.cs",
-				"src/MediaPlayer/Playlist/PlaylistDatabase.Bookmarks.cs",
-				"src/MediaPlayer/Playlist/PlaylistDatabase.FaceSubjects.cs",
-				"src/MediaPlayer/Playlist/PlaylistColumns.cs",
-				"src/MediaPlayer/Playlist/PlaylistExtendedColumns.cs"
-			};
-			foreach (var rel in extraFiles)
-			{
-				var full = Path.Combine(repoRoot, rel.Replace('/', Path.DirectorySeparatorChar));
-				Assert.True(File.Exists(full), $"Expected source file not found: {full}");
-				violations.AddRange(UiLiteralStringGuard.FindViolations(File.ReadAllText(full), rel, scanAllFormMultiWord: false));
+				var rel = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
+				if (GuardFileExceptions.ContainsKey(rel)) continue;
+				bool isUiFile = rel.StartsWith("src/MediaPlayer/UI/", StringComparison.OrdinalIgnoreCase) &&
+					rel.IndexOf('/', "src/MediaPlayer/UI/".Length) < 0;
+				violations.AddRange(UiLiteralStringGuard.FindViolations(File.ReadAllText(file), rel, scanAllFormMultiWord: isUiFile));
 			}
 
 			Assert.True(
@@ -419,12 +426,19 @@ namespace MediaPlayer.Tests
 				("face_summary_part", "internal static string BuildSummaryLine(int c)\n{\n\tparts.Add($\"Ages: {{ {vals} }}\");\n}", false),
 				("face_meta_return", "public static string GetSubjectsDisplay(VideoFileInfo f)\n{\n\treturn \"0 subjects\";\n}", false),
 				("playlist_throw", "throw new FileNotFoundException(\"Playlist file not found.\", filePath);", false),
-				("playlist_size_throw", "throw new InvalidDataException($\"The playlist is {mb} MB; too large.\");", false)
+				("playlist_size_throw", "throw new InvalidDataException($\"The playlist is {mb} MB; too large.\");", false),
+				("previously_unlisted_bg", "progress.Report(new BackgroundWorkProgress(0, 1, \"Queued work item\"));", false),
+				("raw_scan_ex_message", "progress?.Report(new ScanProgress(ScanStatus.Error, 1, 2, 0, ex.Message, path));", false),
+				("raw_probe_ex_message", "info.ProbeErrorMessage = lastEx?.Message ?? \"FFProbe failed\";", false)
 			};
 
 			foreach (var (name, snippet, scanAll) in planted)
 			{
-				var targetName = name.StartsWith("playlist_", StringComparison.Ordinal) ? "src/MediaPlayer/Playlist/PlaylistFiles.cs" : $"{name}.cs";
+				var targetName = name.StartsWith("playlist_", StringComparison.Ordinal)
+					? "src/MediaPlayer/Playlist/PlaylistFiles.cs"
+					: name == "previously_unlisted_bg"
+						? "src/MediaPlayer/Infrastructure/BackgroundWorkCoordinator.cs"
+						: $"{name}.cs";
 				var hits = UiLiteralStringGuard.FindViolations(snippet, targetName, scanAll);
 				Assert.True(hits.Count > 0, $"Expected guard to reject planted literal '{name}': {snippet}");
 			}
@@ -559,12 +573,123 @@ namespace MediaPlayer.Tests
 			Assert.DoesNotContain("Age 28-36", displayed, StringComparison.Ordinal);
 			Assert.DoesNotContain("Gender uncertain", displayed, StringComparison.Ordinal);
 			Assert.DoesNotContain("Race uncertain", displayed, StringComparison.Ordinal);
+			Assert.DoesNotContain("Subject 1", displayed, StringComparison.Ordinal);
 			Assert.Equal(storedSummary, info.Metadata[FaceScanMetadata.SubjectsSummaryKey]);
+
+			// Default subject name stays canonical in EffectiveName and translates in LocalizedEffectiveName.
+			Assert.Equal("Subject 1", new ClassifiedFaceSubject { SubjectId = 1 }.EffectiveName);
+			var localizedSubjName = new ClassifiedFaceSubject { SubjectId = 1 }.LocalizedEffectiveName;
+			Assert.True(IsPseudoLocalized(localizedSubjName), $"Expected pseudo-localized default subject name, got: '{localizedSubjName}'");
+			Assert.DoesNotContain("Subject 1", localizedSubjName, StringComparison.Ordinal);
+			Assert.Equal("Alice", FaceScanMetadata.LocalizeSubjectName("Alice"));
+
+			// Confident gender/ethnicity labels stay canonical in stored metadata and translate on display.
+			var confidentLabels = new[] { "Female", "Male", "White", "Black", "Latino/Hispanic", "East Asian", "Southeast Asian", "Indian", "Middle Eastern", "uncertain" };
+			foreach (var label in confidentLabels)
+			{
+				var localized = FaceModelLabelSet.LocalizeLabel(label);
+				Assert.True(IsPseudoLocalized(localized), $"Expected pseudo-localized face label for '{label}', got: '{localized}'");
+				Assert.DoesNotContain(label, localized, StringComparison.OrdinalIgnoreCase);
+			}
+
+			var confInfo = new VideoFileInfo
+			{
+				FilePath = @"C:\media\conf.mp4",
+				Filename = "conf.mp4",
+				Metadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+			};
+			var confSubject = new ClassifiedFaceSubject
+			{
+				SubjectId = 2,
+				AppearanceCount = 3,
+				EstimatedAge = 29,
+				Gender = "Female",
+				GenderConfidence = 0.91f,
+				Race = "Southeast Asian",
+				RaceConfidence = 0.88f
+			};
+			FaceScanMetadata.ApplyScanResult(confInfo.Metadata, "hash2", new FaceScanOptions(true, true), new VideoFaceScanResult { Subjects = new[] { confSubject }, SampledFrameCount = 3 });
+			var confStored = confInfo.Metadata[FaceScanMetadata.SubjectsSummaryKey];
+			Assert.Contains("Subject 2", confStored, StringComparison.Ordinal);
+			Assert.Contains("Female", confStored, StringComparison.Ordinal);
+			Assert.Contains("Southeast Asian", confStored, StringComparison.Ordinal);
+			var confDisplayed = FaceScanMetadata.GetSubjectsDisplay(confInfo);
+			Assert.DoesNotContain("Subject 2", confDisplayed, StringComparison.Ordinal);
+			Assert.DoesNotContain("Female", confDisplayed, StringComparison.Ordinal);
+			Assert.DoesNotContain("Southeast Asian", confDisplayed, StringComparison.Ordinal);
+
+			var summaryLine = FacialAnalyzer.BuildSummaryLine(
+				new[]
+				{
+					new TrackedFace
+					{
+						Id = 1,
+						AgeLabel = "uncertain",
+						GenderLabel = "Male",
+						EthnicityLabel = "East Asian"
+					}
+				},
+				includeAgeGender: true,
+				includeRace: true);
+			Assert.DoesNotContain("uncertain", summaryLine, StringComparison.OrdinalIgnoreCase);
+			Assert.DoesNotContain("Male", summaryLine, StringComparison.OrdinalIgnoreCase);
+			Assert.DoesNotContain("East Asian", summaryLine, StringComparison.OrdinalIgnoreCase);
 
 			// PlaylistFiles errors also pseudo-localize.
 			var missingEx = Assert.Throws<FileNotFoundException>(() => PlaylistFiles.LoadWithReport(Path.Combine(Path.GetTempPath(), $"missing_{Guid.NewGuid():N}.m3u")));
 			Assert.True(IsPseudoLocalized(missingEx.Message), $"Expected pseudo-localized PlaylistFiles error, got: '{missingEx.Message}'");
 			Assert.DoesNotContain("Playlist file not found", missingEx.Message, StringComparison.Ordinal);
+		}
+
+		[Fact]
+		public async Task MediaScanner_LocalizesScanAndProbeErrors_WithoutExposingRawExceptionMessages()
+		{
+			var repoRoot = FindRepoRoot();
+			var resxPath = Path.Combine(repoRoot, "src", "MediaPlayer", "Resources", "Strings.resx");
+			var neutral = LoadResxEntries(resxPath);
+
+			using var resOverride = UiStrings.OverrideResolverForTests(key =>
+				neutral.TryGetValue(key, out var val) ? PseudoLocalizer.Transform(val) : key);
+
+			Assert.Equal(MediaScanner.ProbeErrorCodeFfmpegMissing, MediaScanner.GetProbeErrorCode(new FileNotFoundException("raw missing")));
+			Assert.Equal(MediaScanner.ProbeErrorCodeTimeout, MediaScanner.GetProbeErrorCode(new TimeoutException("raw timeout")));
+			Assert.Equal(MediaScanner.ProbeErrorCodeAccessDenied, MediaScanner.GetProbeErrorCode(new UnauthorizedAccessException("raw denied")));
+			Assert.Equal(MediaScanner.ProbeErrorCodeFailed, MediaScanner.GetProbeErrorCode(new InvalidOperationException("raw boom")));
+
+			var probeCol = PlaylistExtendedColumns.Specs.Single(c => c.Key == "probeErrorMessage");
+			foreach (var code in new[] { MediaScanner.ProbeErrorCodeFailed, MediaScanner.ProbeErrorCodeFfmpegMissing, MediaScanner.ProbeErrorCodeTimeout, MediaScanner.ProbeErrorCodeAccessDenied, "legacy raw english error" })
+			{
+				var info = new VideoFileInfo { FilePath = @"C:\v\err.mp4", Filename = "err.mp4", ProbingError = true, ProbeErrorMessage = code };
+				var rendered = probeCol.GetValue(info);
+				Assert.True(IsPseudoLocalized(rendered), $"Expected pseudo-localized probe error for '{code}', got: '{rendered}'");
+				Assert.DoesNotContain("Media probe failed", rendered, StringComparison.Ordinal);
+				Assert.DoesNotContain("FFprobe is unavailable", rendered, StringComparison.Ordinal);
+				Assert.DoesNotContain("legacy raw english error", rendered, StringComparison.OrdinalIgnoreCase);
+			}
+
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_scan_err_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				var file = Path.Combine(tempDir, "sample.mp4");
+				File.WriteAllBytes(file, new byte[] { 1, 2, 3, 4 });
+				using var scanner = new MediaScanner(null, (_, _) => Task.FromException<MediaProbeResult>(new InvalidOperationException("SECRET_RAW_EX_TEXT")));
+				var reported = new List<ScanProgress>();
+				var progress = new Progress<ScanProgress>(p => { lock (reported) reported.Add(p); });
+				var results = await scanner.ScanFilesAsync(new[] { file }, progress, CancellationToken.None);
+				Assert.Single(results);
+				Assert.True(results[0].ProbingError);
+				Assert.Equal(MediaScanner.ProbeErrorCodeFailed, results[0].ProbeErrorMessage);
+				Assert.DoesNotContain("SECRET_RAW_EX_TEXT", results[0].ProbeErrorMessage, StringComparison.Ordinal);
+				lock (reported)
+				{
+					Assert.DoesNotContain(reported, r => r.Message.Contains("SECRET_RAW_EX_TEXT", StringComparison.Ordinal));
+				}
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
 		}
 	}
 
@@ -579,7 +704,11 @@ namespace MediaPlayer.Tests
 			RegexOptions.Compiled);
 
 		private static readonly Regex s_displayMethodHeaderRegex = new(
-			@"\b(?:BuildSummaryLine|GetSubjectsDisplay|LocalizeStoredSummaryText)\s*\(",
+			@"^\s*(?:public|internal|private|protected)\s+(?:static\s+)?string\s+(?:BuildSummaryLine|GetSubjectsDisplay|LocalizeStoredSummaryText|LocalizeLabel|LocalizeSubjectName|FormatProbeErrorForDisplay|FormatMenuLabel|FormatTooltipLabel|FormatNearestSummary|FormatNavigationAnnouncement|FormatDefaultName|DescribeEnabledModules|LocalizedEffectiveName)\s*(?:\(|=>)",
+			RegexOptions.Compiled);
+
+		private static readonly Regex s_rawExceptionMessageSinkRegex = new(
+			@"(?:new\s+(?:ScanProgress|BackgroundWorkProgress)\s*\([^;]*|ProbeErrorMessage\s*=[^;]*|SetStatus\s*\(\s*)\b(?:ex|lastEx|err|error)\??\.Message\b",
 			RegexOptions.Compiled);
 
 		private static readonly Regex s_ignoreLineRegex = new(
@@ -591,7 +720,7 @@ namespace MediaPlayer.Tests
 			RegexOptions.Compiled);
 
 		private static readonly Regex s_nonUiArgRegex = new(
-			@"UiStrings\.(?:Get|Format)\(\s*""[^""]*""|(?:ShortcutKeyDisplayString|Filter|DefaultExt|FileName|InitialDirectory)\s*=\s*""[^""]*""|\.ToString\(\s*""[^""]*""|new\s+Font\(\s*""[^""]*""|\.Element\([^)]*\)",
+			@"UiStrings\.(?:Get|Format)\(\s*""[^""]*""|(?:ShortcutKeyDisplayString|Filter|DefaultExt|FileName|InitialDirectory)\s*=\s*""[^""]*""|\.ToString\(\s*""[^""]*""|new\s+Font\(\s*""[^""]*""|\.Element\([^)]*\)|\.Groups\[\s*""[^""]*""\s*\]",
 			RegexOptions.Compiled);
 
 		private static readonly Regex s_trailingContextRegex = new(
@@ -636,6 +765,11 @@ namespace MediaPlayer.Tests
 					{
 						inDisplayMethod = false;
 					}
+				}
+
+				if (s_rawExceptionMessageSinkRegex.IsMatch(rawLine))
+				{
+					violations.Add($"{fileName}:{idx + 1}: raw exception .Message passed to user-visible sink | {rawLine.Trim()}");
 				}
 
 				if (!rawLine.Contains('"', StringComparison.Ordinal)) continue;

@@ -812,4 +812,20 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Playlist_UnsupportedFormat" xml:space="preserve"><value>"{0}" is not a supported playlist format. Use M3U, M3U8, XSPF, or JSON.</value></data>
   <data name="Playlist_TooManyEntries" xml:space="preserve"><value>The playlist has {0:N0} entries; the maximum supported count is {1:N0}.</value></data>
   <data name="Playlist_ExportTooLarge" xml:space="preserve"><value>The exported playlist would be {0:F1} MB, exceeding the {1} MB limit.</value></data>
+  <data name="FaceLabel_Uncertain" xml:space="preserve"><value>uncertain</value></data>
+  <data name="FaceLabel_Female" xml:space="preserve"><value>Female</value></data>
+  <data name="FaceLabel_Male" xml:space="preserve"><value>Male</value></data>
+  <data name="FaceLabel_White" xml:space="preserve"><value>White</value></data>
+  <data name="FaceLabel_Black" xml:space="preserve"><value>Black</value></data>
+  <data name="FaceLabel_LatinoHispanic" xml:space="preserve"><value>Latino/Hispanic</value></data>
+  <data name="FaceLabel_EastAsian" xml:space="preserve"><value>East Asian</value></data>
+  <data name="FaceLabel_SoutheastAsian" xml:space="preserve"><value>Southeast Asian</value></data>
+  <data name="FaceLabel_Indian" xml:space="preserve"><value>Indian</value></data>
+  <data name="FaceLabel_MiddleEastern" xml:space="preserve"><value>Middle Eastern</value></data>
+  <data name="Face_DefaultSubjectName" xml:space="preserve"><value>Subject {0}</value></data>
+  <data name="Scan_ErrorFailed" xml:space="preserve"><value>Scan error</value></data>
+  <data name="Scan_ProbeFailed" xml:space="preserve"><value>Media probe failed</value></data>
+  <data name="Scan_ProbeFfmpegMissing" xml:space="preserve"><value>FFprobe is unavailable</value></data>
+  <data name="Scan_ProbeTimeout" xml:space="preserve"><value>Media probe timed out</value></data>
+  <data name="Scan_ProbeAccessDenied" xml:space="preserve"><value>File access denied</value></data>
 </root>
