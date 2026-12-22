@@ -53,6 +53,7 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+try { [System.Windows.Forms.Application]::EnableVisualStyles() } catch { }
 
 Add-Type -ReferencedAssemblies @('UIAutomationClient', 'UIAutomationTypes') -TypeDefinition @"
 using System;
@@ -436,6 +437,12 @@ public static class UiaWin32Helper
     {
         int chTop;
         int chBottom;
+        uint winPid;
+        GetWindowThreadProcessId(hWnd, out winPid);
+        if (hWnd == IntPtr.Zero || winPid != (uint)System.Diagnostics.Process.GetCurrentProcess().Id)
+        {
+            throw new InvalidOperationException("GetTrackBarTickGeometry requires an in-process TrackBar HWND (TBM_GETCHANNELRECT/TBM_GETTHUMBRECT cannot cross process boundaries).");
+        }
         NativeRect channel = new NativeRect();
         NativeRect thumb = new NativeRect();
         SendMessageRect(hWnd, TBM_GETCHANNELRECT, IntPtr.Zero, ref channel);
@@ -3288,7 +3295,6 @@ function Set-SeekAtZeroStoppedForAudit {
             [System.Windows.Automation.AutomationElement]::NameProperty, 'Seek')
         $seekEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $seekCond)
         if (-not $seekEl) { throw "[S4] Could not find Seek slider for expected tick geometry." }
-        $seekHwnd = [IntPtr]$seekEl.Current.NativeWindowHandle
         $rect = $seekEl.Current.BoundingRectangle
         $w = [int][Math]::Ceiling($rect.Width)
         $h = [int][Math]::Ceiling($rect.Height)
@@ -3307,7 +3313,34 @@ function Set-SeekAtZeroStoppedForAudit {
         [int]$trackLeft = 0; [int]$trackWidth = 0
         [int]$aboveTop = 0; [int]$aboveBottom = 0
         [int]$belowTop = 0; [int]$belowBottom = 0
-        [UiaWin32Helper]::GetTrackBarTickGeometry($seekHwnd, $w, $h, [ref]$trackLeft, [ref]$trackWidth, [ref]$aboveTop, [ref]$aboveBottom, [ref]$belowTop, [ref]$belowBottom)
+        # Use an in-process TrackBar matching SeekTrackBar's properties; never send TBM_GETCHANNELRECT/TBM_GETTHUMBRECT cross-process.
+        $probeTb = New-Object System.Windows.Forms.TrackBar
+        try {
+            $probeTb.AutoSize = $false
+            $probeTb.Minimum = 0
+            $probeTb.Maximum = 1000
+            $probeTb.TickStyle = [System.Windows.Forms.TickStyle]::None
+            $probeTb.Size = New-Object System.Drawing.Size ($w, $h)
+            $probeTb.CreateControl()
+            [UiaWin32Helper]::GetTrackBarTickGeometry($probeTb.Handle, $w, $h, [ref]$trackLeft, [ref]$trackWidth, [ref]$aboveTop, [ref]$aboveBottom, [ref]$belowTop, [ref]$belowBottom)
+        }
+        finally {
+            $probeTb.Dispose()
+        }
+
+        $thumbDiag = 'n/a'
+        try {
+            $thumbCond = New-Object System.Windows.Automation.PropertyCondition(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [System.Windows.Automation.ControlType]::Thumb)
+            $thumbEl = $seekEl.FindFirst([System.Windows.Automation.TreeScope]::Children, $thumbCond)
+            if ($thumbEl) {
+                $tr = $thumbEl.Current.BoundingRectangle
+                $thumbDiag = ("w={0:F0} top={1:F0} bot={2:F0}" -f $tr.Width, ($tr.Top - $rect.Top), ($tr.Bottom - $rect.Top))
+            }
+        }
+        catch { }
+        Write-UiaLog "[S4] In-process TrackBar geometry: size=${w}x${h} trackLeft=$trackLeft trackWidth=$trackWidth above=$aboveTop-$aboveBottom below=$belowTop-$belowBottom liveThumb=($thumbDiag)"
 
         $centers = New-Object System.Collections.Generic.List[string]
         foreach ($posMs in $bmList) {
