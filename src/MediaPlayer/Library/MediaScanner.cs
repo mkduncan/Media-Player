@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Enumeration;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -34,66 +35,244 @@ namespace MediaPlayer
 			FfmpegBinaryResolver.Initialize(_ffmpegPath);
 		}
 
-		public async Task<List<VideoFileInfo>> ScanFilesAsync(
+		internal readonly record struct FastFileStat(
+			string FullPath,
+			string Name,
+			string Extension,
+			string Directory,
+			long Length,
+			DateTime LastWriteTimeUtc,
+			DateTime LastAccessTimeUtc,
+			DateTime CreationTimeUtc);
+
+		internal static Dictionary<string, FastFileStat> EnumerateDirectoryFileStats(IEnumerable<string> directories)
+		{
+			var stats = new Dictionary<string, FastFileStat>(StringComparer.OrdinalIgnoreCase);
+			var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			var options = new EnumerationOptions
+			{
+				RecurseSubdirectories = false,
+				IgnoreInaccessible = true
+			};
+
+			foreach (var rawDir in directories)
+			{
+				if (string.IsNullOrWhiteSpace(rawDir) || !seenDirs.Add(rawDir)) continue;
+				try
+				{
+					if (!Directory.Exists(rawDir)) continue;
+					var dir = rawDir;
+					var enumerable = new FileSystemEnumerable<FastFileStat>(
+						dir,
+						(ref FileSystemEntry e) =>
+						{
+							var name = e.FileName.ToString();
+							return new FastFileStat(
+								Path.Combine(dir, name),
+								name,
+								Path.GetExtension(name),
+								dir,
+								e.Length,
+								e.LastWriteTimeUtc.UtcDateTime,
+								e.LastAccessTimeUtc.UtcDateTime,
+								e.CreationTimeUtc.UtcDateTime);
+						},
+						options)
+					{
+						ShouldIncludePredicate = static (ref FileSystemEntry e) => !e.IsDirectory
+					};
+
+					foreach (var entry in enumerable)
+					{
+						stats[entry.FullPath] = entry;
+					}
+				}
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				{
+					Logger.Log(Logger.Level.Debug, $"Directory stat enumeration failed for {rawDir}: {ex.Message}");
+				}
+			}
+
+			return stats;
+		}
+
+		public Task<List<VideoFileInfo>> ScanFilesAsync(
 			IEnumerable<string> files,
 			IProgress<ScanProgress>? progress,
 			CancellationToken cancellationToken,
-			Action<VideoFileInfo>? onFileScanned = null)
+			Action<VideoFileInfo>? onFileScanned = null) =>
+			ScanFilesAsync(files, progress, cancellationToken, onFileScanned, precomputedStats: null, onBatchScanned: null);
+
+		internal async Task<List<VideoFileInfo>> ScanFilesAsync(
+			IEnumerable<string> files,
+			IProgress<ScanProgress>? progress,
+			CancellationToken cancellationToken,
+			Action<VideoFileInfo>? onFileScanned,
+			IReadOnlyDictionary<string, FastFileStat>? precomputedStats,
+			Action<IReadOnlyList<VideoFileInfo>>? onBatchScanned = null)
 		{
 			var fileList = files.Where(f => !string.IsNullOrWhiteSpace(f)).Distinct(StringComparer.OrdinalIgnoreCase)
 				.Where(f => PathValidator.IsVideoFile(Path.GetExtension(f))).ToList();
 			var total = fileList.Count;
+			if (total == 0)
+			{
+				progress?.Report(new ScanProgress(ScanStatus.Completed, 0, 0, 0, UiStrings.Get("Scan_Completed")));
+				return new List<VideoFileInfo>();
+			}
+
+			// Batch-stat any directory with >= 4 unstated entries so cache checks skip per-file FileInfo syscalls.
+			var missingPerDir = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+			foreach (var fp in fileList)
+			{
+				if (precomputedStats != null && precomputedStats.ContainsKey(fp)) continue;
+				var dir = Path.GetDirectoryName(fp);
+				if (string.IsNullOrEmpty(dir)) continue;
+				missingPerDir.TryGetValue(dir, out int n);
+				missingPerDir[dir] = n + 1;
+			}
+
+			Dictionary<string, FastFileStat>? statsMap = null;
+			var dirsToEnum = missingPerDir.Where(kv => kv.Value >= 4).Select(kv => kv.Key).ToList();
+			if (dirsToEnum.Count > 0)
+			{
+				var enumerated = EnumerateDirectoryFileStats(dirsToEnum);
+				if (precomputedStats != null && precomputedStats.Count > 0)
+				{
+					foreach (var kv in precomputedStats)
+					{
+						enumerated[kv.Key] = kv.Value;
+					}
+				}
+				statsMap = enumerated;
+			}
+
+			IReadOnlyDictionary<string, FastFileStat>? effectiveStats = statsMap ?? precomputedStats;
+			Dictionary<string, DateTime>? lastWriteMap = null;
+			if (effectiveStats != null && effectiveStats.Count > 0)
+			{
+				lastWriteMap = new Dictionary<string, DateTime>(effectiveStats.Count, StringComparer.OrdinalIgnoreCase);
+				foreach (var kv in effectiveStats)
+				{
+					lastWriteMap[kv.Key] = kv.Value.LastWriteTimeUtc;
+				}
+			}
+
+			var byVolume = new Dictionary<PersistentDiskDatabase, List<string>>();
+			foreach (var fp in fileList)
+			{
+				var diskDb = PersistentDiskDatabase.GetForDisk(fp);
+				if (!byVolume.TryGetValue(diskDb, out var list))
+				{
+					list = new List<string>();
+					byVolume[diskDb] = list;
+				}
+				list.Add(fp);
+			}
+
+			var allHits = new Dictionary<string, VideoFileInfo>(StringComparer.OrdinalIgnoreCase);
+			foreach (var kv in byVolume)
+			{
+				cancellationToken.ThrowIfCancellationRequested();
+				var volHits = await kv.Key.GetCachedFilesBatchAsync(kv.Value, lastWriteMap).ConfigureAwait(false);
+				foreach (var hit in volHits)
+				{
+					allHits[hit.Key] = hit.Value;
+				}
+			}
+
 			var results = new ConcurrentBag<VideoFileInfo>();
+			var cacheHits = new List<VideoFileInfo>(allHits.Count);
+			var misses = new List<string>(Math.Max(0, total - allHits.Count));
+			foreach (var fp in fileList)
+			{
+				if (allHits.TryGetValue(fp, out var cached))
+				{
+					cacheHits.Add(cached);
+				}
+				else
+				{
+					misses.Add(fp);
+				}
+			}
+
 			int current = 0;
 			int discovered = 0;
-
-			await Parallel.ForEachAsync(fileList, new ParallelOptions
+			if (cacheHits.Count > 0)
 			{
-				CancellationToken = cancellationToken,
-				MaxDegreeOfParallelism = Constants.MaxConcurrentScans
-			}, async (filePath, ct) =>
-			{
-				try
+				for (int i = 0; i < cacheHits.Count; i++)
 				{
-					var info = GetQuickFileInfo(filePath);
-					if (info == null) return;
-					var diskDb = PersistentDiskDatabase.GetForDisk(filePath);
-					var cached = await diskDb.GetCachedFileAsync(filePath).ConfigureAwait(false);
-					if (cached != null)
+					var cached = cacheHits[i];
+					results.Add(cached);
+					discovered++;
+					current++;
+					if (onBatchScanned == null)
 					{
-						Interlocked.Increment(ref discovered);
-						results.Add(cached);
 						onFileScanned?.Invoke(cached);
-						progress?.Report(new ScanProgress(ScanStatus.LoadingFromDiskCache, Interlocked.Increment(ref current), total, discovered, UiStrings.Get("Scan_LoadingFromDiskCache"), filePath));
-						return;
 					}
-
-					progress?.Report(new ScanProgress(ScanStatus.Probing, Interlocked.Increment(ref current), total, discovered, UiStrings.Get("Scan_ProbingMedia"), filePath));
-					await ProbeMediaDetailsAsync(info, ct).ConfigureAwait(false);
-					Interlocked.Increment(ref discovered);
-					results.Add(info);
-					// Probe failures are not cached, so they are retried once ffmpeg is available or the file is fixed.
-					if (!info.ProbingError && !await diskDb.UpsertFileAsync(info).ConfigureAwait(false))
+					if ((i & 63) == 0 || i == cacheHits.Count - 1)
 					{
-						Logger.Log(Logger.Level.Warning, $"Disk cache write failed for {filePath}");
+						progress?.Report(new ScanProgress(ScanStatus.LoadingFromDiskCache, current, total, discovered, UiStrings.Get("Scan_LoadingFromDiskCache"), cached.FilePath));
 					}
-					onFileScanned?.Invoke(info);
-					progress?.Report(new ScanProgress(ScanStatus.Discovered, current, total, discovered, UiStrings.Get("Scan_Discovered"), filePath));
 				}
-				catch (OperationCanceledException)
+				onBatchScanned?.Invoke(cacheHits);
+			}
+
+			if (misses.Count > 0)
+			{
+				await Parallel.ForEachAsync(misses, new ParallelOptions
 				{
-					progress?.Report(new ScanProgress(ScanStatus.Error, current, total, discovered, UiStrings.Get("Scan_Canceled"), filePath));
-				}
-				catch (Exception ex)
+					CancellationToken = cancellationToken,
+					MaxDegreeOfParallelism = Constants.MaxConcurrentScans
+				}, async (filePath, ct) =>
 				{
-					Logger.Log(Logger.Level.Warning, $"Scan failed for {filePath}: {ex.Message}");
-					progress?.Report(new ScanProgress(ScanStatus.Error, current, total, discovered, ex.Message, filePath));
-				}
-			}).ConfigureAwait(false);
+					try
+					{
+						var info = effectiveStats != null && effectiveStats.TryGetValue(filePath, out var stat)
+							? CreateQuickFileInfoFromStat(stat)
+							: GetQuickFileInfo(filePath);
+						if (info == null) return;
+						var diskDb = PersistentDiskDatabase.GetForDisk(filePath);
+
+						progress?.Report(new ScanProgress(ScanStatus.Probing, Interlocked.Increment(ref current), total, discovered, UiStrings.Get("Scan_ProbingMedia"), filePath));
+						await ProbeMediaDetailsAsync(info, ct).ConfigureAwait(false);
+						Interlocked.Increment(ref discovered);
+						results.Add(info);
+						// Probe failures are not cached, so they are retried once ffmpeg is available or the file is fixed.
+						if (!info.ProbingError && !await diskDb.UpsertFileAsync(info).ConfigureAwait(false))
+						{
+							Logger.Log(Logger.Level.Warning, $"Disk cache write failed for {filePath}");
+						}
+						onFileScanned?.Invoke(info);
+						progress?.Report(new ScanProgress(ScanStatus.Discovered, current, total, discovered, UiStrings.Get("Scan_Discovered"), filePath));
+					}
+					catch (OperationCanceledException)
+					{
+						progress?.Report(new ScanProgress(ScanStatus.Error, current, total, discovered, UiStrings.Get("Scan_Canceled"), filePath));
+					}
+					catch (Exception ex)
+					{
+						Logger.Log(Logger.Level.Warning, $"Scan failed for {filePath}: {ex.Message}");
+						progress?.Report(new ScanProgress(ScanStatus.Error, current, total, discovered, ex.Message, filePath));
+					}
+				}).ConfigureAwait(false);
+			}
 
 			progress?.Report(new ScanProgress(ScanStatus.Completed, total, total, discovered, UiStrings.Get("Scan_Completed")));
 			return results.OrderBy(r => r.Directory).ThenBy(r => r.Filename).ToList();
 		}
+
+		private static VideoFileInfo CreateQuickFileInfoFromStat(FastFileStat stat) => new()
+		{
+			FilePath = stat.FullPath,
+			Filename = stat.Name,
+			Extension = stat.Extension,
+			Directory = stat.Directory,
+			FileSize = stat.Length,
+			LastModified = stat.LastWriteTimeUtc,
+			LastAccessed = stat.LastAccessTimeUtc,
+			CreationDate = stat.CreationTimeUtc,
+			FileHash = ComputeQuickHash(stat.FullPath, stat.Length, stat.LastWriteTimeUtc)
+		};
 
 		private static VideoFileInfo? GetQuickFileInfo(string filePath)
 		{
