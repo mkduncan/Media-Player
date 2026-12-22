@@ -4875,7 +4875,7 @@ finally:
     if ($LASTEXITCODE -ne 0) { throw "[S4pn] Failed to seed Play Next playlist.db (exit=$LASTEXITCODE)." }
 
     $pnSettingsPath = Join-Path $sPnProfile 'settings.json'
-    $pnSettings = @{ SettingsVersion = 11; PlayOnAdd = $false; ResumePlayback = $false; VolumePercent = 0 } | ConvertTo-Json
+    $pnSettings = @{ SettingsVersion = '11'; PlayOnAdd = $false; ResumePlayback = $false; VolumePercent = 0 } | ConvertTo-Json
     [System.IO.File]::WriteAllText($pnSettingsPath, $pnSettings, (New-Object System.Text.UTF8Encoding($false)))
 
     [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $sPnProfile, 'Process')
@@ -4889,11 +4889,14 @@ finally:
     $pnItems = $null
     $pnDl = [DateTime]::UtcNow.AddSeconds(20)
     while ([DateTime]::UtcNow -lt $pnDl) {
-        $plPnEl = $mainPn.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plPnCond)
-        if ($plPnEl) {
-            $pnItems = & $getPlaylistItems $plPnEl
-            if ($pnItems -and $pnItems.Count -eq 5) { break }
+        try {
+            $plPnEl = $mainPn.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plPnCond)
+            if ($plPnEl) {
+                $pnItems = & $getPlaylistItems $plPnEl
+                if ($pnItems -and $pnItems.Count -eq 5) { break }
+            }
         }
+        catch { }
         Start-Sleep -Milliseconds 150
     }
     if (-not $plPnEl -or $null -eq $pnItems -or $pnItems.Count -ne 5) {
@@ -4969,12 +4972,18 @@ finally:
     $sortOk = $false
     $dlS = [DateTime]::UtcNow.AddSeconds(10)
     while ([DateTime]::UtcNow -lt $dlS) {
-        $pnItems = & $getPlaylistItems $plPnEl
-        if ($pnItems -and $pnItems.Count -eq 5) {
-            $gotNames = @()
-            for ($ri = 0; $ri -lt 5; $ri++) { $gotNames += [string]$pnItems[$ri].Current.Name }
-            if (($gotNames -join '|') -eq ($expectedDescAll -join '|')) { $sortOk = $true; break }
+        try {
+            $plPnEl = $mainPn.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plPnCond)
+            if ($plPnEl) {
+                $pnItems = & $getPlaylistItems $plPnEl
+                if ($pnItems -and $pnItems.Count -eq 5) {
+                    $gotNames = @()
+                    for ($ri = 0; $ri -lt 5; $ri++) { $gotNames += [string]$pnItems[$ri].Current.Name }
+                    if (($gotNames -join '|') -eq ($expectedDescAll -join '|')) { $sortOk = $true; break }
+                }
+            }
         }
+        catch { }
         Start-Sleep -Milliseconds 120
     }
     if (-not $sortOk) { throw "[S4pn] Playlist did not sort descending by Display Name." }
@@ -4992,28 +5001,48 @@ finally:
     $expectedDescFiltered = @('gamma_match.mkv', 'delta_match.mkv', 'beta_match.mkv', 'alpha_match.mkv')
     $assertFilteredOrder = {
         param($Stage)
-        $curFilter = [string]$filterPnVp.Current.Value
-        if ($curFilter -ne 'match') { throw "[S4pn][$Stage] Filter text changed unexpectedly to '$curFilter'." }
-        $curItems = & $getPlaylistItems $plPnEl
-        if ($null -eq $curItems -or $curItems.Count -ne 4) {
-            $c = if ($null -ne $curItems) { $curItems.Count } else { -1 }
-            throw "[S4pn][$Stage] Expected 4 filtered rows, got $c."
+        $dlA = [DateTime]::UtcNow.AddSeconds(3)
+        $lastErr = $null
+        while ([DateTime]::UtcNow -lt $dlA) {
+            try {
+                $curFilter = [string]$filterPnVp.Current.Value
+                if ($curFilter -ne 'match') { throw "[S4pn][$Stage] Filter text changed unexpectedly to '$curFilter'." }
+                $curPl = $mainPn.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plPnCond)
+                if (-not $curPl) { throw "[S4pn][$Stage] Playlist element temporarily unavailable." }
+                $curItems = & $getPlaylistItems $curPl
+                if ($null -eq $curItems -or $curItems.Count -ne 4) {
+                    $c = if ($null -ne $curItems) { $curItems.Count } else { -1 }
+                    throw "[S4pn][$Stage] Expected 4 filtered rows, got $c."
+                }
+                $got = @()
+                for ($ri = 0; $ri -lt 4; $ri++) { $got += [string]$curItems[$ri].Current.Name }
+                if (($got -join '|') -ne ($expectedDescFiltered -join '|')) {
+                    throw "[S4pn][$Stage] Filtered order changed: expected '$($expectedDescFiltered -join ',')', got '$($got -join ',')'."
+                }
+                return
+            }
+            catch {
+                $lastErr = $_
+                Start-Sleep -Milliseconds 100
+            }
         }
-        $got = @()
-        for ($ri = 0; $ri -lt 4; $ri++) { $got += [string]$curItems[$ri].Current.Name }
-        if (($got -join '|') -ne ($expectedDescFiltered -join '|')) {
-            throw "[S4pn][$Stage] Filtered order changed: expected '$($expectedDescFiltered -join ',')', got '$($got -join ',')'."
-        }
+        throw $lastErr
     }
     $filtOk = $false
     $dlF = [DateTime]::UtcNow.AddSeconds(10)
     while ([DateTime]::UtcNow -lt $dlF) {
-        $pnItems = & $getPlaylistItems $plPnEl
-        if ($pnItems -and $pnItems.Count -eq 4) {
-            $gotNames = @()
-            for ($ri = 0; $ri -lt 4; $ri++) { $gotNames += [string]$pnItems[$ri].Current.Name }
-            if (($gotNames -join '|') -eq ($expectedDescFiltered -join '|')) { $filtOk = $true; break }
+        try {
+            $plPnEl = $mainPn.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plPnCond)
+            if ($plPnEl) {
+                $pnItems = & $getPlaylistItems $plPnEl
+                if ($pnItems -and $pnItems.Count -eq 4) {
+                    $gotNames = @()
+                    for ($ri = 0; $ri -lt 4; $ri++) { $gotNames += [string]$pnItems[$ri].Current.Name }
+                    if (($gotNames -join '|') -eq ($expectedDescFiltered -join '|')) { $filtOk = $true; break }
+                }
+            }
         }
+        catch { }
         Start-Sleep -Milliseconds 120
     }
     if (-not $filtOk) { throw "[S4pn] Filtered playlist did not show expected 4 descending rows." }

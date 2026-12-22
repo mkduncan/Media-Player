@@ -630,6 +630,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-22 | `5ffbe5e` | CodeQL (`main`, PR #112 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51149603655 | 1/1 | `0` open alerts |
 | 2026-12-22 | `5ddd7fa` | CI (PR #113, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51158324061 | 0/3 | Failed `726/727` (`0` skipped): `PlaybackAndMediaStateTests.cs:205` used `Keys.Q` as an unhandled dummy key |
 | 2026-12-22 | `5ddd7fa` | CodeQL (PR #113, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51158324068 | 1/1 | `0` open alerts |
+| 2026-12-22 | `8cd78b3` | CI (PR #113, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/51160174218 | 2/3 | `Build and test` (`727/727`, `0` skipped) and `Face accuracy floor check` passed; failed only in new Session 4e line 4972 on transient `ElementNotAvailableException` after `Sort Descending` (`SettingsVersion` was also int `11` instead of string `'11'`) |
+| 2026-12-22 | `8cd78b3` | CodeQL (PR #113, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/51160174237 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
