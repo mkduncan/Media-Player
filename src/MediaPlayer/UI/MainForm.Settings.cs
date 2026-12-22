@@ -31,6 +31,7 @@ namespace MediaPlayer
 			_resumePlayback = settings.ResumePlayback;
 			_resumePlaybackMenuItem.Checked = settings.ResumePlayback;
 			_showSeekBarBookmarkTicks = settings.ShowSeekBarBookmarkTicks;
+			_startedWithBookmarkTicksDisabled = !settings.ShowSeekBarBookmarkTicks;
 			_seekBar.ShowBookmarkTicks = _showSeekBarBookmarkTicks;
 			_autoLoadSidecarSubtitles = settings.AutoLoadSidecarSubtitles;
 			_extraSubtitleFolders = UserSettings.SanitizeExtraSubtitleFolders(settings.ExtraSubtitleFolders);

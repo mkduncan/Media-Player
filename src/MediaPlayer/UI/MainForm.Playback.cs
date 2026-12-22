@@ -1859,7 +1859,7 @@ namespace MediaPlayer
 			_showSeekBarBookmarkTicks = show;
 			if (_seekBar != null)
 			{
-				_seekBar.ShowBookmarkTicks = show;
+				_seekBar.ShowBookmarkTicks = show && !_startedWithBookmarkTicksDisabled;
 			}
 			RequestSaveUserSettings();
 		}
