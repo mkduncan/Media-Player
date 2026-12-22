@@ -2304,6 +2304,9 @@ namespace MediaPlayer
 				case Keys.Delete when playlistFocused:
 					_ = RemoveSelectedFromPlaylistAsync();
 					break;
+				case Keys.Control | Keys.Z:
+					_ = UndoPlaylistEditAsync();
+					break;
 				case Keys.Right when !thumbnailsFocused:
 					SeekRelative(5);
 					break;

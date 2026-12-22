@@ -177,9 +177,9 @@ namespace MediaPlayer.Tests
 				using var resOverride = UiStrings.OverrideResolverForTests(key =>
 					neutral.TryGetValue(key, out var val) ? PseudoLocalizer.Transform(val) : key);
 
-				// All 43 keyboard shortcuts must have pseudo-localized group and action strings
+				// All 44 keyboard shortcuts must have pseudo-localized group and action strings
 				var shortcuts = MainForm.KeyboardShortcuts;
-				Assert.Equal(43, shortcuts.Count);
+				Assert.Equal(44, shortcuts.Count);
 				Assert.All(shortcuts, s =>
 				{
 					Assert.True(IsPseudoLocalized(s.Group), $"Shortcut group not pseudo-localized: '{s.Group}'");
@@ -235,7 +235,7 @@ namespace MediaPlayer.Tests
 							Assert.True(measured <= lv.Columns[1].Width,
 								$"Shortcut action clipped ({measured}px > {lv.Columns[1].Width}px): '{actionText}'");
 						}
-						Assert.Equal(43, actionRows);
+						Assert.Equal(44, actionRows);
 					}
 
 					using (var db = new PlaylistDatabase(Path.Combine(tempDir, "playlist.db")))

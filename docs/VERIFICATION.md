@@ -596,7 +596,14 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-22 | `4213762` | CI / CodeQL (`main`, PR #107 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51062074301 / https://github.com/mkduncan/Media-Player/actions/runs/51062074412 | 3/3, 1/1 | All checks passed (`0` open alerts) |
 | 2026-12-22 | `f761431` | CI (PR #109, `chore/item7-records-113`) | https://github.com/mkduncan/Media-Player/actions/runs/51062458487 | 3/3 | `714/714` passed (`0` skipped); `80.70%` lines (`18,304/22,681`) / `68.79%` branches (`7,762/11,283`); dynamic release count + `-RequireTag` |
 | 2026-12-22 | `f761431` | CodeQL (PR #109) | https://github.com/mkduncan/Media-Player/actions/runs/51062458591 | 1/1 | `0` open alerts |
-| 2026-12-22 | `01b9001` | CI / CodeQL (`main`, PR #109 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51067629768 / https://github.com/mkduncan/Media-Player/actions/runs/51067629713 | pending | Started on merge; tracked before `v1.13.0` release |
+| 2026-12-22 | `01b9001` | CI / CodeQL (`main`, PR #109 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51067629768 / https://github.com/mkduncan/Media-Player/actions/runs/51067629713 | 3/3, 1/1 | All checks passed (`0` open alerts) |
+| 2026-12-22 | `7041d6f` | CI (PR #110, `chore/release-1.13.0`) | https://github.com/mkduncan/Media-Player/actions/runs/51068252881 | 3/3 | All checks passed (`v1.13.0` release prep) |
+| 2026-12-22 | `7041d6f` | CodeQL (PR #110, `chore/release-1.13.0`) | https://github.com/mkduncan/Media-Player/actions/runs/51068253078 | 1/1 | `0` open alerts |
+| 2026-12-22 | `7dec5c4` | CI (`main`, PR #110 merge / `v1.13.0` tag) | https://github.com/mkduncan/Media-Player/actions/runs/51072562112 | 3/3 | `714/714` passed (`0` skipped); `80.69%` lines (`18,302/22,681`) / `68.80%` branches (`7,763/11,283`); `ALL_UIA_CHECKS_PASSED=True`; `0` advisories |
+| 2026-12-22 | `7dec5c4` | CodeQL (`main`, PR #110 merge / `v1.13.0` tag) | https://github.com/mkduncan/Media-Player/actions/runs/51072562283 | 1/1 | `0` open alerts |
+| 2026-12-22 | `7dec5c4` | Mutation testing (`workflow_dispatch`, `v1.13.0` tag) | https://github.com/mkduncan/Media-Player/actions/runs/51072566529 | 9/9 | DB killed-only **`1307/1407` (`92.89%`)**; all 9 jobs **`2445/2586` (`94.55%`)** |
+| 2026-12-22 | `7dec5c4` | Release dry-run (`workflow_dispatch`, `dry_run_sha=7dec5c4`) | https://github.com/mkduncan/Media-Player/actions/runs/51079149939 | 1/1 | `RELEASE_NOTES_SHA256=784c2e204168eb711afda49d708798e53603b8cf56c20cb6aa63a5a5697cadb6` (`14,715` B); `DRAFT_NOTES_BYTE_IDENTICAL=True`; `DRY_RUN_DRAFT_CLEANUP_VERIFIED=True` |
+| 2026-12-22 | `7dec5c4` | Release (`v1.13.0` tag) | https://github.com/mkduncan/Media-Player/actions/runs/51082655572 | 1/1 | Published `2026-12-22T14:44:23Z` (`MediaPlayer-1.13.0-win-x64.zip`, `204,589,659` B, `DIGEST_MATCH=True sha256=312b2a20afb3da979d40b122ccc326cddfa5a0813c3e54db816fcfa962f1c862`); `RELEASE_REGRESSIONS_VERIFIED=True`; `ALL_PUBLISHED_RELEASE_NOTES_OK=True checked=23 failed=0` |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -715,6 +722,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `feat/remaining-l10n-guard` | `c091571` | #107 | Localized face labels, default `Subject N`, scanner errors; recursive guard across all `src/MediaPlayer/**/*.cs` files (2-file exception list); Session 5f live UIA checks (proved by PR #108); merged to `main` (`4213762`); remote branch deleted |
 | `proof/item4-planted-literal` | `9e0c0b9` | #108 | Throwaway proof PR planting literal in `BackgroundWorkCoordinator.cs:365` (CI `51048725281` failed `713/714` on `Forms_ContainNoHardcodedUserVisibleLiterals`); closed unmerged to keep `refs/pull/108/head`; remote branch deleted |
 | `chore/item7-records-113` | `f761431` | #109 | Dated `2026-12-22 UTC` corrections on `v1.12.1` release notes & `CHANGELOG.md`, `README.md` test/Stryker counts, dynamic release count + `-RequireTag` in `release.yml`, and `1.13.0` ledger rows; merged to `main` (`01b9001`); remote branch deleted |
+| `chore/release-1.13.0` | `7041d6f` | #110 | `v1.13.0` release prep (`Directory.Build.props`, `README.md`, dated `CHANGELOG.md`, `docs/VERIFICATION.md`); merged to `main` (`7dec5c4`); remote branch deleted; tagged `v1.13.0` (release run `51082655572`) |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 

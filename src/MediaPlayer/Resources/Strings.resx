@@ -830,4 +830,13 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Scan_ProbeFfmpegMissing" xml:space="preserve"><value>FFprobe is unavailable</value></data>
   <data name="Scan_ProbeTimeout" xml:space="preserve"><value>Media probe timed out</value></data>
   <data name="Scan_ProbeAccessDenied" xml:space="preserve"><value>File access denied</value></data>
+  <data name="Menu_File_UndoPlaylistEdit" xml:space="preserve"><value>&amp;Undo Playlist Edit</value></data>
+  <data name="Menu_File_UndoPlaylistEditAcc" xml:space="preserve"><value>Undo Playlist Edit</value></data>
+  <data name="Shortcut_UndoPlaylistEdit" xml:space="preserve"><value>Undo playlist edit</value></data>
+  <data name="Status_RemovedMultipleFromPlaylist" xml:space="preserve"><value>Removed {0:N0} items from playlist</value></data>
+  <data name="Status_UndidPlaylistRemoveOne" xml:space="preserve"><value>Undid removal of 1 playlist item</value></data>
+  <data name="Status_UndidPlaylistRemove" xml:space="preserve"><value>Undid removal of {0:N0} playlist items</value></data>
+  <data name="Status_UndidPlaylistClearOne" xml:space="preserve"><value>Undid clearing playlist (1 item restored)</value></data>
+  <data name="Status_UndidPlaylistClear" xml:space="preserve"><value>Undid clearing playlist ({0:N0} items restored)</value></data>
+  <data name="Status_NothingToUndo" xml:space="preserve"><value>Nothing to undo</value></data>
 </root>
