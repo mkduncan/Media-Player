@@ -593,7 +593,10 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-22 | `bd521b6` | CodeQL (PR #107, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/51052736581 | 1/1 | `0` open alerts |
 | 2026-12-22 | `c091571` | CI (PR #107, `feat/remaining-l10n-guard`) | https://github.com/mkduncan/Media-Player/actions/runs/51057959429 | 3/3 | `714/714` passed (`0` skipped); `80.71%` lines (`18,306/22,681`) / `68.79%` branches (`7,762/11,283`); `FACE_LABEL_PSEUDO_OK=True SCAN_ERROR_PSEUDO_OK=True`; `ALL_UIA_CHECKS_PASSED=True`; rescan median `993.8 ms` vs `5089.0 ms` (`0.195`, PASS) |
 | 2026-12-22 | `c091571` | CodeQL (PR #107, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51057959463 | 1/1 | `0` open alerts |
-| 2026-12-22 | `4213762` | CI / CodeQL (`main`, PR #107 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51062074301 / https://github.com/mkduncan/Media-Player/actions/runs/51062074412 | pending | Started on merge; tracked before `v1.13.0` release |
+| 2026-12-22 | `4213762` | CI / CodeQL (`main`, PR #107 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51062074301 / https://github.com/mkduncan/Media-Player/actions/runs/51062074412 | 3/3, 1/1 | All checks passed (`0` open alerts) |
+| 2026-12-22 | `f761431` | CI (PR #109, `chore/item7-records-113`) | https://github.com/mkduncan/Media-Player/actions/runs/51062458487 | 3/3 | `714/714` passed (`0` skipped); `80.70%` lines (`18,304/22,681`) / `68.79%` branches (`7,762/11,283`); dynamic release count + `-RequireTag` |
+| 2026-12-22 | `f761431` | CodeQL (PR #109) | https://github.com/mkduncan/Media-Player/actions/runs/51062458591 | 1/1 | `0` open alerts |
+| 2026-12-22 | `01b9001` | CI / CodeQL (`main`, PR #109 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51067629768 / https://github.com/mkduncan/Media-Player/actions/runs/51067629713 | pending | Started on merge; tracked before `v1.13.0` release |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -711,6 +714,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `feat/db-recovery-tests` | `26cafb1` | #102 | Split `PlaylistDatabase.Recovery.cs`, 9-job Stryker (`additional-timeout: 20000`), `1307/1407 = 92.89%` & `1305/1407 = 92.75%` killed-only across 2 consecutive runs, `DB_RECOVERY_EXACT_TIMES_OK=True`; merged to `main` (`76888fc`); remote branch deleted |
 | `feat/remaining-l10n-guard` | `c091571` | #107 | Localized face labels, default `Subject N`, scanner errors; recursive guard across all `src/MediaPlayer/**/*.cs` files (2-file exception list); Session 5f live UIA checks (proved by PR #108); merged to `main` (`4213762`); remote branch deleted |
 | `proof/item4-planted-literal` | `9e0c0b9` | #108 | Throwaway proof PR planting literal in `BackgroundWorkCoordinator.cs:365` (CI `51048725281` failed `713/714` on `Forms_ContainNoHardcodedUserVisibleLiterals`); closed unmerged to keep `refs/pull/108/head`; remote branch deleted |
+| `chore/item7-records-113` | `f761431` | #109 | Dated `2026-12-22 UTC` corrections on `v1.12.1` release notes & `CHANGELOG.md`, `README.md` test/Stryker counts, dynamic release count + `-RequireTag` in `release.yml`, and `1.13.0` ledger rows; merged to `main` (`01b9001`); remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 
