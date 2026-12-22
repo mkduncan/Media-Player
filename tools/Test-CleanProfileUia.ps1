@@ -4608,21 +4608,23 @@ print(json.dumps(order))
     $plEl.SetFocus()
     Start-Sleep -Milliseconds 120
     [UiaWin32Helper]::SendKey(0x2E)
+    [void](Wait-StatusBarContains -MainEl $mainUndo -Substring 'Removed 500 items from playlist' -Context 'S4u Delete')
 
     $delDl = [DateTime]::UtcNow.AddSeconds(20)
     $afterDelUiaCount = -1
     $afterDelDbCount = -1
     while ([DateTime]::UtcNow -lt $delDl) {
-        $curItems = & $getPlaylistItems $plEl
-        $afterDelUiaCount = $curItems.Count
-        if ($afterDelUiaCount -eq 500) {
-            $afterDelDbCount = [int](Invoke-SqliteQueryJson -DbPath $sUndoDb -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM MediaFiles WHERE InPlaylist=1').fetchone()[0])")
-            if ($afterDelDbCount -eq 500) { break }
+        $plEl = $mainUndo.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond)
+        if ($plEl) {
+            $curItems = & $getPlaylistItems $plEl
+            $afterDelUiaCount = $curItems.Count
         }
+        $afterDelDbCount = [int](Invoke-SqliteQueryJson -DbPath $sUndoDb -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM MediaFiles WHERE InPlaylist=1').fetchone()[0])")
+        if ($afterDelUiaCount -eq 500 -and $afterDelDbCount -eq 500) { break }
         Start-Sleep -Milliseconds 200
     }
     if ($afterDelUiaCount -ne 500 -or $afterDelDbCount -ne 500) {
-        throw "[S4u] After Delete expected UIA=500 and DB=500, got UIA=$afterDelUiaCount DB=$afterDelDbCount."
+        throw "[S4u] After Delete expected UIA=500 and DB=500, got UIA=$afterDelUiaCount DB=$afterDelDbCount EXITED=$($pUndo.HasExited)."
     }
 
     # Press Ctrl+Z (0x5A) to undo the 500-item removal.
@@ -4634,18 +4636,20 @@ print(json.dumps(order))
 
     $restDl = [DateTime]::UtcNow.AddSeconds(20)
     $restoredItems = $null
+    $afterUndoUiaCount = -1
     $afterUndoDbCount = -1
     while ([DateTime]::UtcNow -lt $restDl) {
-        $restoredItems = & $getPlaylistItems $plEl
-        if ($restoredItems.Count -eq 1000) {
-            $afterUndoDbCount = [int](Invoke-SqliteQueryJson -DbPath $sUndoDb -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM MediaFiles WHERE InPlaylist=1').fetchone()[0])")
-            if ($afterUndoDbCount -eq 1000) { break }
+        $plEl = $mainUndo.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond)
+        if ($plEl) {
+            $restoredItems = & $getPlaylistItems $plEl
+            $afterUndoUiaCount = $restoredItems.Count
         }
+        $afterUndoDbCount = [int](Invoke-SqliteQueryJson -DbPath $sUndoDb -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM MediaFiles WHERE InPlaylist=1').fetchone()[0])")
+        if ($afterUndoUiaCount -eq 1000 -and $afterUndoDbCount -eq 1000) { break }
         Start-Sleep -Milliseconds 200
     }
-    if ($null -eq $restoredItems -or $restoredItems.Count -ne 1000 -or $afterUndoDbCount -ne 1000) {
-        $rCnt = if ($restoredItems) { $restoredItems.Count } else { -1 }
-        throw "[S4u] After Ctrl+Z expected UIA=1000 and DB=1000, got UIA=$rCnt DB=$afterUndoDbCount."
+    if ($null -eq $restoredItems -or $afterUndoUiaCount -ne 1000 -or $afterUndoDbCount -ne 1000) {
+        throw "[S4u] After Ctrl+Z expected UIA=1000 and DB=1000, got UIA=$afterUndoUiaCount DB=$afterUndoDbCount EXITED=$($pUndo.HasExited)."
     }
 
     # Verify exact restored order across all 1,000 UIA items.
@@ -4657,6 +4661,7 @@ print(json.dumps(order))
     }
 
     # Verify exact restored 500-item selection via UIA SelectionPattern.
+    $plSelPattern = $plEl.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern)
     $postUndoSel = $plSelPattern.Current.GetSelection()
     if ($postUndoSel.Length -ne 500) {
         throw "[S4u] Expected 500 selected UIA items after Ctrl+Z, got $($postUndoSel.Length)."

@@ -1785,44 +1785,31 @@ namespace MediaPlayer
 					await _playlistDatabase.DeleteMediaFilesAsync(selectedPaths).ConfigureAwait(true);
 				}
 
-				await UiHelpers.RunOnUiThreadAsync(this, () =>
+				if (removedCount == 1)
 				{
-					if (_playlistView == null || _playlistView.IsDisposed) return;
-					_playlistView.BeginUpdate();
-					try
+					await UiHelpers.RunOnUiThreadAsync(this, () =>
 					{
-						if (removedCount == 1 && _filePathToListViewItem.TryGetValue(selectedPaths[0], out var singleItem))
+						if (_playlistView == null || _playlistView.IsDisposed) return;
+						_playlistView.BeginUpdate();
+						try
 						{
-							_filePathToListViewItem.Remove(selectedPaths[0]);
-							_playlistView.Items.Remove(singleItem);
-						}
-						else
-						{
-							var kept = new List<ListViewItem>(_playlistView.Items.Count);
-							foreach (ListViewItem lvi in _playlistView.Items)
+							if (_filePathToListViewItem.TryGetValue(selectedPaths[0], out var singleItem))
 							{
-								if (lvi.Tag is VideoFileInfo v && removeSet.Contains(v.FilePath))
-								{
-									_filePathToListViewItem.Remove(v.FilePath);
-								}
-								else
-								{
-									kept.Add(lvi);
-								}
-							}
-							_playlistView.Items.Clear();
-							if (kept.Count > 0)
-							{
-								_playlistView.Items.AddRange(kept.ToArray());
+								_filePathToListViewItem.Remove(selectedPaths[0]);
+								_playlistView.Items.Remove(singleItem);
 							}
 						}
-					}
-					finally
-					{
-						_playlistView.EndUpdate();
-					}
-					HighlightCurrentPlayingItem();
-				}, "RemoveSelectedFromPlaylist").ConfigureAwait(true);
+						finally
+						{
+							_playlistView.EndUpdate();
+						}
+						HighlightCurrentPlayingItem();
+					}, "RemoveSelectedFromPlaylist").ConfigureAwait(true);
+				}
+				else
+				{
+					await RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true).ConfigureAwait(true);
+				}
 
 				UpdateUndoMenuState();
 				SetStatus(removedCount == 1

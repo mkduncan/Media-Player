@@ -608,6 +608,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-22 | `d1504ff` | CodeQL (PR #111, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51088696813 | 1/1 | `0` open alerts |
 | 2026-12-22 | `5cffa07` | CI (PR #111, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/51095146756 | 2/3 | Session 4d passed 1000-item load, 500-item `Delete`, and `Ctrl+Z` restore of all 1000 items & 500-item selection; failed at line 4689 because `Invoke-SqliteQueryJson` cleared `UIA_DB_PATH` |
 | 2026-12-22 | `5cffa07` | CodeQL (PR #111, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/51095146732 | 1/1 | `0` open alerts |
+| 2026-12-22 | `26bcd10` | CI (PR #111, attempt 3) | https://github.com/mkduncan/Media-Player/actions/runs/51099989554 | 2/3 | Failed in Session 4d line 4625 (`After Delete expected UIA=500 and DB=500, got UIA=0 DB=-1`) before status sync and fresh-item rebuild |
+| 2026-12-22 | `26bcd10` | CodeQL (PR #111, attempt 3) | https://github.com/mkduncan/Media-Player/actions/runs/51099989492 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
