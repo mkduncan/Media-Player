@@ -95,7 +95,17 @@ namespace MediaPlayer
 		internal void PopulatePlayNextQueueMenuForTests() => PopulatePlayNextQueueMenu();
 		internal int QueueSelectedToPlayNextForTests() => QueueSelectedToPlayNext();
 		internal void ClearPlayNextQueueForTests() => ClearPlayNextQueue();
-		internal Task PlayQueuedEntryForTestsAsync(int queueIndex) => PlayQueuedEntryAsync(queueIndex);
+		internal Task PlayQueuedEntryForTestsAsync(int queueIndex)
+		{
+			string? path = null;
+			lock (_stateLock)
+			{
+				var snap = _playNextQueue.Snapshot();
+				if (queueIndex >= 0 && queueIndex < snap.Count) path = snap[queueIndex];
+			}
+			return path != null ? PlayQueuedEntryAsync(path) : Task.CompletedTask;
+		}
+		internal Task PlayQueuedEntryByPathForTestsAsync(string filePath) => PlayQueuedEntryAsync(filePath);
 
 		internal void SetLoopModeForTests(LoopMode mode) => SetLoopMode(mode);
 		internal void SetShuffleModeForTests(ShuffleMode mode) => SetShuffleMode(mode);
@@ -489,7 +499,7 @@ namespace MediaPlayer
 			return indices;
 		}
 
-		private async Task<bool> PlayCurrentInternalAsync(int? forcedIndex = null, bool allowResume = true)
+		private async Task<bool> PlayCurrentInternalAsync(int? forcedIndex = null, bool allowResume = true, bool preferPlayNextQueue = false)
 		{
 			if (_playbackBackend == null) return false;
 			int index;
@@ -530,6 +540,23 @@ namespace MediaPlayer
 				{
 					return true;
 				}
+				if (preferPlayNextQueue)
+				{
+					int nextQueued = -1;
+					lock (_stateLock)
+					{
+						if (_playNextQueue.TryDequeueNextIndex(_playlistPathIndex, out var dequeuedIdx))
+						{
+							nextQueued = dequeuedIdx;
+						}
+					}
+					if (nextQueued >= 0 && nextQueued < count)
+					{
+						index = nextQueued;
+						attempts++;
+						continue;
+					}
+				}
 				index = GetNextIndex(index, forward: true, count);
 				if (index < 0) break;
 				attempts++;
@@ -562,7 +589,7 @@ namespace MediaPlayer
 			}
 			if (queuedIndex >= 0 && queuedIndex < count)
 			{
-				await PlayCurrentInternalAsync(queuedIndex).ConfigureAwait(true);
+				await PlayCurrentInternalAsync(queuedIndex, preferPlayNextQueue: true).ConfigureAwait(true);
 				return;
 			}
 			if (visibleCount == 0)
@@ -638,15 +665,14 @@ namespace MediaPlayer
 			}
 		}
 
-		private Task PlayQueuedEntryAsync(int queueIndex) =>
+		private Task PlayQueuedEntryAsync(string filePath) =>
 			RunPlaybackActionAsync(async () =>
 			{
 				int targetIndex = -1;
 				lock (_stateLock)
 				{
-					if (_playNextQueue.TryRemoveAt(queueIndex, out var path) &&
-						!string.IsNullOrWhiteSpace(path) &&
-						_playlistPathIndex.TryGetValue(path, out var idx) &&
+					if (_playNextQueue.Remove(filePath) &&
+						_playlistPathIndex.TryGetValue(filePath, out var idx) &&
 						idx >= 0 && idx < _playlist.Count)
 					{
 						targetIndex = idx;
@@ -654,7 +680,7 @@ namespace MediaPlayer
 				}
 				if (targetIndex >= 0)
 				{
-					await PlayCurrentInternalAsync(targetIndex).ConfigureAwait(true);
+					await PlayCurrentInternalAsync(targetIndex, preferPlayNextQueue: true).ConfigureAwait(true);
 				}
 			});
 
@@ -662,19 +688,15 @@ namespace MediaPlayer
 		{
 			_playNextQueueMenu.DropDownItems.Clear();
 			bool hasSelection = _playlistView != null && !_playlistView.IsDisposed && _playlistView.SelectedItems.Count > 0;
-			var items = new List<string>();
+			var items = new List<(string Path, string Label)>();
 			lock (_stateLock)
 			{
 				foreach (var path in _playNextQueue.Snapshot())
 				{
-					if (_playlistPathIndex.TryGetValue(path, out var idx) && idx >= 0 && idx < _playlist.Count)
-					{
-						items.Add(_playlist[idx].Filename);
-					}
-					else
-					{
-						items.Add(System.IO.Path.GetFileName(path));
-					}
+					string name = _playlistPathIndex.TryGetValue(path, out var idx) && idx >= 0 && idx < _playlist.Count
+						? _playlist[idx].Filename
+						: System.IO.Path.GetFileName(path);
+					items.Add((path, name));
 				}
 			}
 
@@ -697,9 +719,9 @@ namespace MediaPlayer
 			}
 			for (int i = 0; i < items.Count; i++)
 			{
-				int capturedIndex = i;
-				string label = $"{i + 1}. {items[i]}";
-				_playNextQueueMenu.DropDownItems.Add(new ToolStripMenuItem(label.Replace("&", "&&"), null, async (_, __) => await PlayQueuedEntryAsync(capturedIndex))
+				string capturedPath = items[i].Path;
+				string label = $"{i + 1}. {items[i].Label}";
+				_playNextQueueMenu.DropDownItems.Add(new ToolStripMenuItem(label.Replace("&", "&&"), null, async (_, __) => await PlayQueuedEntryAsync(capturedPath))
 				{
 					AccessibleName = label
 				});

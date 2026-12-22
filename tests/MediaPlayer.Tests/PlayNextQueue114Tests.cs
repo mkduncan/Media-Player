@@ -200,6 +200,41 @@ namespace MediaPlayer.Tests
 						Assert.Single(form.PlayNextQueueSnapshotForTests);
 						StaTestHelper.WaitPumping(form.RemoveSelectedFromPlaylistForTestsAsync());
 						Assert.Empty(form.PlayNextQueueSnapshotForTests);
+
+						// Unplayable first queued entry falls through to the next queued entry before normal playlist order.
+						var unplayablePath = ((VideoFileInfo)form.PlaylistViewForTests.Items[0].Tag!).FilePath;
+						var fallbackQueuedPath = ((VideoFileInfo)form.PlaylistViewForTests.Items[2].Tag!).FilePath;
+						backend.OpenShouldSucceed = p => !string.Equals(p, unplayablePath, StringComparison.OrdinalIgnoreCase);
+						form.PlaylistViewForTests.SelectedIndices.Clear();
+						form.PlaylistViewForTests.Items[0].Selected = true;
+						Assert.Equal(1, form.QueueSelectedToPlayNextForTests());
+						form.PlaylistViewForTests.SelectedIndices.Clear();
+						form.PlaylistViewForTests.Items[2].Selected = true;
+						Assert.Equal(1, form.QueueSelectedToPlayNextForTests());
+						StaTestHelper.WaitPumping(form.PlayNextForTestsAsync());
+						Assert.Equal(fallbackQueuedPath, backend.PlayedFiles.Last());
+						Assert.Empty(form.PlayNextQueueSnapshotForTests);
+						backend.OpenShouldSucceed = null;
+
+						// Clicking a stale menu entry whose file was already consumed does not play or remove another item.
+						var firstQueued = ((VideoFileInfo)form.PlaylistViewForTests.Items[0].Tag!).FilePath;
+						var secondQueued = ((VideoFileInfo)form.PlaylistViewForTests.Items[1].Tag!).FilePath;
+						form.PlaylistViewForTests.SelectedIndices.Clear();
+						form.PlaylistViewForTests.Items[0].Selected = true;
+						Assert.Equal(1, form.QueueSelectedToPlayNextForTests());
+						form.PlaylistViewForTests.SelectedIndices.Clear();
+						form.PlaylistViewForTests.Items[1].Selected = true;
+						Assert.Equal(1, form.QueueSelectedToPlayNextForTests());
+						form.PopulatePlayNextQueueMenuForTests();
+						var staleMenuItem = form.PlayNextQueueMenuForTests.DropDownItems[3];
+						// Simulate EndReached consuming firstQueued while menu was open.
+						StaTestHelper.WaitPumping(form.TriggerEndReachedForTestsAsync());
+						Assert.Equal(new[] { secondQueued }, form.PlayNextQueueSnapshotForTests);
+						// Invoking stale item for firstQueued must NOT remove/play secondQueued.
+						staleMenuItem.PerformClick();
+						Application.DoEvents();
+						Assert.Equal(firstQueued, backend.PlayedFiles.Last());
+						Assert.Equal(new[] { secondQueued }, form.PlayNextQueueSnapshotForTests);
 					}
 					finally
 					{

@@ -73,6 +73,21 @@ namespace MediaPlayer
 			return true;
 		}
 
+		public bool Remove(string? filePath)
+		{
+			if (string.IsNullOrWhiteSpace(filePath)) return false;
+			string trimmed = filePath.Trim();
+			for (int i = 0; i < _entries.Count; i++)
+			{
+				if (string.Equals(_entries[i], trimmed, StringComparison.OrdinalIgnoreCase))
+				{
+					_entries.RemoveAt(i);
+					return true;
+				}
+			}
+			return false;
+		}
+
 		public int PruneMissing(IReadOnlyDictionary<string, int> pathIndex)
 		{
 			int removed = 0;

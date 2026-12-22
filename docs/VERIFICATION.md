@@ -626,7 +626,10 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-22 | `a9a4afe` | CodeQL (PR #112, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51141009645 | 1/1 | `0` open alerts |
 | 2026-12-22 | `31739cd` | CI (PR #112, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51143297044 | 3/3 | `725/725` passed (`0` skipped); `USER_VER=9 SETTINGS_VER=11`; `ALL_UIA_CHECKS_PASSED=True`; `UPGRADE_COMPAT_ALL_PASSED=True`; `RESCAN_5000_PASS=True` (`798.2 ms` vs `3939.8 ms`, ratio `0.203`) |
 | 2026-12-22 | `31739cd` | CodeQL (PR #112, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51143297002 | 1/1 | `0` open alerts |
+| 2026-12-22 | `5ffbe5e` | CI (`main`, PR #112 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51149603647 | 3/3 | `725/725` passed (`0` skipped); `USER_VER=9 SETTINGS_VER=11`; `ALL_UIA_CHECKS_PASSED=True`; `UPGRADE_COMPAT_ALL_PASSED=True`; `RESCAN_5000_PASS=True` (`1069.1 ms` vs `6141.9 ms`, ratio `0.174`) |
 | 2026-12-22 | `5ffbe5e` | CodeQL (`main`, PR #112 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51149603655 | 1/1 | `0` open alerts |
+| 2026-12-22 | `5ddd7fa` | CI (PR #113, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51158324061 | 0/3 | Failed `726/727` (`0` skipped): `PlaybackAndMediaStateTests.cs:205` used `Keys.Q` as an unhandled dummy key |
+| 2026-12-22 | `5ddd7fa` | CodeQL (PR #113, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51158324068 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
