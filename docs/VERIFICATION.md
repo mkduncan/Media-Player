@@ -624,6 +624,9 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-22 | `5880a0a` | CodeQL (`main`, PR #111 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51132646472 | 1/1 | `0` open alerts |
 | 2026-12-22 | `a9a4afe` | CI (PR #112, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51141016560 | 0/3 | Failed `723/725` (`0` skipped) on 2 post-open corruption tests (`PlaybackBackendAndConformanceTests.cs:727`, `DatabaseAndMutationReviewTests.cs:1191`) after raw DDL pushed `sqlite_master` past page 1 (`4096` bytes) |
 | 2026-12-22 | `a9a4afe` | CodeQL (PR #112, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51141009645 | 1/1 | `0` open alerts |
+| 2026-12-22 | `31739cd` | CI (PR #112, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51143297044 | 3/3 | `725/725` passed (`0` skipped); `USER_VER=9 SETTINGS_VER=11`; `ALL_UIA_CHECKS_PASSED=True`; `UPGRADE_COMPAT_ALL_PASSED=True`; `RESCAN_5000_PASS=True` (`798.2 ms` vs `3939.8 ms`, ratio `0.203`) |
+| 2026-12-22 | `31739cd` | CodeQL (PR #112, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51143297002 | 1/1 | `0` open alerts |
+| 2026-12-22 | `5ffbe5e` | CodeQL (`main`, PR #112 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51149603655 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -744,6 +747,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `chore/item7-records-113` | `f761431` | #109 | Dated `2026-12-22 UTC` corrections on `v1.12.1` release notes & `CHANGELOG.md`, `README.md` test/Stryker counts, dynamic release count + `-RequireTag` in `release.yml`, and `1.13.0` ledger rows; merged to `main` (`01b9001`); remote branch deleted |
 | `chore/release-1.13.0` | `7041d6f` | #110 | `v1.13.0` release prep (`Directory.Build.props`, `README.md`, dated `CHANGELOG.md`, `docs/VERIFICATION.md`); merged to `main` (`7dec5c4`); remote branch deleted; tagged `v1.13.0` (release run `51082655572`) |
 | `feat/playlist-undo` | `044ad11` | #111 | Undo for playlist edits (`Ctrl+Z`, multi-select playlist, `PlaylistUndoHistory`, `DeleteMediaFilesAsync`/`ReplaceAllMediaFilesAsync`, Codex P2 fixed & resolved, Session 4d `UNDO_PLAYLIST_UIA_OK=True`, `44` shortcuts); merged to `main` (`5880a0a`); remote branch deleted |
+| `feat/remember-track-preferences` | `31739cd` | #112 | Remember audio/subtitle tracks & delays per file (`playlist.db` `user_version = 9`, `MediaTrackPreferences`, fingerprint reattach, DDL compaction for page-1 `sqlite_master`, Codex P2 fixed & resolved, live LibVLC restart & move test); merged to `main` (`5ffbe5e`); remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 

@@ -90,6 +90,13 @@ namespace MediaPlayer
 			_activePlaylistSearchTerm = (searchTerm ?? string.Empty).Trim();
 		}
 
+		internal IReadOnlyList<string> PlayNextQueueSnapshotForTests { get { lock (_stateLock) return _playNextQueue.Snapshot(); } }
+		internal ToolStripMenuItem PlayNextQueueMenuForTests => _playNextQueueMenu;
+		internal void PopulatePlayNextQueueMenuForTests() => PopulatePlayNextQueueMenu();
+		internal int QueueSelectedToPlayNextForTests() => QueueSelectedToPlayNext();
+		internal void ClearPlayNextQueueForTests() => ClearPlayNextQueue();
+		internal Task PlayQueuedEntryForTestsAsync(int queueIndex) => PlayQueuedEntryAsync(queueIndex);
+
 		internal void SetLoopModeForTests(LoopMode mode) => SetLoopMode(mode);
 		internal void SetShuffleModeForTests(ShuffleMode mode) => SetShuffleMode(mode);
 		internal Task TogglePlayPauseForTestsAsync() => TogglePlayPauseAsync();
@@ -510,7 +517,7 @@ namespace MediaPlayer
 					count = _playlist.Count;
 					visibleIndices = GetVisiblePlaylistIndicesLocked();
 				}
-				if (count == 0 || visibleIndices.Count == 0)
+				if (count == 0 || (visibleIndices.Count == 0 && (!forcedIndex.HasValue || attempts > 0)))
 				{
 					SetStatus(UiStrings.Get("Status_PlaylistEmpty"));
 					return false;
@@ -537,13 +544,28 @@ namespace MediaPlayer
 			int count;
 			int visibleCount;
 			int currentIndex;
+			int queuedIndex = -1;
 			lock (_stateLock)
 			{
 				count = _playlist.Count;
 				visibleCount = GetVisiblePlaylistIndicesLocked().Count;
 				currentIndex = _currentIndex;
+				if (count > 0 && _playNextQueue.TryDequeueNextIndex(_playlistPathIndex, out var dequeuedIdx))
+				{
+					queuedIndex = dequeuedIdx;
+				}
 			}
-			if (count == 0 || visibleCount == 0)
+			if (count == 0)
+			{
+				SetStatus(UiStrings.Get("Status_PlaylistEmpty"));
+				return;
+			}
+			if (queuedIndex >= 0 && queuedIndex < count)
+			{
+				await PlayCurrentInternalAsync(queuedIndex).ConfigureAwait(true);
+				return;
+			}
+			if (visibleCount == 0)
 			{
 				SetStatus(UiStrings.Get("Status_PlaylistEmpty"));
 				return;
@@ -557,6 +579,143 @@ namespace MediaPlayer
 			}
 
 			await PlayCurrentInternalAsync(nextIndex).ConfigureAwait(true);
+		}
+
+		internal int QueueSelectedToPlayNext()
+		{
+			var selected = new List<VideoFileInfo>();
+			if (_playlistView != null && !_playlistView.IsDisposed)
+			{
+				foreach (ListViewItem lvi in _playlistView.SelectedItems)
+				{
+					if (lvi.Tag is VideoFileInfo info) selected.Add(info);
+				}
+			}
+			if (selected.Count == 0)
+			{
+				var emptyMsg = UiStrings.Get("Status_SelectPlaylistItemToQueue");
+				SetStatus(emptyMsg);
+				AnnouncePlaylistAction(emptyMsg);
+				return 0;
+			}
+
+			int added = 0;
+			string firstAddedName = string.Empty;
+			int queueCount;
+			lock (_stateLock)
+			{
+				foreach (var item in selected)
+				{
+					if (!_playlistPathIndex.ContainsKey(item.FilePath)) continue;
+					if (_playNextQueue.Enqueue(item.FilePath))
+					{
+						if (added == 0) firstAddedName = item.Filename;
+						added++;
+					}
+				}
+				queueCount = _playNextQueue.Count;
+			}
+
+			string message = added == 0
+				? UiStrings.Get("Status_AlreadyInPlayNextQueue")
+				: added == 1
+					? UiStrings.Format("Status_QueuedPlayNextOne", firstAddedName, queueCount)
+					: UiStrings.Format("Status_QueuedPlayNextMany", added, queueCount);
+			SetStatus(message);
+			AnnouncePlaylistAction(message);
+			return added;
+		}
+
+		private void ClearPlayNextQueue()
+		{
+			int cleared;
+			lock (_stateLock) cleared = _playNextQueue.Clear();
+			if (cleared > 0)
+			{
+				var msg = UiStrings.Get("Status_PlayNextQueueCleared");
+				SetStatus(msg);
+				AnnouncePlaylistAction(msg);
+			}
+		}
+
+		private Task PlayQueuedEntryAsync(int queueIndex) =>
+			RunPlaybackActionAsync(async () =>
+			{
+				int targetIndex = -1;
+				lock (_stateLock)
+				{
+					if (_playNextQueue.TryRemoveAt(queueIndex, out var path) &&
+						!string.IsNullOrWhiteSpace(path) &&
+						_playlistPathIndex.TryGetValue(path, out var idx) &&
+						idx >= 0 && idx < _playlist.Count)
+					{
+						targetIndex = idx;
+					}
+				}
+				if (targetIndex >= 0)
+				{
+					await PlayCurrentInternalAsync(targetIndex).ConfigureAwait(true);
+				}
+			});
+
+		private void PopulatePlayNextQueueMenu()
+		{
+			_playNextQueueMenu.DropDownItems.Clear();
+			bool hasSelection = _playlistView != null && !_playlistView.IsDisposed && _playlistView.SelectedItems.Count > 0;
+			var items = new List<string>();
+			lock (_stateLock)
+			{
+				foreach (var path in _playNextQueue.Snapshot())
+				{
+					if (_playlistPathIndex.TryGetValue(path, out var idx) && idx >= 0 && idx < _playlist.Count)
+					{
+						items.Add(_playlist[idx].Filename);
+					}
+					else
+					{
+						items.Add(System.IO.Path.GetFileName(path));
+					}
+				}
+			}
+
+			_playNextQueueMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_QueueSelected"), null, (_, __) => QueueSelectedToPlayNext())
+			{
+				Enabled = hasSelection,
+				ShortcutKeyDisplayString = "Q",
+				AccessibleName = UiStrings.Get("Menu_Playback_QueueSelectedAcc")
+			});
+			_playNextQueueMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ClearPlayNextQueue"), null, (_, __) => ClearPlayNextQueue())
+			{
+				Enabled = items.Count > 0,
+				AccessibleName = UiStrings.Get("Menu_Playback_ClearPlayNextQueueAcc")
+			});
+			_playNextQueueMenu.DropDownItems.Add(new ToolStripSeparator());
+			if (items.Count == 0)
+			{
+				_playNextQueueMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_PlayNextEmpty")) { Enabled = false });
+				return;
+			}
+			for (int i = 0; i < items.Count; i++)
+			{
+				int capturedIndex = i;
+				string label = $"{i + 1}. {items[i]}";
+				_playNextQueueMenu.DropDownItems.Add(new ToolStripMenuItem(label.Replace("&", "&&"), null, async (_, __) => await PlayQueuedEntryAsync(capturedIndex))
+				{
+					AccessibleName = label
+				});
+			}
+		}
+
+		private void AnnouncePlaylistAction(string message)
+		{
+			if (string.IsNullOrWhiteSpace(message)) return;
+			if (_playlistView != null && !_playlistView.IsDisposed && _playlistView.IsHandleCreated)
+			{
+				_playlistView.AccessibilityObject.RaiseAutomationNotification(
+					System.Windows.Forms.Automation.AutomationNotificationKind.ActionCompleted,
+					System.Windows.Forms.Automation.AutomationNotificationProcessing.ImportantMostRecent,
+					message);
+			}
 		}
 
 		private async Task PlayPreviousInternalAsync()
@@ -2646,6 +2805,9 @@ namespace MediaPlayer
 					break;
 				case Keys.Control | Keys.Z:
 					_ = UndoPlaylistEditAsync();
+					break;
+				case Keys.Q:
+					QueueSelectedToPlayNext();
 					break;
 				case Keys.Right when !thumbnailsFocused:
 					SeekRelative(5);
