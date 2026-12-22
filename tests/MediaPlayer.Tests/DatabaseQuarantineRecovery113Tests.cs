@@ -611,19 +611,26 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void RecoverBookmarksAndPositions_GuardClausesAndTempDirCleanup()
+		public async Task RecoverBookmarksAndPositions_GuardClausesAndTempDirCleanup()
 		{
 			var dir = CreateTempDir("dbrec_guards");
 			var beforeDirs = new HashSet<string>(Directory.GetDirectories(Path.GetTempPath(), "mp-dbrec-*"), StringComparer.OrdinalIgnoreCase);
 			try
 			{
 				var dbPath = Path.Combine(dir, "playlist.db");
+				var validSrcDb = Path.Combine(dir, "valid_src.db");
 				var missingDb = Path.Combine(dir, "does_not_exist.db");
+				using (var src = new PlaylistDatabase(validSrcDb))
+				{
+					Assert.NotNull(await src.AddBookmarkAsync(@"C:\media\cleanup.mp4", "CleanupMark", 3_000));
+				}
+
 				var db = new PlaylistDatabase(dbPath);
 				Assert.Equal((0, 0), db.RecoverBookmarksAndPositionsFromQuarantinedCopy(null, null));
 				Assert.Equal((0, 0), db.RecoverBookmarksAndPositionsFromQuarantinedCopy("", null));
 				Assert.Equal((0, 0), db.RecoverBookmarksAndPositionsFromQuarantinedCopy("   ", null));
 				Assert.Equal((0, 0), db.RecoverBookmarksAndPositionsFromQuarantinedCopy(missingDb, null));
+				Assert.Equal((1, 0), db.RecoverBookmarksAndPositionsFromQuarantinedCopy(validSrcDb, null));
 
 				db.Dispose();
 				Assert.Equal((0, 0), db.RecoverBookmarksAndPositionsFromQuarantinedCopy(dbPath, null));
@@ -1349,14 +1356,14 @@ namespace MediaPlayer.Tests
 				using var conn = new SqliteConnection(csb);
 				conn.Open();
 				using (var jm = new SqliteCommand("PRAGMA journal_mode = WAL;", conn)) { jm.ExecuteNonQuery(); }
-				using (var bt = new SqliteCommand("PRAGMA busy_timeout = 12345;", conn)) { bt.ExecuteNonQuery(); }
+				using (var bt = new SqliteCommand("PRAGMA busy_timeout = 1500;", conn)) { bt.ExecuteNonQuery(); }
 				using (var ct = new SqliteCommand("CREATE TABLE T (x INT);", conn)) { ct.ExecuteNonQuery(); }
 
 				// Restores custom busy_timeout.
 				PlaylistDatabase.CheckpointWalTruncateOrThrow(conn, maxAttempts: 2);
 				using (var readBt = new SqliteCommand("PRAGMA busy_timeout;", conn))
 				{
-					Assert.Equal(12345L, Convert.ToInt64(readBt.ExecuteScalar()));
+					Assert.Equal(1500L, Convert.ToInt64(readBt.ExecuteScalar()));
 				}
 
 				// Uncheckpointed WAL frames (busy=0, log>0, checkpointed==log) succeed and truncate WAL to 0 bytes.
@@ -1397,7 +1404,11 @@ namespace MediaPlayer.Tests
 					using (var sel = new SqliteCommand("SELECT COUNT(*) FROM T;", readerConn, rTxn)) { _ = sel.ExecuteScalar(); }
 					using (var ins = new SqliteCommand("INSERT INTO T VALUES (3);", conn)) { ins.ExecuteNonQuery(); }
 
+					var sw = System.Diagnostics.Stopwatch.StartNew();
 					Assert.Throws<IOException>(() => PlaylistDatabase.CheckpointWalTruncateOrThrow(conn, maxAttempts: 2));
+					sw.Stop();
+					// With the short 150ms internal busy_timeout, 2 attempts complete in ~340ms (vs ~3040ms if left at 1500ms).
+					Assert.True(sw.ElapsedMilliseconds < 1200, $"Expected fast busy_timeout retry exhaustion (< 1200ms), got {sw.ElapsedMilliseconds}ms.");
 				}
 			}
 			finally
@@ -1470,6 +1481,225 @@ namespace MediaPlayer.Tests
 					cmd.Parameters.AddWithValue("@Id", added!.Id);
 					Assert.Equal(existingFp, Convert.ToString(cmd.ExecuteScalar()));
 				}
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public void QuarantineCorruptDatabaseFilesCore_OverwritesExistingCorruptDestination()
+		{
+			var dir = CreateTempDir("dbrec_overwrite");
+			try
+			{
+				var dbPath = Path.Combine(dir, "overwrite.db");
+				File.WriteAllText(dbPath, "NEW");
+				var now = DateTime.UtcNow;
+				for (int offset = -1; offset <= 3; offset++)
+				{
+					File.WriteAllText($"{dbPath}.corrupt.{now.AddSeconds(offset):yyyyMMddHHmmss}", "OLD");
+				}
+
+				var (qDb, _) = PlaylistDatabase.QuarantineCorruptDatabaseFilesCore(dbPath);
+				Assert.NotNull(qDb);
+				Assert.Equal("NEW", File.ReadAllText(qDb!));
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public void QuarantineCorruptDatabaseFilesCore_DeletesCandidateWhenMoveFails()
+		{
+			var dir = CreateTempDir("dbrec_movefail");
+			try
+			{
+				var dbPath = Path.Combine(dir, "movefail.db");
+				File.WriteAllText(dbPath, "CORRUPT");
+				var now = DateTime.UtcNow;
+				for (int offset = -1; offset <= 3; offset++)
+				{
+					Directory.CreateDirectory($"{dbPath}.corrupt.{now.AddSeconds(offset):yyyyMMddHHmmss}");
+				}
+
+				var (qDb, _) = PlaylistDatabase.QuarantineCorruptDatabaseFilesCore(dbPath);
+				Assert.Null(qDb);
+				Assert.False(File.Exists(dbPath));
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		private static string ReadLogShared(string logPath)
+		{
+			using var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+			using var reader = new StreamReader(fs, Encoding.UTF8);
+			return reader.ReadToEnd();
+		}
+
+		[Fact]
+		public async Task RecoverBookmarksAndPositions_LogsSuccessAndSkipMessages()
+		{
+			var dir = CreateTempDir("dbrec_logs");
+			var logPath = Path.Combine(dir, "recovery.log");
+			try
+			{
+				var srcDb = Path.Combine(dir, "src.db");
+				var lockedDb = Path.Combine(dir, "locked.db");
+				const string video = @"C:\media\logged_clip.mp4";
+				using (var seed = new PlaylistDatabase(srcDb))
+				{
+					Assert.NotNull(await seed.AddBookmarkAsync(video, "LogMark", 4_000));
+					await seed.SavePlaybackPositionAsync(video, 9_500, 60_000);
+				}
+				File.Copy(srcDb, lockedDb, overwrite: true);
+
+				Logger.Initialize(logPath);
+				try
+				{
+					using var target = new PlaylistDatabase(Path.Combine(dir, "target.db"));
+					Assert.Equal((1, 1), target.RecoverBookmarksAndPositionsFromQuarantinedCopy(srcDb, null));
+
+					using (var lockStream = new FileStream(lockedDb, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+					{
+						Assert.Equal((0, 0), target.RecoverBookmarksAndPositionsFromQuarantinedCopy(lockedDb, null));
+					}
+
+					var logText = ReadLogShared(logPath);
+					Assert.Contains("Recovered 1 bookmark(s) and 1 resume position(s) from quarantined database copy", logText, StringComparison.Ordinal);
+					Assert.Contains("Bookmark and resume position recovery skipped:", logText, StringComparison.Ordinal);
+				}
+				finally
+				{
+					Logger.Shutdown();
+				}
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public async Task PostOpenCorruption_InMediaFiles_DuringUpsertFilesAsync_QuarantinesRebuildsAndRetriesInsert()
+		{
+			var dir = CreateTempDir("dbrec_upsert_retry");
+			try
+			{
+				var dbPath = Path.Combine(dir, "playlist.db");
+				using (var seed = new PlaylistDatabase(dbPath))
+				{
+					var filler = Enumerable.Range(0, 120)
+						.Select(i => new VideoFileInfo
+						{
+							FilePath = $@"C:\media\seed_{i:D4}.mp4",
+							Filename = $"seed_{i:D4}.mp4",
+							Directory = @"C:\media",
+							DurationMs = 60_000 + i
+						})
+						.ToList();
+					Assert.Equal((120, 0), await seed.UpsertFilesAsync(filler));
+				}
+
+				_ = CorruptTableRootPages(dbPath, "MediaFiles");
+
+				var events = new List<string>();
+				using var db = new PlaylistDatabase(dbPath);
+				db.DatabaseQuarantined += msg => events.Add(msg);
+
+				var newEntry = new VideoFileInfo
+				{
+					FilePath = @"C:\media\retried.mp4",
+					Filename = "retried.mp4",
+					Directory = @"C:\media",
+					DurationMs = 30_000
+				};
+				var result = await db.UpsertFilesAsync(new[] { newEntry });
+				Assert.Equal((1, 0), result);
+				Assert.Single(events);
+
+				var all = await db.GetAllFilesAsync();
+				Assert.Single(all);
+				Assert.Equal(@"C:\media\retried.mp4", all[0].FilePath);
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public void Dispose_IsIdempotentWithoutLoggingErrors_AndSafeDisposeStepLogsException()
+		{
+			var dir = CreateTempDir("dbrec_dispose_log");
+			var logPath1 = Path.Combine(dir, "step.log");
+			var logPath2 = Path.Combine(dir, "dispose2.log");
+			try
+			{
+				Logger.Initialize(logPath1);
+				try
+				{
+					var ex = Record.Exception(() => PlaylistDatabase.SafeDisposeStep(() => throw new InvalidOperationException("dispose_step_probe_913")));
+					Assert.Null(ex);
+					var logText1 = ReadLogShared(logPath1);
+					Assert.Contains("Database dispose step failed:", logText1, StringComparison.Ordinal);
+					Assert.Contains("dispose_step_probe_913", logText1, StringComparison.Ordinal);
+				}
+				finally
+				{
+					Logger.Shutdown();
+				}
+
+				var db = new PlaylistDatabase(Path.Combine(dir, "db.db"));
+				db.Dispose();
+
+				Logger.Initialize(logPath2);
+				try
+				{
+					db.Dispose();
+					var logText2 = File.Exists(logPath2) ? ReadLogShared(logPath2) : string.Empty;
+					Assert.DoesNotContain("Database dispose step failed:", logText2, StringComparison.Ordinal);
+				}
+				finally
+				{
+					Logger.Shutdown();
+				}
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public async Task ImportBookmarks_MissingFileWithEmptyExportedFp_StoresEmptyFingerprint()
+		{
+			var dir = CreateTempDir("dbrec_imp_emptyfp");
+			try
+			{
+				var dbPath = Path.Combine(dir, "playlist.db");
+				const string missingPath = @"C:\nonexistent_dir_113\missing_fp_test.mp4";
+				using var db = new PlaylistDatabase(dbPath);
+				var imported = await db.ImportBookmarksAsync(new[]
+				{
+					new PlaylistDatabase.BookmarkImportItem(
+						missingPath,
+						string.Empty,
+						new[] { new PlaylistBookmarkEntry { Name = "NoFpMark", PositionMs = 5_000, CreatedUtc = DateTime.UtcNow.ToString("O") } })
+				});
+				Assert.Equal(1, imported);
+
+				using var conn = new SqliteConnection(new SqliteConnectionStringBuilder($"Data Source={dbPath}") { Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ConnectionString);
+				conn.Open();
+				using var cmd = new SqliteCommand("SELECT ContentFingerprint FROM Bookmarks WHERE FilePath = @p;", conn);
+				cmd.Parameters.AddWithValue("@p", missingPath);
+				Assert.Equal(string.Empty, Convert.ToString(cmd.ExecuteScalar()));
 			}
 			finally
 			{
