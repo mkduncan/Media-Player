@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- **Remaining face-summary and playlist-file messages moved to resources (`Resources/Strings.resx`, `FacialAnalyzer.cs`, `FaceScanMetadata.cs`, `PlaylistFiles.cs`, `PlaylistDatabase.cs`, `LocalizationAndPseudoLocaleTests.cs`, `tools/Test-CleanProfileUia.ps1`):** Moved `FacialAnalyzer.BuildSummaryLine`, `FaceScanMetadata` display text (keeping stored DB/tag summaries canonical and translating them on display), and `PlaylistFiles` error messages into `Resources/Strings.resx`; extended `UiLiteralStringGuard` to cover those files (plus `PlaylistDatabase*.cs`, `PlaylistColumns.cs`, `PlaylistExtendedColumns.cs`) and return/exception sinks with planted-literal tests; and extended Session 5 (`qps-ploc`) to verify live pseudo-localized playlist-open errors and face summary text.
+
 ### Added
 - **Live upgrade compatibility verification (`tools/Test-UpgradeCompatibility.ps1`, `tests/MediaPlayer.Tests/UpgradeCompatibility113Tests.cs`, `.github/workflows/ci.yml`):** Added a CI step that downloads the published `v1.10.0`, `v1.11.0`, and `v1.12.0` release zips, launches each to save settings, bookmarks, and resume positions through the UI, then launches the new build on each profile and verifies every bookmark, resume position, and setting (including `v1.12.0`'s `ShowSeekBarBookmarkTicks`) survives the upgrade.
 - **Screen-reader browsable bookmark list (`ManageBookmarksForm.cs`, `tests/MediaPlayer.Tests/ManageBookmarksUia113Tests.cs`, `tools/Test-CleanProfileUia.ps1`):** Exposed each bookmark in **Manage Bookmarks** as a single UI Automation `ListItem` named with its timestamp and label (`"<time> - <name>"`) in time order, verified in Session 4 of `tools/Test-CleanProfileUia.ps1` (`BOOKMARKS_LIST_UIA_OK=True`).

@@ -778,4 +778,25 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Face_ExtractingModels" xml:space="preserve"><value>Face analysis: extracting models…</value></data>
   <data name="Face_DownloadingModel" xml:space="preserve"><value>Face analysis: downloading {0}…</value></data>
   <data name="Face_DownloadingModelPct" xml:space="preserve"><value>Face analysis: downloading {0}… {1}%</value></data>
+  <data name="FaceSummary_OneFaceTracked" xml:space="preserve"><value>1 face tracked</value></data>
+  <data name="FaceSummary_ManyFacesTracked" xml:space="preserve"><value>{0} faces tracked</value></data>
+  <data name="FaceSummary_AgesFormat" xml:space="preserve"><value>Ages: {{ {0} }}</value></data>
+  <data name="FaceSummary_GendersFormat" xml:space="preserve"><value>Genders: {{ {0} }}</value></data>
+  <data name="FaceSummary_RacesFormat" xml:space="preserve"><value>Races: {{ {0} }}</value></data>
+  <data name="FaceMeta_ZeroSubjects" xml:space="preserve"><value>0 subjects</value></data>
+  <data name="FaceMeta_OneSubject" xml:space="preserve"><value>1 subject</value></data>
+  <data name="FaceMeta_ManySubjects" xml:space="preserve"><value>{0} subjects</value></data>
+  <data name="FaceMeta_None" xml:space="preserve"><value>None</value></data>
+  <data name="FaceMeta_AgeUncertain" xml:space="preserve"><value>Age uncertain</value></data>
+  <data name="FaceMeta_AgeRange" xml:space="preserve"><value>Age {0}-{1}</value></data>
+  <data name="FaceMeta_AgeSingle" xml:space="preserve"><value>Age {0}</value></data>
+  <data name="FaceMeta_GenderUncertain" xml:space="preserve"><value>Gender uncertain</value></data>
+  <data name="FaceMeta_RaceUncertain" xml:space="preserve"><value>Race uncertain</value></data>
+  <data name="FaceMeta_OneFrame" xml:space="preserve"><value>1 frame</value></data>
+  <data name="FaceMeta_ManyFrames" xml:space="preserve"><value>{0} frames</value></data>
+  <data name="Playlist_FileNotFound" xml:space="preserve"><value>Playlist file not found.</value></data>
+  <data name="Playlist_FileTooLarge" xml:space="preserve"><value>The playlist is {0} MB; the maximum supported size is {1} MB.</value></data>
+  <data name="Playlist_UnsupportedFormat" xml:space="preserve"><value>"{0}" is not a supported playlist format. Use M3U, M3U8, XSPF, or JSON.</value></data>
+  <data name="Playlist_TooManyEntries" xml:space="preserve"><value>The playlist has {0:N0} entries; the maximum supported count is {1:N0}.</value></data>
+  <data name="Playlist_ExportTooLarge" xml:space="preserve"><value>The exported playlist would be {0:F1} MB, exceeding the {1} MB limit.</value></data>
 </root>
