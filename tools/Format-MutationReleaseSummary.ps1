@@ -31,6 +31,7 @@ $dbKilled = 0
 $dbTimeout = 0
 $dbValid = 0
 $mutatedFiles = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+$dbFiles = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
 
 foreach ($rf in $reports) {
     $json = Get-Content -Path $rf.FullName -Encoding UTF8 -Raw | ConvertFrom-Json
@@ -64,7 +65,8 @@ foreach ($rf in $reports) {
         $totalKilled += $kill
         $totalTimeout += $to
         $totalValid += $val
-        if ($fileName -eq 'PlaylistDatabase.cs') {
+        if ($fileName -eq 'PlaylistDatabase.cs' -or $fileName -like 'PlaylistDatabase.*.cs') {
+            [void]$dbFiles.Add($fileName)
             $dbDetected += $det
             $dbKilled += $kill
             $dbTimeout += $to
@@ -83,7 +85,8 @@ $overallKillPct = ($totalKilled * 100.0) / $totalValid
 $dbPart = if ($dbValid -gt 0) {
     $dbDetPct = ($dbDetected * 100.0) / $dbValid
     $dbKillPct = ($dbKilled * 100.0) / $dbValid
-    [string]::Format($inv, '; `PlaylistDatabase.cs` {0:F2}% killed ({1}/{2}, {3} timeouts; {4:F2}% detected, {5}/{2})', $dbKillPct, $dbKilled, $dbValid, $dbTimeout, $dbDetPct, $dbDetected)
+    $dbLabel = if ($dbFiles.Count -gt 1) { 'PlaylistDatabase*.cs' } else { 'PlaylistDatabase.cs' }
+    [string]::Format($inv, '; `{0}` {1:F2}% killed ({2}/{3}, {4} timeouts; {5:F2}% detected, {6}/{3})', $dbLabel, $dbKillPct, $dbKilled, $dbValid, $dbTimeout, $dbDetPct, $dbDetected)
 } else { '' }
 $urlPart = if (-not [string]::IsNullOrWhiteSpace($RunUrl)) { " ($RunUrl)" } else { '' }
 

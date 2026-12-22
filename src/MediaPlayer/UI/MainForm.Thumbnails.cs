@@ -300,7 +300,7 @@ namespace MediaPlayer
 						if (bitmap == null) return;
 						pendingUi.Enqueue((file.FilePath, bitmap));
 						var done = Interlocked.Increment(ref completed);
-						progress.Report(new BackgroundWorkProgress(done, snapshot.Count, $"Loading thumbnails ({done}/{snapshot.Count})"));
+						progress.Report(new BackgroundWorkProgress(done, snapshot.Count, UiStrings.Format("Progress_LoadingThumbnails", done, snapshot.Count)));
 					}
 					catch (OperationCanceledException)
 					{

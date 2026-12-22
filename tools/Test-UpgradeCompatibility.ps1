@@ -1,0 +1,763 @@
+<#
+.SYNOPSIS
+    Runs published baseline release zips (v1.10.0, v1.11.0, v1.12.0) through the real UI
+    to save settings, bookmarks, and resume positions, then opens that exact profile in
+    the new build and verifies every setting, bookmark, and resume position survives.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$NewExePath,
+    [string]$Repository = 'mkduncan/Media-Player',
+    [string[]]$BaselineTags = @('v1.10.0', 'v1.11.0', 'v1.12.0'),
+    [string]$LogFile = ''
+)
+
+$ErrorActionPreference = 'Stop'
+
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+
+$helperSource = @'
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class UpgradeUiaHelper
+{
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, StringBuilder lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    private const uint WM_GETTEXT = 0x000D;
+    private const uint INPUT_KEYBOARD = 1;
+    private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
+    private const uint KEYEVENTF_KEYUP = 0x0002;
+    private const ushort VK_SHIFT = 0x10;
+    private const ushort VK_CONTROL = 0x11;
+    private const ushort VK_MENU = 0x12;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MOUSEINPUT { public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr dwExtraInfo; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct HARDWAREINPUT { public uint uMsg; public ushort wParamL, wParamH; }
+
+    [StructLayout(LayoutKind.Explicit)]
+    public struct InputUnion
+    {
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public HARDWAREINPUT hi;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct INPUT { public uint type; public InputUnion u; }
+
+    private static INPUT MakeKey(ushort vk, bool up)
+    {
+        uint flags = up ? KEYEVENTF_KEYUP : 0u;
+        if (vk >= 0x21 && vk <= 0x2E) flags |= KEYEVENTF_EXTENDEDKEY;
+        var input = new INPUT { type = INPUT_KEYBOARD };
+        input.u.ki = new KEYBDINPUT { wVk = vk, wScan = 0, dwFlags = flags, time = 0, dwExtraInfo = IntPtr.Zero };
+        return input;
+    }
+
+    private static void Emit(INPUT[] inputs, string label)
+    {
+        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        if (sent != inputs.Length) throw new Win32Exception(Marshal.GetLastWin32Error(), "SendInput failed: " + label);
+    }
+
+    public static void SendKey(ushort vk) { Emit(new[] { MakeKey(vk, false), MakeKey(vk, true) }, "key " + vk); }
+    public static void SendCtrlKey(ushort vk) { Emit(new[] { MakeKey(VK_CONTROL, false), MakeKey(vk, false), MakeKey(vk, true), MakeKey(VK_CONTROL, true) }, "Ctrl+" + vk); }
+    public static void SendAltKey(ushort vk) { Emit(new[] { MakeKey(VK_MENU, false), MakeKey(vk, false), MakeKey(vk, true), MakeKey(VK_MENU, true) }, "Alt+" + vk); }
+    public static void SendShiftKey(ushort vk) { Emit(new[] { MakeKey(VK_SHIFT, false), MakeKey(vk, false), MakeKey(vk, true), MakeKey(VK_SHIFT, true) }, "Shift+" + vk); }
+    public static void SendCtrlShiftKey(ushort vk) { Emit(new[] { MakeKey(VK_CONTROL, false), MakeKey(VK_SHIFT, false), MakeKey(vk, false), MakeKey(vk, true), MakeKey(VK_SHIFT, true), MakeKey(VK_CONTROL, true) }, "Ctrl+Shift+" + vk); }
+
+    public static string GetControlText(IntPtr hWnd)
+    {
+        if (hWnd == IntPtr.Zero) return string.Empty;
+        var sb = new StringBuilder(256);
+        SendMessage(hWnd, WM_GETTEXT, (IntPtr)sb.Capacity, sb);
+        return sb.ToString();
+    }
+
+    public sealed class WinInfo
+    {
+        public IntPtr Hwnd;
+        public string ClassName;
+        public string Title;
+    }
+
+    public static List<WinInfo> GetVisibleWindowsForProcess(int pid)
+    {
+        var list = new List<WinInfo>();
+        EnumWindows((hWnd, _) =>
+        {
+            uint winPid;
+            GetWindowThreadProcessId(hWnd, out winPid);
+            if (winPid != (uint)pid || !IsWindowVisible(hWnd)) return true;
+            var cls = new StringBuilder(256);
+            GetClassName(hWnd, cls, cls.Capacity);
+            var title = new StringBuilder(512);
+            GetWindowText(hWnd, title, title.Capacity);
+            list.Add(new WinInfo { Hwnd = hWnd, ClassName = cls.ToString(), Title = title.ToString() });
+            return true;
+        }, IntPtr.Zero);
+        return list;
+    }
+
+    public static IntPtr FindMainWindow(int pid)
+    {
+        foreach (var w in GetVisibleWindowsForProcess(pid))
+        {
+            if (w.ClassName != "#32770" && !string.IsNullOrEmpty(w.Title)) return w.Hwnd;
+        }
+        return IntPtr.Zero;
+    }
+}
+'@
+
+if (-not ('UpgradeUiaHelper' -as [type])) {
+    Add-Type -TypeDefinition $helperSource -Language CSharp
+}
+
+$logLines = New-Object System.Collections.Generic.List[string]
+function Write-UpgLog {
+    param([string]$Message)
+    $line = "$(Get-Date -Format 'HH:mm:ss.fff') [UPGRADE] $Message"
+    $logLines.Add($line)
+    Write-Host $line
+}
+
+function Convert-ClockToSeconds {
+    param([string]$Text)
+    if ($Text -match '^(\d+):(\d{2})(?::(\d{2}))?$') {
+        if ($Matches[3]) {
+            return [int]$Matches[1] * 3600 + [int]$Matches[2] * 60 + [int]$Matches[3]
+        }
+        return [int]$Matches[1] * 60 + [int]$Matches[2]
+    }
+    return -1
+}
+
+function Get-ElapsedAndDuration {
+    param([System.Windows.Automation.AutomationElement]$MainEl)
+    $elCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Elapsed time')
+    $durCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Total duration')
+    $elNode = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $elCond)
+    $durNode = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $durCond)
+    $elTxt = ''
+    $durTxt = ''
+    if ($elNode) {
+        $h = [IntPtr]$elNode.Current.NativeWindowHandle
+        if ($h -ne [IntPtr]::Zero) { $elTxt = [UpgradeUiaHelper]::GetControlText($h).Trim() }
+    }
+    if ($durNode) {
+        $h = [IntPtr]$durNode.Current.NativeWindowHandle
+        if ($h -ne [IntPtr]::Zero) { $durTxt = [UpgradeUiaHelper]::GetControlText($h).Trim() }
+    }
+    return [pscustomobject]@{
+        Elapsed  = (Convert-ClockToSeconds $elTxt)
+        Duration = (Convert-ClockToSeconds $durTxt)
+        Raw      = "$elTxt / $durTxt"
+    }
+}
+
+function Get-StatusBarTexts {
+    param([System.Windows.Automation.AutomationElement]$MainEl)
+    $sbCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::StatusBar)
+    $sb = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $sbCond)
+    if (-not $sb) { return @() }
+    $txtCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($ch in $sb.FindAll([System.Windows.Automation.TreeScope]::Descendants, $txtCond)) {
+        try {
+            $n = [string]$ch.Current.Name
+            if (-not [string]::IsNullOrWhiteSpace($n)) { $out.Add($n.Trim()) }
+        }
+        catch { }
+    }
+    return $out.ToArray()
+}
+
+function Wait-StatusBarContains {
+    param([System.Windows.Automation.AutomationElement]$MainEl, [string]$Substring, [int]$TimeoutMs = 8000, [string]$Context = '')
+    $dl = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+    $last = ''
+    while ([DateTime]::UtcNow -lt $dl) {
+        $items = Get-StatusBarTexts -MainEl $MainEl
+        $last = $items -join ' || '
+        foreach ($it in $items) {
+            if ($it.IndexOf($Substring, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $it }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "Timed out waiting for status bar to contain '$Substring' ($Context). Last: [$last]"
+}
+
+function Wait-AppReady {
+    param([System.Diagnostics.Process]$Proc, [string]$ProfileDir, [int]$MinReadyCount = 1, [int]$TimeoutSeconds = 60)
+    $logPath = Join-Path (Join-Path $ProfileDir 'Logs') 'app.log'
+    $dl = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while ([DateTime]::UtcNow -lt $dl) {
+        if ($Proc.HasExited) { throw "MediaPlayer.exe exited prematurely with code $($Proc.ExitCode)." }
+        $readyCount = 0
+        if (Test-Path -LiteralPath $logPath) {
+            $raw = Get-Content -LiteralPath $logPath -Raw -ErrorAction SilentlyContinue
+            if ($raw) {
+                $readyCount = [regex]::Matches($raw, 'MainForm ready').Count
+            }
+        }
+        if ($readyCount -ge $MinReadyCount) {
+            $hwnd = [UpgradeUiaHelper]::FindMainWindow($Proc.Id)
+            if ($hwnd -ne [IntPtr]::Zero) {
+                return $hwnd
+            }
+        }
+        Start-Sleep -Milliseconds 150
+    }
+    throw "Timed out waiting for MainForm ready count >= $MinReadyCount in $ProfileDir."
+}
+
+function Close-AppCleanly {
+    param([System.Diagnostics.Process]$Proc, [string]$Label)
+    if (-not $Proc -or $Proc.HasExited) { return }
+    [void]$Proc.CloseMainWindow()
+    if (-not $Proc.WaitForExit(15000)) {
+        $Proc.Kill()
+        throw "[$Label] MediaPlayer.exe did not exit cleanly within 15s."
+    }
+    if ($Proc.ExitCode -ne 0) {
+        throw "[$Label] MediaPlayer.exe exited with code $($Proc.ExitCode)."
+    }
+}
+
+function Find-NamedControl {
+    param([System.Windows.Automation.AutomationElement]$MainEl, [string]$Name, [System.Windows.Automation.ControlType]$ControlType = $null)
+    $cond = if ($ControlType) {
+        New-Object System.Windows.Automation.AndCondition(
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $Name)),
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $ControlType))
+        )
+    }
+    else {
+        New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $Name)
+    }
+    return $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+}
+
+function Get-PopupMenuItems {
+    param([IntPtr]$MainHwnd, [int]$ProcessId, [System.Collections.Generic.HashSet[IntPtr]]$ExcludeHwnds)
+    $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
+    $list = New-Object System.Collections.Generic.List[object]
+    foreach ($win in [UpgradeUiaHelper]::GetVisibleWindowsForProcess($ProcessId)) {
+        if ($win.Hwnd -eq [IntPtr]::Zero -or $win.Hwnd -eq $MainHwnd -or $win.ClassName -eq '#32770') { continue }
+        if ($ExcludeHwnds -and $ExcludeHwnds.Contains($win.Hwnd)) { continue }
+        try {
+            $el = [System.Windows.Automation.AutomationElement]::FromHandle($win.Hwnd)
+            if (-not $el) { continue }
+            $items = $el.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)
+            if ($items.Count -gt 0) {
+                $names = New-Object System.Collections.Generic.List[string]
+                $elems = New-Object System.Collections.Generic.List[System.Windows.Automation.AutomationElement]
+                foreach ($it in $items) {
+                    $names.Add([string]$it.Current.Name)
+                    $elems.Add($it)
+                }
+                $list.Add([pscustomobject]@{ Hwnd = $win.Hwnd; Names = $names; Elements = $elems })
+            }
+        }
+        catch { }
+    }
+    return $list
+}
+
+function Open-ShowTicksMenuItem {
+    param([IntPtr]$Hwnd, [int]$PidVal, [System.Windows.Automation.AutomationElement]$MainEl, [string]$Label)
+    $stopBtn = Find-NamedControl -MainEl $MainEl -Name 'Stop' -ControlType ([System.Windows.Automation.ControlType]::Button)
+    if ($stopBtn) {
+        [void][UpgradeUiaHelper]::SetForegroundWindow($Hwnd)
+        try { $stopBtn.SetFocus() } catch { }
+        Start-Sleep -Milliseconds 60
+    }
+    [void][UpgradeUiaHelper]::SetForegroundWindow($Hwnd)
+    [UpgradeUiaHelper]::SendAltKey(0x50) # Alt+P -> Playback menu
+    $pbPopup = $null
+    $dl = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $dl) {
+        $pbPopup = Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $null | Where-Object { $_.Names -contains 'Bookmarks' } | Select-Object -First 1
+        if ($pbPopup) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $pbPopup) { throw "[$Label] Alt+P did not open Playback menu." }
+    $bmIdx = -1
+    for ($i = 0; $i -lt $pbPopup.Names.Count; $i++) { if ($pbPopup.Names[$i] -eq 'Bookmarks') { $bmIdx = $i; break } }
+    for ($k = 0; $k -lt 30; $k++) {
+        if ($pbPopup.Elements[$bmIdx].Current.HasKeyboardFocus) { break }
+        [UpgradeUiaHelper]::SendKey(0x28)
+        Start-Sleep -Milliseconds 45
+    }
+    Start-Sleep -Milliseconds 80
+    [UpgradeUiaHelper]::SendKey(0x27) # Right -> Bookmarks submenu
+    $exclude = New-Object 'System.Collections.Generic.HashSet[IntPtr]'
+    [void]$exclude.Add($pbPopup.Hwnd)
+    $subPopup = $null
+    $subDl = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $subDl) {
+        $subPopup = Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $exclude | Where-Object { $_.Names -contains 'Show Seek Bar Bookmark Ticks' } | Select-Object -First 1
+        if ($subPopup) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $subPopup) { throw "[$Label] Bookmarks submenu missing 'Show Seek Bar Bookmark Ticks'." }
+    $tickIdx = -1
+    for ($i = 0; $i -lt $subPopup.Names.Count; $i++) { if ($subPopup.Names[$i] -eq 'Show Seek Bar Bookmark Ticks') { $tickIdx = $i; break } }
+    for ($k = 0; $k -lt 20; $k++) {
+        if ($subPopup.Elements[$tickIdx].Current.HasKeyboardFocus) { break }
+        [UpgradeUiaHelper]::SendKey(0x28)
+        Start-Sleep -Milliseconds 45
+    }
+    return $subPopup.Elements[$tickIdx]
+}
+
+function Add-BookmarkViaUi {
+    param([IntPtr]$Hwnd, [int]$PidVal, [System.Windows.Automation.AutomationElement]$MainEl, [string]$BookmarkName, [string]$Label)
+    $stopBtn = Find-NamedControl -MainEl $MainEl -Name 'Stop' -ControlType ([System.Windows.Automation.ControlType]::Button)
+    if (-not $stopBtn) { throw "[$Label] Missing 'Stop' button before Ctrl+D." }
+    [void][UpgradeUiaHelper]::SetForegroundWindow($Hwnd)
+    $stopBtn.SetFocus()
+    Start-Sleep -Milliseconds 80
+    $sec = (Get-ElapsedAndDuration -MainEl $MainEl).Elapsed
+    [UpgradeUiaHelper]::SendCtrlKey(0x44) # Ctrl+D -> Add Bookmark dialog
+    $addWin = $null
+    $dl = [DateTime]::UtcNow.AddSeconds(8)
+    while ([DateTime]::UtcNow -lt $dl) {
+        $addWin = [UpgradeUiaHelper]::GetVisibleWindowsForProcess($PidVal) |
+            Where-Object { $_.Hwnd -ne $Hwnd -and $_.Title -eq 'Add Bookmark' } | Select-Object -First 1
+        if ($addWin) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $addWin) { throw "[$Label] Ctrl+D did not open 'Add Bookmark' dialog." }
+    Start-Sleep -Milliseconds 100
+    $addEl = [System.Windows.Automation.AutomationElement]::FromHandle($addWin.Hwnd)
+    $nameBox = Find-NamedControl -MainEl $addEl -Name 'Bookmark name' -ControlType ([System.Windows.Automation.ControlType]::Edit)
+    if (-not $nameBox) { throw "[$Label] Missing 'Bookmark name' Edit box in Add Bookmark dialog." }
+    $valPat = $nameBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+    $valPat.SetValue($BookmarkName)
+    Start-Sleep -Milliseconds 60
+    [void][UpgradeUiaHelper]::SetForegroundWindow($addWin.Hwnd)
+    [UpgradeUiaHelper]::SendKey(0x0D) # Enter
+    [void](Wait-StatusBarContains -MainEl $MainEl -Substring "Added bookmark: $BookmarkName" -Context "$Label add $BookmarkName")
+    Start-Sleep -Milliseconds 150
+    return $sec
+}
+
+function Ensure-Paused {
+    param([IntPtr]$Hwnd, [System.Windows.Automation.AutomationElement]$MainEl)
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+        $t0 = (Get-ElapsedAndDuration -MainEl $MainEl).Elapsed
+        Start-Sleep -Milliseconds 500
+        $t1 = (Get-ElapsedAndDuration -MainEl $MainEl).Elapsed
+        if ($t1 -eq $t0) { return $t1 }
+        $stopBtn = Find-NamedControl -MainEl $MainEl -Name 'Stop' -ControlType ([System.Windows.Automation.ControlType]::Button)
+        if ($stopBtn) {
+            [void][UpgradeUiaHelper]::SetForegroundWindow($Hwnd)
+            try { $stopBtn.SetFocus() } catch { }
+            Start-Sleep -Milliseconds 60
+        }
+        [void][UpgradeUiaHelper]::SetForegroundWindow($Hwnd)
+        [UpgradeUiaHelper]::SendCtrlKey(0x50) # Ctrl+P -> pause
+        Start-Sleep -Milliseconds 300
+    }
+    return (Get-ElapsedAndDuration -MainEl $MainEl).Elapsed
+}
+
+function Read-PlaylistDbState {
+    param([string]$DbPath)
+    $py = @'
+import json, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+try:
+    ver = con.execute("PRAGMA user_version;").fetchone()[0]
+    bms = [{"name": r[0], "pos_ms": int(r[1])} for r in con.execute("SELECT Name, PositionMs FROM Bookmarks ORDER BY PositionMs ASC, Id ASC;").fetchall()]
+    pos = [int(r[0]) for r in con.execute("SELECT PositionMs FROM PlaybackPositions;").fetchall()]
+finally:
+    con.close()
+print(json.dumps({"user_version": int(ver), "bookmarks": bms, "positions": pos}))
+'@
+    $raw = ($py | & python - $DbPath)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($raw)) {
+        throw "Failed to inspect playlist.db at $DbPath (exit=$LASTEXITCODE)."
+    }
+    return ($raw | ConvertFrom-Json)
+}
+
+$resolvedNewExe = (Resolve-Path -LiteralPath $NewExePath).Path
+$scriptDir = if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+$repoRoot = Split-Path -Parent $scriptDir
+$workRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("UpgradeCompat_" + [Guid]::NewGuid().ToString('N'))
+$prevDataDir = [Environment]::GetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', 'Process')
+$spawnedProcs = New-Object System.Collections.Generic.List[System.Diagnostics.Process]
+
+New-Item -ItemType Directory -Force -Path $workRoot | Out-Null
+try {
+    # Build one 24-second 3-chapter MP4 clip matching Test-CleanProfileUia.ps1.
+    $mediaDir = Join-Path $workRoot 'media'
+    New-Item -ItemType Directory -Force -Path $mediaDir | Out-Null
+    $chapterMeta = Join-Path $workRoot 'chapters.ffmeta'
+    $metaText = @(
+        ';FFMETADATA1',
+        '[CHAPTER]', 'TIMEBASE=1/1000', 'START=0', 'END=8000', 'title=Opening',
+        '[CHAPTER]', 'TIMEBASE=1/1000', 'START=8000', 'END=16000', 'title=Middle',
+        '[CHAPTER]', 'TIMEBASE=1/1000', 'START=16000', 'END=24000', 'title=Finale'
+    ) -join "`n"
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($chapterMeta, $metaText + "`n", $utf8NoBom)
+    $chapterVideo = Join-Path $mediaDir 'upgrade_chapters.mp4'
+    & ffmpeg -y -loglevel error -f lavfi -i testsrc=size=320x240:rate=5:duration=24 -i $chapterMeta -map_metadata 1 -c:v libx264 -pix_fmt yuv420p -g 5 -movflags +faststart $chapterVideo
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $chapterVideo)) {
+        throw "Failed to generate 3-chapter clip via ffmpeg (exit $LASTEXITCODE)."
+    }
+
+    $bm1Name = 'Upgrade Intro'
+    $bm2Name = 'Upgrade Middle'
+    $checksumScript = Join-Path $repoRoot 'tools\Test-ReleaseZipChecksum.ps1'
+
+    foreach ($tag in $BaselineTags) {
+        $ver = $tag.TrimStart('v')
+        $tokenTag = $tag.ToUpperInvariant().Replace('.', '')
+        Write-UpgLog "=== Testing upgrade $tag -> new build ==="
+
+        $dlDir = Join-Path $workRoot "dl-$ver"
+        $extractDir = Join-Path $workRoot "exe-$ver"
+        $profileDir = Join-Path $workRoot "upgrade-$ver"
+        New-Item -ItemType Directory -Force -Path $dlDir, $extractDir, $profileDir | Out-Null
+
+        $zipName = "MediaPlayer-$ver-win-x64.zip"
+        & gh release download $tag --repo $Repository --pattern $zipName --pattern 'SHA256SUMS.txt' --dir $dlDir
+        if ($LASTEXITCODE -ne 0) { throw "gh release download $tag failed (exit $LASTEXITCODE)." }
+        & pwsh -NoProfile -File $checksumScript -ZipPath (Join-Path $dlDir $zipName) -ChecksumsPath (Join-Path $dlDir 'SHA256SUMS.txt')
+        if ($LASTEXITCODE -ne 0) { throw "Checksum verification failed for $tag (exit $LASTEXITCODE)." }
+        Expand-Archive -LiteralPath (Join-Path $dlDir $zipName) -DestinationPath $extractDir -Force
+        $oldExe = Join-Path $extractDir 'MediaPlayer.exe'
+        if (-not (Test-Path -LiteralPath $oldExe)) { throw "MediaPlayer.exe missing from $tag zip." }
+
+        # Phase A: Save settings, bookmarks, and resume position through the OLD version's real UI.
+        [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $profileDir, 'Process')
+        $pOld = Start-Process -FilePath $oldExe -ArgumentList "`"$chapterVideo`"" -PassThru
+        $spawnedProcs.Add($pOld)
+        $hwndOld = Wait-AppReady -Proc $pOld -ProfileDir $profileDir -MinReadyCount 1 -TimeoutSeconds 60
+        $mainOld = [System.Windows.Automation.AutomationElement]::FromHandle($hwndOld)
+
+        $durDl = [DateTime]::UtcNow.AddSeconds(20)
+        $loaded = $false
+        while ([DateTime]::UtcNow -lt $durDl) {
+            if ((Get-ElapsedAndDuration -MainEl $mainOld).Duration -ge 20) { $loaded = $true; break }
+            Start-Sleep -Milliseconds 150
+        }
+        if (-not $loaded) { throw "[$tag] Clip did not load duration >= 20s in $tag." }
+
+        # Lower volume 100% -> 45% (11x Ctrl+Down on Playlist).
+        $plEl = Find-NamedControl -MainEl $mainOld -Name 'Playlist'
+        if (-not $plEl) { throw "[$tag] Could not find 'Playlist' control." }
+        [void][UpgradeUiaHelper]::SetForegroundWindow($hwndOld)
+        $plEl.SetFocus()
+        Start-Sleep -Milliseconds 100
+        for ($i = 0; $i -lt 11; $i++) {
+            [UpgradeUiaHelper]::SendCtrlKey(0x28) # Ctrl+Down
+            Start-Sleep -Milliseconds 40
+        }
+
+        # Toggle Shuffle and Repeat via UIA InvokePattern.
+        $shuffleBtn = Find-NamedControl -MainEl $mainOld -Name 'Shuffle' -ControlType ([System.Windows.Automation.ControlType]::Button)
+        $repeatBtn = Find-NamedControl -MainEl $mainOld -Name 'Repeat' -ControlType ([System.Windows.Automation.ControlType]::Button)
+        if (-not $shuffleBtn -or -not $repeatBtn) { throw "[$tag] Missing Shuffle or Repeat button." }
+        ($shuffleBtn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+        Start-Sleep -Milliseconds 80
+        ($repeatBtn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+        Start-Sleep -Milliseconds 80
+
+        # Mute via M key on Stop button.
+        $stopOld = Find-NamedControl -MainEl $mainOld -Name 'Stop' -ControlType ([System.Windows.Automation.ControlType]::Button)
+        [void][UpgradeUiaHelper]::SetForegroundWindow($hwndOld)
+        $stopOld.SetFocus()
+        Start-Sleep -Milliseconds 80
+        [UpgradeUiaHelper]::SendKey(0x4D) # M
+        $unmuteDl = [DateTime]::UtcNow.AddSeconds(5)
+        $mutedOk = $false
+        while ([DateTime]::UtcNow -lt $unmuteDl) {
+            if (Find-NamedControl -MainEl $mainOld -Name 'Unmute' -ControlType ([System.Windows.Automation.ControlType]::Button)) {
+                $mutedOk = $true; break
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $mutedOk) { throw "[$tag] M key did not toggle Mute -> Unmute." }
+
+        # On v1.12.0, toggle Show Seek Bar Bookmark Ticks OFF via keyboard.
+        if ($tag -eq 'v1.12.0') {
+            $tickElOld = Open-ShowTicksMenuItem -Hwnd $hwndOld -PidVal $pOld.Id -MainEl $mainOld -Label $tag
+            $tpOld = $tickElOld.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+            if ($tpOld.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
+                throw "[$tag] Expected 'Show Seek Bar Bookmark Ticks' initially On, got $($tpOld.Current.ToggleState)."
+            }
+            [UpgradeUiaHelper]::SendKey(0x0D) # Enter -> toggle OFF
+            Start-Sleep -Milliseconds 200
+        }
+
+        # Jump to Chapter 1 (~0s), add bookmark 1.
+        [void][UpgradeUiaHelper]::SetForegroundWindow($hwndOld)
+        $stopOld.SetFocus()
+        Start-Sleep -Milliseconds 80
+        [UpgradeUiaHelper]::SendCtrlShiftKey(0x50) # Ctrl+Shift+P
+        $c1Dl = [DateTime]::UtcNow.AddSeconds(6)
+        while ([DateTime]::UtcNow -lt $c1Dl) {
+            if ((Get-ElapsedAndDuration -MainEl $mainOld).Elapsed -le 3) { break }
+            Start-Sleep -Milliseconds 150
+        }
+        $bm1Sec = Add-BookmarkViaUi -Hwnd $hwndOld -PidVal $pOld.Id -MainEl $mainOld -BookmarkName $bm1Name -Label $tag
+
+        # Jump to Chapter 2 (~8s), wait elapsed >= 6s, PAUSE cleanly, then add bookmark 2 right at resume point.
+        [void][UpgradeUiaHelper]::SetForegroundWindow($hwndOld)
+        $stopOld.SetFocus()
+        Start-Sleep -Milliseconds 80
+        [UpgradeUiaHelper]::SendCtrlShiftKey(0x4E) # Ctrl+Shift+N
+        $c2Dl = [DateTime]::UtcNow.AddSeconds(8)
+        while ([DateTime]::UtcNow -lt $c2Dl) {
+            $curEl = (Get-ElapsedAndDuration -MainEl $mainOld).Elapsed
+            if ($curEl -ge ($bm1Sec + 4) -and $curEl -ge 6) { break }
+            Start-Sleep -Milliseconds 150
+        }
+        $pausedSec = Ensure-Paused -Hwnd $hwndOld -MainEl $mainOld
+        if ($pausedSec -lt 6 -or $pausedSec -gt 18) {
+            throw "[$tag] Expected paused elapsed in 6..18s before bookmark 2, got ${pausedSec}s."
+        }
+        $bm2Sec = Add-BookmarkViaUi -Hwnd $hwndOld -PidVal $pOld.Id -MainEl $mainOld -BookmarkName $bm2Name -Label $tag
+        Close-AppCleanly -Proc $pOld -Label $tag
+
+        $oldSettings = Get-Content -LiteralPath (Join-Path $profileDir 'settings.json') -Raw | ConvertFrom-Json
+        if ([int]$oldSettings.VolumePercent -ne 45 -or $oldSettings.IsMuted -ne $true -or [int]$oldSettings.ShuffleMode -eq 0 -or [int]$oldSettings.LoopMode -eq 0) {
+            throw "[$tag] Old settings mismatch: vol=$($oldSettings.VolumePercent) muted=$($oldSettings.IsMuted) shuffle=$($oldSettings.ShuffleMode) loop=$($oldSettings.LoopMode)"
+        }
+        if ($tag -eq 'v1.12.0' -and $oldSettings.ShowSeekBarBookmarkTicks -ne $false) {
+            throw "[$tag] Expected old v1.12.0 ShowSeekBarBookmarkTicks=false, got $($oldSettings.ShowSeekBarBookmarkTicks)."
+        }
+        $oldShuffle = [int]$oldSettings.ShuffleMode
+        $oldLoop = [int]$oldSettings.LoopMode
+
+        $oldDb = Read-PlaylistDbState -DbPath (Join-Path $profileDir 'playlist.db')
+        $oldBms = $oldDb.bookmarks
+        if ($oldBms.Count -ne 2 -or $oldBms[0].name -ne $bm1Name -or $oldBms[1].name -ne $bm2Name) {
+            throw "[$tag] Old playlist.db bookmarks unexpected: $($oldBms | ConvertTo-Json -Compress)"
+        }
+        if ($oldDb.positions.Count -lt 1 -or [int64]$oldDb.positions[0] -lt 5000) {
+            throw "[$tag] Old playlist.db resume position missing or < 5000ms: $($oldDb.positions -join ',')"
+        }
+        $oldResumeMs = [int64]$oldDb.positions[0]
+        $oldResumeSec = [Math]::Round($oldResumeMs / 1000.0)
+        Write-UpgLog "[$tag] Old profile saved: vol=45 muted=True shuffle=$oldShuffle loop=$oldLoop bm1=$($oldBms[0].pos_ms)ms bm2=$($oldBms[1].pos_ms)ms resume=${oldResumeMs}ms db_v=$($oldDb.user_version)"
+
+        # Phase B: Launch the NEW build on that exact profile and verify everything survived live.
+        [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $profileDir, 'Process')
+        $pNew = Start-Process -FilePath $resolvedNewExe -ArgumentList "`"$chapterVideo`"" -PassThru
+        $spawnedProcs.Add($pNew)
+        $hwndNew = Wait-AppReady -Proc $pNew -ProfileDir $profileDir -MinReadyCount 2 -TimeoutSeconds 60
+        $mainNew = [System.Windows.Automation.AutomationElement]::FromHandle($hwndNew)
+
+        $resDl = [DateTime]::UtcNow.AddSeconds(20)
+        $resOk = $false
+        $resActual = -1
+        while ([DateTime]::UtcNow -lt $resDl) {
+            $resActual = (Get-ElapsedAndDuration -MainEl $mainNew).Elapsed
+            if ($resActual -ge 5 -and [Math]::Abs($resActual - $oldResumeSec) -le 4) { $resOk = $true; break }
+            Start-Sleep -Milliseconds 150
+        }
+        if (-not $resOk) {
+            throw "[$tag] New build did not resume near ${oldResumeSec}s within 20s (last=${resActual}s)."
+        }
+        [void](Ensure-Paused -Hwnd $hwndNew -MainEl $mainNew)
+
+        # Verify Seek HelpText exposes the nearest saved bookmark at the resumed position (bm2).
+        $seekNew = Find-NamedControl -MainEl $mainNew -Name 'Seek' -ControlType ([System.Windows.Automation.ControlType]::Slider)
+        if (-not $seekNew) { throw "[$tag] New build missing Seek slider." }
+        $helpDl = [DateTime]::UtcNow.AddSeconds(10)
+        $helpOk = $false
+        $lastHelp = ''
+        while ([DateTime]::UtcNow -lt $helpDl) {
+            $lastHelp = [string]$seekNew.Current.HelpText
+            if ($lastHelp.Contains($bm2Name)) { $helpOk = $true; break }
+            Start-Sleep -Milliseconds 150
+        }
+        if (-not $helpOk) { throw "[$tag] New build Seek HelpText missing nearest saved bookmark '$bm2Name': '$lastHelp'." }
+
+        # Verify Muted + Volume 45% survived live via Unmute button and Volume HelpText.
+        if (-not (Find-NamedControl -MainEl $mainNew -Name 'Unmute' -ControlType ([System.Windows.Automation.ControlType]::Button))) {
+            throw "[$tag] New build did not keep Mute state ('Unmute' button missing)."
+        }
+        $volNew = Find-NamedControl -MainEl $mainNew -Name 'Volume' -ControlType ([System.Windows.Automation.ControlType]::Slider)
+        if (-not $volNew -or [string]$volNew.Current.HelpText -ne 'Muted') {
+            throw "[$tag] Expected new build Volume HelpText 'Muted', got '$($volNew.Current.HelpText)'."
+        }
+        $stopNew = Find-NamedControl -MainEl $mainNew -Name 'Stop' -ControlType ([System.Windows.Automation.ControlType]::Button)
+        [void][UpgradeUiaHelper]::SetForegroundWindow($hwndNew)
+        $stopNew.SetFocus()
+        Start-Sleep -Milliseconds 80
+        [UpgradeUiaHelper]::SendKey(0x4D) # M -> unmute to reveal 45%
+        Start-Sleep -Milliseconds 150
+        if ([string]$volNew.Current.HelpText -ne 'Volume 45%') {
+            throw "[$tag] Expected new build Volume HelpText 'Volume 45%' after unmuting, got '$($volNew.Current.HelpText)'."
+        }
+        [UpgradeUiaHelper]::SendKey(0x4D) # M -> re-mute so IsMuted stays true
+        Start-Sleep -Milliseconds 150
+        if ([string]$volNew.Current.HelpText -ne 'Muted') {
+            throw "[$tag] Expected new build Volume HelpText 'Muted' after re-muting, got '$($volNew.Current.HelpText)'."
+        }
+
+        # Verify Shift+F2 and F2 jump to both recovered bookmarks and update Seek HelpText.
+        [void][UpgradeUiaHelper]::SetForegroundWindow($hwndNew)
+        $stopNew.SetFocus()
+        Start-Sleep -Milliseconds 80
+        [UpgradeUiaHelper]::SendShiftKey(0x71) # Shift+F2
+        $firstJumpStatus = Wait-StatusBarContains -MainEl $mainNew -Substring 'Jumped to bookmark: ' -Context "$tag new Shift+F2"
+        if ($firstJumpStatus.Contains("Jumped to bookmark: $bm2Name")) {
+            # Resumed position drifted past bm2 beyond FindAdjacent's 500 ms back-tolerance; step back once more to bm1.
+            Start-Sleep -Milliseconds 150
+            [UpgradeUiaHelper]::SendShiftKey(0x71) # Shift+F2 -> bm1
+            [void](Wait-StatusBarContains -MainEl $mainNew -Substring "Jumped to bookmark: $bm1Name" -Context "$tag new Shift+F2 (2nd)")
+        }
+        elseif (-not $firstJumpStatus.Contains("Jumped to bookmark: $bm1Name")) {
+            throw "[$tag] Shift+F2 jumped to unexpected bookmark status: '$firstJumpStatus'."
+        }
+        $p1Dl = [DateTime]::UtcNow.AddSeconds(6)
+        $after1 = -1
+        while ([DateTime]::UtcNow -lt $p1Dl) {
+            $after1 = (Get-ElapsedAndDuration -MainEl $mainNew).Elapsed
+            if ($after1 -ge 0 -and [Math]::Abs($after1 - $bm1Sec) -le 2) { break }
+            Start-Sleep -Milliseconds 150
+        }
+        if ($after1 -lt 0 -or [Math]::Abs($after1 - $bm1Sec) -gt 2) {
+            throw "[$tag] Shift+F2 did not jump near ${bm1Sec}s (got ${after1}s)."
+        }
+        $h1Dl = [DateTime]::UtcNow.AddSeconds(5)
+        $h1Ok = $false
+        $lastH1 = ''
+        while ([DateTime]::UtcNow -lt $h1Dl) {
+            $lastH1 = [string]$seekNew.Current.HelpText
+            if ($lastH1.Contains($bm1Name)) { $h1Ok = $true; break }
+            Start-Sleep -Milliseconds 150
+        }
+        if (-not $h1Ok) { throw "[$tag] Seek HelpText after Shift+F2 missing '$bm1Name': '$lastH1'." }
+
+        [UpgradeUiaHelper]::SendKey(0x71) # F2 -> bm2
+        [void](Wait-StatusBarContains -MainEl $mainNew -Substring "Jumped to bookmark: $bm2Name" -Context "$tag new F2")
+        $p2Dl = [DateTime]::UtcNow.AddSeconds(6)
+        $after2 = -1
+        while ([DateTime]::UtcNow -lt $p2Dl) {
+            $after2 = (Get-ElapsedAndDuration -MainEl $mainNew).Elapsed
+            if ($after2 -ge 0 -and [Math]::Abs($after2 - $bm2Sec) -le 2) { break }
+            Start-Sleep -Milliseconds 150
+        }
+        if ($after2 -lt 0 -or [Math]::Abs($after2 - $bm2Sec) -gt 2) {
+            throw "[$tag] F2 did not jump near ${bm2Sec}s (got ${after2}s)."
+        }
+        $h2Dl = [DateTime]::UtcNow.AddSeconds(5)
+        $h2Ok = $false
+        $lastH2 = ''
+        while ([DateTime]::UtcNow -lt $h2Dl) {
+            $lastH2 = [string]$seekNew.Current.HelpText
+            if ($lastH2.Contains($bm2Name)) { $h2Ok = $true; break }
+            Start-Sleep -Milliseconds 150
+        }
+        if (-not $h2Ok) { throw "[$tag] Seek HelpText after F2 missing '$bm2Name': '$lastH2'." }
+
+        # On v1.12.0, confirm Show Seek Bar Bookmark Ticks stayed Off.
+        if ($tag -eq 'v1.12.0') {
+            $tickElNew = Open-ShowTicksMenuItem -Hwnd $hwndNew -PidVal $pNew.Id -MainEl $mainNew -Label "$tag-new"
+            $tpNew = $tickElNew.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+            if ($tpNew.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) {
+                throw "[$tag] Expected 'Show Seek Bar Bookmark Ticks' to stay Off after upgrade, got $($tpNew.Current.ToggleState)."
+            }
+            [UpgradeUiaHelper]::SendKey(0x1B)
+            Start-Sleep -Milliseconds 40
+            [UpgradeUiaHelper]::SendKey(0x1B)
+            Start-Sleep -Milliseconds 60
+        }
+
+        Close-AppCleanly -Proc $pNew -Label "$tag-new"
+
+        $newSettings = Get-Content -LiteralPath (Join-Path $profileDir 'settings.json') -Raw | ConvertFrom-Json
+        $expectedTicks = ($tag -ne 'v1.12.0')
+        if ([int]$newSettings.SettingsVersion -ne 11 -or
+            [int]$newSettings.VolumePercent -ne 45 -or
+            $newSettings.IsMuted -ne $true -or
+            [int]$newSettings.ShuffleMode -ne $oldShuffle -or
+            [int]$newSettings.LoopMode -ne $oldLoop -or
+            $newSettings.ShowSeekBarBookmarkTicks -ne $expectedTicks) {
+            throw "[$tag] Upgraded settings mismatch: v=$($newSettings.SettingsVersion) vol=$($newSettings.VolumePercent) muted=$($newSettings.IsMuted) shuffle=$($newSettings.ShuffleMode)/$oldShuffle loop=$($newSettings.LoopMode)/$oldLoop ticks=$($newSettings.ShowSeekBarBookmarkTicks)/$expectedTicks"
+        }
+
+        $newDb = Read-PlaylistDbState -DbPath (Join-Path $profileDir 'playlist.db')
+        if ([int]$newDb.user_version -ne 8) {
+            throw "[$tag] Expected upgraded playlist.db user_version=8, got $($newDb.user_version)."
+        }
+        $newBms = $newDb.bookmarks
+        if ($newBms.Count -ne 2 -or
+            $newBms[0].name -ne $oldBms[0].name -or $newBms[0].pos_ms -ne $oldBms[0].pos_ms -or
+            $newBms[1].name -ne $oldBms[1].name -or $newBms[1].pos_ms -ne $oldBms[1].pos_ms) {
+            throw "[$tag] Upgraded bookmarks mismatch: old=$($oldBms | ConvertTo-Json -Compress) new=$($newBms | ConvertTo-Json -Compress)"
+        }
+        if ($newDb.positions.Count -lt 1 -or [int64]$newDb.positions[0] -lt 5000) {
+            throw "[$tag] Upgraded resume position missing or < 5000ms: $($newDb.positions -join ',')"
+        }
+
+        Write-UpgLog "UPGRADE_${tokenTag}_OK=True"
+    }
+
+    Write-UpgLog "UPGRADE_COMPAT_ALL_PASSED=True"
+}
+finally {
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $prevDataDir, 'Process')
+    foreach ($p in $spawnedProcs) {
+        try { if ($p -and -not $p.HasExited) { $p.Kill() } } catch { }
+        try { $p.Dispose() } catch { }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
+        try {
+            $dir = Split-Path -Parent $LogFile
+            if (-not [string]::IsNullOrWhiteSpace($dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllLines($LogFile, $logLines, $utf8NoBom)
+        }
+        catch { }
+    }
+    if (Test-Path -LiteralPath $workRoot) {
+        Remove-Item -LiteralPath $workRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}

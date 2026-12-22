@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer.FaceAnalysis
 {
@@ -37,9 +38,13 @@ namespace MediaPlayer.FaceAnalysis
 
 		public string DescribeEnabledModules()
 		{
-			var parts = new List<string>(4) { "detection", "recognition" };
-			if (EstimateAgeGender) parts.Add("age/gender");
-			if (EstimateRace) parts.Add("race/ethnicity");
+			var parts = new List<string>(4)
+			{
+				UiStrings.Get("Face_ModuleDetection"),
+				UiStrings.Get("Face_ModuleRecognition")
+			};
+			if (EstimateAgeGender) parts.Add(UiStrings.Get("Face_ModuleAgeGender"));
+			if (EstimateRace) parts.Add(UiStrings.Get("Face_ModuleRace"));
 			return string.Join(" + ", parts);
 		}
 	}

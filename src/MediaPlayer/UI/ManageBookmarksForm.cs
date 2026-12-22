@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using MediaPlayer.Resources;
@@ -21,7 +22,7 @@ namespace MediaPlayer
 		private ThemeColors _baseCustomTheme;
 		private bool _userPreferenceSubscribed;
 
-		private ListView _listView = null!;
+		private ListBox _bookmarkList = null!;
 		private TextBox _nameTextBox = null!;
 		private Button _jumpButton = null!;
 		private Button _renameButton = null!;
@@ -29,6 +30,15 @@ namespace MediaPlayer
 		private Button _closeButton = null!;
 		private Label _statusLabel = null!;
 		private List<VideoBookmark> _bookmarks = new();
+
+		private sealed class BookmarkListEntry(VideoBookmark bookmark)
+		{
+			public VideoBookmark Bookmark { get; } = bookmark;
+			public override string ToString() => FormatBookmarkListItem(Bookmark);
+		}
+
+		internal static string FormatBookmarkListItem(VideoBookmark bookmark) =>
+			$"{VideoFileInfo.FormatTime(bookmark.PositionMs)} - {bookmark.Name}";
 
 		public ManageBookmarksForm(
 			PlaylistDatabase database,
@@ -59,7 +69,7 @@ namespace MediaPlayer
 			Shown += async (_, __) => await ReloadBookmarksAsync();
 		}
 
-		internal ListView BookmarksListViewForTests => _listView;
+		internal ListBox BookmarksListBoxForTests => _bookmarkList;
 		internal TextBox RenameTextBoxForTests => _nameTextBox;
 		internal Button JumpButtonForTests => _jumpButton;
 		internal Button RenameButtonForTests => _renameButton;
@@ -97,21 +107,37 @@ namespace MediaPlayer
 			StartPosition = FormStartPosition.CenterParent;
 			KeyPreview = true;
 
-			_listView = new ListView
+			_bookmarkList = new ListBox
 			{
 				Dock = DockStyle.Fill,
-				View = View.Details,
-				FullRowSelect = true,
-				MultiSelect = false,
-				HideSelection = false,
+				DrawMode = DrawMode.OwnerDrawFixed,
+				ItemHeight = Math.Max(22, Font.Height + 6),
 				BorderStyle = BorderStyle.FixedSingle,
+				IntegralHeight = false,
+				HorizontalScrollbar = true,
+				SelectionMode = SelectionMode.One,
 				AccessibleName = UiStrings.Get("Bookmarks_ListAcc"),
 				TabStop = true
 			};
-			_listView.Columns.Add(UiStrings.Get("Bookmarks_ColTime"), 100);
-			_listView.Columns.Add(UiStrings.Get("Bookmarks_ColName"), 560);
-			_listView.SelectedIndexChanged += (_, __) => UpdateActionStates();
-			_listView.ItemActivate += async (_, __) => await JumpSelectedAsync();
+			_bookmarkList.DrawItem += BookmarkList_DrawItem;
+			_bookmarkList.SelectedIndexChanged += (_, __) => UpdateActionStates();
+			_bookmarkList.DoubleClick += async (_, __) => await JumpSelectedAsync();
+			_bookmarkList.KeyDown += async (_, e) =>
+			{
+				if (e.KeyCode == Keys.Enter)
+				{
+					e.Handled = true;
+					e.SuppressKeyPress = true;
+					await JumpSelectedAsync();
+				}
+			};
+			FontChanged += (_, __) =>
+			{
+				if (_bookmarkList != null)
+				{
+					_bookmarkList.ItemHeight = Math.Max(22, Font.Height + 6);
+				}
+			};
 
 			var bottomPanel = new TableLayoutPanel
 			{
@@ -231,7 +257,7 @@ namespace MediaPlayer
 			bottomPanel.Controls.Add(actionRow, 0, 0);
 			bottomPanel.Controls.Add(_statusLabel, 0, 1);
 
-			Controls.Add(_listView);
+			Controls.Add(_bookmarkList);
 			Controls.Add(bottomPanel);
 			CancelButton = _closeButton;
 			KeyDown += (_, e) =>
@@ -244,13 +270,35 @@ namespace MediaPlayer
 			};
 		}
 
+		private void BookmarkList_DrawItem(object? sender, DrawItemEventArgs e)
+		{
+			if (e.Index < 0 || e.Index >= _bookmarkList.Items.Count) return;
+			bool selected = (e.State & DrawItemState.Selected) != 0;
+			var bg = selected ? _theme.Highlight : _theme.ListBackground;
+			var fg = selected ? _theme.HighlightText : _theme.Foreground;
+			using (var brush = new SolidBrush(bg))
+			{
+				e.Graphics.FillRectangle(brush, e.Bounds);
+			}
+			var text = _bookmarkList.GetItemText(_bookmarkList.Items[e.Index]);
+			var textBounds = Rectangle.Inflate(e.Bounds, -6, 0);
+			TextRenderer.DrawText(
+				e.Graphics,
+				text,
+				e.Font ?? _bookmarkList.Font,
+				textBounds,
+				fg,
+				TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.Left);
+			e.DrawFocusRectangle();
+		}
+
 		private void ApplyTheme()
 		{
 			BackColor = _theme.Background;
 			ForeColor = _theme.Foreground;
-			_listView.BackColor = _theme.ListBackground;
-			_listView.ForeColor = _theme.Foreground;
-			WindowTheming.ApplyListView(_listView, _theme);
+			_bookmarkList.BackColor = _theme.ListBackground;
+			_bookmarkList.ForeColor = _theme.Foreground;
+			_bookmarkList.Invalidate();
 			_nameTextBox.BackColor = _theme.InputBackground;
 			_nameTextBox.ForeColor = _theme.Foreground;
 			var border = _theme.IsHighContrast
@@ -271,25 +319,26 @@ namespace MediaPlayer
 
 		internal async Task ReloadBookmarksAsync()
 		{
-			_bookmarks = await _database.GetBookmarksAsync(_filePath);
-			_listView.BeginUpdate();
+			_bookmarks = (await _database.GetBookmarksAsync(_filePath))
+				.OrderBy(b => b.PositionMs)
+				.ThenBy(b => b.Id)
+				.ToList();
+			_bookmarkList.BeginUpdate();
 			try
 			{
-				_listView.Items.Clear();
+				_bookmarkList.Items.Clear();
 				foreach (var b in _bookmarks)
 				{
-					var item = new ListViewItem(VideoFileInfo.FormatTime(b.PositionMs)) { Tag = b };
-					item.SubItems.Add(b.Name);
-					_listView.Items.Add(item);
+					_bookmarkList.Items.Add(new BookmarkListEntry(b));
 				}
-				if (_listView.Items.Count > 0)
+				if (_bookmarkList.Items.Count > 0)
 				{
-					_listView.Items[0].Selected = true;
+					_bookmarkList.SelectedIndex = 0;
 				}
 			}
 			finally
 			{
-				_listView.EndUpdate();
+				_bookmarkList.EndUpdate();
 			}
 			_statusLabel.Text = _bookmarks.Count == 0
 				? UiStrings.Get("Bookmarks_NoneSaved")
@@ -298,7 +347,7 @@ namespace MediaPlayer
 		}
 
 		private VideoBookmark? GetSelectedBookmark() =>
-			_listView.SelectedItems.Count == 1 ? _listView.SelectedItems[0].Tag as VideoBookmark : null;
+			(_bookmarkList.SelectedItem as BookmarkListEntry)?.Bookmark;
 
 		private void UpdateActionStates()
 		{

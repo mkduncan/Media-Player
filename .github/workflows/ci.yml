@@ -271,6 +271,15 @@ jobs:
           $pseudoExePath = (Resolve-Path 'artifacts/publish/win-x64-pseudo/MediaPlayer.exe').Path
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $exePath -PseudoLocaleExePath $pseudoExePath
 
+      - name: Verify upgrades from published v1.10.0, v1.11.0, and v1.12.0 zips
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exePath = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-UpgradeCompatibility.ps1 -NewExePath $exePath -Repository '${{ github.repository }}'
+
       - name: Benchmark 5,000-file unchanged rescan vs v1.12.0
         env:
           GH_TOKEN: ${{ github.token }}

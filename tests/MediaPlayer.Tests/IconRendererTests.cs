@@ -162,7 +162,7 @@ namespace MediaPlayer.Tests
 				{
 					using var dlg = new ManageBookmarksForm(db, @"C:\v\a.mkv", t, _ => Task.CompletedTask);
 					dlg.ApplyTheme(t);
-					AssertWcag22(theme, "ManageBookmarks.List", dlg.BookmarksListViewForTests.ForeColor, dlg.BookmarksListViewForTests.BackColor, 4.5);
+					AssertWcag22(theme, "ManageBookmarks.List", dlg.BookmarksListBoxForTests.ForeColor, dlg.BookmarksListBoxForTests.BackColor, 4.5);
 					AssertWcag22(theme, "ManageBookmarks.RenameBox", dlg.RenameTextBoxForTests.ForeColor, dlg.RenameTextBoxForTests.BackColor, 4.5);
 					foreach (Button btn in new[] { dlg.JumpButtonForTests, dlg.RenameButtonForTests, dlg.DeleteButtonForTests, dlg.CloseButtonForTests })
 					{
