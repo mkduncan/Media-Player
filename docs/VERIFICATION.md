@@ -606,6 +606,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-22 | `7dec5c4` | Release (`v1.13.0` tag) | https://github.com/mkduncan/Media-Player/actions/runs/51082655572 | 1/1 | Published `2026-12-22T14:44:23Z` (`MediaPlayer-1.13.0-win-x64.zip`, `204,589,659` B, `DIGEST_MATCH=True sha256=312b2a20afb3da979d40b122ccc326cddfa5a0813c3e54db816fcfa962f1c862`); `RELEASE_REGRESSIONS_VERIFIED=True`; `ALL_PUBLISHED_RELEASE_NOTES_OK=True checked=23 failed=0` |
 | 2026-12-22 | `d1504ff` | CI (PR #111, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51088696752 | 2/3 | `Build and test` & `Face accuracy floor check` passed; failed in Session 4d (`tools/Test-CleanProfileUia.ps1:4546`: PowerShell 5.1 `@(... | ConvertFrom-Json)` yielded count `1`) |
 | 2026-12-22 | `d1504ff` | CodeQL (PR #111, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51088696813 | 1/1 | `0` open alerts |
+| 2026-12-22 | `5cffa07` | CI (PR #111, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/51095146756 | 2/3 | Session 4d passed 1000-item load, 500-item `Delete`, and `Ctrl+Z` restore of all 1000 items & 500-item selection; failed at line 4689 because `Invoke-SqliteQueryJson` cleared `UIA_DB_PATH` |
+| 2026-12-22 | `5cffa07` | CodeQL (PR #111, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/51095146732 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 

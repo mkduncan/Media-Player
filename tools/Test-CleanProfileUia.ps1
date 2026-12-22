@@ -4674,15 +4674,18 @@ print(json.dumps(order))
 
     # Verify all 4 bookmarks remain intact in SQLite.
     $bmVerifyPy = @'
-import json, os, sqlite3
-con = sqlite3.connect(os.environ['UIA_DB_PATH'])
+import json, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
 try:
     rows = con.execute('SELECT Name, PositionMs FROM Bookmarks ORDER BY Name ASC').fetchall()
 finally:
     con.close()
 print(json.dumps([{'name': r[0], 'pos_ms': int(r[1])} for r in rows]))
 '@
-    $bmAfterUndoJson = ($bmVerifyPy | & python -)
+    $bmAfterUndoJson = ($bmVerifyPy | & python - $sUndoDb)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($bmAfterUndoJson)) {
+        throw "[S4u] Failed to query bookmarks after undo (exit=$LASTEXITCODE)."
+    }
     $bmAfterUndo = New-Object 'System.Collections.Generic.List[object]'
     foreach ($bItem in ($bmAfterUndoJson | ConvertFrom-Json)) { $bmAfterUndo.Add($bItem) }
     if ($bmAfterUndo.Count -ne 4) {
@@ -4777,16 +4780,20 @@ print(json.dumps([{'name': r[0], 'pos_ms': int(r[1])} for r in rows]))
 
     # Verify DB rowid order persists cleanly after shutdown.
     $dbOrderPy = @'
-import json, os, sqlite3
-con = sqlite3.connect(os.environ['UIA_DB_PATH'])
+import json, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
 try:
     rows = [r[0] for r in con.execute('SELECT Filename FROM MediaFiles WHERE InPlaylist = 1 ORDER BY rowid ASC').fetchall()]
 finally:
     con.close()
 print(json.dumps(rows))
 '@
+    $dbOrderJson = ($dbOrderPy | & python - $sUndoDb)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($dbOrderJson)) {
+        throw "[S4u] Failed to query DB rowid order after undo+close (exit=$LASTEXITCODE)."
+    }
     $dbOrderAfter = New-Object 'System.Collections.Generic.List[string]'
-    foreach ($dItem in ($dbOrderPy | & python - | ConvertFrom-Json)) { $dbOrderAfter.Add([string]$dItem) }
+    foreach ($dItem in ($dbOrderJson | ConvertFrom-Json)) { $dbOrderAfter.Add([string]$dItem) }
     if ($dbOrderAfter.Count -ne 1000) {
         throw "[S4u] Expected 1000 DB rows after close, got $($dbOrderAfter.Count)."
     }
