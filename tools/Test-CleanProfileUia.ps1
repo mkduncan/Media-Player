@@ -3392,6 +3392,9 @@ print(json.dumps({"page": media_page, "bookmarks": int(bm_count), "positions": i
     $posPhrase = if ($expectedPosCount -eq 1) { '1 resume position' } else { "$expectedPosCount resume positions" }
     Write-UiaLog "[S4] Corrupted MediaFiles rootpage=$($corruptInfo.page) in $s4CorruptProfile (expecting $bmPhrase, $posPhrase)"
 
+    $s4CorruptLog = Join-Path (Join-Path $s4CorruptProfile 'Logs') 'app.log'
+    if (Test-Path -LiteralPath $s4CorruptLog) { Remove-Item -LiteralPath $s4CorruptLog -Force }
+
     [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4CorruptProfile, 'Process')
     $p4c = Start-Process -FilePath $resolvedExe -PassThru
     $spawnedProcs.Add($p4c)
