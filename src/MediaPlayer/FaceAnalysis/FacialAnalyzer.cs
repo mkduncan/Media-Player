@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using MediaPlayer.Resources;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 
@@ -1241,23 +1242,25 @@ namespace MediaPlayer.FaceAnalysis
 		{
 			if (tracks.Count == 0)
 			{
-				return "No faces detected";
+				return UiStrings.Get("FaceSummary_NoFaces");
 			}
 
 			if (!includeAgeGender && !includeRace)
 			{
-				return tracks.Count == 1 ? "1 face tracked" : $"{tracks.Count} faces tracked";
+				return tracks.Count == 1
+					? UiStrings.Get("FaceSummary_OneFaceTracked")
+					: UiStrings.Format("FaceSummary_ManyFacesTracked", tracks.Count);
 			}
 
 			var parts = new List<string>(3);
 			if (includeAgeGender)
 			{
-				parts.Add($"Ages: {{ {string.Join(", ", tracks.Select(t => t.AgeLabel))} }}");
-				parts.Add($"Genders: {{ {string.Join(", ", tracks.Select(t => t.GenderLabel))} }}");
+				parts.Add(UiStrings.Format("FaceSummary_AgesFormat", string.Join(", ", tracks.Select(t => t.AgeLabel))));
+				parts.Add(UiStrings.Format("FaceSummary_GendersFormat", string.Join(", ", tracks.Select(t => t.GenderLabel))));
 			}
 			if (includeRace)
 			{
-				parts.Add($"Races: {{ {string.Join(", ", tracks.Select(t => t.EthnicityLabel))} }}");
+				parts.Add(UiStrings.Format("FaceSummary_RacesFormat", string.Join(", ", tracks.Select(t => t.EthnicityLabel))));
 			}
 
 			return string.Join("; ", parts);

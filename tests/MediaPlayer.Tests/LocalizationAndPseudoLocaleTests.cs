@@ -381,7 +381,15 @@ namespace MediaPlayer.Tests
 			{
 				"src/MediaPlayer/Library/MediaScanner.cs",
 				"src/MediaPlayer/FaceAnalysis/PlaylistFaceScanner.cs",
-				"src/MediaPlayer/FaceAnalysis/FaceOnnxModelManager.cs"
+				"src/MediaPlayer/FaceAnalysis/FaceOnnxModelManager.cs",
+				"src/MediaPlayer/FaceAnalysis/FacialAnalyzer.cs",
+				"src/MediaPlayer/FaceAnalysis/FaceScanMetadata.cs",
+				"src/MediaPlayer/Playlist/PlaylistFiles.cs",
+				"src/MediaPlayer/Playlist/PlaylistDatabase.cs",
+				"src/MediaPlayer/Playlist/PlaylistDatabase.Bookmarks.cs",
+				"src/MediaPlayer/Playlist/PlaylistDatabase.FaceSubjects.cs",
+				"src/MediaPlayer/Playlist/PlaylistColumns.cs",
+				"src/MediaPlayer/Playlist/PlaylistExtendedColumns.cs"
 			};
 			foreach (var rel in extraFiles)
 			{
@@ -406,12 +414,18 @@ namespace MediaPlayer.Tests
 				("msgbox", "MessageBox.Show(this, \"Something failed\", \"Error\");", true),
 				("const_notice", "const string notice = \"Live capture blank notice\";", true),
 				("menu_item", "var item = new ToolStripMenuItem(\"Open\");", true),
-				("scan_progress", "progress?.Report(new ScanProgress(ScanStatus.Probing, 1, 2, 0, \"Probing media\", path));", false)
+				("scan_progress", "progress?.Report(new ScanProgress(ScanStatus.Probing, 1, 2, 0, \"Probing media\", path));", false),
+				("face_summary_return", "internal static string BuildSummaryLine(int c)\n{\n\treturn \"No faces detected\";\n}", false),
+				("face_summary_part", "internal static string BuildSummaryLine(int c)\n{\n\tparts.Add($\"Ages: {{ {vals} }}\");\n}", false),
+				("face_meta_return", "public static string GetSubjectsDisplay(VideoFileInfo f)\n{\n\treturn \"0 subjects\";\n}", false),
+				("playlist_throw", "throw new FileNotFoundException(\"Playlist file not found.\", filePath);", false),
+				("playlist_size_throw", "throw new InvalidDataException($\"The playlist is {mb} MB; too large.\");", false)
 			};
 
 			foreach (var (name, snippet, scanAll) in planted)
 			{
-				var hits = UiLiteralStringGuard.FindViolations(snippet, $"{name}.cs", scanAll);
+				var targetName = name.StartsWith("playlist_", StringComparison.Ordinal) ? "src/MediaPlayer/Playlist/PlaylistFiles.cs" : $"{name}.cs";
+				var hits = UiLiteralStringGuard.FindViolations(snippet, targetName, scanAll);
 				Assert.True(hits.Count > 0, $"Expected guard to reject planted literal '{name}': {snippet}");
 			}
 
@@ -482,12 +496,87 @@ namespace MediaPlayer.Tests
 				try { Directory.Delete(tempDir, recursive: true); } catch { }
 			}
 		}
+
+		[Fact]
+		public void FaceScanMetadata_StoresCanonicalEnglishAndTranslatesOnDisplay()
+		{
+			var repoRoot = FindRepoRoot();
+			var resxPath = Path.Combine(repoRoot, "src", "MediaPlayer", "Resources", "Strings.resx");
+			var neutral = LoadResxEntries(resxPath);
+
+			var info = new VideoFileInfo
+			{
+				FilePath = @"C:\media\demo.mp4",
+				Filename = "demo.mp4",
+				Metadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+			};
+			var subject = new ClassifiedFaceSubject
+			{
+				SubjectId = 1,
+				DisplayName = "Subject 1",
+				AppearanceCount = 5,
+				FirstSeenMs = 1_000,
+				LastSeenMs = 9_000,
+				EstimatedAge = 32,
+				AgeMin = 28,
+				AgeMax = 36,
+				AgeBucket = "28-36",
+				AgeConfidence = 0.85f,
+				AgeUncertain = false,
+				Gender = "Female",
+				GenderConfidence = 0.90f,
+				GenderUncertain = true,
+				Race = "East Asian",
+				RaceConfidence = 0.40f,
+				RaceUncertain = true
+			};
+			var result = new VideoFaceScanResult
+			{
+				Subjects = new[] { subject },
+				SampledFrameCount = 10,
+				CoverageSummary = "10 frames"
+			};
+
+			using var resOverride = UiStrings.OverrideResolverForTests(key =>
+				neutral.TryGetValue(key, out var val) ? PseudoLocalizer.Transform(val) : key);
+
+			FaceScanMetadata.ApplyScanResult(info.Metadata, "hash1", new FaceScanOptions(true, true), result);
+
+			// Stored tag and DB persistence summary stay canonical English.
+			var storedSummary = info.Metadata[FaceScanMetadata.SubjectsSummaryKey];
+			Assert.Contains("Age 28-36 [85%]", storedSummary, StringComparison.Ordinal);
+			Assert.Contains("Gender uncertain [90%]", storedSummary, StringComparison.Ordinal);
+			Assert.Contains("Race uncertain [40%]", storedSummary, StringComparison.Ordinal);
+			Assert.Contains("1 subject:", FaceScanMetadata.GetCanonicalSubjectsDisplay(info), StringComparison.Ordinal);
+
+			// UI display translates stored canonical summary on display without mutating metadata.
+			var displayed = FaceScanMetadata.GetSubjectsDisplay(info);
+			Assert.True(IsPseudoLocalized(displayed), $"Expected pseudo-localized face summary display, got: '{displayed}'");
+			Assert.DoesNotContain("1 subject:", displayed, StringComparison.Ordinal);
+			Assert.DoesNotContain("Age 28-36", displayed, StringComparison.Ordinal);
+			Assert.DoesNotContain("Gender uncertain", displayed, StringComparison.Ordinal);
+			Assert.DoesNotContain("Race uncertain", displayed, StringComparison.Ordinal);
+			Assert.Equal(storedSummary, info.Metadata[FaceScanMetadata.SubjectsSummaryKey]);
+
+			// PlaylistFiles errors also pseudo-localize.
+			var missingEx = Assert.Throws<FileNotFoundException>(() => PlaylistFiles.LoadWithReport(Path.Combine(Path.GetTempPath(), $"missing_{Guid.NewGuid():N}.m3u")));
+			Assert.True(IsPseudoLocalized(missingEx.Message), $"Expected pseudo-localized PlaylistFiles error, got: '{missingEx.Message}'");
+			Assert.DoesNotContain("Playlist file not found", missingEx.Message, StringComparison.Ordinal);
+		}
 	}
 
 	internal static class UiLiteralStringGuard
 	{
 		private static readonly Regex s_sinkRegex = new(
 			@"\b(?:SetStatus|RaiseAutomationNotification|RevertFaceAnalysisEnabled|EnsureFaceAnalysisConsent|SetToolTip)\s*\(|MessageBox\.Show\s*\(|new\s+(?:BackgroundWorkProgress|ToolStripMenuItem|ToolStripStatusLabel|ToolStripButton|ToolStripLabel|ScanProgress|PlaylistFaceScanProgress)\s*\(|progressCallback\?\.Invoke\s*\(|\.(?:Text|AccessibleName|AccessibleDescription|ToolTipText|PlaceholderText|HeaderText|Description|Title|Caption|Heading|Footnote)\s*=|\b(?:Text|AccessibleName|AccessibleDescription|ToolTipText|PlaceholderText|HeaderText|Description|Title|Caption|Heading|Footnote)\s*=",
+			RegexOptions.Compiled);
+
+		private static readonly Regex s_userExceptionThrowRegex = new(
+			@"throw\s+new\s+(?:FileNotFoundException|InvalidDataException|NotSupportedException)\s*\(",
+			RegexOptions.Compiled);
+
+		private static readonly Regex s_displayMethodHeaderRegex = new(
+			@"\b(?:BuildSummaryLine|GetSubjectsDisplay|LocalizeStoredSummaryText)\s*\(",
 			RegexOptions.Compiled);
 
 		private static readonly Regex s_ignoreLineRegex = new(
@@ -520,9 +609,32 @@ namespace MediaPlayer.Tests
 			var lines = scrubbed.Split('\n');
 			var violations = new List<string>();
 
+			var inDisplayMethod = false;
+			var displayMethodDepth = 0;
+			var isPlaylistFiles = fileName.Replace('\\', '/').EndsWith("Playlist/PlaylistFiles.cs", StringComparison.OrdinalIgnoreCase);
+
 			for (int idx = 0; idx < lines.Length; idx++)
 			{
 				var rawLine = lines[idx];
+				if (!inDisplayMethod && s_displayMethodHeaderRegex.IsMatch(rawLine))
+				{
+					inDisplayMethod = true;
+					displayMethodDepth = 0;
+				}
+				var checkDisplayBodyLine = inDisplayMethod && Regex.IsMatch(rawLine, @"\breturn\b|\bparts\.Add\s*\(|\battrs\.Add\s*\(|\?");
+				if (inDisplayMethod)
+				{
+					foreach (char ch in rawLine)
+					{
+						if (ch == '{') displayMethodDepth++;
+						else if (ch == '}') displayMethodDepth--;
+					}
+					if (displayMethodDepth <= 0 && rawLine.Contains('}', StringComparison.Ordinal))
+					{
+						inDisplayMethod = false;
+					}
+				}
+
 				if (!rawLine.Contains('"', StringComparison.Ordinal)) continue;
 
 				var sanitized = s_uiStringsTernaryRegex.Replace(rawLine, string.Empty);
@@ -530,7 +642,8 @@ namespace MediaPlayer.Tests
 				sanitized = s_trailingContextRegex.Replace(sanitized, ");");
 				if (!sanitized.Contains('"', StringComparison.Ordinal)) continue;
 
-				bool isSink = s_sinkRegex.IsMatch(rawLine);
+				bool isThrowSink = isPlaylistFiles && s_userExceptionThrowRegex.IsMatch(rawLine);
+				bool isSink = s_sinkRegex.IsMatch(rawLine) || isThrowSink || checkDisplayBodyLine;
 				if (!isSink)
 				{
 					if (!scanAllFormMultiWord) continue;

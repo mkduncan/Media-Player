@@ -71,11 +71,11 @@ namespace MediaPlayer
 		public static PlaylistLoadResult LoadWithReport(string filePath)
 		{
 			var info = new FileInfo(filePath);
-			if (!info.Exists) throw new FileNotFoundException("Playlist file not found.", filePath);
+			if (!info.Exists) throw new FileNotFoundException(UiStrings.Get("Playlist_FileNotFound"), filePath);
 			if (info.Length > MaxFileBytes)
 			{
 				throw new InvalidDataException(
-					$"The playlist is {info.Length / (1024 * 1024)} MB; the maximum supported size is {MaxFileBytes / (1024 * 1024)} MB.");
+					UiStrings.Format("Playlist_FileTooLarge", info.Length / (1024 * 1024), MaxFileBytes / (1024 * 1024)));
 			}
 
 			var baseDir = info.DirectoryName ?? string.Empty;
@@ -87,7 +87,7 @@ namespace MediaPlayer
 				".json" => ParseJsonWithReport(DecodeText(bytes), baseDir),
 				_ when LooksLikeM3u(bytes) => ParseM3uWithReport(DecodeText(bytes), baseDir),
 				var ext => throw new NotSupportedException(
-					$"\"{ext}\" is not a supported playlist format. Use M3U, M3U8, XSPF, or JSON.")
+					UiStrings.Format("Playlist_UnsupportedFormat", ext))
 			};
 		}
 
@@ -104,7 +104,7 @@ namespace MediaPlayer
 			if (files.Count > MaxEntries)
 			{
 				throw new InvalidDataException(
-					$"The playlist has {files.Count:N0} entries; the maximum supported count is {MaxEntries:N0}.");
+					UiStrings.Format("Playlist_TooManyEntries", files.Count, MaxEntries));
 			}
 
 			var tempPath = filePath + ".tmp";
@@ -139,7 +139,7 @@ namespace MediaPlayer
 				if (writtenBytes > MaxFileBytes)
 				{
 					throw new InvalidDataException(
-						$"The exported playlist would be {writtenBytes / (1024 * 1024.0):F1} MB, exceeding the {MaxFileBytes / (1024 * 1024)} MB limit.");
+						UiStrings.Format("Playlist_ExportTooLarge", writtenBytes / (1024 * 1024.0), MaxFileBytes / (1024 * 1024)));
 				}
 
 				File.Move(tempPath, filePath, overwrite: true);

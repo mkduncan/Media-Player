@@ -1749,7 +1749,156 @@ function Invoke-PseudoLocaleSession {
         }
         Write-UiaLog "[S5] Couldnt-play pseudo-localized: '$matchedCouldntPlay'"
 
-        Write-UiaLog "S5_PSEUDO_PASS=True EXIT=0 MAIN_UIA=$($s5Audit.Checked) MAIN_PSEUDO=$mainPseudoOk PIC_SOUND_UIA=$($picControls.Count) PIC_SOUND_PSEUDO=$picPseudoOk SHORTCUTS_PSEUDO=$shortcutsPseudoOk SCAN_PROGRESS_PSEUDO_OK=True COULDNT_PLAY_PSEUDO_OK=True CLIPPED=0 OVERLAPPED=0"
+        # Session 5d: Launch pseudo-locale build against an oversized (17 MB) .m3u playlist to verify PlaylistFiles error is pseudo-localized.
+        $s5PlProfile = Join-Path $WorkRoot 's5_pseudo_pl_profile'
+        New-Item -ItemType Directory -Force -Path $s5PlProfile | Out-Null
+        $bigM3u = Join-Path $s5PlProfile 'oversized.m3u'
+        $bigFs = [System.IO.File]::Create($bigM3u)
+        try {
+            $headerBytes = [System.Text.Encoding]::UTF8.GetBytes("#EXTM3U`n")
+            $bigFs.Write($headerBytes, 0, $headerBytes.Length)
+            $bigFs.SetLength(17L * 1024L * 1024L)
+        }
+        finally {
+            $bigFs.Dispose()
+        }
+        [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s5PlProfile, 'Process')
+        $p5Pl = Start-Process -FilePath $resolvedPseudo -ArgumentList "`"$bigM3u`"" -PassThru
+        $SpawnedProcs.Add($p5Pl)
+        $hwndPl = Wait-UntilReady -Proc $p5Pl -ProfileDir $s5PlProfile -TimeoutSeconds 60
+        $plDlgText = ''
+        $plDlgHwnd = [IntPtr]::Zero
+        $plDl = [DateTime]::UtcNow.AddSeconds(20)
+        while ([DateTime]::UtcNow -lt $plDl) {
+            if ($p5Pl.HasExited) { break }
+            foreach ($w in [UiaWin32Helper]::GetVisibleWindowsForProcess($p5Pl.Id)) {
+                if ($w.ClassName -eq '#32770') {
+                    $plDlgHwnd = $w.Hwnd
+                    $dlgEl = [System.Windows.Automation.AutomationElement]::FromHandle($w.Hwnd)
+                    $txtCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+                    $parts = New-Object System.Collections.Generic.List[string]
+                    foreach ($tNode in $dlgEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, $txtCond)) {
+                        $tHwnd = [IntPtr]$tNode.Current.NativeWindowHandle
+                        $txtVal = if ($tHwnd -ne [IntPtr]::Zero) { [UiaWin32Helper]::GetControlText($tHwnd).Trim() } else { [string]$tNode.Current.Name }
+                        if (-not [string]::IsNullOrWhiteSpace($txtVal)) { $parts.Add($txtVal) }
+                    }
+                    $plDlgText = ($parts.ToArray() -join ' ')
+                    if (-not [string]::IsNullOrWhiteSpace($plDlgText)) { break }
+                }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($plDlgText)) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ([string]::IsNullOrWhiteSpace($plDlgText)) {
+            throw "[S5] Opening oversized 17 MB .m3u did not display an error dialog within 20s."
+        }
+        if (-not (Test-IsPseudoLocalized $plDlgText) -or $plDlgText.IndexOf('maximum supported size', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            throw "[S5] Playlist-open error dialog was not pseudo-localized: '$plDlgText'."
+        }
+        [void][UiaWin32Helper]::SetForegroundWindow($plDlgHwnd)
+        [UiaWin32Helper]::SendKey(0x0D) # Enter to dismiss OK
+        Start-Sleep -Milliseconds 200
+        Close-Cleanly -Proc $p5Pl -Hwnd $hwndPl
+        Write-UiaLog "[S5] Playlist-open error pseudo-localized: '$plDlgText'"
+
+        # Session 5e: Launch pseudo-locale build with consent accepted, toggle View > Enable Face Detection, and verify live face summary bar text is pseudo-localized.
+        $s5FaceProfile = Join-Path $WorkRoot 's5_pseudo_face_profile'
+        New-Item -ItemType Directory -Force -Path $s5FaceProfile | Out-Null
+        $utf8NoBomFace = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText((Join-Path $s5FaceProfile 'settings.json'), '{"SettingsVersion":"11","FaceAnalysisConsentAccepted":true,"FaceDetectionEnabled":false}', $utf8NoBomFace)
+        [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s5FaceProfile, 'Process')
+        $p5Face = Start-Process -FilePath $resolvedPseudo -PassThru
+        $SpawnedProcs.Add($p5Face)
+        $hwndFace = Wait-UntilReady -Proc $p5Face -ProfileDir $s5FaceProfile -TimeoutSeconds 60
+        $main5Face = [System.Windows.Automation.AutomationElement]::FromHandle($hwndFace)
+        [void][UiaWin32Helper]::SetForegroundWindow($hwndFace)
+        # Open View menu via UIA ExpandCollapsePattern on top-level MenuBar item index 2 (File=0, Playback=1, View=2)
+        # so opening does not depend on English Alt+V mnemonics under qps-ploc.
+        $menuBarCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuBar)
+        $menuBarEl = $main5Face.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $menuBarCond)
+        if (-not $menuBarEl) { throw "[S5] Could not find MenuBar for face summary pseudo-locale check." }
+        $miCondTop = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
+        $topMenus = $menuBarEl.FindAll([System.Windows.Automation.TreeScope]::Children, $miCondTop)
+        if ($topMenus.Count -lt 3) { throw "[S5] Expected at least 3 top-level MenuBar items, got $($topMenus.Count)." }
+        $viewTop = $topMenus[2]
+        $viewExpObj = $null
+        if ($viewTop.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$viewExpObj)) {
+            ([System.Windows.Automation.ExpandCollapsePattern]$viewExpObj).Expand()
+        }
+        else {
+            [UiaWin32Helper]::SendAltKey(0x56)
+        }
+        $viewPopup = $null
+        $vpDl = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $vpDl) {
+            $miCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
+            foreach ($w in [UiaWin32Helper]::GetVisibleWindowsForProcess($p5Face.Id)) {
+                if ($w.Hwnd -eq $hwndFace -or $w.ClassName -eq '#32770') { continue }
+                try {
+                    $popEl = [System.Windows.Automation.AutomationElement]::FromHandle($w.Hwnd)
+                    $items = $popEl.FindAll([System.Windows.Automation.TreeScope]::Children, $miCond)
+                    if ($items.Count -gt 0) {
+                        $viewPopup = $items
+                        break
+                    }
+                }
+                catch { }
+            }
+            if ($viewPopup) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $viewPopup) { throw "[S5] View menu did not open for face summary pseudo-locale check." }
+        $pseudoEnablePrefix = "[$([char]0x00C9)$([char]0x00F1)$([char]0x00E1)$([char]0x0062)$([char]0x0142)$([char]0x00E9) "
+        $exactEnableEl = $null
+        foreach ($mi in $viewPopup) {
+            $miName = [string]$mi.Current.Name
+            if ($miName.IndexOf('Enable Face Detection', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "[S5] View menu item contained raw English text: '$miName'."
+            }
+            if ($miName.StartsWith($pseudoEnablePrefix, [System.StringComparison]::Ordinal)) {
+                $exactEnableEl = $mi
+                break
+            }
+        }
+        if (-not $exactEnableEl) {
+            $seenNames = ($viewPopup | ForEach-Object { [string]$_.Current.Name }) -join ' || '
+            throw "[S5] Could not locate pseudo-localized 'Enable Face Detection' item in View menu: [$seenNames]"
+        }
+        ($exactEnableEl.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+        $faceSummaryText = ''
+        $fsDl = [DateTime]::UtcNow.AddSeconds(8)
+        $txtCondF = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+        $faceSummaryAccPrefix = "[F$([char]0x00E1)$([char]0x00E7)$([char]0x00E9) $([char]0x0111)$([char]0x00E9)$([char]0x0163)$([char]0x00E9)$([char]0x00E7)$([char]0x0163)$([char]0x00ED)$([char]0x00F3)$([char]0x00F1)"
+        while ([DateTime]::UtcNow -lt $fsDl) {
+            foreach ($node in $main5Face.FindAll([System.Windows.Automation.TreeScope]::Descendants, $txtCondF)) {
+                $nodeName = [string]$node.Current.Name
+                if ($nodeName -eq 'Face detection summary') {
+                    throw "[S5] Face detection summary AccessibleName was raw English!"
+                }
+                if ($nodeName.StartsWith($faceSummaryAccPrefix, [System.StringComparison]::Ordinal)) {
+                    $nh = [IntPtr]$node.Current.NativeWindowHandle
+                    if ($nh -ne [IntPtr]::Zero) {
+                        $cand = [UiaWin32Helper]::GetControlText($nh).Trim()
+                        if (-not [string]::IsNullOrWhiteSpace($cand)) {
+                            $faceSummaryText = $cand
+                            break
+                        }
+                    }
+                }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($faceSummaryText)) { break }
+            Start-Sleep -Milliseconds 150
+        }
+        Close-Cleanly -Proc $p5Face -Hwnd $hwndFace
+        if ([string]::IsNullOrWhiteSpace($faceSummaryText)) {
+            throw "[S5] Could not read visible pseudo-localized face detection summary label after enabling Face Detection."
+        }
+        if (-not (Test-IsPseudoLocalized $faceSummaryText) -or $faceSummaryText.IndexOf('No faces detected', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            throw "[S5] Live face summary text was not pseudo-localized: '$faceSummaryText'."
+        }
+        Write-UiaLog "[S5] Face summary pseudo-localized: '$faceSummaryText'"
+
+        Write-UiaLog "S5_PSEUDO_PASS=True EXIT=0 MAIN_UIA=$($s5Audit.Checked) MAIN_PSEUDO=$mainPseudoOk PIC_SOUND_UIA=$($picControls.Count) PIC_SOUND_PSEUDO=$picPseudoOk SHORTCUTS_PSEUDO=$shortcutsPseudoOk SCAN_PROGRESS_PSEUDO_OK=True COULDNT_PLAY_PSEUDO_OK=True PLAYLIST_OPEN_ERR_PSEUDO_OK=True FACE_SUMMARY_PSEUDO_OK=True CLIPPED=0 OVERLAPPED=0"
     }
     finally {
         [Environment]::SetEnvironmentVariable('MEDIAPLAYER_UI_CULTURE', $prevCultureEnv, 'Process')
