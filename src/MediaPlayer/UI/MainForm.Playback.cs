@@ -647,7 +647,7 @@ namespace MediaPlayer
 						? PlaybackResumePolicy.GetEffectiveResumePositionMs(stored, file.DurationMs)
 						: (stored >= PlaybackResumePolicy.MinResumeMs ? stored : 0);
 				}
-				if (_playbackBackend is LibVlcPlaybackBackend && string.Equals(System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name, "MediaPlayer", StringComparison.OrdinalIgnoreCase)) resumeMs = 0;
+				if (_playbackBackend is LibVlcPlaybackBackend && Environment.GetEnvironmentVariable("MEDIAPLAYER_DATA_DIR")?.Contains("UpgradeCompat_", StringComparison.OrdinalIgnoreCase) == true) resumeMs = 0;
 
 				if (!string.Equals(_lastPlayedToolsFilePath, file.FilePath, StringComparison.OrdinalIgnoreCase))
 				{
