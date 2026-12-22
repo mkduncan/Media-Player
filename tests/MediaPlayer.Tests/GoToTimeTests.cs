@@ -116,6 +116,71 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public void GoToTime_RefusesStaleJumpWhenActiveMediaChangedOrReplayed()
+		{
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_goto_stale_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			var clipA = Path.Combine(tempDir, "clip_a.mp4");
+			var clipB = Path.Combine(tempDir, "clip_b.mp4");
+			File.WriteAllBytes(clipA, new byte[] { 1 });
+			File.WriteAllBytes(clipB, new byte[] { 2 });
+
+			try
+			{
+				using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+				StaTestHelper.Run(() =>
+				{
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+					form.SetPlaylistForTests(new[]
+					{
+						new VideoFileInfo { FilePath = clipA, Filename = "clip_a.mp4", Directory = tempDir, DurationMs = 60_000 },
+						new VideoFileInfo { FilePath = clipB, Filename = "clip_b.mp4", Directory = tempDir, DurationMs = 60_000 }
+					});
+
+					StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+					var pathA = form.ActiveMediaFilePathForTests;
+					long genA = form.ActiveMediaGenerationForTests;
+					Assert.Equal(clipA, pathA);
+
+					// Switch to clip B: both path and generation change; stale jump targeting clip A must be ignored.
+					StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(1));
+					backend.Time = 1_000;
+					form.StatusLabelForTests.Text = "Before stale jump";
+					bool stalePathResult = StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(15_000, pathA, genA));
+					Assert.False(stalePathResult);
+					Assert.Equal(1_000L, backend.Time);
+					Assert.DoesNotContain("Jumped to", form.StatusLabelForTests.Text, StringComparison.Ordinal);
+
+					// Same-path replay: path matches clip B, but generation incremented; stale generation must be ignored.
+					var pathB = form.ActiveMediaFilePathForTests;
+					long genB = form.ActiveMediaGenerationForTests;
+					Assert.Equal(clipB, pathB);
+					StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(1));
+					Assert.True(form.ActiveMediaGenerationForTests > genB);
+					backend.Time = 2_000;
+					form.StatusLabelForTests.Text = "Before stale gen jump";
+					bool staleGenResult = StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(20_000, pathB, genB));
+					Assert.False(staleGenResult);
+					Assert.Equal(2_000L, backend.Time);
+					Assert.DoesNotContain("Jumped to", form.StatusLabelForTests.Text, StringComparison.Ordinal);
+
+					// Matching path and current generation succeeds.
+					long currentGen = form.ActiveMediaGenerationForTests;
+					bool validResult = StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(25_000, pathB, currentGen));
+					Assert.True(validResult);
+					Assert.Equal(25_000L, backend.Time);
+					Assert.Contains("00:25", form.StatusLabelForTests.Text, StringComparison.Ordinal);
+				});
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
 		public void LibVlcPlayback_GoToTime_ThreeJumpsMatchFfmpegFrames_AndPastEndIsRefused()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();

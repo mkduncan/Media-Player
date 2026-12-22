@@ -86,6 +86,7 @@ namespace MediaPlayer
 		private PictureAdjustments _pictureAdjustments = new();
 		private EqualizerSettings _equalizerSettings = new();
 		private string? _activeMediaFilePath;
+		private long _activeMediaGeneration;
 		private long _lastKnownPositionMs;
 		private long _lastKnownDurationMs;
 		private long _pendingResumePositionMs;

@@ -685,6 +685,7 @@ namespace MediaPlayer
 				}
 
 				_activeMediaFilePath = file.FilePath;
+				_activeMediaGeneration++;
 				_activeMediaFingerprint = contentFingerprint;
 				_activeMediaLegacyFingerprint = legacyFingerprint;
 				_attachedSidecarSubtitlePaths.Clear();
@@ -810,6 +811,7 @@ namespace MediaPlayer
 			long backendLength = hadMedia ? GetPlaybackLengthMs() : 0;
 			long outgoingDur = backendLength > 0 ? backendLength : _lastKnownDurationMs;
 			_activeMediaFilePath = null;
+			_activeMediaGeneration++;
 			_activeMediaFingerprint = null;
 			_activeMediaLegacyFingerprint = null;
 			_lastKnownPositionMs = 0;
@@ -1935,14 +1937,22 @@ namespace MediaPlayer
 				SetStatus(UiStrings.Get("Status_CannotSeekMedia"));
 				return;
 			}
+			var expectedMediaPath = _activeMediaFilePath;
+			long expectedGeneration = _activeMediaGeneration;
 			long currentMs = Math.Max(0L, ReportedPlaybackTimeMsForTests);
 			long durationMs = backend.Length > 0 ? backend.Length : _lastKnownDurationMs;
 			var targetMs = GoToTimeForm.PromptTargetTimeMs(this, currentMs, durationMs, _themeColors);
 			if (targetMs.HasValue)
 			{
-				await GoToTimeMsAsync(targetMs.Value).ConfigureAwait(true);
+				await GoToTimeMsAsync(targetMs.Value, expectedMediaPath, expectedGeneration).ConfigureAwait(true);
 			}
 		}
+
+		internal long ActiveMediaGenerationForTests => _activeMediaGeneration;
+		internal string? ActiveMediaFilePathForTests => _activeMediaFilePath;
+
+		internal Task<bool> GoToTimeMsForTestsAsync(long targetMs, string? expectedMediaPath, long expectedMediaGeneration) =>
+			GoToTimeMsAsync(targetMs, expectedMediaPath, expectedMediaGeneration);
 
 		internal Task<bool> GoToTimeForTestsAsync(string input)
 		{
@@ -1957,6 +1967,8 @@ namespace MediaPlayer
 				SetStatus(UiStrings.Get("Status_CannotSeekMedia"));
 				return Task.FromResult(false);
 			}
+			var expectedMediaPath = _activeMediaFilePath;
+			long expectedGeneration = _activeMediaGeneration;
 			long durationMs = backend.Length > 0 ? backend.Length : _lastKnownDurationMs;
 			if (!GoToTimeHelper.TryValidateTargetTime(input, durationMs, out var targetMs, out var errorKey))
 			{
@@ -1966,10 +1978,10 @@ namespace MediaPlayer
 				SetStatus(message);
 				return Task.FromResult(false);
 			}
-			return GoToTimeMsAsync(targetMs);
+			return GoToTimeMsAsync(targetMs, expectedMediaPath, expectedGeneration);
 		}
 
-		private async Task<bool> GoToTimeMsAsync(long targetMs)
+		private async Task<bool> GoToTimeMsAsync(long targetMs, string? expectedMediaPath = null, long? expectedMediaGeneration = null)
 		{
 			bool jumped = false;
 			await RunPlaybackActionAsync(async () =>
@@ -1978,6 +1990,15 @@ namespace MediaPlayer
 				if (backend == null || !backend.HasMedia)
 				{
 					SetStatus(UiStrings.Get("Status_OpenVideoBeforeGoToTime"));
+					return;
+				}
+				if (expectedMediaGeneration.HasValue && _activeMediaGeneration != expectedMediaGeneration.Value)
+				{
+					return;
+				}
+				if (!string.IsNullOrEmpty(expectedMediaPath) &&
+					!string.Equals(_activeMediaFilePath, expectedMediaPath, StringComparison.OrdinalIgnoreCase))
+				{
 					return;
 				}
 				if (!backend.IsSeekable)
@@ -2219,6 +2240,7 @@ namespace MediaPlayer
 						_lastKnownPositionMs = 0;
 						await SavePlaybackPositionAsync(endedPath, 0, endedDur).ConfigureAwait(true);
 						_activeMediaFilePath = null;
+						_activeMediaGeneration++;
 					}
 
 					if (currentLoopMode == LoopMode.One)
