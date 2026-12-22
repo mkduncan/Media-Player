@@ -622,6 +622,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-22 | `044ad11` | CodeQL (PR #111, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51127473514 | 1/1 | `0` open alerts |
 | 2026-12-22 | `5880a0a` | CI (`main`, PR #111 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51132646190 | 3/3 | `719/719` passed (`0` skipped); `UNDO_PLAYLIST_UIA_OK=True ITEMS=1000 REMOVED=500 RESTORED=1000 SELECTION_RESTORED=500 BOOKMARKS_INTACT=4`; `ALL_UIA_CHECKS_PASSED=True`; `UPGRADE_COMPAT_ALL_PASSED=True`; `RESCAN_5000_PASS=True` (`922.6 ms` vs `4104.5 ms`, ratio `0.225`) |
 | 2026-12-22 | `5880a0a` | CodeQL (`main`, PR #111 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51132646472 | 1/1 | `0` open alerts |
+| 2026-12-22 | `a9a4afe` | CI (PR #112, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51141016560 | 0/3 | Failed `723/725` (`0` skipped) on 2 post-open corruption tests (`PlaybackBackendAndConformanceTests.cs:727`, `DatabaseAndMutationReviewTests.cs:1191`) after raw DDL pushed `sqlite_master` past page 1 (`4096` bytes) |
+| 2026-12-22 | `a9a4afe` | CodeQL (PR #112, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51141009645 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 

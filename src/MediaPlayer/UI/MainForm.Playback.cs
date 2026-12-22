@@ -722,6 +722,7 @@ namespace MediaPlayer
 					: null;
 				backend.SubtitleDelayUs = _subtitleDelayMs * 1000L;
 				backend.AudioDelayUs = _audioDelayMs * 1000L;
+				TryApplyPendingTrackPreferences();
 				TryAttachPendingSidecarSubtitles();
 				TryApplyPendingTrackPreferences();
 				_lastKnownPositionMs = resumeMs;
@@ -767,12 +768,13 @@ namespace MediaPlayer
 				_playbackBackend?.ApplyPictureAdjustments(_pictureAdjustments);
 			}
 			ApplyVideoScaling();
-			TryAttachPendingSidecarSubtitles();
 			if (_playbackBackend != null)
 			{
 				_playbackBackend.SubtitleDelayUs = _subtitleDelayMs * 1000L;
 				_playbackBackend.AudioDelayUs = _audioDelayMs * 1000L;
 			}
+			TryApplyPendingTrackPreferences();
+			TryAttachPendingSidecarSubtitles();
 			TryApplyPendingTrackPreferences();
 			TryApplyPendingResumePosition();
 			SyncChaptersMenuVisibility();
@@ -867,9 +869,11 @@ namespace MediaPlayer
 		}
 
 		private bool ShouldSuppressSidecarAutoSelect() =>
-			_pendingTrackPref != null &&
-			_pendingTrackPrefGeneration == _activeMediaGeneration &&
-			(_pendingSubtitleTrackRestore || _pendingExternalSubtitleRestore);
+			(_pendingTrackPref != null &&
+			 _pendingTrackPrefGeneration == _activeMediaGeneration &&
+			 (_pendingSubtitleTrackRestore || _pendingExternalSubtitleRestore)) ||
+			(_activeTrackPreference != null &&
+			 (_activeTrackPreference.HasSubtitleTrackPreference || _activeTrackPreference.HasExternalSubtitlePreference));
 
 		private void TryApplyPendingTrackPreferences()
 		{
@@ -931,7 +935,26 @@ namespace MediaPlayer
 				}
 				else if (_attachedSidecarSubtitlePaths.Contains(validExt))
 				{
-					_pendingExternalSubtitleRestore = false;
+					var subTracks = backend.GetSubtitleTracks();
+					int? targetExtId = MediaTrackSelectionHelper.ResolveTrackId(
+						subTracks, savedId: null, savedIndex: null, savedName: System.IO.Path.GetFileName(validExt));
+					if (targetExtId.HasValue && targetExtId.Value >= 0)
+					{
+						if (backend.SubtitleTrackId != targetExtId.Value)
+						{
+							backend.SubtitleTrackId = targetExtId.Value;
+							backend.SubtitleDelayUs = _subtitleDelayMs * 1000L;
+						}
+						if (backend.SubtitleTrackId == targetExtId.Value || ++_pendingSubtitleApplyAttempts >= 40)
+						{
+							_pendingExternalSubtitleRestore = false;
+							_pendingSubtitleTrackRestore = false;
+						}
+					}
+					else if (backend.IsPlaying && ++_pendingSubtitleApplyAttempts >= 40)
+					{
+						_pendingExternalSubtitleRestore = false;
+					}
 				}
 				else if (backend.AddSubtitleFile(validExt, select: true))
 				{

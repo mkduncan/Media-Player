@@ -420,7 +420,7 @@ namespace MediaPlayer.Tests
 					}
 				});
 
-				// Session 3: reopen -> external subtitle is reattached & selected; then reset delays and Clean Cache.
+				// Session 3: reopen -> external subtitle is reattached & selected; then explicitly load matching sidecar movie.srt.
 				StaTestHelper.Run(() =>
 				{
 					using var db = new PlaylistDatabase(Path.Combine(dataDir, "playlist.db"));
@@ -437,6 +437,38 @@ namespace MediaPlayer.Tests
 						});
 						StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
 						Assert.Contains(externalSrt, backend.AddedSubtitleFiles, StringComparer.OrdinalIgnoreCase);
+						var extTrack = Assert.Single(backend.SubtitleTracks, t => string.Equals(t.Name, Path.GetFileName(externalSrt), StringComparison.OrdinalIgnoreCase));
+						Assert.Equal(extTrack.Id, backend.SubtitleTrackId);
+
+						// Explicitly load sidecarSrt (matches auto-sidecar discovery) to verify reopen selects it.
+						Assert.True(form.LoadExternalSubtitleForTests(sidecarSrt));
+					}
+					finally
+					{
+						if (!form.IsDisposed) form.Close();
+						Application.DoEvents();
+					}
+				});
+
+				// Session 4: reopen -> matching sidecar movie.srt is actively selected; then switch to embedded, reset delays, Clean Cache.
+				StaTestHelper.Run(() =>
+				{
+					using var db = new PlaylistDatabase(Path.Combine(dataDir, "playlist.db"));
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+					form.AttachPlaylistDatabaseForTests(db);
+					form.Show();
+					try
+					{
+						form.SetPlaylistForTests(new[]
+						{
+							new VideoFileInfo { FilePath = clip, Filename = "movie.mkv", Directory = dir, DurationMs = 120_000 }
+						});
+						StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+						Assert.Contains(sidecarSrt, backend.AddedSubtitleFiles, StringComparer.OrdinalIgnoreCase);
+						var sidecarTrack = Assert.Single(backend.SubtitleTracks, t => string.Equals(t.Name, Path.GetFileName(sidecarSrt), StringComparison.OrdinalIgnoreCase));
+						Assert.Equal(sidecarTrack.Id, backend.SubtitleTrackId);
 
 						// Switching to embedded subtitle clears external subtitle path.
 						form.SelectSubtitleTrack(3);
