@@ -618,6 +618,10 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-22 | `88591d8` | CodeQL (PR #111, attempt 6) | https://github.com/mkduncan/Media-Player/actions/runs/51118970492 | 1/1 | `0` open alerts |
 | 2026-12-22 | `31eced0` | CI (PR #111, attempt 7) | https://github.com/mkduncan/Media-Player/actions/runs/51123991986 | 2/3 | Session 4d passed 1000-item load, 500-item `Delete` (`20.2s`), `Ctrl+Z` restore (`1.8s`, all 1000 items & 500-item selection), and all 4 SQLite bookmarks; filter poll timed out at `10s` while `Items.Clear()` disconnected 1,000 UIA providers |
 | 2026-12-22 | `31eced0` | CodeQL (PR #111, attempt 7) | https://github.com/mkduncan/Media-Player/actions/runs/51123992135 | 1/1 | `0` open alerts |
+| 2026-12-22 | `044ad11` | CI (PR #111, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51127473492 | 3/3 | `719/719` passed (`0` skipped); `UNDO_PLAYLIST_UIA_OK=True ITEMS=1000 REMOVED=500 RESTORED=1000 SELECTION_RESTORED=500 BOOKMARKS_INTACT=4`; `44/44` pseudo-localized shortcuts; `ALL_UIA_CHECKS_PASSED=True`; `UPGRADE_COMPAT_ALL_PASSED=True`; `RESCAN_5000_PASS=True` (`1169.1 ms` vs `5574.8 ms`, ratio `0.210`) |
+| 2026-12-22 | `044ad11` | CodeQL (PR #111, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51127473514 | 1/1 | `0` open alerts |
+| 2026-12-22 | `5880a0a` | CI (`main`, PR #111 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51132646190 | 3/3 | `719/719` passed (`0` skipped); `UNDO_PLAYLIST_UIA_OK=True ITEMS=1000 REMOVED=500 RESTORED=1000 SELECTION_RESTORED=500 BOOKMARKS_INTACT=4`; `ALL_UIA_CHECKS_PASSED=True`; `UPGRADE_COMPAT_ALL_PASSED=True`; `RESCAN_5000_PASS=True` (`922.6 ms` vs `4104.5 ms`, ratio `0.225`) |
+| 2026-12-22 | `5880a0a` | CodeQL (`main`, PR #111 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51132646472 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -737,6 +741,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `proof/item4-planted-literal` | `9e0c0b9` | #108 | Throwaway proof PR planting literal in `BackgroundWorkCoordinator.cs:365` (CI `51048725281` failed `713/714` on `Forms_ContainNoHardcodedUserVisibleLiterals`); closed unmerged to keep `refs/pull/108/head`; remote branch deleted |
 | `chore/item7-records-113` | `f761431` | #109 | Dated `2026-12-22 UTC` corrections on `v1.12.1` release notes & `CHANGELOG.md`, `README.md` test/Stryker counts, dynamic release count + `-RequireTag` in `release.yml`, and `1.13.0` ledger rows; merged to `main` (`01b9001`); remote branch deleted |
 | `chore/release-1.13.0` | `7041d6f` | #110 | `v1.13.0` release prep (`Directory.Build.props`, `README.md`, dated `CHANGELOG.md`, `docs/VERIFICATION.md`); merged to `main` (`7dec5c4`); remote branch deleted; tagged `v1.13.0` (release run `51082655572`) |
+| `feat/playlist-undo` | `044ad11` | #111 | Undo for playlist edits (`Ctrl+Z`, multi-select playlist, `PlaylistUndoHistory`, `DeleteMediaFilesAsync`/`ReplaceAllMediaFilesAsync`, Codex P2 fixed & resolved, Session 4d `UNDO_PLAYLIST_UIA_OK=True`, `44` shortcuts); merged to `main` (`5880a0a`); remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 

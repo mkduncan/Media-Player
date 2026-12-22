@@ -292,8 +292,11 @@ namespace MediaPlayer
 		public const int MinDelayMs = -60_000;
 		public const int MaxDelayMs = 60_000;
 
+		public static int Clamp(int delayMs) =>
+			Math.Clamp(delayMs, MinDelayMs, MaxDelayMs);
+
 		public static int Step(int currentDelayMs, int deltaSteps) =>
-			Math.Clamp(currentDelayMs + deltaSteps * StepMs, MinDelayMs, MaxDelayMs);
+			Clamp(currentDelayMs + deltaSteps * StepMs);
 
 		public static string FormatStatus(int subtitleDelayMs, int audioDelayMs, AbRepeatLoop loop)
 		{

@@ -12,7 +12,7 @@ namespace MediaPlayer
 {
 	public sealed partial class PlaylistDatabase : IDisposable
 	{
-		public const int CurrentSchemaVersion = 8;
+		public const int CurrentSchemaVersion = 9;
 
 		private readonly string _dbPath;
 		private SqliteConnection? _connection;
@@ -197,6 +197,24 @@ namespace MediaPlayer
 					CREATE INDEX IF NOT EXISTS idx_playbackpos_fp ON PlaybackPositions(ContentFingerprint);
 					CREATE INDEX IF NOT EXISTS idx_bookmarks_fp ON Bookmarks(ContentFingerprint);";
 				using (var fpIdxCmd = new SqliteCommand(createFingerprintIndexes, _connection, txn)) fpIdxCmd.ExecuteNonQuery();
+
+				const string createTrackPreferences = @"
+					CREATE TABLE IF NOT EXISTS MediaTrackPreferences (
+						FilePath TEXT PRIMARY KEY,
+						AudioTrackId INTEGER,
+						AudioTrackIndex INTEGER,
+						AudioTrackName TEXT NOT NULL DEFAULT '',
+						SubtitleTrackId INTEGER,
+						SubtitleTrackIndex INTEGER,
+						SubtitleTrackName TEXT NOT NULL DEFAULT '',
+						ExternalSubtitlePath TEXT NOT NULL DEFAULT '',
+						AudioDelayMs INTEGER NOT NULL DEFAULT 0,
+						SubtitleDelayMs INTEGER NOT NULL DEFAULT 0,
+						UpdatedUtc TEXT NOT NULL,
+						ContentFingerprint TEXT NOT NULL DEFAULT ''
+					);
+					CREATE INDEX IF NOT EXISTS idx_trackprefs_fp ON MediaTrackPreferences(ContentFingerprint);";
+				using (var tpCmd = new SqliteCommand(createTrackPreferences, _connection, txn)) tpCmd.ExecuteNonQuery();
 
 				txn.Commit();
 			}

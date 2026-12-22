@@ -27,6 +27,9 @@ namespace MediaPlayer
 		internal Task StepFrameForTestsAsync() => StepFrameAsync();
 		internal Task<string?> SaveStillFrameForTestsAsync() => SaveStillFrameAsync();
 		internal bool LoadExternalSubtitleForTests(string path) => TryLoadExternalSubtitle(path, out _);
+		internal void AdjustSubtitleDelayForTests(int deltaSteps) => AdjustSubtitleDelay(deltaSteps);
+		internal void AdjustAudioDelayForTests(int deltaSteps) => AdjustAudioDelay(deltaSteps);
+		internal void ResetDelaysForTests() => ResetDelays();
 		internal long ReportedPlaybackTimeMsForTests => GetPlaybackTimeMs();
 
 		private string GetEffectiveSnapshotDirectory()
@@ -326,6 +329,10 @@ namespace MediaPlayer
 			}
 			_attachedSidecarSubtitlePaths.Add(normalized);
 			_pendingSidecarSubtitlePaths?.RemoveAll(p => string.Equals(p, normalized, StringComparison.OrdinalIgnoreCase));
+			_pendingSubtitleTrackRestore = false;
+			_pendingExternalSubtitleRestore = false;
+			FinalizePendingTrackPreferencesIfComplete();
+			RecordAndPersistExternalSubtitlePreference(normalized);
 			return true;
 		}
 
@@ -336,7 +343,7 @@ namespace MediaPlayer
 			if (pending == null || pending.Count == 0) return;
 			var backend = _playbackBackend;
 			if (backend == null || !backend.HasMedia) return;
-			bool selectNext = _attachedSidecarSubtitlePaths.Count == 0;
+			bool selectNext = _attachedSidecarSubtitlePaths.Count == 0 && !ShouldSuppressSidecarAutoSelect();
 			List<string>? remaining = null;
 			foreach (var path in pending)
 			{
@@ -362,6 +369,7 @@ namespace MediaPlayer
 			if (_playbackBackend != null && _playbackBackend.HasMedia)
 			{
 				_playbackBackend.SubtitleDelayUs = _subtitleDelayMs * 1000L;
+				RecordAndPersistDelayPreferences();
 			}
 			UpdatePlaybackToolsStatusIndicator();
 			SetStatus(UiStrings.Format("Status_SubtitleDelay", _subtitleDelayMs));
@@ -373,6 +381,7 @@ namespace MediaPlayer
 			if (_playbackBackend != null && _playbackBackend.HasMedia)
 			{
 				_playbackBackend.AudioDelayUs = _audioDelayMs * 1000L;
+				RecordAndPersistDelayPreferences();
 			}
 			UpdatePlaybackToolsStatusIndicator();
 			SetStatus(UiStrings.Format("Status_AudioDelay", _audioDelayMs));
@@ -386,6 +395,7 @@ namespace MediaPlayer
 			{
 				_playbackBackend.SubtitleDelayUs = 0L;
 				_playbackBackend.AudioDelayUs = 0L;
+				RecordAndPersistDelayPreferences();
 			}
 			UpdatePlaybackToolsStatusIndicator();
 			SetStatus(UiStrings.Get("Status_DelaysReset"));

@@ -79,6 +79,15 @@ namespace MediaPlayer
 		private readonly AbRepeatLoop _abRepeatLoop = new();
 		private int _subtitleDelayMs;
 		private int _audioDelayMs;
+		private MediaTrackPreference? _activeTrackPreference;
+		private bool _hasActiveTrackPreferenceChanges;
+		private long _pendingTrackPrefGeneration;
+		private MediaTrackPreference? _pendingTrackPref;
+		private bool _pendingAudioTrackRestore;
+		private bool _pendingSubtitleTrackRestore;
+		private bool _pendingExternalSubtitleRestore;
+		private int _pendingAudioApplyAttempts;
+		private int _pendingSubtitleApplyAttempts;
 		private long _lastAbLoopSeekTick;
 		private List<string>? _pendingSidecarSubtitlePaths;
 		private readonly HashSet<string> _attachedSidecarSubtitlePaths = new(StringComparer.OrdinalIgnoreCase);
@@ -1821,6 +1830,7 @@ namespace MediaPlayer
 		{
 			_isClosing = true;
 			PersistActivePlaybackPositionSync();
+			PersistActiveTrackPreferenceSync();
 			SaveUserSettings();
 			_formCts.Cancel();
 			_backgroundWork?.CancelAll();

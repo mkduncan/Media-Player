@@ -195,6 +195,14 @@ namespace MediaPlayer
 		{
 			if (_playbackBackend == null || !_playbackBackend.HasMedia) return;
 			_playbackBackend.SubtitleTrackId = trackId;
+			if (_subtitleDelayMs != 0)
+			{
+				_playbackBackend.SubtitleDelayUs = _subtitleDelayMs * 1000L;
+			}
+			_pendingSubtitleTrackRestore = false;
+			_pendingExternalSubtitleRestore = false;
+			FinalizePendingTrackPreferencesIfComplete();
+			RecordAndPersistSubtitleTrackPreference(trackId);
 			SetStatus(trackId < 0 ? UiStrings.Get("Status_SubtitlesOff") : UiStrings.Format("Status_SubtitleTrackSelected", trackId));
 		}
 
@@ -231,6 +239,13 @@ namespace MediaPlayer
 		{
 			if (_playbackBackend == null || !_playbackBackend.HasMedia) return;
 			_playbackBackend.AudioTrackId = trackId;
+			if (_audioDelayMs != 0)
+			{
+				_playbackBackend.AudioDelayUs = _audioDelayMs * 1000L;
+			}
+			_pendingAudioTrackRestore = false;
+			FinalizePendingTrackPreferencesIfComplete();
+			RecordAndPersistAudioTrackPreference(trackId);
 			SetStatus(trackId < 0 ? UiStrings.Get("Status_AudioTrackDisabled") : UiStrings.Format("Status_AudioTrackSelected", trackId));
 		}
 
@@ -648,10 +663,20 @@ namespace MediaPlayer
 						: (stored >= PlaybackResumePolicy.MinResumeMs ? stored : 0);
 				}
 
+				MediaTrackPreference? savedTrackPref = _playlistDatabase != null
+					? await _playlistDatabase.GetTrackPreferenceAsync(file.FilePath).ConfigureAwait(true)
+					: null;
+
 				if (!string.Equals(_lastPlayedToolsFilePath, file.FilePath, StringComparison.OrdinalIgnoreCase))
 				{
 					_lastPlayedToolsFilePath = file.FilePath;
 					ResetPerFilePlaybackTools();
+				}
+				if (savedTrackPref != null)
+				{
+					_audioDelayMs = PlaybackDelayPolicy.Clamp(savedTrackPref.AudioDelayMs);
+					_subtitleDelayMs = PlaybackDelayPolicy.Clamp(savedTrackPref.SubtitleDelayMs);
+					UpdatePlaybackToolsStatusIndicator();
 				}
 
 				var options = VlcMediaOptions.GetVideoRotationOptions(_videoRotation).ToList();
@@ -688,6 +713,9 @@ namespace MediaPlayer
 				_activeMediaGeneration++;
 				_activeMediaFingerprint = contentFingerprint;
 				_activeMediaLegacyFingerprint = legacyFingerprint;
+				_activeTrackPreference = savedTrackPref;
+				_hasActiveTrackPreferenceChanges = false;
+				BeginPendingTrackPreferences(savedTrackPref, _activeMediaGeneration);
 				_attachedSidecarSubtitlePaths.Clear();
 				_pendingSidecarSubtitlePaths = _autoLoadSidecarSubtitles
 					? SubtitleFileDiscovery.FindMatchingSidecars(file.FilePath, _extraSubtitleFolders).ToList()
@@ -695,6 +723,7 @@ namespace MediaPlayer
 				backend.SubtitleDelayUs = _subtitleDelayMs * 1000L;
 				backend.AudioDelayUs = _audioDelayMs * 1000L;
 				TryAttachPendingSidecarSubtitles();
+				TryApplyPendingTrackPreferences();
 				_lastKnownPositionMs = resumeMs;
 				_lastKnownDurationMs = file.DurationMs;
 				Interlocked.Exchange(ref _pendingResumePositionMs, resumeMs);
@@ -744,6 +773,7 @@ namespace MediaPlayer
 				_playbackBackend.SubtitleDelayUs = _subtitleDelayMs * 1000L;
 				_playbackBackend.AudioDelayUs = _audioDelayMs * 1000L;
 			}
+			TryApplyPendingTrackPreferences();
 			TryApplyPendingResumePosition();
 			SyncChaptersMenuVisibility();
 		}
@@ -751,6 +781,7 @@ namespace MediaPlayer
 		private void OnBackendLengthResolved()
 		{
 			if (_isStoppingMedia) return;
+			TryApplyPendingTrackPreferences();
 			TryApplyPendingResumePosition();
 			SyncChaptersMenuVisibility();
 			SyncSeekBarBookmarkMarkers();
@@ -790,6 +821,282 @@ namespace MediaPlayer
 			_playlistDatabase.SavePlaybackPositionSync(path, pos, dur, _activeMediaFingerprint);
 		}
 
+		private void PersistActiveTrackPreferenceSync()
+		{
+			if (!_hasActiveTrackPreferenceChanges || _activeTrackPreference == null || _playlistDatabase == null || string.IsNullOrWhiteSpace(_activeMediaFilePath))
+			{
+				return;
+			}
+			_playlistDatabase.SaveTrackPreferenceSync(_activeTrackPreference);
+		}
+
+		private void BeginPendingTrackPreferences(MediaTrackPreference? savedPref, long generation)
+		{
+			ClearPendingTrackPreferences();
+			if (savedPref == null) return;
+			bool hasExt = savedPref.HasExternalSubtitlePreference;
+			bool hasSub = savedPref.HasSubtitleTrackPreference;
+			bool hasAudio = savedPref.HasAudioTrackPreference;
+			if (!hasAudio && !hasSub && !hasExt) return;
+			_pendingTrackPrefGeneration = generation;
+			_pendingTrackPref = savedPref;
+			_pendingAudioTrackRestore = hasAudio;
+			_pendingExternalSubtitleRestore = hasExt;
+			_pendingSubtitleTrackRestore = hasSub && !hasExt;
+			_pendingAudioApplyAttempts = 0;
+			_pendingSubtitleApplyAttempts = 0;
+		}
+
+		private void ClearPendingTrackPreferences()
+		{
+			_pendingTrackPrefGeneration = 0;
+			_pendingTrackPref = null;
+			_pendingAudioTrackRestore = false;
+			_pendingSubtitleTrackRestore = false;
+			_pendingExternalSubtitleRestore = false;
+			_pendingAudioApplyAttempts = 0;
+			_pendingSubtitleApplyAttempts = 0;
+		}
+
+		private void FinalizePendingTrackPreferencesIfComplete()
+		{
+			if (!_pendingAudioTrackRestore && !_pendingSubtitleTrackRestore && !_pendingExternalSubtitleRestore)
+			{
+				_pendingTrackPref = null;
+			}
+		}
+
+		private bool ShouldSuppressSidecarAutoSelect() =>
+			_pendingTrackPref != null &&
+			_pendingTrackPrefGeneration == _activeMediaGeneration &&
+			(_pendingSubtitleTrackRestore || _pendingExternalSubtitleRestore);
+
+		private void TryApplyPendingTrackPreferences()
+		{
+			if (_isStoppingMedia) return;
+			var pref = _pendingTrackPref;
+			if (pref == null || _pendingTrackPrefGeneration != _activeMediaGeneration) return;
+			var backend = _playbackBackend;
+			if (backend == null || !backend.HasMedia) return;
+
+			if (_pendingAudioTrackRestore)
+			{
+				var audioTracks = backend.GetAudioTracks();
+				int? targetAudioId = MediaTrackSelectionHelper.ResolveTrackId(
+					audioTracks, pref.AudioTrackId, pref.AudioTrackIndex, pref.AudioTrackName);
+				bool hasPositiveAudioTracks = audioTracks.Any(t => t.Id >= 0);
+				if (targetAudioId.HasValue && targetAudioId.Value < 0)
+				{
+					if (hasPositiveAudioTracks || (backend.IsPlaying && ++_pendingAudioApplyAttempts >= 8))
+					{
+						backend.AudioTrackId = -1;
+						if (backend.AudioTrackId < 0 || _pendingAudioApplyAttempts >= 40)
+						{
+							_pendingAudioTrackRestore = false;
+						}
+						else
+						{
+							_pendingAudioApplyAttempts++;
+						}
+					}
+				}
+				else if (targetAudioId.HasValue)
+				{
+					if (backend.AudioTrackId != targetAudioId.Value)
+					{
+						backend.AudioTrackId = targetAudioId.Value;
+						backend.AudioDelayUs = _audioDelayMs * 1000L;
+					}
+					if (backend.AudioTrackId == targetAudioId.Value)
+					{
+						_pendingAudioTrackRestore = false;
+					}
+					else if (hasPositiveAudioTracks && ++_pendingAudioApplyAttempts >= 40)
+					{
+						_pendingAudioTrackRestore = false;
+					}
+				}
+				else if (backend.IsPlaying && hasPositiveAudioTracks && ++_pendingAudioApplyAttempts >= 40)
+				{
+					_pendingAudioTrackRestore = false;
+				}
+			}
+
+			if (_pendingExternalSubtitleRestore)
+			{
+				if (!SubtitleFileDiscovery.TryValidateLocalSubtitlePath(pref.ExternalSubtitlePath, out var validExt) ||
+					!System.IO.File.Exists(validExt))
+				{
+					_pendingExternalSubtitleRestore = false;
+				}
+				else if (_attachedSidecarSubtitlePaths.Contains(validExt))
+				{
+					_pendingExternalSubtitleRestore = false;
+				}
+				else if (backend.AddSubtitleFile(validExt, select: true))
+				{
+					_attachedSidecarSubtitlePaths.Add(validExt);
+					_pendingSidecarSubtitlePaths?.RemoveAll(p => string.Equals(p, validExt, StringComparison.OrdinalIgnoreCase));
+					_pendingExternalSubtitleRestore = false;
+					_pendingSubtitleTrackRestore = false;
+					backend.SubtitleDelayUs = _subtitleDelayMs * 1000L;
+				}
+				else if (backend.IsPlaying && ++_pendingSubtitleApplyAttempts >= 40)
+				{
+					_pendingExternalSubtitleRestore = false;
+				}
+			}
+
+			if (_pendingSubtitleTrackRestore && !_pendingExternalSubtitleRestore)
+			{
+				var subTracks = backend.GetSubtitleTracks();
+				int? targetSubId = MediaTrackSelectionHelper.ResolveTrackId(
+					subTracks, pref.SubtitleTrackId, pref.SubtitleTrackIndex, pref.SubtitleTrackName);
+				bool hasPositiveSubTracks = subTracks.Any(t => t.Id >= 0);
+				if (targetSubId.HasValue && targetSubId.Value < 0)
+				{
+					if (hasPositiveSubTracks)
+					{
+						backend.SubtitleTrackId = -1;
+						if (backend.SubtitleTrackId < 0 || ++_pendingSubtitleApplyAttempts >= 40)
+						{
+							_pendingSubtitleTrackRestore = false;
+						}
+					}
+					else if (backend.IsPlaying && ++_pendingSubtitleApplyAttempts >= 8)
+					{
+						backend.SubtitleTrackId = -1;
+						_pendingSubtitleTrackRestore = false;
+					}
+				}
+				else if (targetSubId.HasValue)
+				{
+					if (backend.SubtitleTrackId != targetSubId.Value)
+					{
+						backend.SubtitleTrackId = targetSubId.Value;
+						backend.SubtitleDelayUs = _subtitleDelayMs * 1000L;
+					}
+					if (backend.SubtitleTrackId == targetSubId.Value)
+					{
+						_pendingSubtitleTrackRestore = false;
+					}
+					else if (hasPositiveSubTracks && ++_pendingSubtitleApplyAttempts >= 40)
+					{
+						_pendingSubtitleTrackRestore = false;
+					}
+				}
+				else if (backend.IsPlaying && hasPositiveSubTracks && ++_pendingSubtitleApplyAttempts >= 40)
+				{
+					_pendingSubtitleTrackRestore = false;
+				}
+			}
+
+			FinalizePendingTrackPreferencesIfComplete();
+		}
+
+		private void RecordAndPersistAudioTrackPreference(int trackId)
+		{
+			var backend = _playbackBackend;
+			if (backend == null || string.IsNullOrWhiteSpace(_activeMediaFilePath)) return;
+			var (id, index, name) = MediaTrackSelectionHelper.CaptureTrackSelection(backend.GetAudioTracks(), trackId);
+			UpdateAndPersistTrackPreference(p => p with
+			{
+				AudioTrackId = id,
+				AudioTrackIndex = index,
+				AudioTrackName = name,
+				AudioDelayMs = _audioDelayMs
+			});
+		}
+
+		private void RecordAndPersistSubtitleTrackPreference(int trackId)
+		{
+			var backend = _playbackBackend;
+			if (backend == null || string.IsNullOrWhiteSpace(_activeMediaFilePath)) return;
+			var (id, index, name) = MediaTrackSelectionHelper.CaptureTrackSelection(backend.GetSubtitleTracks(), trackId);
+			UpdateAndPersistTrackPreference(p =>
+			{
+				string extPath = p.ExternalSubtitlePath;
+				if (id < 0 || string.IsNullOrWhiteSpace(extPath) ||
+					!string.Equals(System.IO.Path.GetFileName(extPath), name, StringComparison.OrdinalIgnoreCase))
+				{
+					extPath = string.Empty;
+				}
+				return p with
+				{
+					SubtitleTrackId = id,
+					SubtitleTrackIndex = index,
+					SubtitleTrackName = name,
+					ExternalSubtitlePath = extPath,
+					SubtitleDelayMs = _subtitleDelayMs
+				};
+			});
+		}
+
+		private void RecordAndPersistExternalSubtitlePreference(string normalizedPath)
+		{
+			if (string.IsNullOrWhiteSpace(_activeMediaFilePath)) return;
+			UpdateAndPersistTrackPreference(p => p with
+			{
+				SubtitleTrackId = null,
+				SubtitleTrackIndex = null,
+				SubtitleTrackName = string.Empty,
+				ExternalSubtitlePath = normalizedPath,
+				SubtitleDelayMs = _subtitleDelayMs
+			});
+		}
+
+		private void RecordAndPersistDelayPreferences()
+		{
+			if (string.IsNullOrWhiteSpace(_activeMediaFilePath)) return;
+			UpdateAndPersistTrackPreference(p => p with
+			{
+				AudioDelayMs = _audioDelayMs,
+				SubtitleDelayMs = _subtitleDelayMs
+			});
+		}
+
+		private void UpdateAndPersistTrackPreference(Func<MediaTrackPreference, MediaTrackPreference> mutator)
+		{
+			var path = _activeMediaFilePath;
+			if (string.IsNullOrWhiteSpace(path)) return;
+			var fp = _activeMediaFingerprint ?? string.Empty;
+			var current = _activeTrackPreference ?? new MediaTrackPreference(
+				path,
+				AudioTrackId: null,
+				AudioTrackIndex: null,
+				AudioTrackName: string.Empty,
+				SubtitleTrackId: null,
+				SubtitleTrackIndex: null,
+				SubtitleTrackName: string.Empty,
+				ExternalSubtitlePath: string.Empty,
+				AudioDelayMs: _audioDelayMs,
+				SubtitleDelayMs: _subtitleDelayMs,
+				UpdatedUtc: DateTime.UtcNow.ToString("O"),
+				ContentFingerprint: fp);
+			var updated = mutator(current) with
+			{
+				FilePath = path,
+				UpdatedUtc = DateTime.UtcNow.ToString("O"),
+				ContentFingerprint = !string.IsNullOrEmpty(fp) ? fp : current.ContentFingerprint
+			};
+			_activeTrackPreference = updated;
+			_hasActiveTrackPreferenceChanges = true;
+			_ = SaveTrackPreferenceInBackgroundAsync(updated);
+		}
+
+		private async Task SaveTrackPreferenceInBackgroundAsync(MediaTrackPreference preference)
+		{
+			if (_playlistDatabase == null) return;
+			try
+			{
+				await _playlistDatabase.SaveTrackPreferenceAsync(preference).ConfigureAwait(false);
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Warning, $"Failed to save track preference for {preference.FilePath}: {ex.Message}");
+			}
+		}
+
 		private async Task SavePlaybackPositionAsync(string filePath, long positionMs, long durationMs, string? contentFingerprint = null)
 		{
 			if (_playlistDatabase == null || string.IsNullOrWhiteSpace(filePath)) return;
@@ -806,6 +1113,8 @@ namespace MediaPlayer
 			bool hadMedia = backend.HasMedia;
 			var outgoingPath = _activeMediaFilePath;
 			var outgoingFingerprint = _activeMediaFingerprint;
+			var outgoingTrackPref = _activeTrackPreference;
+			bool outgoingTrackPrefDirty = _hasActiveTrackPreferenceChanges;
 			long backendTime = hadMedia ? backend.Time : -1;
 			long outgoingPos = backendTime > 0 ? backendTime : _lastKnownPositionMs;
 			long backendLength = hadMedia ? GetPlaybackLengthMs() : 0;
@@ -814,6 +1123,9 @@ namespace MediaPlayer
 			_activeMediaGeneration++;
 			_activeMediaFingerprint = null;
 			_activeMediaLegacyFingerprint = null;
+			_activeTrackPreference = null;
+			_hasActiveTrackPreferenceChanges = false;
+			ClearPendingTrackPreferences();
 			_lastKnownPositionMs = 0;
 			_lastKnownDurationMs = 0;
 			Interlocked.Exchange(ref _pendingResumePositionMs, 0);
@@ -827,6 +1139,10 @@ namespace MediaPlayer
 			if (!string.IsNullOrWhiteSpace(outgoingPath) && hadMedia)
 			{
 				await SavePlaybackPositionAsync(outgoingPath, clearSavedPosition ? 0 : outgoingPos, outgoingDur, outgoingFingerprint).ConfigureAwait(true);
+				if (outgoingTrackPrefDirty && outgoingTrackPref != null && _playlistDatabase != null)
+				{
+					await _playlistDatabase.SaveTrackPreferenceAsync(outgoingTrackPref).ConfigureAwait(true);
+				}
 			}
 			if (!hadMedia)
 			{
@@ -1053,6 +1369,7 @@ namespace MediaPlayer
 				}
 				if (_playbackBackend.HasMedia && !string.IsNullOrWhiteSpace(_activeMediaFilePath))
 				{
+					TryApplyPendingTrackPreferences();
 					_lastKnownPositionMs = time;
 					if (length > 0) _lastKnownDurationMs = length;
 					long nowTick = Environment.TickCount64;
