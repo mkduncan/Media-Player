@@ -632,6 +632,12 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-22 | `5ddd7fa` | CodeQL (PR #113, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51158324068 | 1/1 | `0` open alerts |
 | 2026-12-22 | `8cd78b3` | CI (PR #113, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/51160174218 | 2/3 | `Build and test` (`727/727`, `0` skipped) and `Face accuracy floor check` passed; failed only in new Session 4e line 4972 on transient `ElementNotAvailableException` after `Sort Descending` (`SettingsVersion` was also int `11` instead of string `'11'`) |
 | 2026-12-22 | `8cd78b3` | CodeQL (PR #113, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/51160174237 | 1/1 | `0` open alerts |
+| 2026-12-22 | `5d68728` | CI (PR #113, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51167003454 | 3/3 | `727/727` passed (`0` skipped); `PLAY_NEXT_UIA_OK=True QUEUED=2 ORDER_UNCHANGED=True FILTER_UNCHANGED=True`; `45/45` pseudo-localized shortcuts; `ALL_UIA_CHECKS_PASSED=True`; `UPGRADE_COMPAT_ALL_PASSED=True`; `RESCAN_5000_PASS=True` (`1028.7 ms` vs `6187.6 ms`, ratio `0.166`) |
+| 2026-12-22 | `5d68728` | CodeQL (PR #113, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51167003480 | 1/1 | `0` open alerts |
+| 2026-12-22 | `aaac0df` | CI (`main`, PR #113 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51171361285 | 3/3 | `727/727` passed (`0` skipped); `USER_VER=9 SETTINGS_VER=11`; `UNDO_PLAYLIST_UIA_OK=True`; `PLAY_NEXT_UIA_OK=True QUEUED=2 ORDER_UNCHANGED=True FILTER_UNCHANGED=True`; `ALL_UIA_CHECKS_PASSED=True`; `UPGRADE_COMPAT_ALL_PASSED=True`; `RESCAN_5000_PASS=True` (`1060.6 ms` vs `5995.7 ms`, ratio `0.177`) |
+| 2026-12-22 | `aaac0df` | CodeQL (`main`, PR #113 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51171361284 | 1/1 | `0` open alerts |
+| 2026-12-22 | `35c3c65` | CI (PR #114, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51173665815 | 0/3 | Superseded/cancelled on Codex P2 fix push |
+| 2026-12-22 | `35c3c65` | CodeQL (PR #114, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51173665882 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -753,6 +759,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `chore/release-1.13.0` | `7041d6f` | #110 | `v1.13.0` release prep (`Directory.Build.props`, `README.md`, dated `CHANGELOG.md`, `docs/VERIFICATION.md`); merged to `main` (`7dec5c4`); remote branch deleted; tagged `v1.13.0` (release run `51082655572`) |
 | `feat/playlist-undo` | `044ad11` | #111 | Undo for playlist edits (`Ctrl+Z`, multi-select playlist, `PlaylistUndoHistory`, `DeleteMediaFilesAsync`/`ReplaceAllMediaFilesAsync`, Codex P2 fixed & resolved, Session 4d `UNDO_PLAYLIST_UIA_OK=True`, `44` shortcuts); merged to `main` (`5880a0a`); remote branch deleted |
 | `feat/remember-track-preferences` | `31739cd` | #112 | Remember audio/subtitle tracks & delays per file (`playlist.db` `user_version = 9`, `MediaTrackPreferences`, fingerprint reattach, DDL compaction for page-1 `sqlite_master`, Codex P2 fixed & resolved, live LibVLC restart & move test); merged to `main` (`5ffbe5e`); remote branch deleted |
+| `feat/play-next-queue` | `5d68728` | #113 | Play Next FIFO queue (`Q`, context menu, `Playback > Play Next Queue` submenu, retry fallback, pruning on remove/clear/replace/undo, Codex P2s fixed & resolved, Session 4e `PLAY_NEXT_UIA_OK=True`, `45` shortcuts); merged to `main` (`aaac0df`); remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 
