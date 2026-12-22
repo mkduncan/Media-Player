@@ -54,6 +54,8 @@ namespace MediaPlayer
 				new(grpPlayback, "Ctrl+D", UiStrings.Get("Shortcut_AddBookmark")),
 				new(grpPlayback, "Ctrl+G", UiStrings.Get("Shortcut_GoToTime")),
 				new(grpPlayback, "Ctrl+Shift+B", UiStrings.Get("Shortcut_ManageBookmarks")),
+				new(grpPlayback, "Ctrl+Left / Ctrl+Right", UiStrings.Get("Shortcut_BookmarksScrollHoriz")),
+				new(grpPlayback, "Shift+Home / Shift+End", UiStrings.Get("Shortcut_BookmarksScrollEnds")),
 				new(grpPlayback, "F2", UiStrings.Get("Shortcut_NextBookmark")),
 				new(grpPlayback, "Shift+F2", UiStrings.Get("Shortcut_PrevBookmark")),
 				new(grpView, "F  or  F11", UiStrings.Get("Shortcut_Fullscreen")),

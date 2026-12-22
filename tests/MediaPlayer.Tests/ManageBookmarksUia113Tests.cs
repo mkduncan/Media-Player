@@ -265,5 +265,17 @@ namespace MediaPlayer.Tests
 				try { Directory.Delete(tempDir, recursive: true); } catch { }
 			}
 		}
+
+		[Fact]
+		public void MainForm_KeyboardShortcuts_IncludesManageBookmarksHorizontalScrolling()
+		{
+			var shortcuts = MainForm.KeyboardShortcuts;
+			Assert.Contains(shortcuts, s =>
+				string.Equals(s.Keys, "Ctrl+Left / Ctrl+Right", StringComparison.Ordinal) &&
+				string.Equals(s.Action, MediaPlayer.Resources.UiStrings.Get("Shortcut_BookmarksScrollHoriz"), StringComparison.Ordinal));
+			Assert.Contains(shortcuts, s =>
+				string.Equals(s.Keys, "Shift+Home / Shift+End", StringComparison.Ordinal) &&
+				string.Equals(s.Action, MediaPlayer.Resources.UiStrings.Get("Shortcut_BookmarksScrollEnds"), StringComparison.Ordinal));
+		}
 	}
 }
