@@ -520,7 +520,22 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-21 | `1162890` | CodeQL (PR #94, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/50921470564 | 1/1 | `0` open alerts |
 | 2026-12-22 | `704586b` | CI (PR #94, `feat/db-quarantine-recovery`, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/50930833589 | 2/3 | FAILED outside PR #94: all recovery checks passed (`DB_RECOVERY_UIA_OK=True; stats=2\|1\|22529`, `SCAN_ANNOUNCE_UIA_OK=True`, `BOOKMARKS_LIST_UIA_OK=True`, `ALL_UIA_CHECKS_PASSED=True`); failed in `tools/Test-UpgradeCompatibility.ps1` (`[v1.11.0] Old settings mismatch: vol=50`, expected `45` from blind 11x `Ctrl+Down`) |
 | 2026-12-22 | `704586b` | CodeQL (PR #94, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/50930832499 | 1/1 | `0` open alerts |
+| 2026-12-22 | `2acaaa3` | CI (PR #94, attempt 3) | https://github.com/mkduncan/Media-Player/actions/runs/50936385203 | — | Cancelled when superseded by `2e02c40` |
 | 2026-12-22 | `2acaaa3` | CodeQL (PR #94, attempt 3) | https://github.com/mkduncan/Media-Player/actions/runs/50936385207 | 1/1 | `0` open alerts |
+| 2026-12-22 | `2e02c40` | CI (PR #94, attempt 4) | https://github.com/mkduncan/Media-Player/actions/runs/50938752077 | 2/3 | FAILED: `tools/Test-UpgradeCompatibility.ps1:491` threw `Unsupported Pattern.` calling `RangeValuePattern` on WinForms `TrackBar`; `Build and test` (`674/674`, `81.09%`/`68.77%`), `Face accuracy floor check`, and `Clean-profile UIA` (`DB_RECOVERY_UIA_OK=True; stats=2\|1\|22528`, `ALL_UIA_CHECKS_PASSED=True`) passed |
+| 2026-12-22 | `2e02c40` | CodeQL (PR #94, attempt 4) | https://github.com/mkduncan/Media-Player/actions/runs/50938752035 | 1/1 | `0` open alerts |
+| 2026-12-22 | `8efb408` | CI (PR #94, final head) | https://github.com/mkduncan/Media-Player/actions/runs/50945540491 | 3/3 | `674/674` passed (`0` skipped); `81.12%` lines (`17,677/21,789`) / `68.81%` branches (`7,376/10,718`); `DB_RECOVERY_UIA_OK=True; stats=2\|1\|22127`; `SCAN_ANNOUNCE_UIA_OK=True`; `BOOKMARKS_LIST_UIA_OK=True`; `SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=3.40`; `S5_PSEUDO_PASS=True`; `ALL_UIA_CHECKS_PASSED=True`; `UPGRADE_V1100_OK`/`V1110`/`V1120`/`UPGRADE_COMPAT_ALL_PASSED=True` (`ValuePattern`) |
+| 2026-12-22 | `8efb408` | CodeQL (PR #94, final head) | https://github.com/mkduncan/Media-Player/actions/runs/50945540621 | 1/1 | `0` open alerts |
+| 2026-12-22 | `7877c41` | CI (`main`, PR #94 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50950709527 | 3/3 | `674/674` passed (`0` skipped); `81.11%` lines (`17,674/21,789`) / `68.79%` branches (`7,373/10,718`); `DB_RECOVERY_UIA_OK=True; stats=2\|1\|22130`; `UPGRADE_COMPAT_ALL_PASSED=True`; `ALL_UIA_CHECKS_PASSED=True` |
+| 2026-12-22 | `7877c41` | CodeQL (`main`, PR #94 merge) | https://github.com/mkduncan/Media-Player/actions/runs/50950709515 | 1/1 | `0` open alerts |
+| 2026-12-22 | `ca5634f` | CI (PR #96, `fix/compare-like-with-like`, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/50938909774 | 3/3 | `669/669` passed (`0` skipped); `81.02%` lines (`17,454/21,542`) / `68.66%` branches (`7,266/10,582`); `ALL_UIA_CHECKS_PASSED=True`; `UPGRADE_COMPAT_ALL_PASSED=True` |
+| 2026-12-22 | `ca5634f` | CodeQL (PR #96, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/50938909708 | 1/1 | `0` open alerts |
+| 2026-12-22 | `5348d14` | CI (PR #96, attempt 2 — Codex P1 fix) | https://github.com/mkduncan/Media-Player/actions/runs/50945890107 | 3/3 | Excluded candidate commit from baseline mutation range; all checks passed |
+| 2026-12-22 | `5348d14` | CodeQL (PR #96, attempt 2) | https://github.com/mkduncan/Media-Player/actions/runs/50945890023 | 1/1 | `0` open alerts |
+| 2026-12-22 | `17ad34c` | CI (PR #96, final head) | https://github.com/mkduncan/Media-Player/actions/runs/50951286745 | 3/3 | Final head merged with `7877c41`; all checks passed |
+| 2026-12-22 | `17ad34c` | CodeQL (PR #96, final head) | https://github.com/mkduncan/Media-Player/actions/runs/50951286746 | 1/1 | `0` open alerts |
+| 2026-12-22 | `4e3e042` | CI (PR #97, `fix/last-english-resources`, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/50951763464 | 0/3 | FAILED: 3 test-side guard assertions in `LocalizationAndPseudoLocaleTests.cs` (`PlaylistFiles.cs:238` `.Element()`, composite `IsPseudoLocalized`, `StripIgnoredInvocationsPreservingLines` stripping throws); `672/675` passed |
+| 2026-12-22 | `4e3e042` | CodeQL (PR #97, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/50951763485 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -618,6 +633,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `feat/upgrade-compat-tests` | `15c9222` | #91 | Live upgrade-compatibility CI check from published `v1.10.0`, `v1.11.0`, and `v1.12.0` zips (`UPGRADE_V1100_OK`/`V1110`/`V1120`/`UPGRADE_COMPAT_ALL_PASSED=True`); merged to `main` (`b630711`); remote branch deleted |
 | `feat/bookmarks-uia-list` | `c38c212` | #92 | Screen-reader browsable bookmark `ListItem` entries in Manage Bookmarks (`BOOKMARKS_LIST_UIA_OK=True`, `668/668`); merged to `main` (`64c893f`); remote branch deleted |
 | `feat/scan-complete-announcement` | `4f97824` | #93 | End-of-scan UIA notification with file count (`SCAN_ANNOUNCE_UIA_OK=True`, `'5 files added'`, `669/669`); merged to `main` (`8814a38`); remote branch deleted |
+| `feat/db-quarantine-recovery` | `8efb408` | #94 | Corrupt `playlist.db` quarantine recovery preserving WAL on header repair and original bookmark IDs (`DB_RECOVERY_UIA_OK=True`, `674/674`, Codex P2s fixed & replied); merged to `main` (`7877c41`); remote branch deleted |
+| `fix/compare-like-with-like` | `17ad34c` | #96 | CI-vs-CI release comparison and 3-run baseline mutation variation classification (Codex P1 fixed & replied); merged to `main` (`d26f89d`); remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 

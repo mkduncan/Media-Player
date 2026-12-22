@@ -224,6 +224,12 @@ public static class UiaWin32Helper
     public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
     [DllImport("user32.dll")]
+    public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern int GetDlgCtrlID(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
     [DllImport("user32.dll")]
@@ -421,8 +427,111 @@ public static class UiaWin32Helper
     public const uint WM_CLOSE = 0x0010;
     public const uint WM_COMMAND = 0x0111;
     public const uint BM_CLICK = 0x00F5;
+    public const int IDOK = 1;
+    public const int IDCANCEL = 2;
     public const int IDYES = 6;
     public const int IDNO = 7;
+
+    public static string GetControlTextLong(IntPtr hWnd)
+    {
+        if (hWnd == IntPtr.Zero) return string.Empty;
+        var sb = new StringBuilder(4096);
+        SendMessage(hWnd, WM_GETTEXT, (IntPtr)sb.Capacity, sb);
+        string text = sb.ToString();
+        if (string.IsNullOrEmpty(text))
+        {
+            sb.Length = 0;
+            GetWindowText(hWnd, sb, sb.Capacity);
+            text = sb.ToString();
+        }
+        return text;
+    }
+
+    public static string[] GetDialogChildTexts(IntPtr dlgHwnd)
+    {
+        var texts = new List<string>();
+        if (dlgHwnd == IntPtr.Zero) return texts.ToArray();
+        EnumChildWindows(dlgHwnd, (child, _) =>
+        {
+            var cls = new StringBuilder(128);
+            GetClassName(child, cls, cls.Capacity);
+            if (!string.Equals(cls.ToString(), "Button", StringComparison.OrdinalIgnoreCase))
+            {
+                string t = GetControlTextLong(child).Trim();
+                if (!string.IsNullOrEmpty(t))
+                {
+                    texts.Add(t);
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+        return texts.ToArray();
+    }
+
+    public static string DescribeVisibleWindows(int pid)
+    {
+        var sb = new StringBuilder();
+        foreach (var w in GetVisibleWindowsForProcess(pid))
+        {
+            if (sb.Length > 0) sb.Append(" | ");
+            sb.Append("hwnd=0x");
+            sb.Append(w.Hwnd.ToInt64().ToString("X"));
+            sb.Append(" class='");
+            sb.Append(w.ClassName);
+            sb.Append("' title='");
+            sb.Append(w.Title);
+            sb.Append("'");
+            var childSb = new StringBuilder();
+            EnumChildWindows(w.Hwnd, (child, _) =>
+            {
+                var cls = new StringBuilder(128);
+                GetClassName(child, cls, cls.Capacity);
+                int id = GetDlgCtrlID(child);
+                string t = GetControlTextLong(child).Replace("\r", "\\r").Replace("\n", "\\n").Trim();
+                if (childSb.Length > 0) childSb.Append("; ");
+                childSb.Append(cls.ToString());
+                childSb.Append("#");
+                childSb.Append(id);
+                childSb.Append("='");
+                childSb.Append(t.Length > 120 ? t.Substring(0, 120) + "..." : t);
+                childSb.Append("'");
+                return true;
+            }, IntPtr.Zero);
+            if (childSb.Length > 0)
+            {
+                sb.Append(" children=[");
+                sb.Append(childSb.ToString());
+                sb.Append("]");
+            }
+        }
+        return sb.Length > 0 ? sb.ToString() : "(no visible windows)";
+    }
+
+    public static bool DismissMessageBox(IntPtr dlgHwnd)
+    {
+        if (dlgHwnd == IntPtr.Zero) return false;
+        IntPtr firstButton = IntPtr.Zero;
+        EnumChildWindows(dlgHwnd, (child, _) =>
+        {
+            var cls = new StringBuilder(128);
+            GetClassName(child, cls, cls.Capacity);
+            if (string.Equals(cls.ToString(), "Button", StringComparison.OrdinalIgnoreCase))
+            {
+                firstButton = child;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        if (firstButton != IntPtr.Zero)
+        {
+            PostMessage(firstButton, BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+            return true;
+        }
+        PostMessage(dlgHwnd, WM_COMMAND, (IntPtr)IDOK, GetDlgItem(dlgHwnd, IDOK));
+        PostMessage(dlgHwnd, WM_COMMAND, (IntPtr)IDCANCEL, GetDlgItem(dlgHwnd, IDCANCEL));
+        PostMessage(dlgHwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+        return false;
+    }
 
     public sealed class WindowInfo
     {
@@ -1749,7 +1858,211 @@ function Invoke-PseudoLocaleSession {
         }
         Write-UiaLog "[S5] Couldnt-play pseudo-localized: '$matchedCouldntPlay'"
 
-        Write-UiaLog "S5_PSEUDO_PASS=True EXIT=0 MAIN_UIA=$($s5Audit.Checked) MAIN_PSEUDO=$mainPseudoOk PIC_SOUND_UIA=$($picControls.Count) PIC_SOUND_PSEUDO=$picPseudoOk SHORTCUTS_PSEUDO=$shortcutsPseudoOk SCAN_PROGRESS_PSEUDO_OK=True COULDNT_PLAY_PSEUDO_OK=True CLIPPED=0 OVERLAPPED=0"
+        # Session 5d: Launch pseudo-locale build against an oversized (17 MB) .m3u playlist to verify PlaylistFiles error is pseudo-localized.
+        $s5PlProfile = Join-Path $WorkRoot 's5_pseudo_pl_profile'
+        New-Item -ItemType Directory -Force -Path $s5PlProfile | Out-Null
+        $bigM3u = Join-Path $s5PlProfile 'oversized.m3u'
+        $bigFs = [System.IO.File]::Create($bigM3u)
+        try {
+            $headerBytes = [System.Text.Encoding]::UTF8.GetBytes("#EXTM3U`n")
+            $bigFs.Write($headerBytes, 0, $headerBytes.Length)
+            $bigFs.SetLength(17L * 1024L * 1024L)
+        }
+        finally {
+            $bigFs.Dispose()
+        }
+        [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s5PlProfile, 'Process')
+        $p5Pl = Start-Process -FilePath $resolvedPseudo -ArgumentList "`"$bigM3u`"" -PassThru
+        $SpawnedProcs.Add($p5Pl)
+        $hwndPl = Wait-UntilReady -Proc $p5Pl -ProfileDir $s5PlProfile -TimeoutSeconds 60
+        $plDlgText = ''
+        $plDlgTitle = ''
+        $plDlgHwnd = [IntPtr]::Zero
+        $plDl = [DateTime]::UtcNow.AddSeconds(20)
+        while ([DateTime]::UtcNow -lt $plDl) {
+            if ($p5Pl.HasExited) { break }
+            foreach ($w in [UiaWin32Helper]::GetVisibleWindowsForProcess($p5Pl.Id)) {
+                if ($w.ClassName -eq '#32770') {
+                    $plDlgHwnd = $w.Hwnd
+                    $plDlgTitle = [string]$w.Title
+                    $parts = New-Object System.Collections.Generic.List[string]
+                    # Read #32770 child Static text via pure Win32 EnumChildWindows (never call UIA FromHandle on #32770 first).
+                    foreach ($ct in [UiaWin32Helper]::GetDialogChildTexts($w.Hwnd)) {
+                        if (-not [string]::IsNullOrWhiteSpace($ct)) { $parts.Add($ct) }
+                    }
+                    if ($parts.Count -eq 0) {
+                        try {
+                            $dlgEl = [System.Windows.Automation.AutomationElement]::FromHandle($w.Hwnd)
+                            $txtCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+                            foreach ($tNode in $dlgEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, $txtCond)) {
+                                $txtVal = [string]$tNode.Current.Name
+                                if ([string]::IsNullOrWhiteSpace($txtVal)) {
+                                    $tHwnd = [IntPtr]$tNode.Current.NativeWindowHandle
+                                    if ($tHwnd -ne [IntPtr]::Zero) { $txtVal = [UiaWin32Helper]::GetControlTextLong($tHwnd).Trim() }
+                                }
+                                if (-not [string]::IsNullOrWhiteSpace($txtVal)) { $parts.Add($txtVal.Trim()) }
+                            }
+                        }
+                        catch { }
+                    }
+                    $plDlgText = ($parts.ToArray() -join ' ')
+                    if (-not [string]::IsNullOrWhiteSpace($plDlgText)) { break }
+                }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($plDlgText)) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ([string]::IsNullOrWhiteSpace($plDlgText)) {
+            $diagWin = [UiaWin32Helper]::DescribeVisibleWindows($p5Pl.Id)
+            throw "[S5] Opening oversized 17 MB .m3u did not display an error dialog within 20s. Visible windows: $diagWin"
+        }
+        if (-not (Test-IsPseudoLocalized $plDlgTitle)) {
+            throw "[S5] Playlist-open error dialog title was not pseudo-localized: '$plDlgTitle'."
+        }
+        if (-not (Test-IsPseudoLocalized $plDlgText) -or -not $plDlgText.Contains('17 MB') -or $plDlgText.IndexOf('maximum supported size', [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -or $plDlgText.IndexOf("Couldn't add", [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            throw "[S5] Playlist-open error dialog was not pseudo-localized: '$plDlgText'."
+        }
+        [void][UiaWin32Helper]::DismissMessageBox($plDlgHwnd)
+        $plCloseDl = [DateTime]::UtcNow.AddSeconds(5)
+        $plRetried = $false
+        while ([DateTime]::UtcNow -lt $plCloseDl) {
+            $stillPl = [UiaWin32Helper]::FindDialog($p5Pl.Id, '')
+            if ($stillPl -eq [IntPtr]::Zero) { break }
+            if (-not $plRetried -and ($plCloseDl - [DateTime]::UtcNow).TotalSeconds -lt 4.0) {
+                [void][UiaWin32Helper]::DismissMessageBox($stillPl)
+                $plRetried = $true
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        Close-Cleanly -Proc $p5Pl -Hwnd $hwndPl
+        Write-UiaLog "[S5] Playlist-open error pseudo-localized: title='$plDlgTitle' body='$plDlgText'"
+
+        # Session 5e: Launch pseudo-locale build with consent accepted, toggle View > Enable Face Detection, and verify live face summary bar text is pseudo-localized.
+        $s5FaceProfile = Join-Path $WorkRoot 's5_pseudo_face_profile'
+        New-Item -ItemType Directory -Force -Path $s5FaceProfile | Out-Null
+        $utf8NoBomFace = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText((Join-Path $s5FaceProfile 'settings.json'), '{"SettingsVersion":"11","FaceAnalysisConsentAccepted":true,"FaceAnalysisEnabled":false,"LoopMode":1,"PlayOnAdd":true}', $utf8NoBomFace)
+        $s2ModelsForS5 = Join-Path $WorkRoot 's2_profile\Models'
+        $s5HasLiveFaceInput = $false
+        $p5FaceArgs = $null
+        if (-not $PseudoLocaleOnly -and (Test-Path -LiteralPath $s2ModelsForS5) -and -not [string]::IsNullOrWhiteSpace($SampleVideoPath) -and (Test-Path -LiteralPath $SampleVideoPath)) {
+            $s5ModelsDest = Join-Path $s5FaceProfile 'Models'
+            Copy-Item -LiteralPath $s2ModelsForS5 -Destination $s5ModelsDest -Recurse -Force
+            $p5FaceArgs = "`"$SampleVideoPath`""
+            $s5HasLiveFaceInput = $true
+        }
+        [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s5FaceProfile, 'Process')
+        if ($p5FaceArgs) {
+            $p5Face = Start-Process -FilePath $resolvedPseudo -ArgumentList $p5FaceArgs -PassThru
+        }
+        else {
+            $p5Face = Start-Process -FilePath $resolvedPseudo -PassThru
+        }
+        $SpawnedProcs.Add($p5Face)
+        $hwndFace = Wait-UntilReady -Proc $p5Face -ProfileDir $s5FaceProfile -TimeoutSeconds 60
+        $main5Face = [System.Windows.Automation.AutomationElement]::FromHandle($hwndFace)
+        [void][UiaWin32Helper]::SetForegroundWindow($hwndFace)
+        # Open View menu via UIA ExpandCollapsePattern on top-level MenuBar item index 2 (File=0, Playback=1, View=2)
+        # so opening does not depend on English Alt+V mnemonics under qps-ploc.
+        $menuBarCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuBar)
+        $menuBarEl = $main5Face.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $menuBarCond)
+        if (-not $menuBarEl) { throw "[S5] Could not find MenuBar for face summary pseudo-locale check." }
+        $miCondTop = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
+        $topMenus = $menuBarEl.FindAll([System.Windows.Automation.TreeScope]::Children, $miCondTop)
+        if ($topMenus.Count -lt 3) { throw "[S5] Expected at least 3 top-level MenuBar items, got $($topMenus.Count)." }
+        $viewTop = $topMenus[2]
+        $viewExpObj = $null
+        $viewInvObj = $null
+        if ($viewTop.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$viewExpObj)) {
+            ([System.Windows.Automation.ExpandCollapsePattern]$viewExpObj).Expand()
+        }
+        elseif ($viewTop.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$viewInvObj)) {
+            ([System.Windows.Automation.InvokePattern]$viewInvObj).Invoke()
+        }
+        else {
+            [UiaWin32Helper]::SendAltKey(0x56)
+        }
+        $viewPopup = $null
+        $vpDl = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $vpDl) {
+            $miCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
+            foreach ($w in [UiaWin32Helper]::GetVisibleWindowsForProcess($p5Face.Id)) {
+                if ($w.Hwnd -eq $hwndFace -or $w.ClassName -eq '#32770') { continue }
+                try {
+                    $popEl = [System.Windows.Automation.AutomationElement]::FromHandle($w.Hwnd)
+                    $items = $popEl.FindAll([System.Windows.Automation.TreeScope]::Children, $miCond)
+                    if ($items.Count -gt 0) {
+                        $viewPopup = $items
+                        break
+                    }
+                }
+                catch { }
+            }
+            if ($viewPopup) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $viewPopup) { throw "[S5] View menu did not open for face summary pseudo-locale check." }
+        $pseudoEnablePrefix = "[$([char]0x00C9)$([char]0x00F1)$([char]0x00E1)$([char]0x0062)$([char]0x0142)$([char]0x00E9) "
+        $exactEnableEl = $null
+        foreach ($mi in $viewPopup) {
+            $miName = [string]$mi.Current.Name
+            if ($miName.IndexOf('Enable Face Detection', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "[S5] View menu item contained raw English text: '$miName'."
+            }
+            if ($miName.StartsWith($pseudoEnablePrefix, [System.StringComparison]::Ordinal)) {
+                $exactEnableEl = $mi
+                break
+            }
+        }
+        if (-not $exactEnableEl) {
+            $seenNames = ($viewPopup | ForEach-Object { [string]$_.Current.Name }) -join ' || '
+            throw "[S5] Could not locate pseudo-localized 'Enable Face Detection' item in View menu: [$seenNames]"
+        }
+        ($exactEnableEl.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+        $faceSummaryText = ''
+        $fsTimeoutSec = if ($s5HasLiveFaceInput) { 12 } else { 8 }
+        $fsDl = [DateTime]::UtcNow.AddSeconds($fsTimeoutSec)
+        $txtCondF = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+        $faceSummaryAccPrefix = "[F$([char]0x00E1)$([char]0x00E7)$([char]0x00E9) $([char]0x0111)$([char]0x00E9)$([char]0x0163)$([char]0x00E9)$([char]0x00E7)$([char]0x0163)$([char]0x00ED)$([char]0x00F3)$([char]0x00F1)"
+        while ([DateTime]::UtcNow -lt $fsDl) {
+            foreach ($node in $main5Face.FindAll([System.Windows.Automation.TreeScope]::Descendants, $txtCondF)) {
+                $nodeName = [string]$node.Current.Name
+                if ($nodeName -eq 'Face detection summary') {
+                    throw "[S5] Face detection summary AccessibleName was raw English!"
+                }
+                if ($nodeName.StartsWith($faceSummaryAccPrefix, [System.StringComparison]::Ordinal)) {
+                    $nh = [IntPtr]$node.Current.NativeWindowHandle
+                    if ($nh -ne [IntPtr]::Zero) {
+                        $cand = [UiaWin32Helper]::GetControlTextLong($nh).Trim()
+                        if (-not [string]::IsNullOrWhiteSpace($cand)) {
+                            $faceSummaryText = $cand
+                            break
+                        }
+                    }
+                }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($faceSummaryText)) {
+                if (-not $s5HasLiveFaceInput -or ($faceSummaryText -match '\d')) {
+                    break
+                }
+            }
+            Start-Sleep -Milliseconds 150
+        }
+        Close-Cleanly -Proc $p5Face -Hwnd $hwndFace
+        if ([string]::IsNullOrWhiteSpace($faceSummaryText)) {
+            throw "[S5] Could not read visible pseudo-localized face detection summary label after enabling Face Detection."
+        }
+        foreach ($rawFaceTok in @('No faces detected', 'face tracked', 'faces tracked', 'Ages:', 'Genders:', 'Races:')) {
+            if ($faceSummaryText.IndexOf($rawFaceTok, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "[S5] Live face summary text contained raw English '$rawFaceTok': '$faceSummaryText'."
+            }
+        }
+        if (-not (Test-IsPseudoLocalized $faceSummaryText)) {
+            throw "[S5] Live face summary text was not pseudo-localized: '$faceSummaryText'."
+        }
+        Write-UiaLog "[S5] Face summary pseudo-localized (liveInput=$s5HasLiveFaceInput): '$faceSummaryText'"
+
+        Write-UiaLog "S5_PSEUDO_PASS=True EXIT=0 MAIN_UIA=$($s5Audit.Checked) MAIN_PSEUDO=$mainPseudoOk PIC_SOUND_UIA=$($picControls.Count) PIC_SOUND_PSEUDO=$picPseudoOk SHORTCUTS_PSEUDO=$shortcutsPseudoOk SCAN_PROGRESS_PSEUDO_OK=True COULDNT_PLAY_PSEUDO_OK=True PLAYLIST_OPEN_ERR_PSEUDO_OK=True FACE_SUMMARY_PSEUDO_OK=True CLIPPED=0 OVERLAPPED=0"
     }
     finally {
         [Environment]::SetEnvironmentVariable('MEDIAPLAYER_UI_CULTURE', $prevCultureEnv, 'Process')
@@ -3364,8 +3677,8 @@ function Set-SeekAtZeroStoppedForAudit {
 
     $gotoTargets = @(
         @{ Sec = 4;  Label = '00:04' },
-        @{ Sec = 12; Label = '00:12' },
-        @{ Sec = 20; Label = '00:20' }
+        @{ Sec = 20; Label = '00:20' },
+        @{ Sec = 12; Label = '00:12' }
     )
     $gotoRefBmps = @{}
     try {
