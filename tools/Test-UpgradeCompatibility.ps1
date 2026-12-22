@@ -1,15 +1,18 @@
 <#
 .SYNOPSIS
-    Runs published baseline release zips (v1.10.0, v1.11.0, v1.12.0, v1.12.1) through the real UI
+    Runs published baseline release zips (v1.10.0, v1.11.0, v1.12.0, v1.12.1, v1.13.0) through the real UI
     to save settings, bookmarks, and resume positions, then opens that exact profile in
     the new build and verifies every setting, bookmark, and resume position survives.
+    Also runs the 7-mode damage-recovery matrix on real upgraded v1.10.0 and v1.13.0 databases
+    versus a fresh database using the packaged executable.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
     [string]$NewExePath,
     [string]$Repository = 'mkduncan/Media-Player',
-    [string[]]$BaselineTags = @('v1.10.0', 'v1.11.0', 'v1.12.0', 'v1.12.1'),
+    [string[]]$BaselineTags = @('v1.10.0', 'v1.11.0', 'v1.12.0', 'v1.12.1', 'v1.13.0'),
+    [switch]$DamageMatrixOnly,
     [string]$LogFile = ''
 )
 
@@ -484,6 +487,10 @@ try {
     $bm2Name = 'Upgrade Middle'
     $checksumScript = Join-Path $repoRoot 'tools\Test-ReleaseZipChecksum.ps1'
 
+    if ($DamageMatrixOnly) {
+        $BaselineTags = @('v1.10.0', 'v1.13.0')
+    }
+
     foreach ($tag in $BaselineTags) {
         $ver = $tag.TrimStart('v')
         $tokenTag = $tag.ToUpperInvariant().Replace('.', '')
@@ -502,6 +509,28 @@ try {
         Expand-Archive -LiteralPath (Join-Path $dlDir $zipName) -DestinationPath $extractDir -Force
         $oldExe = Join-Path $extractDir 'MediaPlayer.exe'
         if (-not (Test-Path -LiteralPath $oldExe)) { throw "MediaPlayer.exe missing from $tag zip." }
+
+        if ($DamageMatrixOnly) {
+            [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $profileDir, 'Process')
+            $pOldDmg = Start-Process -FilePath $oldExe -PassThru
+            $spawnedProcs.Add($pOldDmg)
+            [void](Wait-AppReady -Proc $pOldDmg -ProfileDir $profileDir -MinReadyCount 1 -TimeoutSeconds 60)
+            Close-AppCleanly -Proc $pOldDmg -Label "$tag-seed"
+
+            $pNewDmg = Start-Process -FilePath $resolvedNewExe -PassThru
+            $spawnedProcs.Add($pNewDmg)
+            [void](Wait-AppReady -Proc $pNewDmg -ProfileDir $profileDir -MinReadyCount 2 -TimeoutSeconds 60)
+            Close-AppCleanly -Proc $pNewDmg -Label "$tag-upgrade"
+
+            $snapPath = Join-Path $workRoot "snapshot-$tag.db"
+            Copy-Item -LiteralPath (Join-Path $profileDir 'playlist.db') -Destination $snapPath -Force
+            $snapWal = Join-Path $profileDir 'playlist.db-wal'
+            if (Test-Path -LiteralPath $snapWal) {
+                Copy-Item -LiteralPath $snapWal -Destination ($snapPath + '-wal') -Force
+            }
+            Write-UpgLog "[$tag] Upgraded snapshot saved for damage matrix."
+            continue
+        }
 
         # Phase A: Save settings, bookmarks, and resume position through the OLD version's real UI.
         [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $profileDir, 'Process')
@@ -588,8 +617,8 @@ try {
         }
         if (-not $mutedOk) { throw "[$tag] M key did not toggle Mute -> Unmute." }
 
-        # On v1.12.0 and v1.12.1, toggle Show Seek Bar Bookmark Ticks OFF via keyboard.
-        if ($tag -in @('v1.12.0', 'v1.12.1')) {
+        # On v1.12.0, v1.12.1, and v1.13.0, toggle Show Seek Bar Bookmark Ticks OFF via keyboard.
+        if ($tag -in @('v1.12.0', 'v1.12.1', 'v1.13.0')) {
             $tickElOld = Open-ShowTicksMenuItem -Hwnd $hwndOld -PidVal $pOld.Id -MainEl $mainOld -Label $tag
             $tpOld = $tickElOld.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
             if ($tpOld.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
@@ -633,7 +662,7 @@ try {
         if ([int]$oldSettings.VolumePercent -ne 45 -or $oldSettings.IsMuted -ne $true -or [int]$oldSettings.ShuffleMode -eq 0 -or [int]$oldSettings.LoopMode -eq 0) {
             throw "[$tag] Old settings mismatch: vol=$($oldSettings.VolumePercent) muted=$($oldSettings.IsMuted) shuffle=$($oldSettings.ShuffleMode) loop=$($oldSettings.LoopMode)"
         }
-        if ($tag -in @('v1.12.0', 'v1.12.1') -and $oldSettings.ShowSeekBarBookmarkTicks -ne $false) {
+        if ($tag -in @('v1.12.0', 'v1.12.1', 'v1.13.0') -and $oldSettings.ShowSeekBarBookmarkTicks -ne $false) {
             throw "[$tag] Expected old $tag ShowSeekBarBookmarkTicks=false, got $($oldSettings.ShowSeekBarBookmarkTicks)."
         }
         $oldShuffle = [int]$oldSettings.ShuffleMode
@@ -774,8 +803,8 @@ try {
         }
         if (-not $h2Ok) { throw "[$tag] Seek HelpText after F2 missing '$bm2Name': '$lastH2'." }
 
-        # On v1.12.0 and v1.12.1, confirm Show Seek Bar Bookmark Ticks stayed Off.
-        if ($tag -in @('v1.12.0', 'v1.12.1')) {
+        # On v1.12.0, v1.12.1, and v1.13.0, confirm Show Seek Bar Bookmark Ticks stayed Off.
+        if ($tag -in @('v1.12.0', 'v1.12.1', 'v1.13.0')) {
             $tickElNew = Open-ShowTicksMenuItem -Hwnd $hwndNew -PidVal $pNew.Id -MainEl $mainNew -Label "$tag-new"
             $tpNew = $tickElNew.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
             if ($tpNew.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) {
@@ -790,7 +819,7 @@ try {
         Close-AppCleanly -Proc $pNew -Label "$tag-new"
 
         $newSettings = Get-Content -LiteralPath (Join-Path $profileDir 'settings.json') -Raw | ConvertFrom-Json
-        $expectedTicks = ($tag -notin @('v1.12.0', 'v1.12.1'))
+        $expectedTicks = ($tag -notin @('v1.12.0', 'v1.12.1', 'v1.13.0'))
         if ([int]$newSettings.SettingsVersion -ne 11 -or
             [int]$newSettings.VolumePercent -ne 45 -or
             $newSettings.IsMuted -ne $true -or
@@ -815,9 +844,226 @@ try {
         }
 
         Write-UpgLog "UPGRADE_${tokenTag}_OK=True"
+
+        if ($tag -in @('v1.10.0', 'v1.13.0')) {
+            $snapPath = Join-Path $workRoot "snapshot-$tag.db"
+            Copy-Item -LiteralPath (Join-Path $profileDir 'playlist.db') -Destination $snapPath -Force
+            $snapWal = Join-Path $profileDir 'playlist.db-wal'
+            if (Test-Path -LiteralPath $snapWal) {
+                Copy-Item -LiteralPath $snapWal -Destination ($snapPath + '-wal') -Force
+            }
+        }
     }
 
-    Write-UpgLog "UPGRADE_COMPAT_ALL_PASSED=True"
+    # Phase C: Run 7-mode damage-recovery matrix on real upgraded v1.10.0 and v1.13.0 DBs vs a fresh DB.
+    $damageBaselines = @('v1.10.0', 'v1.13.0') | Where-Object { Test-Path -LiteralPath (Join-Path $workRoot "snapshot-$_.db") }
+    if ($damageBaselines.Count -eq 2) {
+        Write-UpgLog "=== Running 7-mode upgraded-DB damage recovery matrix (v1.10.0, v1.13.0 vs fresh) ==="
+        $freshProfile = Join-Path $workRoot 'damage-fresh-seed'
+        New-Item -ItemType Directory -Force -Path $freshProfile | Out-Null
+        [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $freshProfile, 'Process')
+        $pFresh = Start-Process -FilePath $resolvedNewExe -PassThru
+        $spawnedProcs.Add($pFresh)
+        [void](Wait-AppReady -Proc $pFresh -ProfileDir $freshProfile -MinReadyCount 1 -TimeoutSeconds 60)
+        Close-AppCleanly -Proc $pFresh -Label 'damage-fresh-seed'
+        $freshDbSeed = Join-Path $workRoot 'snapshot-fresh.db'
+        Copy-Item -LiteralPath (Join-Path $freshProfile 'playlist.db') -Destination $freshDbSeed -Force
+
+        $seedAndDamagePy = @'
+import sqlite3, struct, sys
+
+action = sys.argv[1]
+db_path = sys.argv[2]
+
+def checkpoint(path):
+    con = sqlite3.connect(path)
+    try:
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+    finally:
+        con.close()
+
+if action == "seed":
+    clip_path = sys.argv[3]
+    checkpoint(db_path)
+    con = sqlite3.connect(db_path)
+    try:
+        con.execute("PRAGMA journal_mode=WAL;")
+        for i in range(60):
+            p = f"C:\\media\\filler_{i:04d}.mp4"
+            con.execute("INSERT OR IGNORE INTO MediaFiles (FilePath, Filename, Directory, DurationMs, InPlaylist) VALUES (?, ?, ?, ?, 1);",
+                        (p, f"filler_{i:04d}.mp4", "C:\\media", 60000 + i))
+        con.execute("DELETE FROM Bookmarks;")
+        con.execute("DELETE FROM PlaybackPositions;")
+        con.execute("INSERT INTO Bookmarks (Id, FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (1, ?, ?, ?, ?, ?);",
+                    (clip_path, "Damage Intro", 2345, "2026-12-22T10:00:00.0000000Z", "v2:100:aaaa"))
+        con.execute("INSERT INTO Bookmarks (Id, FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (2, ?, ?, ?, ?, ?);",
+                    (clip_path, ("L" * 200) + "_END", 18765, "2026-12-22T10:05:00.0000000Z", "v2:100:aaaa"))
+        con.execute("INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint) VALUES (?, ?, ?, ?, ?);",
+                    (clip_path, 12345, 24000, "2026-12-22T10:10:00.0000000Z", "v2:100:aaaa"))
+        con.commit()
+    finally:
+        con.close()
+    checkpoint(db_path)
+    with open(db_path, "rb") as f:
+        p1 = f.read(101)[100]
+    print(f"0x{p1:02x}")
+elif action == "damage":
+    mode = sys.argv[3]
+    clip_path = sys.argv[4]
+    def read_roots(path):
+        con = sqlite3.connect(path)
+        try:
+            ps = con.execute("PRAGMA page_size;").fetchone()[0]
+            roots = dict(con.execute("SELECT name, rootpage FROM sqlite_master WHERE rootpage IS NOT NULL;").fetchall())
+        finally:
+            con.close()
+        return int(ps), roots
+    def wipe_page(path, pno, ps):
+        with open(path, "r+b") as f:
+            f.seek((pno - 1) * ps)
+            f.write(b"\xff" * ps)
+    if mode == "bookmarks":
+        trigger_path = sys.argv[5]
+        con = sqlite3.connect(db_path)
+        try:
+            con.execute("INSERT OR IGNORE INTO Bookmarks (Id, FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (99, ?, 'Trigger', 1000, '2026-12-22T10:00:00.0000000Z', '');", (trigger_path,))
+            con.commit()
+        finally:
+            con.close()
+        checkpoint(db_path)
+    if mode in ("file_list", "bookmarks", "both", "all_tables"):
+        ps, roots = read_roots(db_path)
+        if mode in ("file_list", "both", "all_tables"):
+            wipe_page(db_path, roots["MediaFiles"], ps)
+        if mode in ("bookmarks", "both", "all_tables"):
+            wipe_page(db_path, roots["Bookmarks"], ps)
+        if mode == "all_tables":
+            wipe_page(db_path, roots["PlaybackPositions"], ps)
+    elif mode == "truncated":
+        ps, _ = read_roots(db_path)
+        with open(db_path, "rb") as f:
+            raw = f.read()
+        with open(db_path, "wb") as f:
+            f.write(raw[:len(raw) - ps * 2])
+    elif mode == "header":
+        with open(db_path, "r+b") as f:
+            f.seek(0)
+            f.write(b"CORRUPT_HEADER!!")
+    elif mode == "wal":
+        con = sqlite3.connect(db_path)
+        try:
+            con.execute("INSERT INTO Bookmarks (Id, FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (3, ?, ?, ?, ?, ?);",
+                        (clip_path, "WAL Mark", 9999, "2026-12-22T10:15:00.0000000Z", "v2:100:aaaa"))
+            con.execute("UPDATE PlaybackPositions SET PositionMs = 22222 WHERE FilePath = ?;", (clip_path,))
+            con.commit()
+        finally:
+            con.close()
+        with open(db_path, "r+b") as f:
+            f.seek(0)
+            f.write(b"CORRUPT_WAL_HDR!")
+    else:
+        raise ValueError(f"Unknown mode: {mode}")
+'@
+
+        foreach ($label in @('fresh', 'v1.10.0', 'v1.13.0')) {
+            $dbFile = Join-Path $workRoot "snapshot-$label.db"
+            $p1 = ($seedAndDamagePy | & python - seed $dbFile $chapterVideo).Trim()
+            if ($LASTEXITCODE -ne 0) { throw "Failed to seed damage baseline $label (exit $LASTEXITCODE)." }
+            Write-UpgLog "[DAMAGE] Seeded $label (page1_type=$p1)"
+            if ($label -in @('v1.10.0', 'v1.13.0') -and $p1 -ne '0x05') {
+                throw "Expected real upgraded $label playlist.db to have 2-page sqlite_master (0x05), got $p1."
+            }
+        }
+
+        $triggerVideo = Join-Path $mediaDir 'damage_trigger.mp4'
+        Copy-Item -LiteralPath $chapterVideo -Destination $triggerVideo -Force
+
+        $damageModes = @('file_list', 'bookmarks', 'both', 'all_tables', 'truncated', 'header', 'wal')
+        foreach ($mode in $damageModes) {
+            $results = @{}
+            foreach ($label in @('fresh', 'v1.10.0', 'v1.13.0')) {
+                $caseDir = Join-Path $workRoot "dmg-$mode-$label"
+                New-Item -ItemType Directory -Force -Path $caseDir | Out-Null
+                # Keep settings neutral so resume does not overwrite positions before quarantine inspection.
+                $neutralSettings = '{"SettingsVersion":"11","ResumePlayback":false}'
+                [System.IO.File]::WriteAllText((Join-Path $caseDir 'settings.json'), $neutralSettings, $utf8NoBom)
+                $caseDb = Join-Path $caseDir 'playlist.db'
+                Copy-Item -LiteralPath (Join-Path $workRoot "snapshot-$label.db") -Destination $caseDb -Force
+                $seedAndDamagePy | & python - damage $caseDb $mode $chapterVideo $triggerVideo
+                if ($LASTEXITCODE -ne 0) { throw "Failed to inflict damage mode=$mode on $label (exit $LASTEXITCODE)." }
+
+                [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $caseDir, 'Process')
+                # Use a separate trigger clip for bookmarks-only damage so closing the window does not
+                # overwrite the recovered resume position row for $chapterVideo.
+                $launchArgs = if ($mode -eq 'bookmarks') { "`"$triggerVideo`"" } else { $null }
+                $pDmg = if ($launchArgs) {
+                    Start-Process -FilePath $resolvedNewExe -ArgumentList $launchArgs -PassThru
+                } else {
+                    Start-Process -FilePath $resolvedNewExe -PassThru
+                }
+                $spawnedProcs.Add($pDmg)
+                [void](Wait-AppReady -Proc $pDmg -ProfileDir $caseDir -MinReadyCount 1 -TimeoutSeconds 60)
+
+                $qDl = [DateTime]::UtcNow.AddSeconds(15)
+                $qFound = $false
+                while ([DateTime]::UtcNow -lt $qDl) {
+                    if ((Get-ChildItem -LiteralPath $caseDir -Filter 'playlist.db*.corrupt.*' -ErrorAction SilentlyContinue).Count -gt 0) {
+                        $qFound = $true; break
+                    }
+                    Start-Sleep -Milliseconds 150
+                }
+                if (-not $qFound) {
+                    throw "[DAMAGE] Mode=$mode Baseline=$label did not quarantine playlist.db within 15s."
+                }
+                Start-Sleep -Milliseconds 300
+                Close-AppCleanly -Proc $pDmg -Label "dmg-$mode-$label"
+
+                $state = Read-PlaylistDbState -DbPath $caseDb
+                # Assert exact non-vacuous expected counts for each damage mode.
+                $bmCount = @($state.bookmarks).Count
+                $posList = @($state.positions | ForEach-Object { [int64]$_ })
+                switch ($mode) {
+                    { $_ -in @('file_list', 'truncated', 'header') } {
+                        if ($bmCount -ne 2 -or ($posList -notcontains 12345L)) {
+                            throw "[DAMAGE] Mode=$mode Baseline=$label unexpected counts: bm=$bmCount pos=$($posList -join ',')"
+                        }
+                    }
+                    'wal' {
+                        if ($bmCount -ne 3 -or ($posList -notcontains 22222L)) {
+                            throw "[DAMAGE] Mode=$mode Baseline=$label unexpected counts: bm=$bmCount pos=$($posList -join ',')"
+                        }
+                    }
+                    { $_ -in @('bookmarks', 'both') } {
+                        if ($bmCount -ne 0 -or ($posList -notcontains 12345L)) {
+                            throw "[DAMAGE] Mode=$mode Baseline=$label unexpected counts: bm=$bmCount pos=$($posList -join ',')"
+                        }
+                    }
+                    'all_tables' {
+                        if ($bmCount -ne 0 -or $posList.Count -ne 0) {
+                            throw "[DAMAGE] Mode=$mode Baseline=$label unexpected counts: bm=$bmCount pos=$($posList -join ',')"
+                        }
+                    }
+                }
+                $results[$label] = ($state | ConvertTo-Json -Compress -Depth 6)
+            }
+
+            if ($results['v1.10.0'] -ne $results['fresh']) {
+                throw "[DAMAGE] Mode=$mode mismatch v1.10.0 vs fresh:`n  fresh=$($results['fresh'])`n  v1.10.0=$($results['v1.10.0'])"
+            }
+            if ($results['v1.13.0'] -ne $results['fresh']) {
+                throw "[DAMAGE] Mode=$mode mismatch v1.13.0 vs fresh:`n  fresh=$($results['fresh'])`n  v1.13.0=$($results['v1.13.0'])"
+            }
+            Write-UpgLog "[DAMAGE] MODE=$mode PASS (v1.10.0 == v1.13.0 == fresh)"
+        }
+        Write-UpgLog "UPGRADED_DB_DAMAGE_OK=True MODES=7 BASELINES=v1.10.0,v1.13.0"
+    }
+    elseif ($DamageMatrixOnly) {
+        throw "DamageMatrixOnly requires both v1.10.0 and v1.13.0 baselines."
+    }
+
+    if (-not $DamageMatrixOnly) {
+        Write-UpgLog "UPGRADE_COMPAT_ALL_PASSED=True"
+    }
 }
 finally {
     [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $prevDataDir, 'Process')

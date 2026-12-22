@@ -1,0 +1,524 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+namespace MediaPlayer
+{
+	/// <summary>
+	/// Read-only page-level SQLite table B-tree leaf (<c>0x0D</c>) fallback scanner used when
+	/// <c>sqlite_master</c> itself cannot be read (for example when a multi-page <c>sqlite_master</c>
+	/// leaf page on an upgraded database is damaged or truncated).
+	/// </summary>
+	internal static class SqliteBtreeFallbackReader
+	{
+		private const int WalHeaderSize = 32;
+		private const int WalFrameHeaderSize = 24;
+		private const uint WalMagicLittleEndian = 0x377F0682;
+		private const uint WalMagicBigEndian = 0x377F0683;
+		private const byte TableLeafPageType = 0x0D;
+		private const int MaxOverflowChainPages = 1024;
+
+		internal static void TryScanBookmarksAndPositions(
+			string dbPath,
+			List<PlaylistDatabase.RecoveredBookmarkRow> bookmarks,
+			List<PlaylistDatabase.RecoveredPositionRow> positions)
+		{
+			try
+			{
+				var info = new FileInfo(dbPath);
+				if (!info.Exists || info.Length < 512)
+				{
+					return;
+				}
+
+				var dbBytes = ReadAllBytesShared(dbPath);
+				int pageSize = ReadPageSize(dbBytes);
+				if (pageSize <= 0 || dbBytes.Length < pageSize)
+				{
+					return;
+				}
+
+				var pages = new Dictionary<uint, byte[]>();
+				uint completePageCount = (uint)(dbBytes.Length / pageSize);
+				for (uint p = 1; p <= completePageCount; p++)
+				{
+					int offset = checked((int)((p - 1) * pageSize));
+					var page = new byte[pageSize];
+					Buffer.BlockCopy(dbBytes, offset, page, 0, pageSize);
+					pages[p] = page;
+				}
+
+				OverlayCommittedWalPages(dbPath + "-wal", pageSize, pages);
+
+				var bmMap = new Dictionary<long, PlaylistDatabase.RecoveredBookmarkRow>();
+				var posMap = new Dictionary<string, PlaylistDatabase.RecoveredPositionRow>(StringComparer.OrdinalIgnoreCase);
+
+				foreach (var pageNumber in pages.Keys.OrderBy(k => k))
+				{
+					if (pageNumber < 2)
+					{
+						continue;
+					}
+
+					var page = pages[pageNumber];
+					if (page[0] != TableLeafPageType)
+					{
+						continue;
+					}
+
+					ScanLeafPage(page, pageSize, pages, bmMap, posMap);
+				}
+
+				if (bookmarks.Count == 0 && bmMap.Count > 0)
+				{
+					bookmarks.AddRange(bmMap.Values.OrderBy(b => b.Id));
+				}
+				if (positions.Count == 0 && posMap.Count > 0)
+				{
+					positions.AddRange(posMap.Values);
+				}
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OverflowException or ArgumentException)
+			{
+				Logger.Log(Logger.Level.Debug, $"SQLite B-tree fallback scan skipped: {ex.Message}");
+			}
+		}
+
+		private static byte[] ReadAllBytesShared(string path)
+		{
+			using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+			using var ms = new MemoryStream((int)Math.Min(fs.Length, int.MaxValue));
+			fs.CopyTo(ms);
+			return ms.ToArray();
+		}
+
+		private static int ReadPageSize(ReadOnlySpan<byte> dbBytes)
+		{
+			if (dbBytes.Length < 20)
+			{
+				return 0;
+			}
+			ushort raw = BinaryPrimitives.ReadUInt16BigEndian(dbBytes.Slice(16, 2));
+			if (raw == 1)
+			{
+				return 65536;
+			}
+			if (raw >= 512 && raw <= 32768 && (raw & (raw - 1)) == 0)
+			{
+				return raw;
+			}
+			return 0;
+		}
+
+		private static void OverlayCommittedWalPages(string walPath, int pageSize, Dictionary<uint, byte[]> pages)
+		{
+			try
+			{
+				if (!File.Exists(walPath))
+				{
+					return;
+				}
+
+				var walBytes = ReadAllBytesShared(walPath);
+				if (walBytes.Length < WalHeaderSize + WalFrameHeaderSize + pageSize)
+				{
+					return;
+				}
+
+				uint magic = BinaryPrimitives.ReadUInt32BigEndian(walBytes.AsSpan(0, 4));
+				if (magic != WalMagicLittleEndian && magic != WalMagicBigEndian)
+				{
+					return;
+				}
+
+				uint walPageSize = BinaryPrimitives.ReadUInt32BigEndian(walBytes.AsSpan(8, 4));
+				if (walPageSize != (uint)pageSize)
+				{
+					return;
+				}
+
+				uint salt1 = BinaryPrimitives.ReadUInt32BigEndian(walBytes.AsSpan(16, 4));
+				uint salt2 = BinaryPrimitives.ReadUInt32BigEndian(walBytes.AsSpan(20, 4));
+
+				int frameStride = WalFrameHeaderSize + pageSize;
+				var pending = new List<(uint PageNumber, byte[] Data)>();
+				var committed = new Dictionary<uint, byte[]>();
+
+				for (int offset = WalHeaderSize; offset + frameStride <= walBytes.Length; offset += frameStride)
+				{
+					uint frameSalt1 = BinaryPrimitives.ReadUInt32BigEndian(walBytes.AsSpan(offset + 8, 4));
+					uint frameSalt2 = BinaryPrimitives.ReadUInt32BigEndian(walBytes.AsSpan(offset + 12, 4));
+					if (frameSalt1 != salt1 || frameSalt2 != salt2)
+					{
+						break;
+					}
+
+					uint pageNumber = BinaryPrimitives.ReadUInt32BigEndian(walBytes.AsSpan(offset, 4));
+					if (pageNumber == 0)
+					{
+						break;
+					}
+
+					uint dbSizeAfterCommit = BinaryPrimitives.ReadUInt32BigEndian(walBytes.AsSpan(offset + 4, 4));
+					var pageData = new byte[pageSize];
+					Buffer.BlockCopy(walBytes, offset + WalFrameHeaderSize, pageData, 0, pageSize);
+					pending.Add((pageNumber, pageData));
+
+					if (dbSizeAfterCommit > 0)
+					{
+						foreach (var frame in pending)
+						{
+							committed[frame.PageNumber] = frame.Data;
+						}
+						pending.Clear();
+					}
+				}
+
+				foreach (var kv in committed)
+				{
+					pages[kv.Key] = kv.Value;
+				}
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OverflowException or ArgumentException)
+			{
+				// Ignore unreadable/corrupt companion WAL during fallback scan.
+			}
+		}
+
+		private static void ScanLeafPage(
+			byte[] page,
+			int pageSize,
+			Dictionary<uint, byte[]> pages,
+			Dictionary<long, PlaylistDatabase.RecoveredBookmarkRow> bmMap,
+			Dictionary<string, PlaylistDatabase.RecoveredPositionRow> posMap)
+		{
+			int cellCount = BinaryPrimitives.ReadUInt16BigEndian(page.AsSpan(3, 2));
+			int pointerArrayEnd = 8 + (cellCount * 2);
+			if (cellCount <= 0 || pointerArrayEnd > pageSize)
+			{
+				return;
+			}
+
+			int maxLocal = pageSize - 35;
+			int minLocal = ((pageSize - 12) * 32 / 255) - 23;
+
+			for (int i = 0; i < cellCount; i++)
+			{
+				int cellOffset = BinaryPrimitives.ReadUInt16BigEndian(page.AsSpan(8 + (i * 2), 2));
+				if (cellOffset < pointerArrayEnd || cellOffset >= pageSize)
+				{
+					continue;
+				}
+
+				int pos = cellOffset;
+				if (!TryReadVarint(page, ref pos, out long payloadSizeLong) || payloadSizeLong <= 0 || payloadSizeLong > 1_048_576)
+				{
+					continue;
+				}
+				if (!TryReadVarint(page, ref pos, out long rowId))
+				{
+					continue;
+				}
+
+				int payloadSize = (int)payloadSizeLong;
+				var payload = ReadCellPayload(page, pos, payloadSize, pageSize, maxLocal, minLocal, pages);
+				if (payload == null)
+				{
+					continue;
+				}
+
+				var columns = ParseRecordColumns(payload);
+				if (columns == null)
+				{
+					continue;
+				}
+
+				if (TryMatchBookmarkRow(rowId, columns, out var bm) && bm != null && !bmMap.ContainsKey(bm.Id))
+				{
+					bmMap[bm.Id] = bm;
+				}
+				else if (TryMatchPositionRow(columns, out var posRow) && posRow != null && !posMap.ContainsKey(posRow.FilePath))
+				{
+					posMap[posRow.FilePath] = posRow;
+				}
+			}
+		}
+
+		private static byte[]? ReadCellPayload(
+			byte[] page,
+			int payloadStart,
+			int payloadSize,
+			int pageSize,
+			int maxLocal,
+			int minLocal,
+			Dictionary<uint, byte[]> pages)
+		{
+			int localSize;
+			if (payloadSize <= maxLocal)
+			{
+				localSize = payloadSize;
+			}
+			else
+			{
+				int surplus = minLocal + ((payloadSize - minLocal) % (pageSize - 4));
+				localSize = surplus <= maxLocal ? surplus : minLocal;
+			}
+
+			if (localSize < 0 || payloadStart + localSize > pageSize)
+			{
+				return null;
+			}
+
+			var result = new byte[payloadSize];
+			Buffer.BlockCopy(page, payloadStart, result, 0, localSize);
+			int written = localSize;
+
+			if (written < payloadSize)
+			{
+				int overflowPtrOffset = payloadStart + localSize;
+				if (overflowPtrOffset + 4 > pageSize)
+				{
+					return null;
+				}
+				uint nextPage = BinaryPrimitives.ReadUInt32BigEndian(page.AsSpan(overflowPtrOffset, 4));
+				var visited = new HashSet<uint>();
+				int hops = 0;
+
+				while (written < payloadSize)
+				{
+					if (nextPage == 0 || ++hops > MaxOverflowChainPages || !visited.Add(nextPage) || !pages.TryGetValue(nextPage, out var ovPage))
+					{
+						return null;
+					}
+					int toCopy = Math.Min(pageSize - 4, payloadSize - written);
+					Buffer.BlockCopy(ovPage, 4, result, written, toCopy);
+					written += toCopy;
+					nextPage = BinaryPrimitives.ReadUInt32BigEndian(ovPage.AsSpan(0, 4));
+				}
+			}
+
+			return result;
+		}
+
+		private static List<object?>? ParseRecordColumns(byte[] payload)
+		{
+			int headerPos = 0;
+			if (!TryReadVarint(payload, ref headerPos, out long headerSizeLong) || headerSizeLong <= 0 || headerSizeLong > payload.Length)
+			{
+				return null;
+			}
+
+			int headerEnd = (int)headerSizeLong;
+			var serialTypes = new List<long>();
+			while (headerPos < headerEnd)
+			{
+				if (!TryReadVarint(payload, ref headerPos, out long st) || st < 0)
+				{
+					return null;
+				}
+				serialTypes.Add(st);
+				if (serialTypes.Count > 32)
+				{
+					return null;
+				}
+			}
+
+			if (headerPos != headerEnd)
+			{
+				return null;
+			}
+
+			int dataPos = headerEnd;
+			var values = new List<object?>(serialTypes.Count);
+			foreach (var st in serialTypes)
+			{
+				switch (st)
+				{
+					case 0:
+						values.Add(null);
+						break;
+					case 1:
+					case 2:
+					case 3:
+					case 4:
+					case 5:
+					case 6:
+					{
+						int len = st switch { 1 => 1, 2 => 2, 3 => 3, 4 => 4, 5 => 6, _ => 8 };
+						if (dataPos + len > payload.Length) return null;
+						values.Add(ReadSignedBigEndianInt(payload.AsSpan(dataPos, len)));
+						dataPos += len;
+						break;
+					}
+					case 7:
+						if (dataPos + 8 > payload.Length) return null;
+						values.Add(BinaryPrimitives.ReadDoubleBigEndian(payload.AsSpan(dataPos, 8)));
+						dataPos += 8;
+						break;
+					case 8:
+						values.Add(0L);
+						break;
+					case 9:
+						values.Add(1L);
+						break;
+					case 10:
+					case 11:
+						return null;
+					default:
+					{
+						long lenLong = (st - (st % 2 == 0 ? 12L : 13L)) / 2L;
+						if (lenLong < 0 || lenLong > payload.Length - dataPos) return null;
+						int len = (int)lenLong;
+						if (st % 2 == 0)
+						{
+							values.Add(Array.Empty<byte>());
+						}
+						else
+						{
+							values.Add(Encoding.UTF8.GetString(payload, dataPos, len));
+						}
+						dataPos += len;
+						break;
+					}
+				}
+			}
+
+			return values;
+		}
+
+		private static bool TryMatchBookmarkRow(
+			long rowId,
+			List<object?> cols,
+			out PlaylistDatabase.RecoveredBookmarkRow? row)
+		{
+			row = null;
+			if (rowId <= 0 || (cols.Count != 5 && cols.Count != 6))
+			{
+				return false;
+			}
+			// In Bookmarks, Id is INTEGER PRIMARY KEY so column 0 is stored as NULL on disk and its value is rowId.
+			if (cols[0] != null)
+			{
+				return false;
+			}
+			if (cols[1] is not string filePath || string.IsNullOrWhiteSpace(filePath))
+			{
+				return false;
+			}
+			if (cols[2] is not string name || string.IsNullOrWhiteSpace(name))
+			{
+				return false;
+			}
+			if (cols[3] is not long posMs || posMs < 0)
+			{
+				return false;
+			}
+			if (cols[4] is not string createdUtc || !LooksLikeIsoUtcTimestamp(createdUtc))
+			{
+				return false;
+			}
+			string fp = string.Empty;
+			if (cols.Count == 6)
+			{
+				if (cols[5] is not string fpStr)
+				{
+					return false;
+				}
+				fp = fpStr;
+			}
+
+			row = new PlaylistDatabase.RecoveredBookmarkRow(rowId, filePath, name, posMs, createdUtc, fp);
+			return true;
+		}
+
+		private static bool TryMatchPositionRow(
+			List<object?> cols,
+			out PlaylistDatabase.RecoveredPositionRow? row)
+		{
+			row = null;
+			if (cols.Count != 4 && cols.Count != 5)
+			{
+				return false;
+			}
+			if (cols[0] is not string filePath || string.IsNullOrWhiteSpace(filePath))
+			{
+				return false;
+			}
+			if (cols[1] is not long posMs || posMs < 0)
+			{
+				return false;
+			}
+			if (cols[2] is not long durMs || durMs < 0)
+			{
+				return false;
+			}
+			if (cols[3] is not string updatedUtc || !LooksLikeIsoUtcTimestamp(updatedUtc))
+			{
+				return false;
+			}
+			string fp = string.Empty;
+			if (cols.Count == 5)
+			{
+				if (cols[4] is not string fpStr)
+				{
+					return false;
+				}
+				fp = fpStr;
+			}
+
+			row = new PlaylistDatabase.RecoveredPositionRow(filePath, posMs, durMs, updatedUtc, fp);
+			return true;
+		}
+
+		private static bool LooksLikeIsoUtcTimestamp(string value)
+		{
+			if (value.Length < 19 || value.IndexOf('T') < 0 || value.IndexOf('-') < 0)
+			{
+				return false;
+			}
+			return DateTime.TryParse(
+				value,
+				CultureInfo.InvariantCulture,
+				DateTimeStyles.RoundtripKind | DateTimeStyles.AllowWhiteSpaces,
+				out _);
+		}
+
+		private static long ReadSignedBigEndianInt(ReadOnlySpan<byte> bytes)
+		{
+			long value = (bytes[0] & 0x80) != 0 ? -1L : 0L;
+			for (int i = 0; i < bytes.Length; i++)
+			{
+				value = (value << 8) | bytes[i];
+			}
+			return value;
+		}
+
+		private static bool TryReadVarint(ReadOnlySpan<byte> data, ref int offset, out long result)
+		{
+			result = 0;
+			for (int i = 0; i < 9; i++)
+			{
+				if (offset >= data.Length)
+				{
+					return false;
+				}
+				byte b = data[offset++];
+				if (i == 8)
+				{
+					result = (result << 8) | b;
+					return true;
+				}
+				result = (result << 7) | (uint)(b & 0x7F);
+				if ((b & 0x80) == 0)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+	}
+}
