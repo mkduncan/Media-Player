@@ -342,7 +342,14 @@ try {
             if (Test-Path -LiteralPath $seedCacheDir) {
                 $dbFile = Get-ChildItem -LiteralPath $seedCacheDir -Filter '*_cache.db' -File -ErrorAction SilentlyContinue | Select-Object -First 1
                 if ($dbFile) {
-                    $cnt = (& python -c "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); print(c.execute('SELECT COUNT(*) FROM MediaCache WHERE IsValid = 1').fetchone()[0]); c.close()" $dbFile.FullName 2>$null)
+                    $cnt = (& python -c "import sqlite3, sys, urllib.request; uri = 'file:' + urllib.request.pathname2url(sys.argv[1]) + '?mode=ro'; c = None
+try:
+    c = sqlite3.connect(uri, uri=True, timeout=0.5)
+    print(c.execute('SELECT COUNT(*) FROM MediaCache WHERE IsValid = 1').fetchone()[0])
+except sqlite3.Error:
+    print(0)
+finally:
+    if c is not None: c.close()" $dbFile.FullName)
                     if ($LASTEXITCODE -eq 0 -and $cnt -and ([int]$cnt.Trim()) -ge 1) {
                         $seeded = $true
                         break
