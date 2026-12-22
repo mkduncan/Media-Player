@@ -4541,7 +4541,8 @@ print(json.dumps(order))
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($expectedUndoJson)) {
         throw "[S4u] Failed to seed 1,000-entry undo playlist.db (exit=$LASTEXITCODE)."
     }
-    $expectedUndoOrder = @($expectedUndoJson | ConvertFrom-Json)
+    $expectedUndoOrder = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($uItem in ($expectedUndoJson | ConvertFrom-Json)) { $expectedUndoOrder.Add([string]$uItem) }
     if ($expectedUndoOrder.Count -ne 1000) {
         throw "[S4u] Expected 1000 seeded playlist entries, got $($expectedUndoOrder.Count)."
     }
@@ -4682,7 +4683,8 @@ finally:
 print(json.dumps([{'name': r[0], 'pos_ms': int(r[1])} for r in rows]))
 '@
     $bmAfterUndoJson = ($bmVerifyPy | & python -)
-    $bmAfterUndo = @($bmAfterUndoJson | ConvertFrom-Json)
+    $bmAfterUndo = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($bItem in ($bmAfterUndoJson | ConvertFrom-Json)) { $bmAfterUndo.Add($bItem) }
     if ($bmAfterUndo.Count -ne 4) {
         throw "[S4u] Expected 4 bookmarks preserved after undo, got $($bmAfterUndo.Count)."
     }
@@ -4783,7 +4785,8 @@ finally:
     con.close()
 print(json.dumps(rows))
 '@
-    $dbOrderAfter = @($dbOrderPy | & python - | ConvertFrom-Json)
+    $dbOrderAfter = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($dItem in ($dbOrderPy | & python - | ConvertFrom-Json)) { $dbOrderAfter.Add([string]$dItem) }
     if ($dbOrderAfter.Count -ne 1000) {
         throw "[S4u] Expected 1000 DB rows after close, got $($dbOrderAfter.Count)."
     }

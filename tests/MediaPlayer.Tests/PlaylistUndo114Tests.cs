@@ -358,5 +358,63 @@ namespace MediaPlayer.Tests
 				}
 			});
 		}
+
+		[Fact]
+		public void MainForm_RemoveThenAddNewFile_UndoRestoresRemovedAndKeepsAddedFile()
+		{
+			StaTestHelper.Run(() =>
+			{
+				var tempDir = Path.Combine(Path.GetTempPath(), $"mp_undo_merge_{Guid.NewGuid():N}");
+				Directory.CreateDirectory(tempDir);
+				try
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					var dbPath = Path.Combine(tempDir, "playlist.db");
+					using var db = new PlaylistDatabase(dbPath);
+					var items = MakeOrderedPlaylist(tempDir, 3, createFilesOnDisk: true);
+					var addedLater = MakeVideo(tempDir, 99);
+					File.WriteAllBytes(addedLater.FilePath, Array.Empty<byte>());
+
+					StaTestHelper.WaitPumping(db.UpsertFilesAsync(items));
+
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm { SkipFileExistenceCheckForTests = true };
+					form.InitializeForTestsWithBackend(backend);
+					form.AttachPlaylistDatabaseForTests(db);
+					form.Show();
+					Application.DoEvents();
+
+					StaTestHelper.WaitPumping(form.RestoreSavedPlaylistForTestsAsync(db));
+					StaTestHelper.WaitPumping(form.RefreshPlaylistViewForTestsAsync(form.GetPlaylistSnapshotForTests(), clearFirst: true));
+
+					// Remove middle entry (index 1).
+					form.PlaylistViewForTests.Items[1].Selected = true;
+					StaTestHelper.WaitPumping(form.RemoveSelectedFromPlaylistForTestsAsync());
+					Assert.Equal(2, form.GetPlaylistSnapshotForTests().Count);
+
+					// Add a new file after the removal (via SetPlaylistForTests to keep deterministic without ffprobe).
+					var withAddition = form.GetPlaylistSnapshotForTests();
+					withAddition.Add(addedLater);
+					form.SetPlaylistForTests(withAddition);
+					StaTestHelper.WaitPumping(db.UpsertFileAsync(addedLater));
+
+					// Undo must restore index 1 in its original slot AND keep the newly added file in memory & DB.
+					StaTestHelper.WaitPumping(form.UndoPlaylistEditForTestsAsync());
+					var expectedOrder = new[]
+					{
+						items[0].FilePath,
+						items[1].FilePath,
+						items[2].FilePath,
+						addedLater.FilePath
+					};
+					Assert.Equal(expectedOrder, form.GetPlaylistSnapshotForTests().Select(i => i.FilePath).ToArray());
+					Assert.Equal(expectedOrder, StaTestHelper.WaitPumping(db.GetAllFilesAsync()).Select(i => i.FilePath).ToArray());
+				}
+				finally
+				{
+					try { Directory.Delete(tempDir, recursive: true); } catch { }
+				}
+			});
+		}
 	}
 }

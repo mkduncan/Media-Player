@@ -1841,6 +1841,7 @@ namespace MediaPlayer
 			try
 			{
 				PlaylistUndoEntry? entry;
+				List<VideoFileInfo>? restoredPlaylist = null;
 				lock (_stateLock)
 				{
 					if (!_playlistUndoHistory.TryPop(out entry) || entry == null)
@@ -1850,8 +1851,28 @@ namespace MediaPlayer
 					else
 					{
 						Interlocked.Increment(ref _playlistGeneration);
+						var currentByPath = new Dictionary<string, VideoFileInfo>(StringComparer.OrdinalIgnoreCase);
+						foreach (var existing in _playlist)
+						{
+							currentByPath[existing.FilePath] = existing;
+						}
+						var snapshotPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+						restoredPlaylist = new List<VideoFileInfo>(entry.PlaylistSnapshot.Count + _playlist.Count);
+						foreach (var snapFile in entry.PlaylistSnapshot)
+						{
+							snapshotPaths.Add(snapFile.FilePath);
+							restoredPlaylist.Add(currentByPath.TryGetValue(snapFile.FilePath, out var currentFile) ? currentFile : snapFile);
+						}
+						foreach (var existing in _playlist)
+						{
+							if (!snapshotPaths.Contains(existing.FilePath))
+							{
+								restoredPlaylist.Add(existing);
+							}
+						}
+
 						_playlist.Clear();
-						_playlist.AddRange(entry.PlaylistSnapshot);
+						_playlist.AddRange(restoredPlaylist);
 						RebuildPlaylistPathIndexLocked();
 						if (!string.IsNullOrWhiteSpace(_activeMediaFilePath) &&
 							TryGetPlaylistIndexLocked(_activeMediaFilePath, out var activeIdx))
@@ -1874,7 +1895,7 @@ namespace MediaPlayer
 					}
 				}
 
-				if (entry == null)
+				if (entry == null || restoredPlaylist == null)
 				{
 					UpdateUndoMenuState();
 					SetStatus(UiStrings.Get("Status_NothingToUndo"));
@@ -1883,7 +1904,7 @@ namespace MediaPlayer
 
 				if (_playlistDatabase != null)
 				{
-					await _playlistDatabase.ReplaceAllMediaFilesAsync(entry.PlaylistSnapshot).ConfigureAwait(true);
+					await _playlistDatabase.ReplaceAllMediaFilesAsync(restoredPlaylist).ConfigureAwait(true);
 				}
 
 				var visible = GetVisiblePlaylistSnapshot();
