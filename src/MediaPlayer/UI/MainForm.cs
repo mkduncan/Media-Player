@@ -175,6 +175,8 @@ namespace MediaPlayer
 		private readonly PlaylistColumnLayout _columnLayout = new();
 		private bool _isConfiguringPlaylistColumns;
 		private readonly PlaylistSortStack _sortStack = new();
+		private readonly PlayNextQueue _playNextQueue = new();
+		private ToolStripMenuItem _playNextQueueMenu = null!;
 		private ContextMenuStrip? _playlistContextMenuStrip;
 		private ToolStripMenuItem _playOnAddMenuItem = null!;
 		private int _lastSeekBarValue = -1;
@@ -564,6 +566,13 @@ namespace MediaPlayer
 			{
 				ShortcutKeys = Keys.Control | Keys.B,
 			}, IconType.Previous));
+			_playNextQueueMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_PlayNextQueue"))
+			{
+				AccessibleName = UiStrings.Get("Menu_Playback_PlayNextQueueAcc")
+			};
+			_playNextQueueMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_PlayNextEmpty")) { Enabled = false });
+			_playNextQueueMenu.DropDownOpening += (_, __) => PopulatePlayNextQueueMenu();
+			playbackMenu.DropDownItems.Add(_playNextQueueMenu);
 			_frameStepMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_FrameStep"), null, async (_, __) => await StepFrameAsync())
 			{
 				ShortcutKeyDisplayString = "E",
@@ -1322,6 +1331,11 @@ namespace MediaPlayer
 		// Context menu for playlist
 		_playlistContextMenuStrip = new ContextMenuStrip();
 		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Context_Play"), null, async (_, __) => await PlaySelectedAsync()), IconType.Play));
+		_playlistContextMenuStrip.Items.Add(new ToolStripMenuItem(UiStrings.Get("Context_PlayNext"), null, (_, __) => QueueSelectedToPlayNext())
+		{
+			ShortcutKeyDisplayString = "Q",
+			AccessibleName = UiStrings.Get("Context_PlayNextAcc")
+		});
 		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Context_RemoveFromPlaylist"), null, async (_, __) => await RemoveSelectedFromPlaylistAsync()), IconType.RemoveFromList));
 		_playlistContextMenuStrip.Items.Add(new ToolStripSeparator());
 		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_File_ClearPlaylist"), null, async (_, __) => await ConfirmAndClearPlaylistAsync()), IconType.Trash));

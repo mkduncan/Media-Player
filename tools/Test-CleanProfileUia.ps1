@@ -1797,13 +1797,13 @@ function Invoke-PseudoLocaleSession {
         if ($groupsPseudoOk -ne 5) {
             throw "[S5] Expected 5 pseudo-localized shortcut group headers, found $groupsPseudoOk (rows=$rowCount)."
         }
-        if ($shortcutsPseudoOk -ne 44) {
-            throw "[S5] Expected 44 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
+        if ($shortcutsPseudoOk -ne 45) {
+            throw "[S5] Expected 45 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
         }
         [void][UiaWin32Helper]::SetForegroundWindow($scWin.Hwnd)
         [UiaWin32Helper]::SendKey(0x1B)
         Start-Sleep -Milliseconds 200
-        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/44 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
+        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/45 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
 
         if ($clippedAll.Count -gt 0) {
             throw "[S5] Found $($clippedAll.Count) clipped text control(s): $($clippedAll -join '; ')"
@@ -4839,6 +4839,291 @@ print(json.dumps(rows))
         }
     }
     Write-UiaLog "UNDO_PLAYLIST_UIA_OK=True ITEMS=1000 REMOVED=500 RESTORED=1000 SELECTION_RESTORED=500 BOOKMARKS_INTACT=4"
+
+    # ================================================================
+    # Session 4e: Play Next queue (Q) preserves sort order & filter via keyboard
+    # ================================================================
+    $sPnProfile = Join-Path $workRoot 's_playnext_profile'
+    $sPnMediaDir = Join-Path $workRoot 's_playnext_media'
+    New-Item -ItemType Directory -Force -Path $sPnProfile, $sPnMediaDir | Out-Null
+    $pnFiles = @('alpha_match.mkv', 'beta_match.mkv', 'delta_match.mkv', 'gamma_match.mkv', 'other_skip.mkv')
+    foreach ($fn in $pnFiles) {
+        [System.IO.File]::Copy($sampleVideo, (Join-Path $sPnMediaDir $fn), $true)
+    }
+    $sPnDb = Join-Path $sPnProfile 'playlist.db'
+    [System.IO.File]::Copy((Join-Path $s1Profile 'playlist.db'), $sPnDb, $true)
+    $seedPnPy = @'
+import os, sqlite3
+db_path = os.environ['UIA_DB_PATH']
+media_dir = os.environ['UIA_MEDIA_DIR']
+files = ['alpha_match.mkv', 'beta_match.mkv', 'delta_match.mkv', 'gamma_match.mkv', 'other_skip.mkv']
+con = sqlite3.connect(db_path)
+try:
+    cur = con.cursor()
+    cur.execute('DELETE FROM MediaFiles')
+    cur.execute('DELETE FROM Bookmarks')
+    cur.execute('DELETE FROM PlaybackPositions')
+    rows = [(os.path.join(media_dir, fn), fn, media_dir, 24000, '2026-12-22T00:00:00.0000000Z', '', '', '', 1) for fn in files]
+    cur.executemany('INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata, InPlaylist) VALUES (?,?,?,?,?,?,?,?,?)', rows)
+    con.commit()
+finally:
+    con.close()
+'@
+    [Environment]::SetEnvironmentVariable('UIA_DB_PATH', $sPnDb, 'Process')
+    [Environment]::SetEnvironmentVariable('UIA_MEDIA_DIR', $sPnMediaDir, 'Process')
+    ($seedPnPy | & python -) | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "[S4pn] Failed to seed Play Next playlist.db (exit=$LASTEXITCODE)." }
+
+    $pnSettingsPath = Join-Path $sPnProfile 'settings.json'
+    $pnSettings = @{ SettingsVersion = '11'; PlayOnAdd = $false; ResumePlayback = $false; VolumePercent = 0 } | ConvertTo-Json
+    [System.IO.File]::WriteAllText($pnSettingsPath, $pnSettings, (New-Object System.Text.UTF8Encoding($false)))
+
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $sPnProfile, 'Process')
+    $pPn = Start-Process -FilePath $ExePath -PassThru
+    $spawnedProcs.Add($pPn)
+    $hwndPn = Wait-UntilReady -Proc $pPn -ProfileDir $sPnProfile -Label 's4-playnext'
+    $mainPn = [System.Windows.Automation.AutomationElement]::FromHandle($hwndPn)
+
+    $plPnCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Playlist')
+    $plPnEl = $null
+    $pnItems = $null
+    $pnDl = [DateTime]::UtcNow.AddSeconds(20)
+    while ([DateTime]::UtcNow -lt $pnDl) {
+        try {
+            $plPnEl = $mainPn.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plPnCond)
+            if ($plPnEl) {
+                $pnItems = & $getPlaylistItems $plPnEl
+                if ($pnItems -and $pnItems.Count -eq 5) { break }
+            }
+        }
+        catch { }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $plPnEl -or $null -eq $pnItems -or $pnItems.Count -ne 5) {
+        $cnt = if ($null -ne $pnItems) { $pnItems.Count } else { -1 }
+        throw "[S4pn] Expected 5 loaded playlist entries, got $cnt."
+    }
+
+    # Sort descending by Display Name via keyboard: Alt+V -> Sort By -> Display Name -> Sort Descending.
+    [void][UiaWin32Helper]::SetForegroundWindow($hwndPn)
+    [UiaWin32Helper]::SendKey(0x1B)
+    Start-Sleep -Milliseconds 60
+    [UiaWin32Helper]::SendAltKey(0x56) # Alt+V -> View menu
+    $viewPopup = $null
+    $dlV = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $dlV) {
+        $pops = Get-PopupMenuItems -MainHwnd $hwndPn -ProcessId $pPn.Id -ExcludeHwnds $null
+        $viewPopup = $pops | Where-Object { $_.Names -contains 'Sort By' } | Select-Object -First 1
+        if ($viewPopup) { break }
+        Start-Sleep -Milliseconds 80
+    }
+    if (-not $viewPopup) { throw "[S4pn] Alt+V did not open View menu containing 'Sort By'." }
+    $sbIdx = [Array]::IndexOf([string[]]$viewPopup.Names, 'Sort By')
+    for ($k = 0; $k -lt 20; $k++) {
+        if ($viewPopup.Elements[$sbIdx].Current.HasKeyboardFocus) { break }
+        [UiaWin32Helper]::SendKey(0x28)
+        Start-Sleep -Milliseconds 45
+    }
+    Assert-MenuItemFocused -TargetEl $viewPopup.Elements[$sbIdx] -ExpectedName 'Sort By' -ProcessId $pPn.Id -SessionLabel 'S4pn' -ActionLabel 'Right arrow'
+    [UiaWin32Helper]::SendKey(0x27) # Right -> Sort By submenu
+
+    $excl1 = New-Object 'System.Collections.Generic.HashSet[IntPtr]'
+    [void]$excl1.Add($viewPopup.Hwnd)
+    $sbPopup = $null
+    $dlSb = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $dlSb) {
+        $pops = @(Get-PopupMenuItems -MainHwnd $hwndPn -ProcessId $pPn.Id -ExcludeHwnds $excl1)
+        $sbPopup = $pops | Where-Object { $_.Names -contains 'Display Name' } | Select-Object -First 1
+        if ($sbPopup) { break }
+        Start-Sleep -Milliseconds 80
+    }
+    if (-not $sbPopup) { throw "[S4pn] Sort By submenu did not open with 'Display Name'." }
+    $dnIdx = [Array]::IndexOf([string[]]$sbPopup.Names, 'Display Name')
+    for ($k = 0; $k -lt 20; $k++) {
+        if ($sbPopup.Elements[$dnIdx].Current.HasKeyboardFocus) { break }
+        [UiaWin32Helper]::SendKey(0x28)
+        Start-Sleep -Milliseconds 45
+    }
+    Assert-MenuItemFocused -TargetEl $sbPopup.Elements[$dnIdx] -ExpectedName 'Display Name' -ProcessId $pPn.Id -SessionLabel 'S4pn' -ActionLabel 'Right arrow'
+    [UiaWin32Helper]::SendKey(0x27) # Right -> Display Name sort options
+
+    $excl2 = New-Object 'System.Collections.Generic.HashSet[IntPtr]'
+    [void]$excl2.Add($viewPopup.Hwnd)
+    [void]$excl2.Add($sbPopup.Hwnd)
+    $dnPopup = $null
+    $dlDn = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $dlDn) {
+        $pops = @(Get-PopupMenuItems -MainHwnd $hwndPn -ProcessId $pPn.Id -ExcludeHwnds $excl2)
+        $dnPopup = $pops | Where-Object { $_.Names -contains 'Sort Descending' } | Select-Object -First 1
+        if ($dnPopup) { break }
+        Start-Sleep -Milliseconds 80
+    }
+    if (-not $dnPopup) { throw "[S4pn] Display Name sort submenu did not open with 'Sort Descending'." }
+    $sdIdx = [Array]::IndexOf([string[]]$dnPopup.Names, 'Sort Descending')
+    for ($k = 0; $k -lt 20; $k++) {
+        if ($dnPopup.Elements[$sdIdx].Current.HasKeyboardFocus) { break }
+        [UiaWin32Helper]::SendKey(0x28)
+        Start-Sleep -Milliseconds 45
+    }
+    Assert-MenuItemFocused -TargetEl $dnPopup.Elements[$sdIdx] -ExpectedName 'Sort Descending' -ProcessId $pPn.Id -SessionLabel 'S4pn' -ActionLabel 'Enter'
+    [UiaWin32Helper]::SendKey(0x0D) # Enter -> Sort Descending
+
+    $expectedDescAll = @('other_skip.mkv', 'gamma_match.mkv', 'delta_match.mkv', 'beta_match.mkv', 'alpha_match.mkv')
+    $sortOk = $false
+    $dlS = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $dlS) {
+        try {
+            $plPnEl = $mainPn.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plPnCond)
+            if ($plPnEl) {
+                $pnItems = & $getPlaylistItems $plPnEl
+                if ($pnItems -and $pnItems.Count -eq 5) {
+                    $gotNames = @()
+                    for ($ri = 0; $ri -lt 5; $ri++) { $gotNames += [string]$pnItems[$ri].Current.Name }
+                    if (($gotNames -join '|') -eq ($expectedDescAll -join '|')) { $sortOk = $true; break }
+                }
+            }
+        }
+        catch { }
+        Start-Sleep -Milliseconds 120
+    }
+    if (-not $sortOk) { throw "[S4pn] Playlist did not sort descending by Display Name." }
+
+    # Filter 'match' via Ctrl+F + ValuePattern.
+    [void][UiaWin32Helper]::SetForegroundWindow($hwndPn)
+    [UiaWin32Helper]::SendCtrlKey(0x46) # Ctrl+F
+    Start-Sleep -Milliseconds 120
+    $filterPnCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Playlist metadata filter')
+    $filterPnEl = $mainPn.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $filterPnCond)
+    if (-not $filterPnEl) { throw "[S4pn] Could not find 'Playlist metadata filter' textbox." }
+    $filterPnVp = $filterPnEl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+    $filterPnVp.SetValue('match')
+
+    $expectedDescFiltered = @('gamma_match.mkv', 'delta_match.mkv', 'beta_match.mkv', 'alpha_match.mkv')
+    $assertFilteredOrder = {
+        param($Stage)
+        $dlA = [DateTime]::UtcNow.AddSeconds(3)
+        $lastErr = $null
+        while ([DateTime]::UtcNow -lt $dlA) {
+            try {
+                $curFilter = [string]$filterPnVp.Current.Value
+                if ($curFilter -ne 'match') { throw "[S4pn][$Stage] Filter text changed unexpectedly to '$curFilter'." }
+                $curPl = $mainPn.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plPnCond)
+                if (-not $curPl) { throw "[S4pn][$Stage] Playlist element temporarily unavailable." }
+                $curItems = & $getPlaylistItems $curPl
+                if ($null -eq $curItems -or $curItems.Count -ne 4) {
+                    $c = if ($null -ne $curItems) { $curItems.Count } else { -1 }
+                    throw "[S4pn][$Stage] Expected 4 filtered rows, got $c."
+                }
+                $got = @()
+                for ($ri = 0; $ri -lt 4; $ri++) { $got += [string]$curItems[$ri].Current.Name }
+                if (($got -join '|') -ne ($expectedDescFiltered -join '|')) {
+                    throw "[S4pn][$Stage] Filtered order changed: expected '$($expectedDescFiltered -join ',')', got '$($got -join ',')'."
+                }
+                return
+            }
+            catch {
+                $lastErr = $_
+                Start-Sleep -Milliseconds 100
+            }
+        }
+        throw $lastErr
+    }
+    $filtOk = $false
+    $dlF = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $dlF) {
+        try {
+            $plPnEl = $mainPn.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plPnCond)
+            if ($plPnEl) {
+                $pnItems = & $getPlaylistItems $plPnEl
+                if ($pnItems -and $pnItems.Count -eq 4) {
+                    $gotNames = @()
+                    for ($ri = 0; $ri -lt 4; $ri++) { $gotNames += [string]$pnItems[$ri].Current.Name }
+                    if (($gotNames -join '|') -eq ($expectedDescFiltered -join '|')) { $filtOk = $true; break }
+                }
+            }
+        }
+        catch { }
+        Start-Sleep -Milliseconds 120
+    }
+    if (-not $filtOk) { throw "[S4pn] Filtered playlist did not show expected 4 descending rows." }
+
+    $waitTitleStartsWith = {
+        param($Prefix, $Stage)
+        $dlT = [DateTime]::UtcNow.AddSeconds(15)
+        while ([DateTime]::UtcNow -lt $dlT) {
+            $t = [string]$mainPn.Current.Name
+            if ($t.StartsWith($Prefix, [StringComparison]::OrdinalIgnoreCase)) { return }
+            Start-Sleep -Milliseconds 150
+        }
+        throw "[S4pn][$Stage] Window title did not start with '$Prefix' (got '$([string]$mainPn.Current.Name)')."
+    }
+
+    # Start playing first visible item (gamma_match.mkv).
+    [void][UiaWin32Helper]::SetForegroundWindow($hwndPn)
+    $plPnEl.SetFocus()
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendKey(0x24) # Home
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendKey(0x0D) # Enter
+    & $waitTitleStartsWith 'gamma_match.mkv' 'PlayFirst'
+
+    # Move down 3x to alpha_match.mkv, verify single selection, press Q.
+    [void][UiaWin32Helper]::SetForegroundWindow($hwndPn)
+    $plPnEl.SetFocus()
+    Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendKey(0x24) # Home
+    Start-Sleep -Milliseconds 60
+    [UiaWin32Helper]::SendKey(0x28); Start-Sleep -Milliseconds 50
+    [UiaWin32Helper]::SendKey(0x28); Start-Sleep -Milliseconds 50
+    [UiaWin32Helper]::SendKey(0x28); Start-Sleep -Milliseconds 80
+    $pnSelPat = $plPnEl.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern)
+    $sel1 = $pnSelPat.Current.GetSelection()
+    if ($sel1.Length -ne 1 -or [string]$sel1[0].Current.Name -ne 'alpha_match.mkv') {
+        $gn = if ($sel1.Length -gt 0) { [string]$sel1[0].Current.Name } else { '' }
+        throw "[S4pn] Expected single selection 'alpha_match.mkv', got count=$($sel1.Length) name='$gn'."
+    }
+    [UiaWin32Helper]::SendKey(0x51) # Q
+    [void](Wait-StatusBarContains -MainEl $mainPn -Substring 'alpha_match.mkv' -Context 'Queue alpha_match.mkv')
+
+    # Move up 1x to beta_match.mkv, verify single selection, press Q.
+    [UiaWin32Helper]::SendKey(0x26); Start-Sleep -Milliseconds 80
+    $sel2 = $pnSelPat.Current.GetSelection()
+    if ($sel2.Length -ne 1 -or [string]$sel2[0].Current.Name -ne 'beta_match.mkv') {
+        $gn = if ($sel2.Length -gt 0) { [string]$sel2[0].Current.Name } else { '' }
+        throw "[S4pn] Expected single selection 'beta_match.mkv', got count=$($sel2.Length) name='$gn'."
+    }
+    [UiaWin32Helper]::SendKey(0x51) # Q
+    [void](Wait-StatusBarContains -MainEl $mainPn -Substring 'beta_match.mkv' -Context 'Queue beta_match.mkv')
+
+    # Verify Playback > Play Next Queue submenu lists both queued items in FIFO order.
+    Test-PlaybackSubmenuByKeyboard -Hwnd $hwndPn -PidVal $pPn.Id -MainEl $mainPn -SubmenuName 'Play Next Queue' -ExpectedChildNames @('Queue Selected to Play Next', 'Clear Play Next Queue', '1. alpha_match.mkv', '2. beta_match.mkv') -SessionLabel 'S4pn'
+
+    # Press N -> alpha_match.mkv, verify sort & filter unchanged.
+    [void][UiaWin32Helper]::SetForegroundWindow($hwndPn)
+    $plPnEl.SetFocus()
+    Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendKey(0x4E) # N
+    & $waitTitleStartsWith 'alpha_match.mkv' 'Next1QueuedAlpha'
+    & $assertFilteredOrder 'AfterNext1'
+
+    # Press N -> beta_match.mkv, verify sort & filter unchanged.
+    [void][UiaWin32Helper]::SetForegroundWindow($hwndPn)
+    $plPnEl.SetFocus()
+    Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendKey(0x4E) # N
+    & $waitTitleStartsWith 'beta_match.mkv' 'Next2QueuedBeta'
+    & $assertFilteredOrder 'AfterNext2'
+
+    # Press N (queue empty) -> resumes normal filtered descending order after beta_match.mkv = alpha_match.mkv.
+    [void][UiaWin32Helper]::SetForegroundWindow($hwndPn)
+    $plPnEl.SetFocus()
+    Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendKey(0x4E) # N
+    & $waitTitleStartsWith 'alpha_match.mkv' 'Next3NormalOrder'
+    & $assertFilteredOrder 'AfterNext3'
+
+    Close-Cleanly -Proc $pPn -Hwnd $hwndPn
+    Write-UiaLog "PLAY_NEXT_UIA_OK=True QUEUED=2 ORDER_UNCHANGED=True FILTER_UNCHANGED=True"
 
     if (-not [string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
         Invoke-PseudoLocaleSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs -SampleVideoPath $sampleVideo

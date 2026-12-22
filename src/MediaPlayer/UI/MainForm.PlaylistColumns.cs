@@ -25,6 +25,7 @@ namespace MediaPlayer
 		}
 		internal void PopulateSortByMenuForTests() => PopulateSortBySubmenu(_sortByMenu);
 		internal void PopulateColumnsMenuForTests() => PopulateColumnsSubmenu(_columnsMenu);
+		internal void SortPlaylistByKeyForTests(string key, SortOrder? forceOrder = null) => SortPlaylistByKey(key, forceOrder);
 
 		private void SortPlaylistByKey(string key, SortOrder? forceOrder = null)
 		{

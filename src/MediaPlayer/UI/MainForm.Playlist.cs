@@ -936,6 +936,7 @@ namespace MediaPlayer
 				{
 					_playlist.Clear();
 					_playlistPathIndex.Clear();
+					_playNextQueue.Clear();
 					_currentIndex = -1;
 					_shuffledIndices.Clear();
 					_shuffledPosition = -1;
@@ -966,6 +967,7 @@ namespace MediaPlayer
 					_currentIndex = -1;
 					_shuffledIndices.Clear();
 					_shuffledPosition = -1;
+					_playNextQueue.Clear();
 					RebuildPlaylistPathIndexLocked();
 				}
 				else
@@ -1470,6 +1472,8 @@ namespace MediaPlayer
 			return files.Where(f => PlaylistColumns.MatchesFilter(f, term, field)).ToList();
 		}
 
+		internal Task SearchPlaylistForTestsAsync(string? searchTerm) => SearchPlaylistAsync(searchTerm);
+
 		private async Task SearchPlaylistAsync(string? searchTerm)
 		{
 			_searchDebounceCts?.Cancel();
@@ -1763,6 +1767,7 @@ namespace MediaPlayer
 					if (removedCount == 0) return;
 
 					RebuildPlaylistPathIndexLocked();
+					_playNextQueue.PruneMissing(_playlistPathIndex);
 					if (currentPlayingPath != null && TryGetPlaylistIndexLocked(currentPlayingPath, out var newCurIdx))
 						_currentIndex = newCurIdx;
 					else
@@ -1861,6 +1866,7 @@ namespace MediaPlayer
 						_playlist.Clear();
 						_playlist.AddRange(restoredPlaylist);
 						RebuildPlaylistPathIndexLocked();
+						_playNextQueue.PruneMissing(_playlistPathIndex);
 						if (!string.IsNullOrWhiteSpace(_activeMediaFilePath) &&
 							TryGetPlaylistIndexLocked(_activeMediaFilePath, out var activeIdx))
 						{
