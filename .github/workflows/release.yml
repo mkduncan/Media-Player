@@ -436,15 +436,122 @@ jobs:
             throw "Format-MutationReleaseSummary.ps1 failed or returned empty summary (exit $LASTEXITCODE)."
           }
 
+          $prevCiTestSummary = ''
+          $prevCiCoverageSummary = ''
+          $prevCiSource = 'release_body'
+          $allReleases = gh api "repos/${{ github.repository }}/releases?per_page=30" | ConvertFrom-Json
+          if ($LASTEXITCODE -eq 0 -and $null -ne $allReleases) {
+            $prevRel = @($allReleases) |
+              Where-Object { $_.draft -eq $false -and $_.prerelease -eq $false -and [string]$_.tag_name -ne "v$version" } |
+              Sort-Object -Property @{ Expression = { [DateTimeOffset]::Parse([string]$_.published_at, [System.Globalization.CultureInfo]::InvariantCulture).UtcDateTime }; Descending = $true } |
+              Select-Object -First 1
+            if ($prevRel) {
+              $prevTagName = [string]$prevRel.tag_name
+              $prevCiRunId = ''
+              $tagRefRaw = gh api "repos/${{ github.repository }}/git/ref/tags/$prevTagName" 2>$null
+              if ($LASTEXITCODE -eq 0 -and $tagRefRaw) {
+                $tagRef = $tagRefRaw | ConvertFrom-Json
+                $prevCommitSha = [string]$tagRef.object.sha
+                if ([string]$tagRef.object.type -eq 'tag' -and -not [string]::IsNullOrWhiteSpace($prevCommitSha)) {
+                  $tagObj = gh api "repos/${{ github.repository }}/git/tags/$prevCommitSha" | ConvertFrom-Json
+                  if ($LASTEXITCODE -eq 0 -and $tagObj) { $prevCommitSha = [string]$tagObj.object.sha }
+                }
+                if (-not [string]::IsNullOrWhiteSpace($prevCommitSha)) {
+                  $prevRuns = gh api "repos/${{ github.repository }}/actions/runs?head_sha=$prevCommitSha&per_page=100" | ConvertFrom-Json
+                  if ($LASTEXITCODE -eq 0 -and $prevRuns) {
+                    $prevCiRun = @($prevRuns.workflow_runs) |
+                      Where-Object { $_.path -eq '.github/workflows/ci.yml' -and $_.event -eq 'push' -and $_.status -eq 'completed' -and $_.conclusion -eq 'success' } |
+                      Sort-Object -Property @{ Expression = { [int64]$_.id }; Descending = $true } |
+                      Select-Object -First 1
+                    if ($prevCiRun) { $prevCiRunId = [string]$prevCiRun.id }
+                  }
+                }
+              }
+              if (-not [string]::IsNullOrWhiteSpace($prevCiRunId)) {
+                $prevCiDir = 'artifacts/prev-ci-test-results'
+                if (Test-Path $prevCiDir) { Remove-Item $prevCiDir -Recurse -Force }
+                $prevEap = $ErrorActionPreference
+                $ErrorActionPreference = 'Continue'
+                try {
+                  gh run download $prevCiRunId --name test-results --dir $prevCiDir 2>$null
+                  $dlExit = $LASTEXITCODE
+                }
+                finally {
+                  $ErrorActionPreference = $prevEap
+                }
+                if ($dlExit -eq 0) {
+                  $prevTrx = Get-ChildItem -Path $prevCiDir -Filter 'results.trx' -Recurse -File | Select-Object -First 1
+                  if ($prevTrx) {
+                    [xml]$pt = Get-Content -LiteralPath $prevTrx.FullName
+                    $pc = $pt.TestRun.ResultSummary.Counters
+                    $pTot = [int]$pc.total; $pPass = [int]$pc.passed; $pFail = [int]$pc.failed; $pSkip = $pTot - $pPass - $pFail
+                    $pCovLines = pwsh tools/Write-CoverageSummary.ps1 -ResultsDirectory $prevCiDir
+                    $pCovLine = [string]($pCovLines | Where-Object { $_ -like 'Coverage summary (solution):*' } | Select-Object -First 1)
+                    if ($LASTEXITCODE -eq 0 -and $pTot -gt 0 -and $pFail -eq 0 -and -not [string]::IsNullOrWhiteSpace($pCovLine)) {
+                      $prevCiTestSummary = "$pPass/$pTot passed ($pSkip skipped)"
+                      $prevCiCoverageSummary = $pCovLine.Trim()
+                      $prevCiSource = "artifact:$prevCiRunId"
+                    }
+                  }
+                }
+              }
+            }
+          }
+          Write-Host "PREVIOUS_CI_SOURCE=$prevCiSource"
+
+          $baselineMutPctsList = New-Object System.Collections.Generic.List[string]
+          $mainMutResp = gh api "repos/${{ github.repository }}/actions/runs?branch=main&per_page=100" | ConvertFrom-Json
+          if ($LASTEXITCODE -eq 0 -and $mainMutResp) {
+            # Always exclude the candidate commit ($targetSha) so a genuine regression can never widen its own baseline.
+            $priorMutRuns = @($mainMutResp.workflow_runs) |
+              Where-Object { $_.path -eq '.github/workflows/mutation.yml' -and $_.status -eq 'completed' -and $_.conclusion -eq 'success' -and [int64]$_.id -lt [int64]$mutRun.id -and [string]$_.head_sha -ne $targetSha } |
+              Sort-Object -Property @{ Expression = { [int64]$_.id }; Descending = $true } |
+              Select-Object -First 3
+            $baseMutIdx = 0
+            foreach ($bmRun in @($priorMutRuns)) {
+              $baseMutIdx++
+              $bmDir = "artifacts/mutation-baseline-$baseMutIdx"
+              if (Test-Path $bmDir) { Remove-Item $bmDir -Recurse -Force }
+              $prevEap = $ErrorActionPreference
+              $ErrorActionPreference = 'Continue'
+              try {
+                gh run download $bmRun.id --dir $bmDir 2>$null
+                $bmDlExit = $LASTEXITCODE
+              }
+              finally {
+                $ErrorActionPreference = $prevEap
+              }
+              if ($bmDlExit -ne 0) { continue }
+              $bmSummary = (pwsh tools/Format-MutationReleaseSummary.ps1 -ArtifactsRoot $bmDir -RunUrl ([string]$bmRun.html_url) | Select-Object -Last 1).Trim()
+              if ($LASTEXITCODE -eq 0 -and $bmSummary -match '(\d+\.\d+)%\s*killed') {
+                $baselineMutPctsList.Add($Matches[1])
+              }
+            }
+          }
+          $baselineMutPctsCsv = ($baselineMutPctsList.ToArray() -join ',')
+          Write-Host "BASELINE_MUTATION_KILLED_PCTS=$baselineMutPctsCsv"
+
           $zipBytes = [int64](Get-Item -LiteralPath "MediaPlayer-$version-win-x64.zip").Length
-          pwsh tools/Get-ReleaseComparison.ps1 `
-            -Repository '${{ github.repository }}' `
-            -TestSummary $ciTestSummary `
-            -CoverageSummary $ciCoverageSummary `
-            -MutationSummary $mutationSummary `
-            -ZipBytes $zipBytes `
-            -OutMarkdownPath artifacts/release-comparison.md `
-            -OutJsonPath artifacts/release-comparison.json
+          $cmpArgs = @(
+            'tools/Get-ReleaseComparison.ps1',
+            '-Repository', '${{ github.repository }}',
+            '-TestSummary', $ciTestSummary,
+            '-CoverageSummary', $ciCoverageSummary,
+            '-MutationSummary', $mutationSummary,
+            '-ZipBytes', $zipBytes,
+            '-OutMarkdownPath', 'artifacts/release-comparison.md',
+            '-OutJsonPath', 'artifacts/release-comparison.json'
+          )
+          if (-not [string]::IsNullOrWhiteSpace($prevCiTestSummary)) {
+            $cmpArgs += @('-PreviousTestSummary', $prevCiTestSummary)
+          }
+          if (-not [string]::IsNullOrWhiteSpace($prevCiCoverageSummary)) {
+            $cmpArgs += @('-PreviousCoverageSummary', $prevCiCoverageSummary)
+          }
+          if (-not [string]::IsNullOrWhiteSpace($baselineMutPctsCsv)) {
+            $cmpArgs += @('-BaselineMutationKilledPcts', $baselineMutPctsCsv)
+          }
+          pwsh @cmpArgs
           if ($LASTEXITCODE -ne 0) { throw "Get-ReleaseComparison.ps1 exited with $LASTEXITCODE." }
 
           pwsh tools/Get-ReleaseNotes.ps1 `
