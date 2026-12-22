@@ -2172,14 +2172,15 @@ function Invoke-PseudoLocaleSession {
         }
         $canonicalFaceSummary = 'Subject 1 (Age 32, Female [91%], East Asian [84%])'
         $canonicalFaceMeta = '{"face_subjects_count":"1","face_subjects_summary":"Subject 1 (Age 32, Female [91%], East Asian [84%])"}'
-        $null = Invoke-SqliteQueryJson -DbPath $s5FaceLblDb -PythonCode @"
-import os, sqlite3
-c = sqlite3.connect(os.environ['UIA_DB_PATH'])
-c.execute('UPDATE MediaFiles SET FaceSubjectsSummary=?, Metadata=? WHERE FilePath LIKE ?', ('$canonicalFaceSummary', '$canonicalFaceMeta', '%face_label_clip.mp4'))
-assert c.total_changes >= 1, 'Expected at least 1 MediaFiles row updated'
-c.commit()
-print('OK')
-"@
+        [Environment]::SetEnvironmentVariable('UIA_FACE_SUMMARY', $canonicalFaceSummary, 'Process')
+        [Environment]::SetEnvironmentVariable('UIA_FACE_META', $canonicalFaceMeta, 'Process')
+        try {
+            $null = Invoke-SqliteQueryJson -DbPath $s5FaceLblDb -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); c.execute('UPDATE MediaFiles SET FaceSubjectsSummary=?, Metadata=? WHERE FilePath LIKE ?', (os.environ['UIA_FACE_SUMMARY'], os.environ['UIA_FACE_META'], '%face_label_clip.mp4')); assert c.total_changes >= 1, 'Expected at least 1 MediaFiles row updated'; c.commit(); print('OK')"
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('UIA_FACE_SUMMARY', $null, 'Process')
+            [Environment]::SetEnvironmentVariable('UIA_FACE_META', $null, 'Process')
+        }
 
         $p5FaceLbl = Start-Process -FilePath $resolvedPseudo -PassThru
         $SpawnedProcs.Add($p5FaceLbl)
