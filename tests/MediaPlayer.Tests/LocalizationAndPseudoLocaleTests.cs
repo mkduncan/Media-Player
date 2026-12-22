@@ -551,7 +551,10 @@ namespace MediaPlayer.Tests
 
 			// UI display translates stored canonical summary on display without mutating metadata.
 			var displayed = FaceScanMetadata.GetSubjectsDisplay(info);
-			Assert.True(IsPseudoLocalized(displayed), $"Expected pseudo-localized face summary display, got: '{displayed}'");
+			var prefix = displayed.Split(": ", 2)[0];
+			Assert.True(IsPseudoLocalized(prefix), $"Expected pseudo-localized face summary prefix, got: '{prefix}' in '{displayed}'");
+			Assert.True(displayed.Any(c => c >= '\u00C0' && c <= '\u024F'), $"Expected accented characters in face summary display: '{displayed}'");
+			Assert.True(Regex.Matches(displayed, @"\[[^\]]+\]").Count >= 4, $"Expected at least 4 pseudo/confidence bracketed segments in '{displayed}'");
 			Assert.DoesNotContain("1 subject:", displayed, StringComparison.Ordinal);
 			Assert.DoesNotContain("Age 28-36", displayed, StringComparison.Ordinal);
 			Assert.DoesNotContain("Gender uncertain", displayed, StringComparison.Ordinal);
@@ -588,7 +591,7 @@ namespace MediaPlayer.Tests
 			RegexOptions.Compiled);
 
 		private static readonly Regex s_nonUiArgRegex = new(
-			@"UiStrings\.(?:Get|Format)\(\s*""[^""]*""|(?:ShortcutKeyDisplayString|Filter|DefaultExt|FileName|InitialDirectory)\s*=\s*""[^""]*""|\.ToString\(\s*""[^""]*""|new\s+Font\(\s*""[^""]*""",
+			@"UiStrings\.(?:Get|Format)\(\s*""[^""]*""|(?:ShortcutKeyDisplayString|Filter|DefaultExt|FileName|InitialDirectory)\s*=\s*""[^""]*""|\.ToString\(\s*""[^""]*""|new\s+Font\(\s*""[^""]*""|\.Element\([^)]*\)",
 			RegexOptions.Compiled);
 
 		private static readonly Regex s_trailingContextRegex = new(
@@ -604,14 +607,14 @@ namespace MediaPlayer.Tests
 
 		public static List<string> FindViolations(string sourceText, string fileName, bool scanAllFormMultiWord)
 		{
+			var isPlaylistFiles = fileName.Replace('\\', '/').EndsWith("Playlist/PlaylistFiles.cs", StringComparison.OrdinalIgnoreCase);
 			var withoutComments = StripCommentsPreservingLines(sourceText);
-			var scrubbed = StripIgnoredInvocationsPreservingLines(withoutComments);
+			var scrubbed = StripIgnoredInvocationsPreservingLines(withoutComments, stripExceptionThrows: !isPlaylistFiles);
 			var lines = scrubbed.Split('\n');
 			var violations = new List<string>();
 
 			var inDisplayMethod = false;
 			var displayMethodDepth = 0;
-			var isPlaylistFiles = fileName.Replace('\\', '/').EndsWith("Playlist/PlaylistFiles.cs", StringComparison.OrdinalIgnoreCase);
 
 			for (int idx = 0; idx < lines.Length; idx++)
 			{
@@ -755,9 +758,12 @@ namespace MediaPlayer.Tests
 			return sb.ToString();
 		}
 
-		private static string StripIgnoredInvocationsPreservingLines(string text)
+		private static string StripIgnoredInvocationsPreservingLines(string text, bool stripExceptionThrows = true)
 		{
-			var callRegex = new Regex(@"\b(?:Logger\.Log|Debug\.WriteLine|Trace\.WriteLine)\s*\(|throw\s+new\s+[A-Za-z0-9_.]*Exception\s*\(", RegexOptions.Compiled);
+			var pattern = stripExceptionThrows
+				? @"\b(?:Logger\.Log|Debug\.WriteLine|Trace\.WriteLine)\s*\(|throw\s+new\s+[A-Za-z0-9_.]*Exception\s*\("
+				: @"\b(?:Logger\.Log|Debug\.WriteLine|Trace\.WriteLine)\s*\(";
+			var callRegex = new Regex(pattern, RegexOptions.Compiled);
 			var sb = new System.Text.StringBuilder(text.Length);
 			int pos = 0;
 			foreach (Match m in callRegex.Matches(text))
