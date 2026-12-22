@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer.FaceAnalysis
 {
@@ -138,8 +139,11 @@ namespace MediaPlayer.FaceAnalysis
 		public float RaceConfidence { get; init; }
 		public bool RaceUncertain { get; init; }
 
-		/// <summary>Display label: user-assigned name if set, otherwise <c>Subject {SubjectId}</c>.</summary>
+		/// <summary>Canonical stored label: user-assigned name if set, otherwise <c>Subject {SubjectId}</c>.</summary>
 		public string EffectiveName => string.IsNullOrWhiteSpace(DisplayName) ? $"Subject {SubjectId}" : DisplayName.Trim();
+
+		/// <summary>Localized display label: user-assigned name if set, otherwise translated <c>Subject {SubjectId}</c>.</summary>
+		public string LocalizedEffectiveName => string.IsNullOrWhiteSpace(DisplayName) ? UiStrings.Format("Face_DefaultSubjectName", SubjectId) : DisplayName.Trim();
 	}
 
 	/// <summary>Result of scanning one video's sampled frames for unique human subjects.</summary>

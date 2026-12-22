@@ -252,7 +252,7 @@ namespace MediaPlayer
 					catch (Exception ex)
 					{
 						Logger.Log(Logger.Level.Warning, $"Scan failed for {filePath}: {ex.Message}");
-						progress?.Report(new ScanProgress(ScanStatus.Error, current, total, discovered, ex.Message, filePath));
+						progress?.Report(new ScanProgress(ScanStatus.Error, current, total, discovered, UiStrings.Get("Scan_ErrorFailed"), filePath));
 					}
 				}).ConfigureAwait(false);
 			}
@@ -308,6 +308,35 @@ namespace MediaPlayer
 			return Convert.ToHexString(hash);
 		}
 
+		internal const string ProbeErrorCodeFailed = "probe_failed";
+		internal const string ProbeErrorCodeFfmpegMissing = "ffprobe_missing";
+		internal const string ProbeErrorCodeTimeout = "probe_timeout";
+		internal const string ProbeErrorCodeAccessDenied = "access_denied";
+
+		internal static string GetProbeErrorCode(Exception? ex) => ex switch
+		{
+			FileNotFoundException or System.ComponentModel.Win32Exception => ProbeErrorCodeFfmpegMissing,
+			TimeoutException => ProbeErrorCodeTimeout,
+			UnauthorizedAccessException => ProbeErrorCodeAccessDenied,
+			_ => ProbeErrorCodeFailed
+		};
+
+		internal static string FormatProbeErrorForDisplay(string? storedError)
+		{
+			if (string.IsNullOrWhiteSpace(storedError))
+			{
+				return string.Empty;
+			}
+
+			return storedError switch
+			{
+				ProbeErrorCodeFfmpegMissing => UiStrings.Get("Scan_ProbeFfmpegMissing"),
+				ProbeErrorCodeTimeout => UiStrings.Get("Scan_ProbeTimeout"),
+				ProbeErrorCodeAccessDenied => UiStrings.Get("Scan_ProbeAccessDenied"),
+				_ => UiStrings.Get("Scan_ProbeFailed")
+			};
+		}
+
 		private async Task ProbeMediaDetailsAsync(VideoFileInfo info, CancellationToken cancellationToken)
 		{
 			MediaProbeResult? result = null;
@@ -341,7 +370,7 @@ namespace MediaPlayer
 			if (result == null)
 			{
 				info.ProbingError = true;
-				info.ProbeErrorMessage = lastEx?.Message ?? "FFProbe failed";
+				info.ProbeErrorMessage = GetProbeErrorCode(lastEx);
 				Logger.Log(Logger.Level.Debug, $"FFProbe failed for {info.FilePath}: {lastEx?.Message}");
 				return;
 			}

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer.FaceAnalysis
 {
@@ -174,6 +175,31 @@ namespace MediaPlayer.FaceAnalysis
 
 		public static bool IsUncertain(string? label) =>
 			string.Equals(label?.Trim(), UncertainLabel, StringComparison.OrdinalIgnoreCase);
+
+		/// <summary>Translates a canonical stored face attribute label for UI display without changing stored values.</summary>
+		public static string LocalizeLabel(string? canonicalLabel)
+		{
+			if (string.IsNullOrWhiteSpace(canonicalLabel))
+			{
+				return canonicalLabel ?? string.Empty;
+			}
+
+			var trimmed = canonicalLabel.Trim();
+			return trimmed.ToLowerInvariant().Replace('_', ' ').Replace('-', ' ') switch
+			{
+				"uncertain" or "unknown" => UiStrings.Get("FaceLabel_Uncertain"),
+				"female" => UiStrings.Get("FaceLabel_Female"),
+				"male" => UiStrings.Get("FaceLabel_Male"),
+				"white" => UiStrings.Get("FaceLabel_White"),
+				"black" => UiStrings.Get("FaceLabel_Black"),
+				"latino/hispanic" or "latino hispanic" => UiStrings.Get("FaceLabel_LatinoHispanic"),
+				"east asian" => UiStrings.Get("FaceLabel_EastAsian"),
+				"southeast asian" or "se asian" or "south east asian" => UiStrings.Get("FaceLabel_SoutheastAsian"),
+				"indian" => UiStrings.Get("FaceLabel_Indian"),
+				"middle eastern" => UiStrings.Get("FaceLabel_MiddleEastern"),
+				_ => canonicalLabel
+			};
+		}
 
 		private static string GetShaPrefix(string modelFileName)
 		{

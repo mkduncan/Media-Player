@@ -1255,12 +1255,12 @@ namespace MediaPlayer.FaceAnalysis
 			var parts = new List<string>(3);
 			if (includeAgeGender)
 			{
-				parts.Add(UiStrings.Format("FaceSummary_AgesFormat", string.Join(", ", tracks.Select(t => t.AgeLabel))));
-				parts.Add(UiStrings.Format("FaceSummary_GendersFormat", string.Join(", ", tracks.Select(t => t.GenderLabel))));
+				parts.Add(UiStrings.Format("FaceSummary_AgesFormat", string.Join(", ", tracks.Select(t => FaceModelLabelSet.LocalizeLabel(t.AgeLabel)))));
+				parts.Add(UiStrings.Format("FaceSummary_GendersFormat", string.Join(", ", tracks.Select(t => FaceModelLabelSet.LocalizeLabel(t.GenderLabel)))));
 			}
 			if (includeRace)
 			{
-				parts.Add(UiStrings.Format("FaceSummary_RacesFormat", string.Join(", ", tracks.Select(t => t.EthnicityLabel))));
+				parts.Add(UiStrings.Format("FaceSummary_RacesFormat", string.Join(", ", tracks.Select(t => FaceModelLabelSet.LocalizeLabel(t.EthnicityLabel)))));
 			}
 
 			return string.Join("; ", parts);

@@ -266,7 +266,7 @@ namespace MediaPlayer
 				_listView.Items.Clear();
 				foreach (var s in _subjects)
 				{
-					var item = new ListViewItem(s.EffectiveName) { Tag = s };
+					var item = new ListViewItem(FaceScanMetadata.LocalizeSubjectName(s.EffectiveName)) { Tag = s };
 					item.SubItems.Add(string.IsNullOrWhiteSpace(s.AttributesSummary) ? "—" : s.AttributesSummary);
 					item.SubItems.Add(s.VideoCount.ToString());
 					item.SubItems.Add(s.TotalAppearances.ToString());
@@ -338,7 +338,7 @@ namespace MediaPlayer
 			}
 
 			await ReloadSubjectsAsync();
-			_statusLabel.Text = UiStrings.Format("Subjects_Merged", sources.Count, UiStrings.Get(sources.Count == 1 ? "Subjects_Singular" : "Subjects_Plural"), target.EffectiveName);
+			_statusLabel.Text = UiStrings.Format("Subjects_Merged", sources.Count, UiStrings.Get(sources.Count == 1 ? "Subjects_Singular" : "Subjects_Plural"), FaceScanMetadata.LocalizeSubjectName(target.EffectiveName));
 		}
 	}
 }

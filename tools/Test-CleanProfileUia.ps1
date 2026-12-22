@@ -2137,7 +2137,176 @@ function Invoke-PseudoLocaleSession {
         }
         Write-UiaLog "[S5] Face summary pseudo-localized (liveInput=$s5HasLiveFaceInput): '$faceSummaryText'"
 
-        Write-UiaLog "S5_PSEUDO_PASS=True EXIT=0 MAIN_UIA=$($s5Audit.Checked) MAIN_PSEUDO=$mainPseudoOk PIC_SOUND_UIA=$($picControls.Count) PIC_SOUND_PSEUDO=$picPseudoOk SHORTCUTS_PSEUDO=$shortcutsPseudoOk SCAN_PROGRESS_PSEUDO_OK=True COULDNT_PLAY_PSEUDO_OK=True PLAYLIST_OPEN_ERR_PSEUDO_OK=True FACE_SUMMARY_PSEUDO_OK=True CLIPPED=0 OVERLAPPED=0"
+        # Session 5f-A: Verify a canonical stored face label renders in pseudo-localized form in the playlist
+        # while the canonical English value in playlist.db remains untouched.
+        if ([string]::IsNullOrWhiteSpace($SampleVideoPath) -or -not (Test-Path -LiteralPath $SampleVideoPath)) {
+            throw "[S5] SampleVideoPath missing for face-label pseudo-locale check: '$SampleVideoPath'."
+        }
+        $s5FaceLblProfile = Join-Path $WorkRoot 's5_pseudo_face_lbl_profile'
+        $s5FaceLblMedia = Join-Path $WorkRoot 's5_pseudo_face_lbl_media'
+        New-Item -ItemType Directory -Force -Path $s5FaceLblProfile, $s5FaceLblMedia | Out-Null
+        $faceLabelClip = Join-Path $s5FaceLblMedia 'face_label_clip.mp4'
+        [System.IO.File]::Copy($SampleVideoPath, $faceLabelClip, $true)
+        $utf8NoBom5f = New-Object System.Text.UTF8Encoding($false)
+        $s5fFaceSettings = '{"SettingsVersion":"11","ShowExtendedPlaylistColumns":true,"PlaylistColumnOrderKeys":["filename","faceSubjects","probeErrorMessage"],"PlayOnAdd":false}'
+        [System.IO.File]::WriteAllText((Join-Path $s5FaceLblProfile 'settings.json'), $s5fFaceSettings, $utf8NoBom5f)
+
+        [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s5FaceLblProfile, 'Process')
+        $p5FaceLblSeed = Start-Process -FilePath $resolvedPseudo -ArgumentList "`"$faceLabelClip`"" -PassThru
+        $SpawnedProcs.Add($p5FaceLblSeed)
+        $hwndFaceLblSeed = Wait-UntilReady -Proc $p5FaceLblSeed -ProfileDir $s5FaceLblProfile -TimeoutSeconds 60
+        $s5FaceLblDb = Join-Path $s5FaceLblProfile 'playlist.db'
+        $seedDl = [DateTime]::UtcNow.AddSeconds(20)
+        $seededCount = 0
+        while ([DateTime]::UtcNow -lt $seedDl) {
+            try {
+                $seededCount = [int](Invoke-SqliteQueryJson -DbPath $s5FaceLblDb -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM MediaFiles').fetchone()[0])")
+                if ($seededCount -ge 1) { break }
+            }
+            catch { }
+            Start-Sleep -Milliseconds 150
+        }
+        Close-Cleanly -Proc $p5FaceLblSeed -Hwnd $hwndFaceLblSeed
+        if ($seededCount -lt 1) {
+            throw "[S5] Face-label seed launch did not persist face_label_clip.mp4 in playlist.db within 20s."
+        }
+        $canonicalFaceSummary = 'Subject 1 (Age 32, Female [91%], East Asian [84%])'
+        $canonicalFaceMeta = '{"face_subjects_count":"1","face_subjects_summary":"Subject 1 (Age 32, Female [91%], East Asian [84%])"}'
+        [Environment]::SetEnvironmentVariable('UIA_FACE_SUMMARY', $canonicalFaceSummary, 'Process')
+        [Environment]::SetEnvironmentVariable('UIA_FACE_META', $canonicalFaceMeta, 'Process')
+        try {
+            $null = Invoke-SqliteQueryJson -DbPath $s5FaceLblDb -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); c.execute('UPDATE MediaFiles SET FaceSubjectsSummary=?, Metadata=? WHERE FilePath LIKE ?', (os.environ['UIA_FACE_SUMMARY'], os.environ['UIA_FACE_META'], '%face_label_clip.mp4')); assert c.total_changes >= 1, 'Expected at least 1 MediaFiles row updated'; c.commit(); print('OK')"
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('UIA_FACE_SUMMARY', $null, 'Process')
+            [Environment]::SetEnvironmentVariable('UIA_FACE_META', $null, 'Process')
+        }
+
+        $p5FaceLbl = Start-Process -FilePath $resolvedPseudo -PassThru
+        $SpawnedProcs.Add($p5FaceLbl)
+        $hwndFaceLbl = Wait-UntilReady -Proc $p5FaceLbl -ProfileDir $s5FaceLblProfile -TimeoutSeconds 60
+        $main5FaceLbl = [System.Windows.Automation.AutomationElement]::FromHandle($hwndFaceLbl)
+        $tableCond5f = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Table)
+        $liCond5f = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+        $txtCond5f = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+        $faceLabelCell = ''
+        $flDl = [DateTime]::UtcNow.AddSeconds(20)
+        while ([DateTime]::UtcNow -lt $flDl) {
+            $plTable = $main5FaceLbl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $tableCond5f)
+            if ($plTable) {
+                $tpObj = $null
+                if ($plTable.TryGetCurrentPattern([System.Windows.Automation.TablePattern]::Pattern, [ref]$tpObj)) {
+                    $hdrs = @(([System.Windows.Automation.TablePattern]$tpObj).Current.GetColumnHeaders())
+                    if ($hdrs.Count -ge 3) {
+                        $rows = $plTable.FindAll([System.Windows.Automation.TreeScope]::Children, $liCond5f)
+                        foreach ($row in $rows) {
+                            if ([string]$row.Current.Name -like '*face_label_clip.mp4*') {
+                                $cells = $row.FindAll([System.Windows.Automation.TreeScope]::Children, $txtCond5f)
+                                foreach ($cell in $cells) {
+                                    $ct = [string]$cell.Current.Name
+                                    if ($ct.Contains('32') -and $ct.Contains('91%') -and $ct.Contains('84%')) {
+                                        $faceLabelCell = $ct
+                                        break
+                                    }
+                                }
+                            }
+                            if (-not [string]::IsNullOrWhiteSpace($faceLabelCell)) { break }
+                        }
+                    }
+                }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($faceLabelCell)) { break }
+            Start-Sleep -Milliseconds 150
+        }
+        Close-Cleanly -Proc $p5FaceLbl -Hwnd $hwndFaceLbl
+        if ([string]::IsNullOrWhiteSpace($faceLabelCell)) {
+            throw "[S5] Could not locate displayed faceSubjects cell for face_label_clip.mp4 via UIA within 20s."
+        }
+        $pseudoSegments = [regex]::Matches($faceLabelCell, '\[[^\]]*[\u00C0-\u024F][^\]]*\]')
+        if ($pseudoSegments.Count -lt 5) {
+            throw "[S5] Expected at least 5 pseudo-localized segments (count, subject, age, gender, ethnicity) in face label cell, found $($pseudoSegments.Count): '$faceLabelCell'."
+        }
+        foreach ($seg in $pseudoSegments) {
+            if (-not (Test-IsPseudoLocalized $seg.Value)) {
+                throw "[S5] Face label segment was not pseudo-localized: '$($seg.Value)' in '$faceLabelCell'."
+            }
+        }
+        foreach ($rawLbl in @('1 subject', 'Subject 1', 'Female', 'East Asian', 'Age 32')) {
+            if ($faceLabelCell.IndexOf($rawLbl, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "[S5] Displayed face label cell contained raw English '$rawLbl': '$faceLabelCell'."
+            }
+        }
+        $persistedMeta = Invoke-SqliteQueryJson -DbPath $s5FaceLblDb -PythonCode "import json, os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); r=c.execute('SELECT Metadata FROM MediaFiles WHERE FilePath LIKE ?', ('%face_label_clip.mp4',)).fetchone(); print(json.loads(r[0])['face_subjects_summary'])"
+        if ($persistedMeta -ne $canonicalFaceSummary) {
+            throw "[S5] Stored canonical face summary mutated in playlist.db: '$persistedMeta' (expected '$canonicalFaceSummary')."
+        }
+        Write-UiaLog "[S5] Face label pseudo-localized: '$faceLabelCell' (canonical DB value preserved)"
+
+        # Session 5f-B: Verify a live MediaScanner probe error renders in pseudo-localized form in the playlist.
+        $s5ScanErrProfile = Join-Path $WorkRoot 's5_pseudo_scanerr_profile'
+        $s5ScanErrMedia = Join-Path $WorkRoot 's5_pseudo_scanerr_media'
+        New-Item -ItemType Directory -Force -Path $s5ScanErrProfile, $s5ScanErrMedia | Out-Null
+        $corruptProbeClip = Join-Path $s5ScanErrMedia 'corrupt_probe.mp4'
+        [System.IO.File]::WriteAllText($corruptProbeClip, 'NOT_A_VALID_VIDEO_FOR_FFPROBE', $utf8NoBom5f)
+        $s5fErrSettings = '{"SettingsVersion":"11","ShowExtendedPlaylistColumns":true,"PlaylistColumnOrderKeys":["filename","probeErrorMessage"],"PlayOnAdd":false}'
+        [System.IO.File]::WriteAllText((Join-Path $s5ScanErrProfile 'settings.json'), $s5fErrSettings, $utf8NoBom5f)
+
+        [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s5ScanErrProfile, 'Process')
+        $p5ScanErr = Start-Process -FilePath $resolvedPseudo -ArgumentList "`"$corruptProbeClip`"" -PassThru
+        $SpawnedProcs.Add($p5ScanErr)
+        $hwndScanErr = Wait-UntilReady -Proc $p5ScanErr -ProfileDir $s5ScanErrProfile -TimeoutSeconds 60
+        $main5ScanErr = [System.Windows.Automation.AutomationElement]::FromHandle($hwndScanErr)
+        $scanErrCell = ''
+        $seenErrCells = New-Object 'System.Collections.Generic.List[string]'
+        $seDl = [DateTime]::UtcNow.AddSeconds(25)
+        while ([DateTime]::UtcNow -lt $seDl) {
+            $plTable = $main5ScanErr.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $tableCond5f)
+            if ($plTable) {
+                $tpObj = $null
+                if ($plTable.TryGetCurrentPattern([System.Windows.Automation.TablePattern]::Pattern, [ref]$tpObj)) {
+                    $hdrs = @(([System.Windows.Automation.TablePattern]$tpObj).Current.GetColumnHeaders())
+                    if ($hdrs.Count -ge 2) {
+                        $rows = $plTable.FindAll([System.Windows.Automation.TreeScope]::Children, $liCond5f)
+                        foreach ($row in $rows) {
+                            if ([string]$row.Current.Name -like '*corrupt_probe.mp4*') {
+                                $cells = @($row.FindAll([System.Windows.Automation.TreeScope]::Children, $txtCond5f))
+                                if ($cells.Count -ge 2) {
+                                    $cand = ([string]$cells[1].Current.Name).Trim()
+                                    if (-not [string]::IsNullOrWhiteSpace($cand)) {
+                                        $scanErrCell = $cand
+                                        break
+                                    }
+                                }
+                                foreach ($cell in $cells) {
+                                    $ct = ([string]$cell.Current.Name).Trim()
+                                    if (-not [string]::IsNullOrWhiteSpace($ct) -and -not $seenErrCells.Contains($ct)) {
+                                        [void]$seenErrCells.Add($ct)
+                                    }
+                                }
+                            }
+                            if (-not [string]::IsNullOrWhiteSpace($scanErrCell)) { break }
+                        }
+                    }
+                }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($scanErrCell)) { break }
+            Start-Sleep -Milliseconds 150
+        }
+        Close-Cleanly -Proc $p5ScanErr -Hwnd $hwndScanErr
+        if ([string]::IsNullOrWhiteSpace($scanErrCell)) {
+            throw "[S5] Could not locate non-empty pseudo-localized probeErrorMessage cell for corrupt_probe.mp4 within 25s. Other cells seen: [$($seenErrCells -join ' || ')]"
+        }
+        if (-not (Test-IsPseudoLocalized $scanErrCell)) {
+            throw "[S5] Displayed scan error cell was not pseudo-localized: '$scanErrCell'."
+        }
+        foreach ($rawErr in @('Media probe failed', 'FFProbe failed', 'probe_failed', 'FFprobe is unavailable', 'Media probe timed out', 'File access denied')) {
+            if ($scanErrCell.IndexOf($rawErr, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "[S5] Displayed scan error cell contained raw English '$rawErr': '$scanErrCell'."
+            }
+        }
+        Write-UiaLog "[S5] Scan error pseudo-localized: '$scanErrCell'"
+
+        Write-UiaLog "S5_PSEUDO_PASS=True EXIT=0 MAIN_UIA=$($s5Audit.Checked) MAIN_PSEUDO=$mainPseudoOk PIC_SOUND_UIA=$($picControls.Count) PIC_SOUND_PSEUDO=$picPseudoOk SHORTCUTS_PSEUDO=$shortcutsPseudoOk SCAN_PROGRESS_PSEUDO_OK=True COULDNT_PLAY_PSEUDO_OK=True PLAYLIST_OPEN_ERR_PSEUDO_OK=True FACE_SUMMARY_PSEUDO_OK=True FACE_LABEL_PSEUDO_OK=True SCAN_ERROR_PSEUDO_OK=True CLIPPED=0 OVERLAPPED=0"
     }
     finally {
         [Environment]::SetEnvironmentVariable('MEDIAPLAYER_UI_CULTURE', $prevCultureEnv, 'Process')

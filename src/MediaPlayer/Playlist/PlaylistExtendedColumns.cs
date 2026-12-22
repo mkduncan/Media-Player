@@ -65,7 +65,7 @@ namespace MediaPlayer
 			new("lastScannedUtc", UiStrings.Get("Col_lastScannedUtc"), 150, f => f.LastScanned == DateTime.MinValue ? string.Empty : f.LastScanned.ToString("u"), (a, b) => a.LastScanned.CompareTo(b.LastScanned)),
 			new("scanCount", UiStrings.Get("Col_scanCount"), 90, f => f.ScanCount.ToString(), (a, b) => a.ScanCount.CompareTo(b.ScanCount)),
 			new("probeError", UiStrings.Get("Col_probeError"), 90, f => UiStrings.Get(f.ProbingError ? "Col_Yes" : "Col_No")),
-			new("probeErrorMessage", UiStrings.Get("Col_probeErrorMessage"), 220, f => f.ProbeErrorMessage),
+			new("probeErrorMessage", UiStrings.Get("Col_probeErrorMessage"), 220, f => MediaScanner.FormatProbeErrorForDisplay(f.ProbeErrorMessage)),
 			new("faceSubjectsCount", UiStrings.Get("Col_faceSubjectsCount"), 105, f => FaceScanMetadata.GetSubjectCount(f) is var c && c >= 0 ? c.ToString() : string.Empty, (a, b) => FaceScanMetadata.GetSubjectCount(a).CompareTo(FaceScanMetadata.GetSubjectCount(b))),
 			new("faceSubjects", UiStrings.Get("Col_faceSubjects"), 420, FaceScanMetadata.GetSubjectsDisplay, PlaylistColumns.CompareFaceSubjects),
 			new("faceScanHash", UiStrings.Get("Col_faceScanHash"), 180, FaceScanMetadata.GetScanHash),

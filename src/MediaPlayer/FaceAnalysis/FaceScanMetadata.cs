@@ -678,6 +678,23 @@ namespace MediaPlayer.FaceAnalysis
 			new(@"^Age\s+(?<val>\d+)$", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 		private static readonly System.Text.RegularExpressions.Regex s_manyFramesTokenRegex =
 			new(@"^(?<n>\d+)\s+frames$", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+		private static readonly System.Text.RegularExpressions.Regex s_defaultSubjectNameRegex =
+			new(@"^Subject\s+(?<id>\d+)$", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+		/// <summary>Translates default canonical <c>Subject N</c> names for UI display while keeping user-assigned names unchanged.</summary>
+		public static string LocalizeSubjectName(string? canonicalName)
+		{
+			if (string.IsNullOrWhiteSpace(canonicalName))
+			{
+				return string.Empty;
+			}
+
+			var trimmed = canonicalName.Trim();
+			var match = s_defaultSubjectNameRegex.Match(trimmed);
+			return match.Success
+				? UiStrings.Format("Face_DefaultSubjectName", match.Groups["id"].Value)
+				: trimmed;
+		}
 
 		internal static string LocalizeStoredSummaryText(string canonicalSummary)
 		{
@@ -701,7 +718,7 @@ namespace MediaPlayer.FaceAnalysis
 					continue;
 				}
 
-				var namePart = entry[..openIdx];
+				var namePart = LocalizeSubjectName(entry[..openIdx]);
 				var attrsRaw = entry[(openIdx + 2)..^1];
 				var tokens = attrsRaw.Split(", ");
 				for (int j = 0; j < tokens.Length; j++)
@@ -756,6 +773,11 @@ namespace MediaPlayer.FaceAnalysis
 			}
 			else
 			{
+				var localizedLabel = FaceModelLabelSet.LocalizeLabel(core);
+				if (!string.Equals(localizedLabel, core, StringComparison.Ordinal))
+				{
+					return localizedLabel + suffix;
+				}
 				return token;
 			}
 
