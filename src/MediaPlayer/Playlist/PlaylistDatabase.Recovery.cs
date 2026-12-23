@@ -12,8 +12,8 @@ namespace MediaPlayer
 	{
 		private static readonly byte[] SqliteHeaderMagic = Encoding.ASCII.GetBytes("SQLite format 3\0");
 
-		private sealed record RecoveredBookmarkRow(long Id, string FilePath, string Name, long PositionMs, string CreatedUtc, string ContentFingerprint);
-		private sealed record RecoveredPositionRow(string FilePath, long PositionMs, long DurationMs, string UpdatedUtc, string ContentFingerprint);
+		internal sealed record RecoveredBookmarkRow(long Id, string FilePath, string Name, long PositionMs, string CreatedUtc, string ContentFingerprint);
+		internal sealed record RecoveredPositionRow(string FilePath, long PositionMs, long DurationMs, string UpdatedUtc, string ContentFingerprint);
 
 		private void RecoverFromPostOpenCorruption(SqliteException ex)
 		{
@@ -102,15 +102,16 @@ namespace MediaPlayer
 				var bookmarks = new List<RecoveredBookmarkRow>();
 				var positions = new List<RecoveredPositionRow>();
 
+				bool anySchemaReadable = false;
 				// Attempt 1: temp copy including companion -wal (if present).
 				CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: hasWal);
-				TryReadRecoverableRows(tempDbPath, bookmarks, positions);
+				anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions);
 
 				// Attempt 2: retry without -wal in case the companion WAL itself was corrupt.
 				if (hasWal && bookmarks.Count == 0 && positions.Count == 0)
 				{
 					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: false);
-					TryReadRecoverableRows(tempDbPath, bookmarks, positions);
+					anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions);
 				}
 
 				// Attempt 3: if only the 16-byte SQLite magic header on the temp copy is damaged, repair it and retry
@@ -122,7 +123,7 @@ namespace MediaPlayer
 						CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: true);
 						if (TryRepairSqliteHeaderMagic(tempDbPath))
 						{
-							TryReadRecoverableRows(tempDbPath, bookmarks, positions);
+							anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions);
 						}
 					}
 
@@ -131,9 +132,17 @@ namespace MediaPlayer
 						CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: false);
 						if (TryRepairSqliteHeaderMagic(tempDbPath))
 						{
-							TryReadRecoverableRows(tempDbPath, bookmarks, positions);
+							anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions);
 						}
 					}
+				}
+
+				// Attempt 4: when sqlite_master itself is unreadable (e.g. a 2-page sqlite_master leaf page
+				// on an upgraded DB was truncated or damaged), fall back to the page-level B-tree leaf scanner.
+				if (!anySchemaReadable && bookmarks.Count == 0 && positions.Count == 0)
+				{
+					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: hasWal);
+					SqliteBtreeFallbackReader.TryScanBookmarksAndPositions(tempDbPath, bookmarks, positions);
 				}
 
 				if (bookmarks.Count == 0 && positions.Count == 0)
@@ -310,7 +319,7 @@ namespace MediaPlayer
 			return true;
 		}
 
-		private static void TryReadRecoverableRows(string tempDbPath, List<RecoveredBookmarkRow> bookmarks, List<RecoveredPositionRow> positions)
+		private static bool TryReadRecoverableRows(string tempDbPath, List<RecoveredBookmarkRow> bookmarks, List<RecoveredPositionRow> positions)
 		{
 			var csb = new SqliteConnectionStringBuilder($"Data Source={tempDbPath}")
 			{
@@ -318,6 +327,7 @@ namespace MediaPlayer
 				Pooling = false
 			};
 
+			bool anySchemaReadable = false;
 			try
 			{
 				using var conn = new SqliteConnection(csb.ConnectionString);
@@ -330,6 +340,7 @@ namespace MediaPlayer
 				if (bookmarks.Count == 0)
 				{
 					var bmCols = GetExistingColumns(conn, "Bookmarks");
+					anySchemaReadable |= bmCols.Count > 0;
 					if (bmCols.Contains("FilePath") && bmCols.Contains("Name") && bmCols.Contains("PositionMs"))
 					{
 						var bmMap = new Dictionary<long, RecoveredBookmarkRow>();
@@ -350,6 +361,7 @@ namespace MediaPlayer
 				if (positions.Count == 0)
 				{
 					var posCols = GetExistingColumns(conn, "PlaybackPositions");
+					anySchemaReadable |= posCols.Count > 0;
 					if (posCols.Contains("FilePath") && posCols.Contains("PositionMs"))
 					{
 						var posMap = new Dictionary<string, RecoveredPositionRow>(StringComparer.OrdinalIgnoreCase);
@@ -371,6 +383,8 @@ namespace MediaPlayer
 			{
 				Logger.Log(Logger.Level.Debug, $"Recoverable read from quarantined copy failed: {ex.Message}");
 			}
+
+			return anySchemaReadable;
 		}
 
 		private static HashSet<string> GetExistingColumns(SqliteConnection conn, string tableName)
