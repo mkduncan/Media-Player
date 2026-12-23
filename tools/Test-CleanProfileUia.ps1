@@ -22,6 +22,8 @@ param(
 
     [switch]$Session4fOnly,
 
+    [switch]$Session4jOnly,
+
     [string]$LogFile = ''
 )
 
@@ -51,6 +53,9 @@ if ($PSVersionTable.PSEdition -ne 'Desktop') {
     }
     if ($Session4fOnly) {
         $fwdArgs += '-Session4fOnly'
+    }
+    if ($Session4jOnly) {
+        $fwdArgs += '-Session4jOnly'
     }
     if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
         $fwdArgs += @('-LogFile', $LogFile)
@@ -762,7 +767,7 @@ if (-not (Test-Path $resolvedExe)) {
     throw "Executable not found: $ExePath"
 }
 if (-not $PseudoLocaleOnly) {
-    if (-not $Session4dOnly -and -not $Session4fOnly -and -not (Test-Path $PortraitSourcePath)) {
+    if (-not $Session4dOnly -and -not $Session4fOnly -and -not $Session4jOnly -and -not (Test-Path $PortraitSourcePath)) {
         throw "Portrait source image not found: $PortraitSourcePath"
     }
 
@@ -2436,7 +2441,7 @@ try {
         Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
         return
     }
-    if (-not $Session4dOnly -and -not $Session4fOnly) {
+    if (-not $Session4dOnly -and -not $Session4fOnly -and -not $Session4jOnly) {
         Write-UiaLog "Generating 4s H.264 synthetic sample video from $PortraitSourcePath..."
         & $ffmpegCmd.Source -y -hide_banner -loglevel error -loop 1 -i $PortraitSourcePath -vf $CropFilter -t 4 -r 10 -c:v libx264 -pix_fmt yuv420p $sampleVideo
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path $sampleVideo)) {
@@ -2444,7 +2449,7 @@ try {
         }
     }
 
-    if (-not $Session4fOnly) {
+    if (-not $Session4fOnly -and -not $Session4jOnly) {
         Write-UiaLog "Generating 24s three-chapter MKV clip..."
         $metaText = ";FFMETADATA1`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=0`nEND=8000`ntitle=Intro`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=8000`nEND=16000`ntitle=Middle`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=16000`nEND=24000`ntitle=Finale`n"
         [System.IO.File]::WriteAllText($chapterMeta, $metaText, (New-Object System.Text.UTF8Encoding($false)))
@@ -2454,8 +2459,8 @@ try {
         }
     }
 
-    if ($Session4fOnly) {
-        Write-UiaLog "Skipping Sessions 1-4e for Session4fOnly..."
+    if ($Session4fOnly -or $Session4jOnly) {
+        Write-UiaLog "Skipping Sessions 1-4e for standalone session..."
     }
     elseif ($Session4dOnly) {
         Write-UiaLog "Initializing fresh schema playlist.db for Session4dOnly..."
@@ -4603,7 +4608,7 @@ print(json.dumps({
 
     } # end if (-not $Session4dOnly)
 
-    if (-not $Session4fOnly) {
+    if (-not $Session4fOnly -and -not $Session4jOnly) {
     # ================================================================
     # Session 4d: Playlist Undo (Ctrl+Z) — remove 500 of 1,000 entries and restore exact order, selection & bookmarks
     # ================================================================
@@ -5367,6 +5372,7 @@ finally:
     Write-UiaLog "PLAY_NEXT_UIA_OK=True QUEUED=2 ORDER_UNCHANGED=True FILTER_UNCHANGED=True"
     } # end if (-not $Session4fOnly)
 
+    if (-not $Session4jOnly) {
     # ================================================================
     # Session 4f: Packaged-exe checks for remembered tracks/delays,
     # 200-char bookmark scrolling (real mouse & keyboard), and chapter export
@@ -5821,6 +5827,203 @@ finally:
 
     if ($Session4fOnly) {
         Write-UiaLog "SESSION4F_ONLY_PASS=True"
+        return
+    }
+    } # end if (-not $Session4jOnly)
+
+    # ================================================================
+    # Session 4j: Persistent Play Next queue reordered from keyboard
+    # plays in that exact order after a restart
+    # ================================================================
+    Write-UiaLog "Starting Session 4j (Persistent Play Next queue)..."
+    $s4jMediaDir = Join-Path $workRoot 's_115_pn_media'
+    $s4jProfile = Join-Path $workRoot 's_115_pn_profile'
+    New-Item -ItemType Directory -Force -Path $s4jMediaDir, $s4jProfile | Out-Null
+
+    $s4jBase = Join-Path $s4jMediaDir '_tmpl.mp4'
+    & $ffmpegCmd.Source -y -hide_banner -loglevel error -f lavfi -i 'testsrc=size=128x96:rate=5:duration=2' -c:v libx264 -preset ultrafast -pix_fmt yuv420p $s4jBase
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $s4jBase)) {
+        throw "[S4j] Failed to generate template clip."
+    }
+    $s4jNames = @('alpha.mp4', 'beta.mp4', 'gamma.mp4', 'delta.mp4')
+    $s4jPaths = @()
+    foreach ($nm in $s4jNames) {
+        $dst = Join-Path $s4jMediaDir $nm
+        Copy-Item -LiteralPath $s4jBase -Destination $dst -Force
+        $s4jPaths += $dst
+    }
+    Remove-Item -LiteralPath $s4jBase -Force -ErrorAction SilentlyContinue
+
+    $s4jSettingsPath = Join-Path $s4jProfile 'settings.json'
+    [System.IO.File]::WriteAllText($s4jSettingsPath, '{"SettingsVersion":"11","PlayOnAdd":false,"ResumePlayback":false}', (New-Object System.Text.UTF8Encoding($false)))
+
+    # Seed launch #1 to initialize genuine schema playlist.db.
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4jProfile, 'Process')
+    $p4jSeed = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4jSeed)
+    $hwnd4jSeed = Wait-UntilReady -Proc $p4jSeed -ProfileDir $s4jProfile -TimeoutSeconds 60
+    Close-Cleanly -Proc $p4jSeed -Hwnd $hwnd4jSeed
+
+    $s4jDb = Join-Path $s4jProfile 'playlist.db'
+    $s4jSeedPy = @'
+import os, sqlite3, sys
+db_path = sys.argv[1]
+paths = sys.argv[2:]
+con = sqlite3.connect(db_path)
+try:
+    for fp in paths:
+        con.execute(
+            'INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata, InPlaylist) VALUES (?,?,?,?,?,?,?,?,1);',
+            (fp, os.path.basename(fp), os.path.dirname(fp), 2000, '', '', '', ''))
+    con.commit()
+finally:
+    con.close()
+'@
+    $null = ($s4jSeedPy | & $pythonCmd.Source - $s4jDb @s4jPaths)
+    if ($LASTEXITCODE -ne 0) { throw "[S4j] Failed to seed playlist.db." }
+
+    # Delete stale app.log before relaunching on the same profile.
+    $s4jLog = Join-Path (Join-Path $s4jProfile 'Logs') 'app.log'
+    if (Test-Path -LiteralPath $s4jLog) { Remove-Item -LiteralPath $s4jLog -Force }
+
+    # Launch #1b: queue beta, gamma, delta; open Ctrl+Shift+Q; reorder via keyboard to delta, gamma, beta.
+    $p4j1 = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4j1)
+    $hwnd4j1 = Wait-UntilReady -Proc $p4j1 -ProfileDir $s4jProfile -TimeoutSeconds 60
+    $main4j1 = Get-MainAutomationElement -Hwnd $hwnd4j1 -ProcessId $p4j1.Id
+
+    $plCond4j = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Playlist')
+    $plEl4j = $main4j1.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond4j)
+    if (-not $plEl4j) { throw "[S4j] Missing Playlist control." }
+
+    $rowCond4j = New-Object System.Windows.Automation.OrCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))
+    $dl4jRows = [DateTime]::UtcNow.AddSeconds(15)
+    $rows4j = $null
+    while ([DateTime]::UtcNow -lt $dl4jRows) {
+        $rows4j = $plEl4j.FindAll([System.Windows.Automation.TreeScope]::Children, $rowCond4j)
+        if ($rows4j.Count -eq 4) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $rows4j -or $rows4j.Count -ne 4) {
+        throw "[S4j] Expected 4 playlist rows, got $(if ($rows4j) { $rows4j.Count } else { 0 })."
+    }
+
+    foreach ($idx in @(1, 2, 3)) {
+        [void][UiaWin32Helper]::SetForegroundWindow($hwnd4j1)
+        $plEl4j.SetFocus()
+        Start-Sleep -Milliseconds 60
+        $selPat = $rows4j.Item($idx).GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+        $selPat.Select()
+        Start-Sleep -Milliseconds 80
+        [UiaWin32Helper]::SendKey(0x51) # Q
+        Start-Sleep -Milliseconds 120
+    }
+
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4j1)
+    [UiaWin32Helper]::SendCtrlShiftKey(0x51) # Ctrl+Shift+Q -> Manage Play Next Queue
+    $dlgWin4j = $null
+    $dl4jDlg = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $dl4jDlg) {
+        $dlgWin4j = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4j1.Id) |
+            Where-Object { $_.Hwnd -ne $hwnd4j1 -and $_.Title -eq 'Manage Play Next Queue' } |
+            Select-Object -First 1
+        if ($dlgWin4j) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $dlgWin4j) { throw "[S4j] Ctrl+Shift+Q did not open Manage Play Next Queue dialog." }
+
+    $dlgEl4j = [System.Windows.Automation.AutomationElement]::FromHandle($dlgWin4j.Hwnd)
+    $listCond4j = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Play Next queue entries')
+    $listEl4j = $dlgEl4j.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $listCond4j)
+    if (-not $listEl4j) { throw "[S4j] Missing 'Play Next queue entries' ListBox." }
+
+    $getQueueTexts = {
+        param($El)
+        $ic = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+        $items = $El.FindAll([System.Windows.Automation.TreeScope]::Children, $ic)
+        $out = @()
+        for ($qi = 0; $qi -lt $items.Count; $qi++) { $out += [string]$items.Item($qi).Current.Name }
+        return ,$out
+    }
+
+    $initQ = & $getQueueTexts $listEl4j
+    if (($initQ -join '|') -ne '1. beta.mp4|2. gamma.mp4|3. delta.mp4') {
+        throw "[S4j] Unexpected initial queue order: $($initQ -join '|')"
+    }
+
+    [void][UiaWin32Helper]::SetForegroundWindow($dlgWin4j.Hwnd)
+    $listEl4j.SetFocus()
+    Start-Sleep -Milliseconds 80
+    # Move delta (index 2) to index 0: Down, Down, Alt+Up, Alt+Up.
+    [UiaWin32Helper]::SendKey(0x28); Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendKey(0x28); Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendAltKey(0x26); Start-Sleep -Milliseconds 120
+    [UiaWin32Helper]::SendAltKey(0x26); Start-Sleep -Milliseconds 120
+    # Now [delta, beta, gamma] with delta (0) selected; move gamma (2) to index 1: Down, Down, Alt+Up.
+    [UiaWin32Helper]::SendKey(0x28); Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendKey(0x28); Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendAltKey(0x26); Start-Sleep -Milliseconds 120
+
+    $reorderedQ = & $getQueueTexts $listEl4j
+    if (($reorderedQ -join '|') -ne '1. delta.mp4|2. gamma.mp4|3. beta.mp4') {
+        throw "[S4j] Unexpected reordered queue: $($reorderedQ -join '|')"
+    }
+
+    [UiaWin32Helper]::SendKey(0x1B) # Esc closes dialog
+    Start-Sleep -Milliseconds 200
+    Close-Cleanly -Proc $p4j1 -Hwnd $hwnd4j1
+
+    $savedSettings1 = Get-Content -LiteralPath $s4jSettingsPath -Raw | ConvertFrom-Json
+    $savedNames1 = @($savedSettings1.PlayNextQueue | ForEach-Object { [System.IO.Path]::GetFileName($_) })
+    if (($savedNames1 -join ',') -ne 'delta.mp4,gamma.mp4,beta.mp4') {
+        throw "[S4j] settings.json PlayNextQueue mismatch after close: $($savedNames1 -join ',')"
+    }
+
+    # Restart (Launch #2) after deleting stale app.log.
+    if (Test-Path -LiteralPath $s4jLog) { Remove-Item -LiteralPath $s4jLog -Force }
+    $p4j2 = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4j2)
+    $hwnd4j2 = Wait-UntilReady -Proc $p4j2 -ProfileDir $s4jProfile -TimeoutSeconds 60
+    $main4j2 = Get-MainAutomationElement -Hwnd $hwnd4j2 -ProcessId $p4j2.Id
+    $plEl4j2 = $main4j2.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond4j)
+    if (-not $plEl4j2) { throw "[S4j] Missing Playlist control after restart." }
+
+    $waitTitleContains4j = {
+        param([string]$Needle, [string]$Label)
+        $dl = [DateTime]::UtcNow.AddSeconds(12)
+        $last = ''
+        while ([DateTime]::UtcNow -lt $dl) {
+            $sb = New-Object System.Text.StringBuilder 512
+            [void][UiaWin32Helper]::GetWindowText($hwnd4j2, $sb, $sb.Capacity)
+            $last = $sb.ToString()
+            if ($last.IndexOf($Needle, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return }
+            Start-Sleep -Milliseconds 120
+        }
+        throw "[S4j][$Label] Window title did not contain '$Needle'. Last: '$last'"
+    }
+
+    $playedAfterRestart = @()
+    foreach ($expectedFile in @('delta.mp4', 'gamma.mp4', 'beta.mp4')) {
+        [void][UiaWin32Helper]::SetForegroundWindow($hwnd4j2)
+        $plEl4j2.SetFocus()
+        Start-Sleep -Milliseconds 80
+        [UiaWin32Helper]::SendKey(0x4E) # N
+        & $waitTitleContains4j $expectedFile "PlayNext_$expectedFile"
+        $playedAfterRestart += $expectedFile
+        Start-Sleep -Milliseconds 150
+    }
+
+    Close-Cleanly -Proc $p4j2 -Hwnd $hwnd4j2
+    $savedSettings2 = Get-Content -LiteralPath $s4jSettingsPath -Raw | ConvertFrom-Json
+    if (@($savedSettings2.PlayNextQueue).Count -ne 0) {
+        throw "[S4j] Expected empty PlayNextQueue after draining, found $(@($savedSettings2.PlayNextQueue).Count)."
+    }
+
+    Write-UiaLog "PLAY_NEXT_PERSIST_UIA_OK=True QUEUED=3 REORDERED=delta.mp4,gamma.mp4,beta.mp4 PLAYED_AFTER_RESTART=$($playedAfterRestart -join ',') QUEUE_EMPTY_AFTER_DRAIN=True"
+    if ($Session4jOnly) {
+        Write-UiaLog "SESSION4J_ONLY_PASS=True"
         return
     }
 

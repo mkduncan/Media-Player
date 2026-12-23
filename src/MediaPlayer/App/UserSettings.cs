@@ -63,6 +63,7 @@ namespace MediaPlayer
 		public List<string> HiddenPlaylistColumnKeys { get; set; } = new();
 		public Dictionary<string, int> PlaylistColumnWidths { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 		public List<PlaylistSortEntryDto> PlaylistSortStack { get; set; } = new();
+		public List<string> PlayNextQueue { get; set; } = new();
 
 		public static List<string> SanitizeExtraSubtitleFolders(IEnumerable<string>? folders)
 		{
@@ -148,6 +149,7 @@ namespace MediaPlayer
 			HiddenPlaylistColumnKeys ??= new();
 			PlaylistColumnWidths = PlaylistColumnLayout.SanitizeColumnWidths(PlaylistColumnWidths);
 			PlaylistSortStack ??= new();
+			PlayNextQueue = MediaPlayer.PlayNextQueue.SanitizeEntries(PlayNextQueue);
 			ExtraSubtitleFolders = SanitizeExtraSubtitleFolders(ExtraSubtitleFolders);
 			if (!string.IsNullOrWhiteSpace(SnapshotDirectory))
 			{

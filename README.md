@@ -107,7 +107,7 @@ Press `Ctrl+F` to focus the filter input and choose a target column (or **All fi
 ![Media Player in Light theme showing themed title bar, crisp input borders, metadata columns, and live playback](docs/images/light-theme.png)
 
 ### Keyboard Shortcuts Reference (`F1`)
-![Keyboard Shortcuts dialog captured when 19 grouped keyboard bindings existed; the app dialog and table below list all 46](docs/images/keyboard-shortcuts.png)
+![Keyboard Shortcuts dialog captured when 19 grouped keyboard bindings existed; the app dialog and table below list all 47](docs/images/keyboard-shortcuts.png)
 
 ## Keyboard Shortcuts
 
@@ -154,6 +154,7 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playlist | `Ctrl+Z` | Undo playlist edit |
 | Playlist | `Ctrl+Y` | Redo playlist edit |
 | Playlist | `Q` | Queue selected file to play next |
+| Playlist | `Ctrl+Shift+Q` | Manage Play Next queue (reorder or remove) |
 | Playlist | `Ctrl+Shift+Left` | Move playlist column left |
 | Playlist | `Ctrl+Shift+Right` | Move playlist column right |
 | Files | `Ctrl+O` | Add files |

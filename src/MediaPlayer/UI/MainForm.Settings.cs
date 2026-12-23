@@ -22,6 +22,7 @@ namespace MediaPlayer
 			{
 				_shuffleMode = settings.ShuffleMode;
 				_loopMode = settings.LoopMode;
+				_playNextQueue.Load(settings.PlayNextQueue);
 			}
 			_playbackRate = float.IsFinite(settings.PlaybackRate)
 				? Math.Clamp(settings.PlaybackRate, 0.25f, 4.0f)
@@ -169,6 +170,7 @@ namespace MediaPlayer
 			ShuffleMode shuffleMode;
 			LoopMode loopMode;
 			List<PlaylistSortEntryDto> sortEntries;
+			List<string> playNextQueue;
 			lock (_stateLock)
 			{
 				shuffleMode = _shuffleMode;
@@ -178,6 +180,7 @@ namespace MediaPlayer
 					ColumnKey = e.ColumnKey,
 					Order = e.Order == SortOrder.Descending ? "Descending" : "Ascending"
 				}).ToList();
+				playNextQueue = _playNextQueue.Snapshot().ToList();
 			}
 
 			return new UserSettings
@@ -221,7 +224,8 @@ namespace MediaPlayer
 				PlaylistColumnOrderKeys = _columnLayout.GetColumnOrderKeysForSave(_showExtendedPlaylistColumns).ToList(),
 				HiddenPlaylistColumnKeys = _columnLayout.HiddenKeys.ToList(),
 				PlaylistColumnWidths = _columnLayout.GetColumnWidthsForSave(),
-				PlaylistSortStack = sortEntries
+				PlaylistSortStack = sortEntries,
+				PlayNextQueue = playNextQueue
 			};
 		}
 

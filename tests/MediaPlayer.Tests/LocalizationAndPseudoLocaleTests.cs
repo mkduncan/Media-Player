@@ -177,9 +177,9 @@ namespace MediaPlayer.Tests
 				using var resOverride = UiStrings.OverrideResolverForTests(key =>
 					neutral.TryGetValue(key, out var val) ? PseudoLocalizer.Transform(val) : key);
 
-				// All 46 keyboard shortcuts must have pseudo-localized group and action strings
+				// All 47 keyboard shortcuts must have pseudo-localized group and action strings
 				var shortcuts = MainForm.KeyboardShortcuts;
-				Assert.Equal(46, shortcuts.Count);
+				Assert.Equal(47, shortcuts.Count);
 				Assert.All(shortcuts, s =>
 				{
 					Assert.True(IsPseudoLocalized(s.Group), $"Shortcut group not pseudo-localized: '{s.Group}'");
@@ -235,7 +235,7 @@ namespace MediaPlayer.Tests
 							Assert.True(measured <= lv.Columns[1].Width,
 								$"Shortcut action clipped ({measured}px > {lv.Columns[1].Width}px): '{actionText}'");
 						}
-						Assert.Equal(46, actionRows);
+						Assert.Equal(47, actionRows);
 					}
 
 					using (var db = new PlaylistDatabase(Path.Combine(tempDir, "playlist.db")))
@@ -270,6 +270,20 @@ namespace MediaPlayer.Tests
 						Application.DoEvents();
 						Assert.True(IsPseudoLocalized(viewerDlg.Text));
 						AssertNoClippingOrOverlap(viewerDlg, "DatabaseViewerForm");
+					}
+
+					using (var pnDlg = new ManagePlayNextQueueForm(
+						() => new[] { (@"C:\v\a.mp4", "alpha.mp4"), (@"C:\v\b.mp4", "beta.mp4"), (@"C:\v\c.mp4", "gamma.mp4") },
+						(_, _) => true,
+						_ => true,
+						() => { },
+						_ => System.Threading.Tasks.Task.CompletedTask,
+						theme))
+					{
+						pnDlg.Show();
+						Application.DoEvents();
+						Assert.True(IsPseudoLocalized(pnDlg.Text));
+						AssertNoClippingOrOverlap(pnDlg, "ManagePlayNextQueueForm");
 					}
 
 					using (var backend = new FakePlaybackBackend())

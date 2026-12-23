@@ -108,5 +108,46 @@ namespace MediaPlayer
 			_entries.Clear();
 			return previous;
 		}
+
+		public static List<string> SanitizeEntries(IEnumerable<string>? entries)
+		{
+			var result = new List<string>();
+			if (entries == null) return result;
+			var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			foreach (var raw in entries)
+			{
+				if (string.IsNullOrWhiteSpace(raw)) continue;
+				string trimmed = raw.Trim();
+				if (seen.Add(trimmed))
+				{
+					result.Add(trimmed);
+				}
+			}
+			return result;
+		}
+
+		public void Load(IEnumerable<string>? filePaths)
+		{
+			_entries.Clear();
+			EnqueueRange(filePaths);
+		}
+
+		public bool TryMove(int fromIndex, int toIndex)
+		{
+			if (fromIndex < 0 || fromIndex >= _entries.Count ||
+				toIndex < 0 || toIndex >= _entries.Count ||
+				fromIndex == toIndex)
+			{
+				return false;
+			}
+			var item = _entries[fromIndex];
+			_entries.RemoveAt(fromIndex);
+			_entries.Insert(toIndex, item);
+			return true;
+		}
+
+		public bool MoveUp(int index) => TryMove(index, index - 1);
+
+		public bool MoveDown(int index) => TryMove(index, index + 1);
 	}
 }
