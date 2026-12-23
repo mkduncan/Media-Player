@@ -937,6 +937,7 @@ namespace MediaPlayer
 				_backgroundWork.Cancel(BackgroundWorkKind.ThumbnailGeneration);
 				_backgroundWork.Cancel(BackgroundWorkKind.FaceScan);
 				await _backgroundWork.WaitForKindIdleAsync(BackgroundWorkKind.MediaScan, TimeSpan.FromSeconds(10)).ConfigureAwait(true);
+				await _backgroundWork.WaitForKindIdleAsync(BackgroundWorkKind.FaceScan, TimeSpan.FromSeconds(10)).ConfigureAwait(true);
 				await RunPlaybackActionAsync(async () => await StopAndDisposeCurrentMediaAsync());
 				if (_playlistDatabase != null)
 				{
@@ -2194,7 +2195,21 @@ namespace MediaPlayer
 
 				if (entry.Kind == PlaylistUndoKind.ClearPlaylist && restoredPlaylist.Count == 0)
 				{
+					lock (_pendingPlaylistAddsLock)
+					{
+						_pendingPlaylistAdds.Clear();
+					}
+					_backgroundWork.Cancel(BackgroundWorkKind.MediaScan);
+					_backgroundWork.Cancel(BackgroundWorkKind.ThumbnailGeneration);
+					_backgroundWork.Cancel(BackgroundWorkKind.FaceScan);
+					await _backgroundWork.WaitForKindIdleAsync(BackgroundWorkKind.MediaScan, TimeSpan.FromSeconds(10)).ConfigureAwait(true);
+					await _backgroundWork.WaitForKindIdleAsync(BackgroundWorkKind.FaceScan, TimeSpan.FromSeconds(10)).ConfigureAwait(true);
 					await RunPlaybackActionAsync(async () => await StopAndDisposeCurrentMediaAsync()).ConfigureAwait(true);
+				}
+				else
+				{
+					_backgroundWork.Cancel(BackgroundWorkKind.FaceScan);
+					await _backgroundWork.WaitForKindIdleAsync(BackgroundWorkKind.FaceScan, TimeSpan.FromSeconds(10)).ConfigureAwait(true);
 				}
 
 				if (_playlistDatabase != null)

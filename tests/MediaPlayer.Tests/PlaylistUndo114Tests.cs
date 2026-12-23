@@ -768,5 +768,65 @@ namespace MediaPlayer.Tests
 				}
 			});
 		}
+
+		[Fact]
+		public void MainForm_RedoClear_CancelsAndDrainsActiveFaceScanBeforeClearingDatabase()
+		{
+			StaTestHelper.Run(() =>
+			{
+				var tempDir = Path.Combine(Path.GetTempPath(), $"mp_redo_facescan_{Guid.NewGuid():N}");
+				Directory.CreateDirectory(tempDir);
+				try
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					var dbPath = Path.Combine(tempDir, "playlist.db");
+					using var db = new PlaylistDatabase(dbPath);
+					var items = MakeOrderedPlaylist(tempDir, 3, createFilesOnDisk: false);
+					StaTestHelper.WaitPumping(db.UpsertFilesAsync(items));
+
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm { SkipFileExistenceCheckForTests = true };
+					form.InitializeForTestsWithBackend(backend);
+					form.AttachPlaylistDatabaseForTests(db);
+					form.Show();
+					Application.DoEvents();
+
+					form.SetPlaylistForTests(items);
+					StaTestHelper.WaitPumping(form.RefreshPlaylistViewForTestsAsync(items, clearFirst: true));
+					StaTestHelper.WaitPumping(form.ClearPlaylistForTestsAsync());
+					StaTestHelper.WaitPumping(form.UndoPlaylistEditForTestsAsync());
+					Assert.Equal(3, form.GetPlaylistSnapshotForTests().Count);
+					Assert.True(form.CanRedoPlaylistEditForTests);
+
+					var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+					bool cancelled = false;
+					form.BackgroundWorkForTests.Enqueue(
+						BackgroundWorkKind.FaceScan,
+						async (_, ct) =>
+						{
+							started.TrySetResult();
+							while (!ct.IsCancellationRequested)
+							{
+								await Task.Delay(10).ConfigureAwait(false);
+							}
+							cancelled = true;
+							// Simulate an in-flight face metadata save completing right before exit.
+							await db.UpsertFileAsync(items[0]).ConfigureAwait(false);
+						});
+
+					StaTestHelper.WaitPumping(started.Task, TimeSpan.FromSeconds(5));
+					StaTestHelper.WaitPumping(form.RedoPlaylistEditForTestsAsync(), TimeSpan.FromSeconds(15));
+
+					Assert.True(cancelled);
+					Assert.False(form.BackgroundWorkForTests.IsBusy(BackgroundWorkKind.FaceScan));
+					Assert.Empty(form.GetPlaylistSnapshotForTests());
+					Assert.Empty(StaTestHelper.WaitPumping(db.GetAllFilesAsync()));
+				}
+				finally
+				{
+					try { Directory.Delete(tempDir, recursive: true); } catch { }
+				}
+			});
+		}
 	}
 }
