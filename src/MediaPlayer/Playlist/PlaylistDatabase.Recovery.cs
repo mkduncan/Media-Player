@@ -594,6 +594,60 @@ namespace MediaPlayer
 			}
 		}
 
+		private static bool TryReadSafeString(SqliteDataReader reader, int ordinal, out string value)
+		{
+			if (reader.IsDBNull(ordinal))
+			{
+				value = string.Empty;
+				return true;
+			}
+
+			if (reader.GetValue(ordinal) is string s)
+			{
+				value = s;
+				return true;
+			}
+
+			value = string.Empty;
+			return false;
+		}
+
+		private static bool TryReadSafeNullableInt32(SqliteDataReader reader, int ordinal, out int? value)
+		{
+			if (reader.IsDBNull(ordinal))
+			{
+				value = null;
+				return true;
+			}
+
+			if (reader.GetValue(ordinal) is long l && l >= int.MinValue && l <= int.MaxValue)
+			{
+				value = (int)l;
+				return true;
+			}
+
+			value = null;
+			return false;
+		}
+
+		private static bool TryReadSafeInt32(SqliteDataReader reader, int ordinal, out int value)
+		{
+			if (reader.IsDBNull(ordinal))
+			{
+				value = 0;
+				return true;
+			}
+
+			if (reader.GetValue(ordinal) is long l && l >= int.MinValue && l <= int.MaxValue)
+			{
+				value = (int)l;
+				return true;
+			}
+
+			value = 0;
+			return false;
+		}
+
 		private static bool ReadTrackPreferenceScan(SqliteConnection conn, string sql, Dictionary<string, RecoveredTrackPreferenceRow> target)
 		{
 			try
@@ -602,24 +656,41 @@ namespace MediaPlayer
 				using var reader = cmd.ExecuteReader();
 				while (reader.Read())
 				{
-					var filePath = ReadStringOrEmpty(reader, 0);
-					if (string.IsNullOrWhiteSpace(filePath) || target.ContainsKey(filePath))
+					if (!TryReadSafeString(reader, 0, out var filePath) ||
+						string.IsNullOrWhiteSpace(filePath) ||
+						target.ContainsKey(filePath))
 					{
 						continue;
 					}
+
+					if (!TryReadSafeNullableInt32(reader, 1, out int? audioTrackId) ||
+						!TryReadSafeNullableInt32(reader, 2, out int? audioTrackIndex) ||
+						!TryReadSafeString(reader, 3, out var audioTrackName) ||
+						!TryReadSafeNullableInt32(reader, 4, out int? subtitleTrackId) ||
+						!TryReadSafeNullableInt32(reader, 5, out int? subtitleTrackIndex) ||
+						!TryReadSafeString(reader, 6, out var subtitleTrackName) ||
+						!TryReadSafeString(reader, 7, out var externalSubtitlePath) ||
+						!TryReadSafeInt32(reader, 8, out int audioDelayMs) ||
+						!TryReadSafeInt32(reader, 9, out int subtitleDelayMs) ||
+						!TryReadSafeString(reader, 10, out var updatedUtc) ||
+						!TryReadSafeString(reader, 11, out var fp))
+					{
+						continue;
+					}
+
 					target[filePath] = new RecoveredTrackPreferenceRow(
 						filePath,
-						ReadNullableInt32(reader, 1),
-						ReadNullableInt32(reader, 2),
-						ReadStringOrEmpty(reader, 3),
-						ReadNullableInt32(reader, 4),
-						ReadNullableInt32(reader, 5),
-						ReadStringOrEmpty(reader, 6),
-						ReadStringOrEmpty(reader, 7),
-						(int)Math.Clamp(ReadInt64OrZero(reader, 8), int.MinValue, int.MaxValue),
-						(int)Math.Clamp(ReadInt64OrZero(reader, 9), int.MinValue, int.MaxValue),
-						ReadStringOrEmpty(reader, 10),
-						ReadStringOrEmpty(reader, 11));
+						audioTrackId,
+						audioTrackIndex,
+						audioTrackName,
+						subtitleTrackId,
+						subtitleTrackIndex,
+						subtitleTrackName,
+						externalSubtitlePath,
+						audioDelayMs,
+						subtitleDelayMs,
+						updatedUtc,
+						fp);
 				}
 
 				return true;

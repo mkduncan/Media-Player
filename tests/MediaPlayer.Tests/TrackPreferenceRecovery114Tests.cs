@@ -502,5 +502,146 @@ namespace MediaPlayer.Tests
 				SafeDeleteDir(dir);
 			}
 		}
+
+		[Fact]
+		public async Task MalformedTrackPreferenceRows_AreSkippedWithoutDiscardingBookmarksPositionsOrValidPrefs()
+		{
+			var dir = CreateTempDir("malformed_tp");
+			try
+			{
+				const string extSub = @"C:\subs\clip.srt";
+				const string bmFile = @"C:\media\clip_0001.mp4";
+				const string boundaryFile = @"C:\media\clip_boundary.mp4";
+				var dbPath = CreateFreshDb(dir, "malformed_tp.db", extSub);
+
+				using (var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
+				{
+					conn.Open();
+					// Relax NOT NULL constraints on MediaTrackPreferences to simulate damaged/nullable rows
+					// so DBNull branches for string and non-nullable int columns are exercised alongside overflows.
+					using (var sql = new SqliteCommand(@"
+						INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint)
+						VALUES ('C:\media\clip_0001.mp4', 'Intact Marker', 12345, '2026-12-22T10:00:00.0000000Z', 'v2:100:aaaa');
+
+						INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint)
+						VALUES ('C:\media\clip_0001.mp4', 22222, 60001, '2026-12-22T10:05:00.0000000Z', 'v2:100:aaaa');
+
+						CREATE TABLE MediaTrackPreferences_Relaxed (
+							FilePath TEXT,
+							AudioTrackId INTEGER,
+							AudioTrackIndex INTEGER,
+							AudioTrackName TEXT,
+							SubtitleTrackId INTEGER,
+							SubtitleTrackIndex INTEGER,
+							SubtitleTrackName TEXT,
+							ExternalSubtitlePath TEXT,
+							AudioDelayMs INTEGER,
+							SubtitleDelayMs INTEGER,
+							UpdatedUtc TEXT,
+							ContentFingerprint TEXT
+						);
+						INSERT INTO MediaTrackPreferences_Relaxed SELECT * FROM MediaTrackPreferences;
+						DROP TABLE MediaTrackPreferences;
+						ALTER TABLE MediaTrackPreferences_Relaxed RENAME TO MediaTrackPreferences;
+
+						INSERT INTO MediaTrackPreferences VALUES ('C:\media\bad_audio_id_high.mp4', 2147483648, 1, 'A', 1, 1, 'S', '', 0, 0, '2026-01-01T00:00:00Z', '');
+						INSERT INTO MediaTrackPreferences VALUES ('C:\media\bad_audio_idx_low.mp4', 1, -2147483649, 'A', 1, 1, 'S', '', 0, 0, '2026-01-01T00:00:00Z', '');
+						INSERT INTO MediaTrackPreferences VALUES ('C:\media\bad_sub_id_text.mp4', 1, 1, 'A', 'not_an_int', 1, 'S', '', 0, 0, '2026-01-01T00:00:00Z', '');
+						INSERT INTO MediaTrackPreferences VALUES ('C:\media\bad_audio_delay_high.mp4', 1, 1, 'A', 1, 1, 'S', '', 2147483648, 0, '2026-01-01T00:00:00Z', '');
+						INSERT INTO MediaTrackPreferences VALUES ('C:\media\bad_sub_delay_low.mp4', 1, 1, 'A', 1, 1, 'S', '', 0, -2147483649, '2026-01-01T00:00:00Z', '');
+						INSERT INTO MediaTrackPreferences VALUES ('C:\media\bad_audio_delay_text.mp4', 1, 1, 'A', 1, 1, 'S', '', 'bad', 0, '2026-01-01T00:00:00Z', '');
+						INSERT INTO MediaTrackPreferences VALUES ('C:\media\bad_audio_name_blob.mp4', 1, 1, X'DEADBEEF', 1, 1, 'S', '', 0, 0, '2026-01-01T00:00:00Z', '');
+						INSERT INTO MediaTrackPreferences VALUES (X'CAFEBABE', 1, 1, 'A', 1, 1, 'S', '', 0, 0, '2026-01-01T00:00:00Z', '');
+						INSERT INTO MediaTrackPreferences VALUES ('C:\media\clip_boundary.mp4', 2147483647, -2147483648, NULL, -2147483648, 2147483647, 'Sub', '', NULL, -2147483648, '2026-01-01T00:00:00Z', '');",
+						conn))
+					{
+						sql.ExecuteNonQuery();
+					}
+				}
+				CheckpointAndClose(dbPath);
+
+				// Also verify raw B-tree fallback reader skips the overflow row while keeping valid rows.
+				var headerCorruptCopy = Path.Combine(dir, "header_corrupt.db");
+				File.Copy(dbPath, headerCorruptCopy, overwrite: true);
+				using (var fs = new FileStream(headerCorruptCopy, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+				{
+					var bad = Encoding.ASCII.GetBytes("CORRUPT_HEADER!!");
+					fs.Write(bad, 0, bad.Length);
+				}
+				var fbBms = new List<PlaylistDatabase.RecoveredBookmarkRow>();
+				var fbPos = new List<PlaylistDatabase.RecoveredPositionRow>();
+				var fbTps = new List<PlaylistDatabase.RecoveredTrackPreferenceRow>();
+				SqliteBtreeFallbackReader.TryScanRecoverableRows(headerCorruptCopy, fbBms, fbPos, fbTps);
+				Assert.Contains(fbTps, t => t.FilePath == bmFile);
+				Assert.Contains(fbTps, t => t.FilePath == @"C:\media\clip_0002.mp4");
+				Assert.DoesNotContain(fbTps, t => t.FilePath == @"C:\media\bad_audio_id_high.mp4");
+
+				// Corrupt MediaFiles root page so SQLite recovery path (ReadTrackPreferenceScan) runs.
+				var (ps, roots) = ReadSchemaRoots(dbPath);
+				OverwritePageWithFF(dbPath, roots["MediaFiles"], ps);
+
+				using (var db = new PlaylistDatabase(dbPath))
+				{
+					string? eventNotice = null;
+					db.DatabaseQuarantined += msg => eventNotice = msg;
+					if (db.StartupQuarantineNotice == null)
+					{
+						_ = await db.GetAllFilesAsync();
+					}
+
+					var notice = db.StartupQuarantineNotice ?? eventNotice;
+					Assert.NotNull(notice);
+					Assert.Contains("1 bookmark, 1 resume position, and 3 track preferences", notice, StringComparison.Ordinal);
+					Assert.Equal(3, db.LastRecoveredTrackPreferencesCountForTests);
+
+					var bms = await db.GetBookmarksAsync(bmFile);
+					var bm = Assert.Single(bms);
+					Assert.Equal("Intact Marker", bm.Name);
+					Assert.Equal(12345L, bm.PositionMs);
+
+					var pos = await db.GetPlaybackPositionAsync(bmFile);
+					Assert.Equal(22222L, pos);
+
+					var tp1 = await db.GetTrackPreferenceAsync(bmFile);
+					Assert.NotNull(tp1);
+					Assert.Equal("French", tp1!.AudioTrackName);
+					Assert.Equal(-150, tp1.AudioDelayMs);
+					Assert.Equal(250, tp1.SubtitleDelayMs);
+				}
+
+				// Inspect raw SQLite rows so exact boundary values (including unclamped SubtitleDelayMs) are verified.
+				using (var verifyConn = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
+				{
+					verifyConn.Open();
+					using var countCmd = new SqliteCommand("SELECT COUNT(*) FROM MediaTrackPreferences;", verifyConn);
+					Assert.Equal(3L, Convert.ToInt64(countCmd.ExecuteScalar()));
+
+					using var rowCmd = new SqliteCommand(@"
+						SELECT AudioTrackId, AudioTrackIndex, AudioTrackName,
+							   SubtitleTrackId, SubtitleTrackIndex, SubtitleTrackName,
+							   AudioDelayMs, SubtitleDelayMs
+						FROM MediaTrackPreferences
+						WHERE FilePath = @fp;", verifyConn);
+					rowCmd.Parameters.AddWithValue("@fp", boundaryFile);
+					using var r = rowCmd.ExecuteReader();
+					Assert.True(r.Read());
+					Assert.Equal((long)int.MaxValue, r.GetInt64(0));
+					Assert.Equal((long)int.MinValue, r.GetInt64(1));
+					Assert.Equal(string.Empty, r.GetString(2));
+					Assert.Equal((long)int.MinValue, r.GetInt64(3));
+					Assert.Equal((long)int.MaxValue, r.GetInt64(4));
+					Assert.Equal("Sub", r.GetString(5));
+					Assert.Equal(0L, r.GetInt64(6));
+					Assert.Equal((long)int.MinValue, r.GetInt64(7));
+
+					using var badCmd = new SqliteCommand("SELECT COUNT(*) FROM MediaTrackPreferences WHERE FilePath LIKE '%bad_%';", verifyConn);
+					Assert.Equal(0L, Convert.ToInt64(badCmd.ExecuteScalar()));
+				}
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
 	}
 }
