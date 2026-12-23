@@ -96,6 +96,7 @@
   <data name="Menu_Playback_ManageBookmarks" xml:space="preserve"><value>Manage Bookmarks...</value></data>
   <data name="Menu_Playback_NextBookmark" xml:space="preserve"><value>Next Bookmark</value></data>
   <data name="Menu_Playback_PreviousBookmark" xml:space="preserve"><value>Previous Bookmark</value></data>
+  <data name="Menu_Playback_ImportChaptersAsBookmarks" xml:space="preserve"><value>Import Chapters as Bookmarks</value></data>
   <data name="Menu_Playback_ExportBookmarksAsChapters" xml:space="preserve"><value>Export Bookmarks as Chapters...</value></data>
   <data name="Menu_Playback_ShowSeekBarBookmarkTicks" xml:space="preserve"><value>Show Seek Bar Bookmark Ticks</value></data>
   <data name="Menu_Playback_Subtitles" xml:space="preserve"><value>Subtitles</value></data>
@@ -331,6 +332,15 @@
   <data name="Status_NoPrevBookmark" xml:space="preserve"><value>No previous bookmark</value></data>
   <data name="Status_ExportingBookmarksAsChapters" xml:space="preserve"><value>Exporting bookmarks as chapters...</value></data>
   <data name="Status_ExportedBookmarksAsChapters" xml:space="preserve"><value>Exported {0} bookmarks as chapters to {1}</value></data>
+  <data name="Status_ImportChaptersSourceMissing" xml:space="preserve"><value>Source media file is not available for chapter import</value></data>
+  <data name="Status_ImportingChaptersAsBookmarks" xml:space="preserve"><value>Importing chapters as bookmarks…</value></data>
+  <data name="Status_NoChaptersToImport" xml:space="preserve"><value>This file has no chapters to import</value></data>
+  <data name="Status_ImportedOneChapterAsBookmark" xml:space="preserve"><value>Imported 1 chapter as a bookmark</value></data>
+  <data name="Status_ImportedChaptersAsBookmarks" xml:space="preserve"><value>Imported {0} chapters as bookmarks</value></data>
+  <data name="Status_ImportedChaptersWithSkipped" xml:space="preserve"><value>Imported {0} chapters as bookmarks ({1} already existed)</value></data>
+  <data name="Status_ImportChaptersAllDuplicates" xml:space="preserve"><value>All {0} chapters are already saved as bookmarks</value></data>
+  <data name="Status_ImportChaptersFailed" xml:space="preserve"><value>Could not import chapters: {0}</value></data>
+  <data name="Chapter_DefaultName" xml:space="preserve"><value>Chapter {0}</value></data>
   <data name="Status_ExportChaptersSameFile" xml:space="preserve"><value>Choose a new file name so the original file is not overwritten</value></data>
   <data name="Status_ExportChaptersMissingFfmpeg" xml:space="preserve"><value>FFmpeg is required to export bookmarks as chapters</value></data>
   <data name="Status_ExportChaptersFailed" xml:space="preserve"><value>Could not export chapters: {0}</value></data>
@@ -648,6 +658,9 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Bookmarks_Renamed" xml:space="preserve"><value>Bookmark renamed.</value></data>
   <data name="Bookmarks_Deleted" xml:space="preserve"><value>Bookmark deleted.</value></data>
   <data name="Bookmarks_AddTitle" xml:space="preserve"><value>Add Bookmark</value></data>
+  <data name="Bookmarks_ImportChaptersMnemonic" xml:space="preserve"><value>&amp;Import Chapters</value></data>
+  <data name="Bookmarks_ImportChaptersAcc" xml:space="preserve"><value>Import chapters as bookmarks</value></data>
+  <data name="Bookmarks_ImportingChapters" xml:space="preserve"><value>Importing chapters as bookmarks…</value></data>
   <data name="Bookmarks_ExportChaptersMnemonic" xml:space="preserve"><value>&amp;Export Chapters...</value></data>
   <data name="Bookmarks_ExportChaptersAcc" xml:space="preserve"><value>Export bookmarks as chapters into a copy</value></data>
   <data name="Bookmarks_ExportDialogTitle" xml:space="preserve"><value>Export Bookmarks as Chapters</value></data>

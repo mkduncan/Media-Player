@@ -151,6 +151,49 @@ namespace MediaPlayer
 			}, CorruptionHandling.Recover);
 		}
 
+		public Task<List<VideoBookmark>> AddBookmarksAsync(
+			string filePath,
+			IReadOnlyList<(string Name, long PositionMs)> entries,
+			string? contentFingerprint = null)
+		{
+			if (string.IsNullOrWhiteSpace(filePath) || entries == null || entries.Count == 0)
+			{
+				return Task.FromResult(new List<VideoBookmark>());
+			}
+			string now = DateTime.UtcNow.ToString("O");
+			string fp = NormalizeFingerprint(contentFingerprint);
+			return RunLockedAsync("AddBookmarks", new List<VideoBookmark>(), conn =>
+			{
+				var inserted = new List<VideoBookmark>(entries.Count);
+				using var tx = conn.BeginTransaction();
+				using var cmd = new SqliteCommand(
+					"INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (@FilePath, @Name, @PositionMs, @CreatedUtc, @Fp); SELECT last_insert_rowid();",
+					conn,
+					tx);
+				var pFilePath = cmd.Parameters.Add("@FilePath", SqliteType.Text);
+				var pName = cmd.Parameters.Add("@Name", SqliteType.Text);
+				var pPos = cmd.Parameters.Add("@PositionMs", SqliteType.Integer);
+				var pCreated = cmd.Parameters.Add("@CreatedUtc", SqliteType.Text);
+				var pFp = cmd.Parameters.Add("@Fp", SqliteType.Text);
+				pFilePath.Value = filePath;
+				pCreated.Value = now;
+				pFp.Value = fp;
+
+				for (int i = 0; i < entries.Count; i++)
+				{
+					long clampedPos = Math.Max(0L, entries[i].PositionMs);
+					string cleanName = BookmarkHelper.SanitizeName(entries[i].Name, clampedPos);
+					pName.Value = cleanName;
+					pPos.Value = clampedPos;
+					long id = Convert.ToInt64(cmd.ExecuteScalar());
+					inserted.Add(new VideoBookmark(id, filePath, cleanName, clampedPos, now));
+				}
+
+				tx.Commit();
+				return inserted;
+			}, CorruptionHandling.Recover);
+		}
+
 		/// <summary>
 		/// Re-keys empty or legacy <c>v1:</c> <c>ContentFingerprint</c> values on rows for <paramref name="filePath"/>
 		/// to <paramref name="contentFingerprint"/> and, when <paramref name="filePath"/> has no playback position or
