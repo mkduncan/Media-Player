@@ -1184,7 +1184,11 @@ namespace MediaPlayer
 			return false;
 		}
 
-		private async Task RefreshPlaylistViewAsync(IReadOnlyList<VideoFileInfo> snapshot, bool clearFirst)
+		private async Task RefreshPlaylistViewAsync(
+			IReadOnlyList<VideoFileInfo> snapshot,
+			bool clearFirst,
+			IReadOnlySet<string>? selectedPathsToRestore = null,
+			string? focusedPathToRestore = null)
 		{
 			if (snapshot.Count == 0)
 			{
@@ -1192,15 +1196,11 @@ namespace MediaPlayer
 				{
 					await UiHelpers.RunOnUiThreadAsync(this, () =>
 					{
-						_playlistView.BeginUpdate();
-						try
+						using (_playlistView.BeginBulkUpdate())
 						{
-							_playlistView.Items.Clear();
+							_playlistView.ReplaceItemsBulk(Array.Empty<ListViewItem>(), announceReorderOnEnd: false);
 							_filePathToListViewItem.Clear();
-						}
-						finally
-						{
-							_playlistView.EndUpdate();
+							HighlightCurrentPlayingItem();
 						}
 					}, "RefreshPlaylistViewEmpty").ConfigureAwait(true);
 				}
@@ -1208,24 +1208,51 @@ namespace MediaPlayer
 			}
 
 			var generation = Interlocked.Increment(ref _playlistViewGeneration);
-			var rowData = await Task.Run(() =>
-				snapshot.Select(f => (file: f, columns: BuildPlaylistRow(f))).ToList()).ConfigureAwait(true);
+			var visibleSpecs = _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns);
+			const int singleShotThreshold = 2_000;
+			const int largePlaylistBatchSize = 1_000;
+			List<(VideoFileInfo file, string[] columns)> rowData;
+			if (snapshot.Count <= singleShotThreshold)
+			{
+				rowData = new List<(VideoFileInfo file, string[] columns)>(snapshot.Count);
+				for (int i = 0; i < snapshot.Count; i++)
+				{
+					var f = snapshot[i];
+					rowData.Add((f, BuildPlaylistRowArray(f, visibleSpecs)));
+				}
+			}
+			else
+			{
+				rowData = await Task.Run(() =>
+					snapshot.Select(f => (file: f, columns: BuildPlaylistRowArray(f, visibleSpecs))).ToList()).ConfigureAwait(true);
+			}
 
-			var batchSize = Constants.PlaylistUiBatchSize;
+			var batchSize = rowData.Count <= singleShotThreshold ? rowData.Count : largePlaylistBatchSize;
+			ListViewItem? firstSelectedOverall = null;
+			ListViewItem? focusTargetOverall = null;
 			for (int index = 0; index < rowData.Count; index += batchSize)
 			{
 				if (generation != Volatile.Read(ref _playlistViewGeneration)) return;
-				var batch = rowData.GetRange(index, Math.Min(batchSize, rowData.Count - index));
+				var count = Math.Min(batchSize, rowData.Count - index);
 				var isFirstBatch = index == 0;
-				var isLastBatch = index + batch.Count >= rowData.Count;
+				var isLastBatch = index + count >= rowData.Count;
+				var batchStart = index;
 				await UiHelpers.RunOnUiThreadAsync(this, () =>
 				{
 					// A newer refresh started while this batch was queued; it owns the view now.
 					if (generation != Volatile.Read(ref _playlistViewGeneration)) return;
-					_playlistView.BeginUpdate();
-					try
+					using (_playlistView.BeginBulkUpdate(announceReorderOnEnd: isLastBatch))
 					{
-						if (clearFirst && isFirstBatch)
+						var singleShotReplace = clearFirst && isFirstBatch && isLastBatch;
+						if (singleShotReplace)
+						{
+							if (_playlistView.View == View.LargeIcon)
+							{
+								EnsureDefaultThumbnail();
+							}
+							_filePathToListViewItem.Clear();
+						}
+						else if (clearFirst && isFirstBatch)
 						{
 							if (_playlistView.View == View.LargeIcon)
 							{
@@ -1233,22 +1260,62 @@ namespace MediaPlayer
 							}
 							_playlistView.Items.Clear();
 							_filePathToListViewItem.Clear();
+							_playlistView.SetItemCountHint(rowData.Count);
 						}
-						var items = new List<ListViewItem>(batch.Count);
-						foreach (var (file, columns) in batch)
+						var items = new List<ListViewItem>(count);
+						var batchEnd = batchStart + count;
+						for (int i = batchStart; i < batchEnd; i++)
 						{
+							var (file, columns) = rowData[i];
 							if (_filePathToListViewItem.ContainsKey(file.FilePath)) continue;
 							var item = CreatePlaylistItem(file, columns);
+							if (selectedPathsToRestore != null && selectedPathsToRestore.Contains(file.FilePath))
+							{
+								item.Selected = true;
+								firstSelectedOverall ??= item;
+							}
+							if (!string.IsNullOrEmpty(focusedPathToRestore) &&
+								string.Equals(file.FilePath, focusedPathToRestore, StringComparison.OrdinalIgnoreCase))
+							{
+								focusTargetOverall = item;
+							}
 							_filePathToListViewItem[file.FilePath] = item;
 							items.Add(item);
 						}
-						_playlistView.Items.AddRange(items.ToArray());
-					}
-					finally
-					{
-						_playlistView.EndUpdate();
+						var effectiveFocus = focusTargetOverall ?? firstSelectedOverall;
+						if (singleShotReplace)
+						{
+							_playlistView.ReplaceItemsBulk(items.ToArray(), effectiveFocus, announceReorderOnEnd: false);
+						}
+						else
+						{
+							_playlistView.Items.AddRange(items.ToArray());
+						}
+
 						if (isLastBatch)
 						{
+							if (selectedPathsToRestore != null && selectedPathsToRestore.Count > 0 && _playlistView.SelectedIndices.Count == 0)
+							{
+								foreach (var path in selectedPathsToRestore)
+								{
+									if (_filePathToListViewItem.TryGetValue(path, out var lvi))
+									{
+										lvi.Selected = true;
+										firstSelectedOverall ??= lvi;
+									}
+								}
+							}
+
+							if (!singleShotReplace)
+							{
+								effectiveFocus = focusTargetOverall ?? firstSelectedOverall;
+								if (effectiveFocus != null && effectiveFocus.ListView == _playlistView)
+								{
+									effectiveFocus.Focused = true;
+									effectiveFocus.EnsureVisible();
+								}
+							}
+
 							HighlightCurrentPlayingItem();
 						}
 					}
@@ -1262,6 +1329,19 @@ namespace MediaPlayer
 		}
 
 		private int _playlistViewGeneration;
+
+		private ListViewItem CreatePlaylistItem(VideoFileInfo file, string[] columns)
+		{
+			var item = new ListViewItem(columns)
+			{
+				Tag = file
+			};
+			if (_playlistView.View == View.LargeIcon)
+			{
+				item.ImageKey = _thumbnailImageList.Images.ContainsKey(file.FilePath) ? file.FilePath : "default";
+			}
+			return item;
+		}
 
 		private ListViewItem CreatePlaylistItem(VideoFileInfo file, IReadOnlyList<string> columns)
 		{
@@ -1456,6 +1536,16 @@ namespace MediaPlayer
 				BuildShuffledPlaylistLocked();
 			}
 			return true;
+		}
+
+		private static string[] BuildPlaylistRowArray(VideoFileInfo file, IReadOnlyList<PlaylistColumnSpec> visibleSpecs)
+		{
+			var values = new string[visibleSpecs.Count];
+			for (int i = 0; i < visibleSpecs.Count; i++)
+			{
+				values[i] = visibleSpecs[i].GetValue(file);
+			}
+			return values;
 		}
 
 		private List<string> BuildPlaylistRow(VideoFileInfo file) =>
@@ -1817,9 +1907,20 @@ namespace MediaPlayer
 				}
 
 				UpdateUndoMenuState();
-				SetStatus(removedCount == 1
+				var statusMessage = removedCount == 1
 					? UiStrings.Get("Status_RemovedFromPlaylist")
-					: UiStrings.Format("Status_RemovedMultipleFromPlaylist", removedCount));
+					: UiStrings.Format("Status_RemovedMultipleFromPlaylist", removedCount);
+				SetStatus(statusMessage);
+				UiHelpers.SafeInvoke(this, () =>
+				{
+					if (_playlistView != null && !_playlistView.IsDisposed && _playlistView.IsHandleCreated)
+					{
+						_playlistView.AccessibilityObject.RaiseAutomationNotification(
+							AutomationNotificationKind.ActionCompleted,
+							AutomationNotificationProcessing.MostRecent,
+							statusMessage);
+					}
+				}, "AnnouncePlaylistRemove");
 			}
 			finally
 			{
@@ -1901,40 +2002,14 @@ namespace MediaPlayer
 				}
 
 				var visible = GetVisiblePlaylistSnapshot();
-				await RefreshPlaylistViewAsync(visible, clearFirst: true).ConfigureAwait(true);
-
-				await UiHelpers.RunOnUiThreadAsync(this, () =>
-				{
-					if (_playlistView == null || _playlistView.IsDisposed) return;
-					_playlistView.BeginUpdate();
-					try
-					{
-						_playlistView.SelectedItems.Clear();
-						ListViewItem? firstSelected = null;
-						foreach (var path in entry.SelectedFilePaths)
-						{
-							if (_filePathToListViewItem.TryGetValue(path, out var lvi))
-							{
-								lvi.Selected = true;
-								firstSelected ??= lvi;
-							}
-						}
-						ListViewItem? focusTarget = !string.IsNullOrEmpty(entry.FocusedFilePath) &&
-							_filePathToListViewItem.TryGetValue(entry.FocusedFilePath, out var focusedLvi)
-							? focusedLvi
-							: firstSelected;
-						if (focusTarget != null)
-						{
-							focusTarget.Focused = true;
-							focusTarget.EnsureVisible();
-						}
-					}
-					finally
-					{
-						_playlistView.EndUpdate();
-					}
-					HighlightCurrentPlayingItem();
-				}, "UndoPlaylistRestoreSelection").ConfigureAwait(true);
+				var selectedSet = entry.SelectedFilePaths.Count > 0
+					? new HashSet<string>(entry.SelectedFilePaths, StringComparer.OrdinalIgnoreCase)
+					: null;
+				await RefreshPlaylistViewAsync(
+					visible,
+					clearFirst: true,
+					selectedPathsToRestore: selectedSet,
+					focusedPathToRestore: entry.FocusedFilePath).ConfigureAwait(true);
 
 				if (_playlistDatabase != null && !string.IsNullOrWhiteSpace(_activeMediaFilePath))
 				{
