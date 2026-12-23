@@ -85,10 +85,33 @@ namespace MediaPlayer.Tests
 			}
 			using var fs = new FileStream(dbPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
 			Assert.True(fs.Length >= 8192, $"Expected multi-page DB, got {fs.Length} bytes.");
-			fs.Seek(4096, SeekOrigin.Begin);
-			var garbage = new byte[fs.Length - 4096];
+			var bytes = new byte[fs.Length];
+			fs.ReadExactly(bytes);
+			// Preserve sqlite_master pages (page 1 plus any interior B-tree child leaf pages when
+			// the multi-line DDL spans 2 pages) so the DB opens and hits post-open SQLITE_CORRUPT.
+			var schemaPages = new HashSet<int> { 1 };
+			const int pageSize = 4096;
+			if (bytes[100] == 0x05)
+			{
+				int nCells = (bytes[103] << 8) | bytes[104];
+				int rightChild = (bytes[108] << 24) | (bytes[109] << 16) | (bytes[110] << 8) | bytes[111];
+				schemaPages.Add(rightChild);
+				for (int i = 0; i < nCells; i++)
+				{
+					int off = (bytes[112 + 2 * i] << 8) | bytes[113 + 2 * i];
+					int leftChild = (bytes[off] << 24) | (bytes[off + 1] << 16) | (bytes[off + 2] << 8) | bytes[off + 3];
+					schemaPages.Add(leftChild);
+				}
+			}
+			var garbage = new byte[pageSize];
 			Array.Fill(garbage, (byte)0xFF);
-			fs.Write(garbage, 0, garbage.Length);
+			int totalPages = (int)(fs.Length / pageSize);
+			for (int p = 2; p <= totalPages; p++)
+			{
+				if (schemaPages.Contains(p)) continue;
+				fs.Seek((long)(p - 1) * pageSize, SeekOrigin.Begin);
+				fs.Write(garbage, 0, garbage.Length);
+			}
 			fs.Flush();
 		}
 

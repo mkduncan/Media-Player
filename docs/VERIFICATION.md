@@ -638,6 +638,10 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-22 | `aaac0df` | CodeQL (`main`, PR #113 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51171361284 | 1/1 | `0` open alerts |
 | 2026-12-22 | `35c3c65` | CI (PR #114, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51173665815 | 0/3 | Superseded/cancelled on Codex P2 fix push |
 | 2026-12-22 | `35c3c65` | CodeQL (PR #114, attempt 1) | https://github.com/mkduncan/Media-Player/actions/runs/51173665882 | 1/1 | `0` open alerts |
+| 2026-12-22 | `d461bf0` | CI (PR #114, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51179211557 | 3/3 | `735/735` passed (`0` skipped); `USER_VER=9 SETTINGS_VER=11`; `UNDO_PLAYLIST_UIA_OK=True`; `PLAY_NEXT_UIA_OK=True`; `ALL_UIA_CHECKS_PASSED=True`; `UPGRADE_COMPAT_ALL_PASSED=True`; `RESCAN_5000_PASS=True` (`630.3 ms` vs `2967.4 ms`, ratio `0.212`) |
+| 2026-12-22 | `d461bf0` | CodeQL (PR #114, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51179211543 | 1/1 | `0` open alerts |
+| 2026-12-22 | `57f9ca9` | CI (`main`, PR #114 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51183584734 | 3/3 | `735/735` passed (`0` skipped); `USER_VER=9 SETTINGS_VER=11`; `UNDO_PLAYLIST_UIA_OK=True`; `PLAY_NEXT_UIA_OK=True`; `ALL_UIA_CHECKS_PASSED=True`; `UPGRADE_COMPAT_ALL_PASSED=True`; `RESCAN_5000_PASS=True` (`767.0 ms` vs `4254.6 ms`, ratio `0.180`) |
+| 2026-12-22 | `57f9ca9` | CodeQL (`main`, PR #114 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51183584818 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -760,6 +764,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `feat/playlist-undo` | `044ad11` | #111 | Undo for playlist edits (`Ctrl+Z`, multi-select playlist, `PlaylistUndoHistory`, `DeleteMediaFilesAsync`/`ReplaceAllMediaFilesAsync`, Codex P2 fixed & resolved, Session 4d `UNDO_PLAYLIST_UIA_OK=True`, `44` shortcuts); merged to `main` (`5880a0a`); remote branch deleted |
 | `feat/remember-track-preferences` | `31739cd` | #112 | Remember audio/subtitle tracks & delays per file (`playlist.db` `user_version = 9`, `MediaTrackPreferences`, fingerprint reattach, DDL compaction for page-1 `sqlite_master`, Codex P2 fixed & resolved, live LibVLC restart & move test); merged to `main` (`5ffbe5e`); remote branch deleted |
 | `feat/play-next-queue` | `5d68728` | #113 | Play Next FIFO queue (`Q`, context menu, `Playback > Play Next Queue` submenu, retry fallback, pruning on remove/clear/replace/undo, Codex P2s fixed & resolved, Session 4e `PLAY_NEXT_UIA_OK=True`, `45` shortcuts); merged to `main` (`aaac0df`); remote branch deleted |
+| `feat/export-bookmark-chapters` | `d461bf0` | #114 | Export bookmarks as embedded chapters into a copy via FFmpeg `-c copy` (`BookmarkChapterExporter`, `-map -0:d` for MP4/MKV re-exports, active-path duration guard, live MKV/MP4/`MP4->MKV` `ffprobe <= 1 ms` & SHA-256 unchanged tests, Codex P2s fixed & resolved); merged to `main` (`57f9ca9`); remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 

@@ -92,7 +92,18 @@ namespace MediaPlayer
 			using var txn = _connection.BeginTransaction();
 			try
 			{
-				string createTable = "CREATE TABLE IF NOT EXISTS MediaFiles (FilePath TEXT PRIMARY KEY, Filename TEXT, Directory TEXT, DurationMs INTEGER, LastPlayed TEXT, FaceScanHash TEXT, FaceSubjectsSummary TEXT, Metadata TEXT, InPlaylist INTEGER NOT NULL DEFAULT 1);";
+				string createTable = @"
+					CREATE TABLE IF NOT EXISTS MediaFiles (
+						FilePath TEXT PRIMARY KEY,
+						Filename TEXT,
+						Directory TEXT,
+						DurationMs INTEGER,
+						LastPlayed TEXT,
+						FaceScanHash TEXT,
+						FaceSubjectsSummary TEXT,
+						Metadata TEXT,
+						InPlaylist INTEGER NOT NULL DEFAULT 1
+					);";
 				using var cmd = new SqliteCommand(createTable, _connection, txn);
 				cmd.ExecuteNonQuery();
 				EnsureColumnExists("MediaFiles", "LastPlayed", "TEXT", txn);
@@ -111,7 +122,44 @@ namespace MediaPlayer
 				using (var idxHash = new SqliteCommand("CREATE INDEX IF NOT EXISTS idx_media_facescanhash ON MediaFiles(FaceScanHash)", _connection, txn)) idxHash.ExecuteNonQuery();
 				using (var idxSubj = new SqliteCommand("CREATE INDEX IF NOT EXISTS idx_media_facesubjects ON MediaFiles(FaceSubjectsSummary)", _connection, txn)) idxSubj.ExecuteNonQuery();
 
-				const string createFaceTables = "CREATE TABLE IF NOT EXISTS FaceSubjects (SubjectKey TEXT PRIMARY KEY, DisplayName TEXT NOT NULL DEFAULT '', MergedIntoKey TEXT, EmbeddingBlob BLOB, EmbeddingDim INTEGER NOT NULL DEFAULT 0, SampleCount INTEGER NOT NULL DEFAULT 0, IsUserEdited INTEGER NOT NULL DEFAULT 0, AttributesSummary TEXT NOT NULL DEFAULT '', CreatedUtc TEXT NOT NULL, UpdatedUtc TEXT NOT NULL); CREATE TABLE IF NOT EXISTS VideoFaceSubjects (FilePath TEXT NOT NULL, LocalSubjectId INTEGER NOT NULL, SubjectKey TEXT NOT NULL, DisplayName TEXT NOT NULL DEFAULT '', EmbeddingBlob BLOB, AppearanceCount INTEGER NOT NULL DEFAULT 0, ScreenTimeMs INTEGER NOT NULL DEFAULT 0, FirstSeenMs INTEGER NOT NULL DEFAULT 0, LastSeenMs INTEGER NOT NULL DEFAULT 0, EstimatedAge INTEGER, AgeMin INTEGER, AgeMax INTEGER, AgeBucket TEXT NOT NULL DEFAULT '', AgeConfidence REAL NOT NULL DEFAULT 0, AgeUncertain INTEGER NOT NULL DEFAULT 0, Gender TEXT NOT NULL DEFAULT '', GenderConfidence REAL NOT NULL DEFAULT 0, GenderUncertain INTEGER NOT NULL DEFAULT 0, Race TEXT NOT NULL DEFAULT '', RaceConfidence REAL NOT NULL DEFAULT 0, RaceUncertain INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (FilePath, LocalSubjectId)); CREATE INDEX IF NOT EXISTS idx_vfs_subjectkey ON VideoFaceSubjects(SubjectKey);";
+				const string createFaceTables = @"
+					CREATE TABLE IF NOT EXISTS FaceSubjects (
+						SubjectKey TEXT PRIMARY KEY,
+						DisplayName TEXT NOT NULL DEFAULT '',
+						MergedIntoKey TEXT,
+						EmbeddingBlob BLOB,
+						EmbeddingDim INTEGER NOT NULL DEFAULT 0,
+						SampleCount INTEGER NOT NULL DEFAULT 0,
+						IsUserEdited INTEGER NOT NULL DEFAULT 0,
+						AttributesSummary TEXT NOT NULL DEFAULT '',
+						CreatedUtc TEXT NOT NULL,
+						UpdatedUtc TEXT NOT NULL
+					);
+					CREATE TABLE IF NOT EXISTS VideoFaceSubjects (
+						FilePath TEXT NOT NULL,
+						LocalSubjectId INTEGER NOT NULL,
+						SubjectKey TEXT NOT NULL,
+						DisplayName TEXT NOT NULL DEFAULT '',
+						EmbeddingBlob BLOB,
+						AppearanceCount INTEGER NOT NULL DEFAULT 0,
+						ScreenTimeMs INTEGER NOT NULL DEFAULT 0,
+						FirstSeenMs INTEGER NOT NULL DEFAULT 0,
+						LastSeenMs INTEGER NOT NULL DEFAULT 0,
+						EstimatedAge INTEGER,
+						AgeMin INTEGER,
+						AgeMax INTEGER,
+						AgeBucket TEXT NOT NULL DEFAULT '',
+						AgeConfidence REAL NOT NULL DEFAULT 0,
+						AgeUncertain INTEGER NOT NULL DEFAULT 0,
+						Gender TEXT NOT NULL DEFAULT '',
+						GenderConfidence REAL NOT NULL DEFAULT 0,
+						GenderUncertain INTEGER NOT NULL DEFAULT 0,
+						Race TEXT NOT NULL DEFAULT '',
+						RaceConfidence REAL NOT NULL DEFAULT 0,
+						RaceUncertain INTEGER NOT NULL DEFAULT 0,
+						PRIMARY KEY (FilePath, LocalSubjectId)
+					);
+					CREATE INDEX IF NOT EXISTS idx_vfs_subjectkey ON VideoFaceSubjects(SubjectKey);";
 				using (var faceCmd = new SqliteCommand(createFaceTables, _connection, txn)) faceCmd.ExecuteNonQuery();
 				EnsureColumnExists("FaceSubjects", "AttributesSummary", "TEXT NOT NULL DEFAULT ''", txn);
 				EnsureColumnExists("VideoFaceSubjects", "EstimatedAge", "INTEGER", txn);
@@ -127,14 +175,45 @@ namespace MediaPlayer
 				EnsureColumnExists("VideoFaceSubjects", "RaceConfidence", "REAL NOT NULL DEFAULT 0", txn);
 				EnsureColumnExists("VideoFaceSubjects", "RaceUncertain", "INTEGER NOT NULL DEFAULT 0", txn);
 
-				const string createPlaybackPositions = "CREATE TABLE IF NOT EXISTS PlaybackPositions (FilePath TEXT PRIMARY KEY, PositionMs INTEGER NOT NULL DEFAULT 0, DurationMs INTEGER NOT NULL DEFAULT 0, UpdatedUtc TEXT NOT NULL); CREATE TABLE IF NOT EXISTS Bookmarks (Id INTEGER PRIMARY KEY AUTOINCREMENT, FilePath TEXT NOT NULL, Name TEXT NOT NULL, PositionMs INTEGER NOT NULL DEFAULT 0, CreatedUtc TEXT NOT NULL); CREATE INDEX IF NOT EXISTS idx_bookmarks_filepath ON Bookmarks(FilePath, PositionMs ASC);";
+				const string createPlaybackPositions = @"
+					CREATE TABLE IF NOT EXISTS PlaybackPositions (
+						FilePath TEXT PRIMARY KEY,
+						PositionMs INTEGER NOT NULL DEFAULT 0,
+						DurationMs INTEGER NOT NULL DEFAULT 0,
+						UpdatedUtc TEXT NOT NULL
+					);
+					CREATE TABLE IF NOT EXISTS Bookmarks (
+						Id INTEGER PRIMARY KEY AUTOINCREMENT,
+						FilePath TEXT NOT NULL,
+						Name TEXT NOT NULL,
+						PositionMs INTEGER NOT NULL DEFAULT 0,
+						CreatedUtc TEXT NOT NULL
+					);
+					CREATE INDEX IF NOT EXISTS idx_bookmarks_filepath ON Bookmarks(FilePath, PositionMs ASC);";
 				using (var posCmd = new SqliteCommand(createPlaybackPositions, _connection, txn)) posCmd.ExecuteNonQuery();
 				EnsureColumnExists("PlaybackPositions", "ContentFingerprint", "TEXT NOT NULL DEFAULT ''", txn);
 				EnsureColumnExists("Bookmarks", "ContentFingerprint", "TEXT NOT NULL DEFAULT ''", txn);
-				const string createFingerprintIndexes = "CREATE INDEX IF NOT EXISTS idx_playbackpos_fp ON PlaybackPositions(ContentFingerprint); CREATE INDEX IF NOT EXISTS idx_bookmarks_fp ON Bookmarks(ContentFingerprint);";
+				const string createFingerprintIndexes = @"
+					CREATE INDEX IF NOT EXISTS idx_playbackpos_fp ON PlaybackPositions(ContentFingerprint);
+					CREATE INDEX IF NOT EXISTS idx_bookmarks_fp ON Bookmarks(ContentFingerprint);";
 				using (var fpIdxCmd = new SqliteCommand(createFingerprintIndexes, _connection, txn)) fpIdxCmd.ExecuteNonQuery();
 
-				const string createTrackPreferences = "CREATE TABLE IF NOT EXISTS MediaTrackPreferences (FilePath TEXT PRIMARY KEY, AudioTrackId INTEGER, AudioTrackIndex INTEGER, AudioTrackName TEXT NOT NULL DEFAULT '', SubtitleTrackId INTEGER, SubtitleTrackIndex INTEGER, SubtitleTrackName TEXT NOT NULL DEFAULT '', ExternalSubtitlePath TEXT NOT NULL DEFAULT '', AudioDelayMs INTEGER NOT NULL DEFAULT 0, SubtitleDelayMs INTEGER NOT NULL DEFAULT 0, UpdatedUtc TEXT NOT NULL, ContentFingerprint TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS idx_trackprefs_fp ON MediaTrackPreferences(ContentFingerprint);";
+				const string createTrackPreferences = @"
+					CREATE TABLE IF NOT EXISTS MediaTrackPreferences (
+						FilePath TEXT PRIMARY KEY,
+						AudioTrackId INTEGER,
+						AudioTrackIndex INTEGER,
+						AudioTrackName TEXT NOT NULL DEFAULT '',
+						SubtitleTrackId INTEGER,
+						SubtitleTrackIndex INTEGER,
+						SubtitleTrackName TEXT NOT NULL DEFAULT '',
+						ExternalSubtitlePath TEXT NOT NULL DEFAULT '',
+						AudioDelayMs INTEGER NOT NULL DEFAULT 0,
+						SubtitleDelayMs INTEGER NOT NULL DEFAULT 0,
+						UpdatedUtc TEXT NOT NULL,
+						ContentFingerprint TEXT NOT NULL DEFAULT ''
+					);
+					CREATE INDEX IF NOT EXISTS idx_trackprefs_fp ON MediaTrackPreferences(ContentFingerprint);";
 				using (var tpCmd = new SqliteCommand(createTrackPreferences, _connection, txn)) tpCmd.ExecuteNonQuery();
 
 				txn.Commit();
