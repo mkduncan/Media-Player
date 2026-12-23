@@ -691,6 +691,10 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-23 | `3955670` | CodeQL (PR #124, superseded head) | https://github.com/mkduncan/Media-Player/actions/runs/51278331021 | 1/1 | `0` open alerts |
 | 2026-12-23 | `8961080` | CI (PR #124, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51279772255 | 3/3 | `766/766` passed (`0` skipped); `82.06%` lines (`20,245/24,669`) / `70.14%` branches (`8,879/12,658`); `UNDO_PLAYLIST_UIA_OK=True REDO_PLAYLIST_UIA_OK=True S4U_DELETE_MS=1211 S4U_UNDO_MS=887 S4U_REDO_MS=1231`; `ALL_UIA_CHECKS_PASSED=True`; `UPGRADED_DB_DAMAGE_OK=True TRACK_PREFS_RECOVERY_OK=True`; `RESCAN_5000_PASS=True` (`893.7 ms` vs `4432.3 ms`, ratio `0.202`) |
 | 2026-12-23 | `8961080` | CodeQL (PR #124, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51279772343 | 1/1 | `0` open alerts |
+| 2026-12-23 | `7732746` | CI (`main`, PR #124 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51287835186 | 3/3 | `766/766` passed (`0` skipped); `82.04%` lines (`20,239/24,669`) / `70.08%` branches (`8,871/12,658`); `UNDO_PLAYLIST_UIA_OK=True REDO_PLAYLIST_UIA_OK=True S4U_DELETE_MS=1271 S4U_UNDO_MS=1014 S4U_REDO_MS=1288`; `REMEMBERED_TRACKS_UIA_OK=True`; `LONG_BOOKMARK_200_SCROLL_UIA_OK=True`; `CHAPTER_EXPORT_UIA_OK=True MAX_TIME_DELTA_MS=0.000`; `ALL_UIA_CHECKS_PASSED=True`; `UPGRADED_DB_DAMAGE_OK=True TRACK_PREFS_RECOVERY_OK=True`; `RESCAN_5000_PASS=True` (`1043.4 ms` vs `5321.4 ms`, ratio `0.196`) |
+| 2026-12-23 | `7732746` | CodeQL (`main`, PR #124 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51287835132 | 1/1 | `0` open alerts |
+| 2026-12-23 | `267655e` | CI (PR #125, `docs/records-1.14.0`) | https://github.com/mkduncan/Media-Player/actions/runs/51288547470 | 2/2 | `767/767` passed (`580` distinct test methods, `0` skipped); `82.04%` lines (`20,239/24,669`) / `70.08%` branches (`8,871/12,658`); `Publish` skipped on docs+test PR |
+| 2026-12-23 | `267655e` | CodeQL (PR #125, `docs/records-1.14.0`) | https://github.com/mkduncan/Media-Player/actions/runs/51288539273 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -824,6 +828,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `proof/item5-planted-ex-message` | `fd72cfc` | #123 | Throwaway Item 5 proof PR planting `MessageBox.Show(ex.Message, ...)` at `MainForm.Misc.cs:388` (CI `51272841049` failed `760/761` on `Forms_ContainNoHardcodedUserVisibleLiterals`); closed unmerged to keep `refs/pull/123/head`; remote branch deleted |
 | `fix/mutation-compare-released-only` | `ac92562` | #116 | Restricted release mutation baselines to released commits only (with `90%` regression self-test) and validated `CHANGELOG.md` dates against tag commit UTC date; merged to `main` (`1e00dcc`); remote branch deleted |
 | `feat/playlist-redo` | `8961080` | #124 | Added bounded `Ctrl+Y` redo stack (`PlaylistUndoHistory.cs`, `MainForm.Playlist.cs`, `46` shortcuts, Session 4d `REDO_PLAYLIST_UIA_OK=True`), cancelled/drained `FaceScan` on clear/remove redo (Codex P2 fixed & resolved); merged to `main` (`7732746`); remote branch deleted |
+| `docs/records-1.14.0` | `267655e` | #125 | Updated `CHANGELOG.md` (`[Unreleased]` w/ `Changed behaviour`), `README.md`, `docs/architecture.md`, `AGENTS.md`, `docs/VERIFICATION.md`, and added `Documentation_SchemaVersionAndShortcutCount_MatchCode`; merged to `main` (`879e94b`); remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 
