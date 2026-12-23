@@ -175,6 +175,9 @@ namespace MediaPlayer
 					SqliteBtreeFallbackReader.TryScanRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences);
 				}
 
+				// Proof revert (do not merge): drop recovered track preferences before DB insert.
+				trackPreferences.Clear();
+
 				if (bookmarks.Count == 0 && positions.Count == 0 && trackPreferences.Count == 0)
 				{
 					return (0, 0, 0);
