@@ -385,7 +385,7 @@ namespace MediaPlayer
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Error, $"Cache stats failed: {ex.Message}");
-				MessageBox.Show(UiStrings.Get("Cache_StatsError"), UiStrings.Get("Common_Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+				MessageBox.Show(ex.Message, UiStrings.Get("Common_Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
 			}
 		}
 
