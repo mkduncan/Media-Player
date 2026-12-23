@@ -20,6 +20,8 @@ param(
 
     [switch]$Session4dOnly,
 
+    [switch]$Session4fOnly,
+
     [string]$LogFile = ''
 )
 
@@ -46,6 +48,9 @@ if ($PSVersionTable.PSEdition -ne 'Desktop') {
     }
     if ($Session4dOnly) {
         $fwdArgs += '-Session4dOnly'
+    }
+    if ($Session4fOnly) {
+        $fwdArgs += '-Session4fOnly'
     }
     if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
         $fwdArgs += @('-LogFile', $LogFile)
@@ -656,6 +661,80 @@ public static class UiaWin32Helper
         return IntPtr.Zero;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SCROLLINFO
+    {
+        public uint cbSize;
+        public uint fMask;
+        public int nMin;
+        public int nMax;
+        public uint nPage;
+        public int nPos;
+        public int nTrackPos;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetScrollInfo(IntPtr hwnd, int nBar, ref SCROLLINFO lpsi);
+
+    public static bool GetHorizontalScrollInfo(IntPtr hWnd, out int nPos, out int nMax, out uint nPage)
+    {
+        var si = new SCROLLINFO();
+        si.cbSize = (uint)Marshal.SizeOf(typeof(SCROLLINFO));
+        si.fMask = 0x1 | 0x2 | 0x4; // SIF_RANGE | SIF_PAGE | SIF_POS
+        bool ok = GetScrollInfo(hWnd, 0, ref si); // SB_HORZ = 0
+        nPos = si.nPos;
+        nMax = si.nMax;
+        nPage = si.nPage;
+        return ok;
+    }
+
+    private const uint INPUT_MOUSE = 0;
+    private const uint MOUSEEVENTF_WHEEL = 0x0800;
+    private const uint MOUSEEVENTF_HWHEEL = 0x1000;
+
+    public static void SendMouseShiftWheel(int screenX, int screenY, int wheelDelta)
+    {
+        SetCursorPos(screenX, screenY);
+        Thread.Sleep(50);
+        var shiftDown = new[] { MakeKeyInput(VK_SHIFT, false) };
+        SendInput(1, shiftDown, Marshal.SizeOf(typeof(INPUT)));
+        Thread.Sleep(40);
+        try
+        {
+            var wheel = new INPUT();
+            wheel.type = INPUT_MOUSE;
+            wheel.u.mi.mouseData = unchecked((uint)wheelDelta);
+            wheel.u.mi.dwFlags = MOUSEEVENTF_WHEEL;
+            uint sent = SendInput(1, new[] { wheel }, Marshal.SizeOf(typeof(INPUT)));
+            if (sent != 1)
+            {
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "SendInput failed for Shift+Wheel");
+            }
+            Thread.Sleep(40);
+        }
+        finally
+        {
+            var shiftUp = new[] { MakeKeyInput(VK_SHIFT, true) };
+            SendInput(1, shiftUp, Marshal.SizeOf(typeof(INPUT)));
+        }
+    }
+
+    public static void SendMouseHWheel(int screenX, int screenY, int wheelDelta)
+    {
+        SetCursorPos(screenX, screenY);
+        Thread.Sleep(50);
+        var hwheel = new INPUT();
+        hwheel.type = INPUT_MOUSE;
+        hwheel.u.mi.mouseData = unchecked((uint)wheelDelta);
+        hwheel.u.mi.dwFlags = MOUSEEVENTF_HWHEEL;
+        uint sent = SendInput(1, new[] { hwheel }, Marshal.SizeOf(typeof(INPUT)));
+        if (sent != 1)
+        {
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "SendInput failed for HWHEEL");
+        }
+        Thread.Sleep(40);
+    }
+
     public static IntPtr FindDialog(int pid, string titleContains)
     {
         foreach (var w in GetVisibleWindowsForProcess(pid))
@@ -683,7 +762,7 @@ if (-not (Test-Path $resolvedExe)) {
     throw "Executable not found: $ExePath"
 }
 if (-not $PseudoLocaleOnly) {
-    if (-not $Session4dOnly -and -not (Test-Path $PortraitSourcePath)) {
+    if (-not $Session4dOnly -and -not $Session4fOnly -and -not (Test-Path $PortraitSourcePath)) {
         throw "Portrait source image not found: $PortraitSourcePath"
     }
 
@@ -2357,7 +2436,7 @@ try {
         Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
         return
     }
-    if (-not $Session4dOnly) {
+    if (-not $Session4dOnly -and -not $Session4fOnly) {
         Write-UiaLog "Generating 4s H.264 synthetic sample video from $PortraitSourcePath..."
         & $ffmpegCmd.Source -y -hide_banner -loglevel error -loop 1 -i $PortraitSourcePath -vf $CropFilter -t 4 -r 10 -c:v libx264 -pix_fmt yuv420p $sampleVideo
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path $sampleVideo)) {
@@ -2365,15 +2444,20 @@ try {
         }
     }
 
-    Write-UiaLog "Generating 24s three-chapter MKV clip..."
-    $metaText = ";FFMETADATA1`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=0`nEND=8000`ntitle=Intro`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=8000`nEND=16000`ntitle=Middle`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=16000`nEND=24000`ntitle=Finale`n"
-    [System.IO.File]::WriteAllText($chapterMeta, $metaText, (New-Object System.Text.UTF8Encoding($false)))
-    & $ffmpegCmd.Source -y -hide_banner -loglevel error -f lavfi -i 'testsrc=size=160x120:rate=5:duration=24' -f lavfi -i 'anullsrc=r=44100:cl=mono' -f ffmetadata -i $chapterMeta -map 0:v -map 1:a -map_metadata 2 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 5 -keyint_min 5 -c:a aac -shortest $chapterVideo
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $chapterVideo)) {
-        throw "ffmpeg failed to generate 3-chapter clip at $chapterVideo."
+    if (-not $Session4fOnly) {
+        Write-UiaLog "Generating 24s three-chapter MKV clip..."
+        $metaText = ";FFMETADATA1`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=0`nEND=8000`ntitle=Intro`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=8000`nEND=16000`ntitle=Middle`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=16000`nEND=24000`ntitle=Finale`n"
+        [System.IO.File]::WriteAllText($chapterMeta, $metaText, (New-Object System.Text.UTF8Encoding($false)))
+        & $ffmpegCmd.Source -y -hide_banner -loglevel error -f lavfi -i 'testsrc=size=160x120:rate=5:duration=24' -f lavfi -i 'anullsrc=r=44100:cl=mono' -f ffmetadata -i $chapterMeta -map 0:v -map 1:a -map_metadata 2 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 5 -keyint_min 5 -c:a aac -shortest $chapterVideo
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $chapterVideo)) {
+            throw "ffmpeg failed to generate 3-chapter clip at $chapterVideo."
+        }
     }
 
-    if ($Session4dOnly) {
+    if ($Session4fOnly) {
+        Write-UiaLog "Skipping Sessions 1-4e for Session4fOnly..."
+    }
+    elseif ($Session4dOnly) {
         Write-UiaLog "Initializing fresh schema playlist.db for Session4dOnly..."
         [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s1Profile, 'Process')
         $pSeed4d = Start-Process -FilePath $resolvedExe -PassThru
@@ -4519,6 +4603,7 @@ print(json.dumps({
 
     } # end if (-not $Session4dOnly)
 
+    if (-not $Session4fOnly) {
     # ================================================================
     # Session 4d: Playlist Undo (Ctrl+Z) — remove 500 of 1,000 entries and restore exact order, selection & bookmarks
     # ================================================================
@@ -5181,6 +5266,464 @@ finally:
 
     Close-Cleanly -Proc $pPn -Hwnd $hwndPn
     Write-UiaLog "PLAY_NEXT_UIA_OK=True QUEUED=2 ORDER_UNCHANGED=True FILTER_UNCHANGED=True"
+    } # end if (-not $Session4fOnly)
+
+    # ================================================================
+    # Session 4f: Packaged-exe checks for remembered tracks/delays,
+    # 200-char bookmark scrolling (real mouse & keyboard), and chapter export
+    # ================================================================
+    $s4fProfile = Join-Path $workRoot 's_114_features_profile'
+    $s4fMediaDir = Join-Path $workRoot 's_114_features_media'
+    New-Item -ItemType Directory -Force -Path $s4fProfile, $s4fMediaDir | Out-Null
+
+    $subEng = Join-Path $s4fMediaDir 'sub_eng.srt'
+    $subSpa = Join-Path $s4fMediaDir 'sub_spa.srt'
+    $utf8NoBom4f = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($subEng, "1`n00:00:00,000 --> 00:00:18,000`nEnglish line`n", $utf8NoBom4f)
+    [System.IO.File]::WriteAllText($subSpa, "1`n00:00:00,000 --> 00:00:18,000`nLinea espanola`n", $utf8NoBom4f)
+    $multiTrackVideo = Join-Path $s4fMediaDir 'uia_multitrack.mkv'
+
+    Write-UiaLog "[S4f] Generating 20s multi-track synthetic MKV (2 audio, 2 subtitle tracks)..."
+    & $ffmpegCmd.Source -y -hide_banner -loglevel error `
+        -f lavfi -i 'testsrc=size=160x120:rate=5:duration=20' `
+        -f lavfi -i 'sine=frequency=440:duration=20' `
+        -f lavfi -i 'sine=frequency=660:duration=20' `
+        -i $subEng -i $subSpa `
+        -map 0:v -map 1:a -map 2:a -map 3:s -map 4:s `
+        -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 5 -keyint_min 5 `
+        -c:a aac -c:s subrip `
+        -metadata:s:a:0 language=eng -metadata:s:a:0 title=English `
+        -metadata:s:a:1 language=fra -metadata:s:a:1 title=French `
+        -metadata:s:s:0 language=eng -metadata:s:s:0 title=English `
+        -metadata:s:s:1 language=spa -metadata:s:s:1 title=Spanish `
+        $multiTrackVideo
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $multiTrackVideo)) {
+        throw "[S4f] ffmpeg failed to generate multi-track clip at $multiTrackVideo."
+    }
+
+    $ffprobeCmd4f = Get-Command ffprobe -ErrorAction SilentlyContinue
+    if (-not $ffprobeCmd4f) {
+        $probeCandidate = Join-Path (Split-Path -Parent $ffmpegCmd.Source) 'ffprobe.exe'
+        if (Test-Path $probeCandidate) { $ffprobeCmd4f = [PSCustomObject]@{ Source = $probeCandidate } }
+        else { throw "[S4f] ffprobe.exe not found on PATH or beside ffmpeg.exe." }
+    }
+
+    function Open-NamedPlaybackSubmenuByKeyboard {
+        param([IntPtr]$Hwnd, [int]$PidVal, [System.Windows.Automation.AutomationElement]$MainEl, [string]$SubmenuName)
+        $playBtn = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Stop')))
+        if ($playBtn) {
+            [void][UiaWin32Helper]::SetForegroundWindow($Hwnd)
+            try { $playBtn.SetFocus() } catch { }
+            Start-Sleep -Milliseconds 60
+        }
+        [void][UiaWin32Helper]::SetForegroundWindow($Hwnd)
+        [UiaWin32Helper]::SendAltKey(0x50) # Alt+P -> Playback menu
+
+        $pbPopup = $null
+        $dl = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $dl) {
+            $popups = Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $null
+            $pbPopup = $popups | Where-Object { $_.Names -contains $SubmenuName } | Select-Object -First 1
+            if ($pbPopup) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $pbPopup) {
+            throw "[S4f] Alt+P did not open Playback dropdown containing '$SubmenuName'."
+        }
+
+        $idx = -1
+        for ($i = 0; $i -lt $pbPopup.Names.Count; $i++) {
+            if ($pbPopup.Names[$i] -eq $SubmenuName) { $idx = $i; break }
+        }
+        for ($k = 0; $k -lt 30; $k++) {
+            if ($pbPopup.Elements[$idx].Current.HasKeyboardFocus) { break }
+            [UiaWin32Helper]::SendKey(0x28) # VK_DOWN
+            Start-Sleep -Milliseconds 50
+        }
+        Assert-MenuItemFocused -TargetEl $pbPopup.Elements[$idx] -ExpectedName $SubmenuName -ProcessId $PidVal -SessionLabel 'S4f' -ActionLabel 'Right arrow'
+        Start-Sleep -Milliseconds 120
+        [UiaWin32Helper]::SendKey(0x27) # VK_RIGHT
+
+        $exclude = New-Object 'System.Collections.Generic.HashSet[IntPtr]'
+        [void]$exclude.Add($pbPopup.Hwnd)
+        $subPopup = $null
+        $subDl = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $subDl) {
+            $popups = @(Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $exclude)
+            $subPopup = $popups | Select-Object -First 1
+            if ($subPopup) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $subPopup) {
+            throw "[S4f] Right arrow on '$SubmenuName' did not open its submenu."
+        }
+        return $subPopup
+    }
+
+    function Invoke-NamedSubmenuItemByKeyboard {
+        param([object]$SubPopup, [string]$MatchPattern, [int]$PidVal)
+        $targetIdx = -1
+        for ($i = 0; $i -lt $SubPopup.Names.Count; $i++) {
+            if ($SubPopup.Names[$i] -like $MatchPattern) { $targetIdx = $i; break }
+        }
+        if ($targetIdx -lt 0) {
+            throw "[S4f] Submenu item matching '$MatchPattern' not found (items: $($SubPopup.Names -join ', '))."
+        }
+        if (-not $SubPopup.Elements[$targetIdx].Current.IsEnabled) {
+            throw "[S4f] Submenu item '$($SubPopup.Names[$targetIdx])' is disabled."
+        }
+        for ($k = 0; $k -lt 20; $k++) {
+            if ($SubPopup.Elements[$targetIdx].Current.HasKeyboardFocus) { break }
+            [UiaWin32Helper]::SendKey(0x28) # VK_DOWN
+            Start-Sleep -Milliseconds 50
+        }
+        Assert-MenuItemFocused -TargetEl $SubPopup.Elements[$targetIdx] -ExpectedName $SubPopup.Names[$targetIdx] -ProcessId $PidVal -SessionLabel 'S4f' -ActionLabel 'Enter'
+        Start-Sleep -Milliseconds 60
+        [UiaWin32Helper]::SendKey(0x0D) # VK_RETURN
+    }
+
+    function Test-MenuItemChecked {
+        param([System.Windows.Automation.AutomationElement]$ItemEl)
+        $tpObj = $null
+        if ($ItemEl.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$tpObj)) {
+            return ($tpObj.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On)
+        }
+        return $null
+    }
+
+    # --- Part 1: Remembered tracks & delays across restart ---
+    Write-UiaLog "[S4f] Launching packaged exe #1 with multi-track MKV..."
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4fProfile, 'Process')
+    $p4f1 = Start-Process -FilePath $resolvedExe -ArgumentList @($multiTrackVideo) -PassThru
+    $spawnedProcs.Add($p4f1)
+    $hwnd4f1 = Wait-UntilReady -Proc $p4f1 -ProfileDir $s4fProfile -TimeoutSeconds 60
+    $main4f1 = Get-MainAutomationElement -Hwnd $hwnd4f1 -ProcessId $p4f1.Id
+
+    $t4f1Dl = [DateTime]::UtcNow.AddSeconds(15)
+    $t4f1 = $null
+    while ([DateTime]::UtcNow -lt $t4f1Dl) {
+        $t4f1 = Get-ElapsedSecondsFromUi -MainEl $main4f1
+        if ($t4f1.Elapsed -ge 1) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    if (-not $t4f1 -or $t4f1.Elapsed -lt 1) {
+        throw "[S4f] Multi-track MKV did not advance to >= 1s playback in launch #1 (raw='$($t4f1.Raw)')."
+    }
+
+    $audioSub1 = Open-NamedPlaybackSubmenuByKeyboard -Hwnd $hwnd4f1 -PidVal $p4f1.Id -MainEl $main4f1 -SubmenuName 'Audio Track'
+    if (-not ($audioSub1.Names | Where-Object { $_ -like '*English*' }) -or -not ($audioSub1.Names | Where-Object { $_ -like '*French*' })) {
+        throw "[S4f] Expected both English and French audio tracks, got: $($audioSub1.Names -join ', ')"
+    }
+    Invoke-NamedSubmenuItemByKeyboard -SubPopup $audioSub1 -MatchPattern '*French*' -PidVal $p4f1.Id
+    [void](Wait-StatusBarContains -MainEl $main4f1 -Substring 'Audio track selected' -Context 'Select French audio')
+
+    $subSub1 = Open-NamedPlaybackSubmenuByKeyboard -Hwnd $hwnd4f1 -PidVal $p4f1.Id -MainEl $main4f1 -SubmenuName 'Subtitles'
+    if (-not ($subSub1.Names | Where-Object { $_ -like '*English*' }) -or -not ($subSub1.Names | Where-Object { $_ -like '*Spanish*' })) {
+        throw "[S4f] Expected both English and Spanish subtitle tracks, got: $($subSub1.Names -join ', ')"
+    }
+    Invoke-NamedSubmenuItemByKeyboard -SubPopup $subSub1 -MatchPattern '*Spanish*' -PidVal $p4f1.Id
+    [void](Wait-StatusBarContains -MainEl $main4f1 -Substring 'Subtitle track selected' -Context 'Select Spanish subtitle')
+
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4f1)
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendKey(0x4B) # K -> Audio delay +50 ms
+    Start-Sleep -Milliseconds 120
+    [UiaWin32Helper]::SendKey(0x4B) # K -> Audio delay +100 ms
+    [void](Wait-StatusBarContains -MainEl $main4f1 -Substring 'Audio +100 ms' -Context 'Audio delay +100 ms')
+    [UiaWin32Helper]::SendKey(0x48) # H -> Subtitle delay +50 ms
+    [void](Wait-StatusBarContains -MainEl $main4f1 -Substring 'Sub +50 ms' -Context 'Subtitle delay +50 ms')
+
+    Close-Cleanly -Proc $p4f1 -Hwnd $hwnd4f1
+
+    $s4fDb = Join-Path $s4fProfile 'playlist.db'
+    $tpJson = & $pythonCmd.Source -c "import json, sqlite3, sys; con = sqlite3.connect(sys.argv[1]); r = con.execute('SELECT AudioTrackName, SubtitleTrackName, AudioDelayMs, SubtitleDelayMs FROM MediaTrackPreferences LIMIT 1').fetchone(); con.close(); print(json.dumps(None if r is None else {'audio': r[0], 'sub': r[1], 'adelay': r[2], 'sdelay': r[3]}))" $s4fDb
+    if ($LASTEXITCODE -ne 0) { throw "[S4f] Failed to query MediaTrackPreferences." }
+    $tpRow = $tpJson | ConvertFrom-Json
+    if (-not $tpRow -or $tpRow.audio -notlike '*French*' -or $tpRow.sub -notlike '*Spanish*' -or [int]$tpRow.adelay -ne 100 -or [int]$tpRow.sdelay -ne 50) {
+        throw "[S4f] Unexpected persisted MediaTrackPreferences: $tpJson"
+    }
+    Write-UiaLog "[S4f] Persisted MediaTrackPreferences verified: $tpJson"
+
+    Write-UiaLog "[S4f] Relaunching packaged exe #2 to verify restored tracks/delays..."
+    $s4fLog = Join-Path $s4fProfile 'Logs\app.log'
+    if (Test-Path $s4fLog) { Remove-Item $s4fLog -Force -ErrorAction SilentlyContinue }
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4fProfile, 'Process')
+    $p4f2 = Start-Process -FilePath $resolvedExe -ArgumentList @($multiTrackVideo) -PassThru
+    $spawnedProcs.Add($p4f2)
+    $hwnd4f2 = Wait-UntilReady -Proc $p4f2 -ProfileDir $s4fProfile -TimeoutSeconds 60
+    $main4f2 = Get-MainAutomationElement -Hwnd $hwnd4f2 -ProcessId $p4f2.Id
+
+    $restoreDl = [DateTime]::UtcNow.AddSeconds(15)
+    $delaysRestored = $false
+    while ([DateTime]::UtcNow -lt $restoreDl) {
+        $sbJoined = (Get-StatusBarTexts -MainEl $main4f2) -join ' | '
+        $t4f2 = Get-ElapsedSecondsFromUi -MainEl $main4f2
+        if ($t4f2.Elapsed -ge 1 -and $sbJoined -like '*Sub +50 ms*' -and $sbJoined -like '*Audio +100 ms*') {
+            $delaysRestored = $true
+            break
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    if (-not $delaysRestored) {
+        $sbNow = (Get-StatusBarTexts -MainEl $main4f2) -join ' | '
+        throw "[S4f] Delays were not restored in status bar after restart (saw: $sbNow)."
+    }
+
+    $audioSub2 = Open-NamedPlaybackSubmenuByKeyboard -Hwnd $hwnd4f2 -PidVal $p4f2.Id -MainEl $main4f2 -SubmenuName 'Audio Track'
+    $frIdx = -1; $enAudioIdx = -1
+    for ($i = 0; $i -lt $audioSub2.Names.Count; $i++) {
+        if ($audioSub2.Names[$i] -like '*French*') { $frIdx = $i }
+        if ($audioSub2.Names[$i] -like '*English*') { $enAudioIdx = $i }
+    }
+    if ($frIdx -lt 0 -or $enAudioIdx -lt 0) { throw "[S4f] Audio tracks missing after restart: $($audioSub2.Names -join ', ')" }
+    $frChecked = Test-MenuItemChecked -ItemEl $audioSub2.Elements[$frIdx]
+    $enAudioChecked = Test-MenuItemChecked -ItemEl $audioSub2.Elements[$enAudioIdx]
+    [UiaWin32Helper]::SendKey(0x1B); Start-Sleep -Milliseconds 80; [UiaWin32Helper]::SendKey(0x1B); Start-Sleep -Milliseconds 120
+    if ($frChecked -ne $true -or $enAudioChecked -eq $true) {
+        $frPats = ($audioSub2.Elements[$frIdx].GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) -join ','
+        throw "[S4f] Expected French audio checked after restart (French=$frChecked, English=$enAudioChecked, patterns=$frPats)."
+    }
+
+    $subSub2 = Open-NamedPlaybackSubmenuByKeyboard -Hwnd $hwnd4f2 -PidVal $p4f2.Id -MainEl $main4f2 -SubmenuName 'Subtitles'
+    $spIdx = -1; $enSubIdx = -1
+    for ($i = 0; $i -lt $subSub2.Names.Count; $i++) {
+        if ($subSub2.Names[$i] -like '*Spanish*') { $spIdx = $i }
+        if ($subSub2.Names[$i] -like '*English*') { $enSubIdx = $i }
+    }
+    if ($spIdx -lt 0 -or $enSubIdx -lt 0) { throw "[S4f] Subtitle tracks missing after restart: $($subSub2.Names -join ', ')" }
+    $spChecked = Test-MenuItemChecked -ItemEl $subSub2.Elements[$spIdx]
+    $enSubChecked = Test-MenuItemChecked -ItemEl $subSub2.Elements[$enSubIdx]
+    [UiaWin32Helper]::SendKey(0x1B); Start-Sleep -Milliseconds 80; [UiaWin32Helper]::SendKey(0x1B); Start-Sleep -Milliseconds 120
+    if ($spChecked -ne $true -or $enSubChecked -eq $true) {
+        $spPats = ($subSub2.Elements[$spIdx].GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) -join ','
+        throw "[S4f] Expected Spanish subtitle checked after restart (Spanish=$spChecked, English=$enSubChecked, patterns=$spPats)."
+    }
+    Write-UiaLog "REMEMBERED_TRACKS_UIA_OK=True AUDIO=French SUBTITLE=Spanish AUDIO_DELAY_MS=100 SUBTITLE_DELAY_MS=50"
+
+    # --- Part 2: 200-char bookmark scrolled with real mouse & keyboard input ---
+    $bm200 = 'LONG200_' + ('B' * 184) + '_END200!'
+    if ($bm200.Length -ne 200) { throw "[S4f] Expected 200-char bookmark name, got $($bm200.Length)." }
+
+    function Add-S4fBookmarkByKeyboard {
+        param([string]$BookmarkName, [string]$Label)
+        [void][UiaWin32Helper]::SetForegroundWindow($hwnd4f2)
+        Start-Sleep -Milliseconds 80
+        [UiaWin32Helper]::SendCtrlKey(0x44) # Ctrl+D -> Add Bookmark
+        $addWin = $null
+        $addDl = [DateTime]::UtcNow.AddSeconds(8)
+        while ([DateTime]::UtcNow -lt $addDl) {
+            $addWin = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4f2.Id) |
+                Where-Object { $_.Hwnd -ne $hwnd4f2 -and $_.Title -eq 'Add Bookmark' } |
+                Select-Object -First 1
+            if ($addWin) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $addWin) { throw "[S4f] Ctrl+D did not open 'Add Bookmark' ($Label)." }
+        Start-Sleep -Milliseconds 120
+        $addEl = [System.Windows.Automation.AutomationElement]::FromHandle($addWin.Hwnd)
+        $nbCond = New-Object System.Windows.Automation.AndCondition(
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)),
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Bookmark name')))
+        $nb = $addEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $nbCond)
+        if (-not $nb) { throw "[S4f] Could not find 'Bookmark name' Edit box ($Label)." }
+        $nb.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($BookmarkName)
+        Start-Sleep -Milliseconds 80
+        [void][UiaWin32Helper]::SetForegroundWindow($addWin.Hwnd)
+        [UiaWin32Helper]::SendKey(0x0D) # Enter
+        [void](Wait-StatusBarContains -MainEl $main4f2 -Substring 'Added bookmark:' -Context "Add bookmark $Label")
+    }
+
+    Add-S4fBookmarkByKeyboard -BookmarkName $bm200 -Label '200char'
+    Start-Sleep -Seconds 2
+    Add-S4fBookmarkByKeyboard -BookmarkName 'Chapter Two Export' -Label 'second'
+
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4f2)
+    [UiaWin32Helper]::SendCtrlShiftKey(0x42) # Ctrl+Shift+B -> Manage Bookmarks
+    $mgrBmWin4f = $null
+    $mgrBmDl4f = [DateTime]::UtcNow.AddSeconds(8)
+    while ([DateTime]::UtcNow -lt $mgrBmDl4f) {
+        $mgrBmWin4f = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4f2.Id) |
+            Where-Object { $_.Hwnd -ne $hwnd4f2 -and $_.Title -eq 'Manage Bookmarks' } |
+            Select-Object -First 1
+        if ($mgrBmWin4f) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $mgrBmWin4f) { throw "[S4f] Ctrl+Shift+B did not open 'Manage Bookmarks'." }
+    Start-Sleep -Milliseconds 150
+    $mgrBmEl4f = [System.Windows.Automation.AutomationElement]::FromHandle($mgrBmWin4f.Hwnd)
+    $bmListCond4f = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::List)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Bookmarks list')))
+    $bmListEl4f = $null
+    $bmItems4f = @()
+    $liCond4f = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+    $listDl4f = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $listDl4f) {
+        $bmListEl4f = $mgrBmEl4f.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $bmListCond4f)
+        if ($bmListEl4f) {
+            $bmItems4f = @($bmListEl4f.FindAll([System.Windows.Automation.TreeScope]::Children, $liCond4f))
+            if ($bmItems4f.Count -eq 2) { break }
+        }
+        Start-Sleep -Milliseconds 120
+    }
+    if (-not $bmListEl4f -or $bmItems4f.Count -ne 2) {
+        throw "[S4f] Expected 2 items in Manage Bookmarks list, got $($bmItems4f.Count)."
+    }
+    $bmItemNames4f = @($bmItems4f | ForEach-Object { [string]$_.Current.Name })
+    if (-not ($bmItemNames4f | Where-Object { $_.Contains($bm200) }) -or -not ($bmItemNames4f | Where-Object { $_.Contains('Chapter Two Export') })) {
+        throw "[S4f] Manage Bookmarks items missing expected names: $($bmItemNames4f -join ' || ')"
+    }
+
+    $listHwnd4f = [IntPtr]$bmListEl4f.Current.NativeWindowHandle
+    [int]$nPos0 = 0; [int]$nMax0 = 0; [uint32]$nPage0 = 0
+    if (-not [UiaWin32Helper]::GetHorizontalScrollInfo($listHwnd4f, [ref]$nPos0, [ref]$nMax0, [ref]$nPage0)) {
+        throw "[S4f] GetHorizontalScrollInfo failed on Bookmarks list."
+    }
+    if ($nMax0 -le [int]$nPage0) {
+        throw "[S4f] Expected horizontal overflow for 200-char bookmark name (nMax=$nMax0, nPage=$nPage0)."
+    }
+    if ($nPos0 -ne 0) {
+        throw "[S4f] Expected initial horizontal scroll offset 0, got $nPos0."
+    }
+
+    $waitScrollPos = {
+        param([scriptblock]$Pred, [string]$Label)
+        $dl = [DateTime]::UtcNow.AddSeconds(2)
+        [int]$p = 0; [int]$m = 0; [uint32]$pg = 0
+        while ([DateTime]::UtcNow -lt $dl) {
+            if ([UiaWin32Helper]::GetHorizontalScrollInfo($listHwnd4f, [ref]$p, [ref]$m, [ref]$pg)) {
+                if (& $Pred $p $m $pg) { return $p }
+            }
+            Start-Sleep -Milliseconds 60
+        }
+        throw "[S4f] Horizontal scroll check '$Label' timed out (pos=$p, max=$m, page=$pg)."
+    }
+
+    [void][UiaWin32Helper]::SetForegroundWindow($mgrBmWin4f.Hwnd)
+    $bmListEl4f.SetFocus()
+    $focusOk4f = $false
+    $focusDl4f = [DateTime]::UtcNow.AddSeconds(2)
+    while ([DateTime]::UtcNow -lt $focusDl4f) {
+        if ($bmListEl4f.Current.HasKeyboardFocus -or (@($bmItems4f | Where-Object { $_.Current.HasKeyboardFocus }).Count -gt 0)) {
+            $focusOk4f = $true
+            break
+        }
+        Start-Sleep -Milliseconds 60
+    }
+    if (-not $focusOk4f) {
+        $fe = [System.Windows.Automation.AutomationElement]::FocusedElement
+        $feInfo = if ($fe) { "$($fe.Current.ControlType.ProgrammaticName):'$($fe.Current.Name)'" } else { 'null' }
+        throw "[S4f] Bookmarks list did not receive keyboard focus (focused=$feInfo)."
+    }
+
+    # Keyboard horizontal scrolling
+    [UiaWin32Helper]::SendKey(0x27) # Right
+    $kbRightPos = & $waitScrollPos { param($p,$m,$pg) $p -gt 0 } 'VK_RIGHT'
+    [UiaWin32Helper]::SendCtrlKey(0x27) # Ctrl+Right
+    $kbCtrlRightPos = & $waitScrollPos { param($p,$m,$pg) $p -gt $kbRightPos } 'Ctrl+Right'
+    [UiaWin32Helper]::SendShiftKey(0x23) # Shift+End
+    $kbEndPos = & $waitScrollPos { param($p,$m,$pg) $p -ge ($m - [int]$pg) -and $p -ge $kbCtrlRightPos } 'Shift+End'
+    [UiaWin32Helper]::SendShiftKey(0x24) # Shift+Home
+    [void](& $waitScrollPos { param($p,$m,$pg) $p -eq 0 } 'Shift+Home')
+
+    # Real mouse horizontal scrolling
+    $rect4f = $bmListEl4f.Current.BoundingRectangle
+    $cx4f = [int][Math]::Round($rect4f.Left + ($rect4f.Width / 2.0))
+    $cy4f = [int][Math]::Round($rect4f.Top + ($rect4f.Height / 2.0))
+    [UiaWin32Helper]::SendMouseShiftWheel($cx4f, $cy4f, -120)
+    $mouseShiftRightPos = & $waitScrollPos { param($p,$m,$pg) $p -gt 0 } 'Mouse Shift+Wheel right'
+    [UiaWin32Helper]::SendMouseHWheel($cx4f, $cy4f, 120)
+    $mouseHWheelPos = & $waitScrollPos { param($p,$m,$pg) $p -gt $mouseShiftRightPos } 'Mouse HWHEEL right'
+    [UiaWin32Helper]::SendMouseShiftWheel($cx4f, $cy4f, 120)
+    $mouseShiftBackPos = & $waitScrollPos { param($p,$m,$pg) $p -lt $mouseHWheelPos } 'Mouse Shift+Wheel left'
+
+    Write-UiaLog "LONG_BOOKMARK_200_SCROLL_UIA_OK=True NAME_LEN=200 KB_RIGHT=$kbRightPos KB_CTRL_RIGHT=$kbCtrlRightPos KB_END=$kbEndPos KB_HOME=0 MOUSE_SHIFT_WHEEL=$mouseShiftRightPos MOUSE_HWHEEL=$mouseHWheelPos MOUSE_BACK=$mouseShiftBackPos"
+
+    # --- Part 3: Chapter export via real Manage Bookmarks button + SaveFileDialog + ffprobe ---
+    $btnCond4f = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+    $exportBtn4f = $null
+    foreach ($b in $mgrBmEl4f.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond4f)) {
+        if ($b.Current.Name -like '*Export*chapters*' -or $b.Current.Name -like '*Export*Chapters*') {
+            $exportBtn4f = $b
+            break
+        }
+    }
+    if (-not $exportBtn4f -or -not $exportBtn4f.Current.IsEnabled) {
+        throw "[S4f] Export Chapters button not found or disabled in Manage Bookmarks."
+    }
+    [void][UiaWin32Helper]::SetForegroundWindow($mgrBmWin4f.Hwnd)
+    $exportBtn4f.SetFocus()
+    Start-Sleep -Milliseconds 120
+    [UiaWin32Helper]::SendKey(0x0D) # Enter -> opens SaveFileDialog without holding a UIA InvokePattern call
+
+    $saveDlgWin = $null
+    $saveDlgDl = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $saveDlgDl) {
+        $saveDlgWin = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4f2.Id) |
+            Where-Object { $_.ClassName -eq '#32770' -and $_.Title -eq 'Export Bookmarks as Chapters' } |
+            Select-Object -First 1
+        if ($saveDlgWin) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $saveDlgWin) { throw "[S4f] 'Export Bookmarks as Chapters' SaveFileDialog did not open within 10s." }
+    Start-Sleep -Milliseconds 350
+    [void][UiaWin32Helper]::SetForegroundWindow($saveDlgWin.Hwnd)
+    Start-Sleep -Milliseconds 120
+    [UiaWin32Helper]::SendAltKey(0x53) # Alt+S -> Save
+    $saveCloseDl = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $saveCloseDl) {
+        if (-not [UiaWin32Helper]::IsWindowVisible($saveDlgWin.Hwnd)) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if ([UiaWin32Helper]::IsWindowVisible($saveDlgWin.Hwnd)) {
+        [void][UiaWin32Helper]::PostMessage($saveDlgWin.Hwnd, [UiaWin32Helper]::WM_COMMAND, [IntPtr][UiaWin32Helper]::IDOK, [UiaWin32Helper]::GetDlgItem($saveDlgWin.Hwnd, [UiaWin32Helper]::IDOK))
+    }
+
+    $exportedMkv = Join-Path $s4fMediaDir 'uia_multitrack_chapters.mkv'
+    [void](Wait-StatusBarContains -MainEl $main4f2 -Substring 'Exported 2 bookmarks as chapters to uia_multitrack_chapters.mkv' -Context 'Chapter export')
+    if (-not (Test-Path $exportedMkv) -or (Get-Item $exportedMkv).Length -le 0) {
+        throw "[S4f] Expected non-empty exported chapter file at $exportedMkv."
+    }
+
+    [void][UiaWin32Helper]::SetForegroundWindow($mgrBmWin4f.Hwnd)
+    [UiaWin32Helper]::SendKey(0x1B) # Esc -> close Manage Bookmarks
+    Start-Sleep -Milliseconds 200
+    Close-Cleanly -Proc $p4f2 -Hwnd $hwnd4f2
+
+    $bmRowsJson = & $pythonCmd.Source -c "import json, sqlite3, sys; con = sqlite3.connect(sys.argv[1]); rows = con.execute('SELECT Name, PositionMs FROM Bookmarks ORDER BY PositionMs ASC, Id ASC').fetchall(); con.close(); print(json.dumps([{'name': r[0], 'pos_ms': r[1]} for r in rows]))" $s4fDb
+    if ($LASTEXITCODE -ne 0) { throw "[S4f] Failed to query Bookmarks table for chapter comparison." }
+    $savedBms4f = @($bmRowsJson | ConvertFrom-Json | ForEach-Object { $_ })
+    if ($savedBms4f.Count -ne 2) { throw "[S4f] Expected 2 saved bookmarks in DB, got $($savedBms4f.Count)." }
+
+    $probeJson = & $ffprobeCmd4f.Source -v error -show_chapters -of json $exportedMkv
+    if ($LASTEXITCODE -ne 0) { throw "[S4f] ffprobe failed on $exportedMkv." }
+    $probeObj = $probeJson | ConvertFrom-Json
+    $chapters4f = @($probeObj.chapters)
+    if ($chapters4f.Count -ne 2) {
+        throw "[S4f] Expected 2 exported chapters in $exportedMkv, got $($chapters4f.Count)."
+    }
+    [double]$maxDeltaMs = 0.0
+    for ($ci = 0; $ci -lt 2; $ci++) {
+        $chTitle = [string]$chapters4f[$ci].tags.title
+        $expTitle = [string]$savedBms4f[$ci].name
+        if ($chTitle -cne $expTitle) {
+            throw "[S4f] Chapter[$ci] title mismatch: expected len=$($expTitle.Length) '$expTitle', got len=$($chTitle.Length) '$chTitle'."
+        }
+        $chMs = [double]$chapters4f[$ci].start_time * 1000.0
+        $expMs = [double]$savedBms4f[$ci].pos_ms
+        $delta = [Math]::Abs($chMs - $expMs)
+        if ($delta -gt $maxDeltaMs) { $maxDeltaMs = $delta }
+        if ($delta -gt 2.0) {
+            throw "[S4f] Chapter[$ci] start_time delta ${delta}ms exceeds 2ms (ch=$chMs, bm=$expMs)."
+        }
+    }
+    $maxDeltaFmt = '{0:F3}' -f $maxDeltaMs
+    Write-UiaLog "CHAPTER_EXPORT_UIA_OK=True CHAPTERS=2 OUTPUT=uia_multitrack_chapters.mkv MAX_TIME_DELTA_MS=$maxDeltaFmt"
+
+    if ($Session4fOnly) {
+        Write-UiaLog "SESSION4F_ONLY_PASS=True"
+        return
+    }
 
     if (-not [string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
         Invoke-PseudoLocaleSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs -SampleVideoPath $sampleVideo
