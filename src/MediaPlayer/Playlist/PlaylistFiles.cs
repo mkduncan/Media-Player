@@ -48,6 +48,30 @@ namespace MediaPlayer
 	{
 		public const long MaxFileBytes = 16L * 1024 * 1024;
 		public const int MaxEntries = 100_000;
+		private const string LocalizedUserMessageKey = "MediaPlayer.LocalizedUserMessage";
+
+		private static T WithLocalizedUserMessage<T>(T exception, string localizedMessage) where T : Exception
+		{
+			exception.Data[LocalizedUserMessageKey] = localizedMessage;
+			return exception;
+		}
+
+		internal static bool TryGetLocalizedUserMessage(Exception? ex, out string message)
+		{
+			if (ex?.Data[LocalizedUserMessageKey] is string localized && !string.IsNullOrWhiteSpace(localized))
+			{
+				message = localized;
+				return true;
+			}
+			message = string.Empty;
+			return false;
+		}
+
+		private static NotSupportedException CreateUnsupportedFormatException(string ext)
+		{
+			var msg = UiStrings.Format("Playlist_UnsupportedFormat", ext);
+			return WithLocalizedUserMessage(new NotSupportedException(msg), msg);
+		}
 
 		public static string OpenDialogFilter =>
 			$"{UiStrings.Get("Filter_PlaylistsAll")} (*.m3u8;*.m3u;*.xspf;*.json)|*.m3u8;*.m3u;*.xspf;*.json|" +
@@ -71,11 +95,15 @@ namespace MediaPlayer
 		public static PlaylistLoadResult LoadWithReport(string filePath)
 		{
 			var info = new FileInfo(filePath);
-			if (!info.Exists) throw new FileNotFoundException(UiStrings.Get("Playlist_FileNotFound"), filePath);
+			if (!info.Exists)
+			{
+				var msg = UiStrings.Get("Playlist_FileNotFound");
+				throw WithLocalizedUserMessage(new FileNotFoundException(msg, filePath), msg);
+			}
 			if (info.Length > MaxFileBytes)
 			{
-				throw new InvalidDataException(
-					UiStrings.Format("Playlist_FileTooLarge", info.Length / (1024 * 1024), MaxFileBytes / (1024 * 1024)));
+				var msg = UiStrings.Format("Playlist_FileTooLarge", info.Length / (1024 * 1024), MaxFileBytes / (1024 * 1024));
+				throw WithLocalizedUserMessage(new InvalidDataException(msg), msg);
 			}
 
 			var baseDir = info.DirectoryName ?? string.Empty;
@@ -86,8 +114,7 @@ namespace MediaPlayer
 				".xspf" => ParseXspfWithReport(bytes, baseDir),
 				".json" => ParseJsonWithReport(DecodeText(bytes), baseDir),
 				_ when LooksLikeM3u(bytes) => ParseM3uWithReport(DecodeText(bytes), baseDir),
-				var ext => throw new NotSupportedException(
-					UiStrings.Format("Playlist_UnsupportedFormat", ext))
+				var ext => throw CreateUnsupportedFormatException(ext)
 			};
 		}
 
@@ -103,8 +130,8 @@ namespace MediaPlayer
 		{
 			if (files.Count > MaxEntries)
 			{
-				throw new InvalidDataException(
-					UiStrings.Format("Playlist_TooManyEntries", files.Count, MaxEntries));
+				var msg = UiStrings.Format("Playlist_TooManyEntries", files.Count, MaxEntries);
+				throw WithLocalizedUserMessage(new InvalidDataException(msg), msg);
 			}
 
 			var tempPath = filePath + ".tmp";
@@ -138,8 +165,8 @@ namespace MediaPlayer
 				var writtenBytes = new FileInfo(tempPath).Length;
 				if (writtenBytes > MaxFileBytes)
 				{
-					throw new InvalidDataException(
-						UiStrings.Format("Playlist_ExportTooLarge", writtenBytes / (1024 * 1024.0), MaxFileBytes / (1024 * 1024)));
+					var msg = UiStrings.Format("Playlist_ExportTooLarge", writtenBytes / (1024 * 1024.0), MaxFileBytes / (1024 * 1024));
+					throw WithLocalizedUserMessage(new InvalidDataException(msg), msg);
 				}
 
 				File.Move(tempPath, filePath, overwrite: true);

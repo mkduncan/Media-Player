@@ -427,6 +427,7 @@ namespace MediaPlayer.Tests
 				("face_meta_return", "public static string GetSubjectsDisplay(VideoFileInfo f)\n{\n\treturn \"0 subjects\";\n}", false),
 				("playlist_throw", "throw new FileNotFoundException(\"Playlist file not found.\", filePath);", false),
 				("playlist_size_throw", "throw new InvalidDataException($\"The playlist is {mb} MB; too large.\");", false),
+				("playlist_wrapped_throw", "throw WithLocalizedUserMessage(new InvalidDataException(\"Raw too large\"), \"Raw too large\");", false),
 				("previously_unlisted_bg", "progress.Report(new BackgroundWorkProgress(0, 1, \"Queued work item\"));", false),
 				("raw_scan_ex_message", "progress?.Report(new ScanProgress(ScanStatus.Error, 1, 2, 0, ex.Message, path));", false),
 				("raw_probe_ex_message", "info.ProbeErrorMessage = lastEx?.Message ?? \"FFProbe failed\";", false),
@@ -646,6 +647,36 @@ namespace MediaPlayer.Tests
 			var missingEx = Assert.Throws<FileNotFoundException>(() => PlaylistFiles.LoadWithReport(Path.Combine(Path.GetTempPath(), $"missing_{Guid.NewGuid():N}.m3u")));
 			Assert.True(IsPseudoLocalized(missingEx.Message), $"Expected pseudo-localized PlaylistFiles error, got: '{missingEx.Message}'");
 			Assert.DoesNotContain("Playlist file not found", missingEx.Message, StringComparison.Ordinal);
+			Assert.True(PlaylistFiles.TryGetLocalizedUserMessage(missingEx, out var missingDetail));
+			Assert.Equal(missingEx.Message, missingDetail);
+			Assert.True(IsPseudoLocalized(missingDetail));
+
+			var oversizedPath = Path.Combine(Path.GetTempPath(), $"oversized_{Guid.NewGuid():N}.m3u");
+			try
+			{
+				using (var fs = new FileStream(oversizedPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+				{
+					fs.SetLength(17L * 1024 * 1024);
+				}
+				var tooLargeEx = Assert.Throws<InvalidDataException>(() => PlaylistFiles.LoadWithReport(oversizedPath));
+				Assert.True(PlaylistFiles.TryGetLocalizedUserMessage(tooLargeEx, out var tooLargeDetail));
+				var dialogBody = UiStrings.Format("Dialog_AddFilesFailed", Environment.NewLine, tooLargeDetail);
+				Assert.True(IsPseudoLocalized(dialogBody), $"Expected pseudo-localized dialog body, got: '{dialogBody}'");
+				Assert.Contains("17 MB", dialogBody, StringComparison.Ordinal);
+				Assert.DoesNotContain("maximum supported size", dialogBody, StringComparison.OrdinalIgnoreCase);
+				Assert.DoesNotContain("Couldn't add", dialogBody, StringComparison.OrdinalIgnoreCase);
+			}
+			finally
+			{
+				try { if (File.Exists(oversizedPath)) File.Delete(oversizedPath); } catch { }
+			}
+
+			var rawEx = new IOException("raw english disk error");
+			Assert.False(PlaylistFiles.TryGetLocalizedUserMessage(rawEx, out var rawDetail));
+			Assert.Equal(string.Empty, rawDetail);
+			var fallbackBody = UiStrings.Format("Dialog_AddFilesFailed", Environment.NewLine, UiStrings.Get("Common_DetailsWrittenToLog"));
+			Assert.True(IsPseudoLocalized(fallbackBody), $"Expected pseudo-localized fallback body, got: '{fallbackBody}'");
+			Assert.DoesNotContain("raw english disk error", fallbackBody, StringComparison.OrdinalIgnoreCase);
 		}
 
 		[Fact]
@@ -775,7 +806,7 @@ namespace MediaPlayer.Tests
 			RegexOptions.Compiled);
 
 		private static readonly Regex s_userExceptionThrowRegex = new(
-			@"throw\s+new\s+(?:FileNotFoundException|InvalidDataException|NotSupportedException)\s*\(",
+			@"(?:\bthrow\s+)?new\s+(?:FileNotFoundException|InvalidDataException|NotSupportedException)\s*\(|\bWithLocalizedUserMessage\s*\(",
 			RegexOptions.Compiled);
 
 		private static readonly Regex s_displayMethodHeaderRegex = new(

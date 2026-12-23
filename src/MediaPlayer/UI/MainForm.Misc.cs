@@ -88,7 +88,10 @@ namespace MediaPlayer
 				or InvalidDataException or System.Xml.XmlException or Newtonsoft.Json.JsonException)
 			{
 				Logger.Log(Logger.Level.Warning, $"Adding files failed: {ex.Message}");
-				MessageBox.Show(this, UiStrings.Format("Dialog_AddFilesFailed", Environment.NewLine),
+				var detail = PlaylistFiles.TryGetLocalizedUserMessage(ex, out var localizedDetail)
+					? localizedDetail
+					: UiStrings.Get("Common_DetailsWrittenToLog");
+				MessageBox.Show(this, UiStrings.Format("Dialog_AddFilesFailed", Environment.NewLine, detail),
 					UiStrings.Get("Dialog_AddFilesTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 			}
 		}
