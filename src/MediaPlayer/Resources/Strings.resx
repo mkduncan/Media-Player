@@ -102,6 +102,27 @@
   <data name="Menu_Playback_NoSubtitleTracks" xml:space="preserve"><value>(No subtitle tracks)</value></data>
   <data name="Menu_Playback_LoadSubtitleFile" xml:space="preserve"><value>Load Subtitle File...</value></data>
   <data name="Menu_Playback_AutoLoadSidecar" xml:space="preserve"><value>Auto-Load Sidecar Subtitles</value></data>
+  <data name="Menu_Playback_PreferredAudioLanguage" xml:space="preserve"><value>Preferred Audio Language</value></data>
+  <data name="Menu_Playback_PreferredSubtitleLanguage" xml:space="preserve"><value>Preferred Subtitle Language</value></data>
+  <data name="Lang_Default" xml:space="preserve"><value>Default (media)</value></data>
+  <data name="Lang_Off" xml:space="preserve"><value>Off (none)</value></data>
+  <data name="Lang_English" xml:space="preserve"><value>English</value></data>
+  <data name="Lang_Spanish" xml:space="preserve"><value>Spanish</value></data>
+  <data name="Lang_French" xml:space="preserve"><value>French</value></data>
+  <data name="Lang_German" xml:space="preserve"><value>German</value></data>
+  <data name="Lang_Italian" xml:space="preserve"><value>Italian</value></data>
+  <data name="Lang_Portuguese" xml:space="preserve"><value>Portuguese</value></data>
+  <data name="Lang_Japanese" xml:space="preserve"><value>Japanese</value></data>
+  <data name="Lang_Korean" xml:space="preserve"><value>Korean</value></data>
+  <data name="Lang_Chinese" xml:space="preserve"><value>Chinese</value></data>
+  <data name="Lang_Russian" xml:space="preserve"><value>Russian</value></data>
+  <data name="Lang_Arabic" xml:space="preserve"><value>Arabic</value></data>
+  <data name="Lang_Hindi" xml:space="preserve"><value>Hindi</value></data>
+  <data name="Status_PreferredAudioLanguageSet" xml:space="preserve"><value>Preferred audio language: {0}</value></data>
+  <data name="Status_PreferredAudioLanguageDefault" xml:space="preserve"><value>Preferred audio language reset to media default</value></data>
+  <data name="Status_PreferredSubtitleLanguageSet" xml:space="preserve"><value>Preferred subtitle language: {0}</value></data>
+  <data name="Status_PreferredSubtitleLanguageDefault" xml:space="preserve"><value>Preferred subtitle language reset to media default</value></data>
+  <data name="Status_PreferredSubtitleLanguageOff" xml:space="preserve"><value>Preferred subtitles set to off for unopened files</value></data>
   <data name="Menu_Playback_ExtraSubtitleFolders" xml:space="preserve"><value>Extra Subtitle Folders...</value></data>
   <data name="Menu_Playback_AudioTrack" xml:space="preserve"><value>Audio Track</value></data>
   <data name="Menu_Playback_NoAudioTracks" xml:space="preserve"><value>(No audio tracks)</value></data>

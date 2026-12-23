@@ -22,6 +22,8 @@ param(
 
     [switch]$Session4fOnly,
 
+    [switch]$Session4mOnly,
+
     [string]$LogFile = ''
 )
 
@@ -51,6 +53,9 @@ if ($PSVersionTable.PSEdition -ne 'Desktop') {
     }
     if ($Session4fOnly) {
         $fwdArgs += '-Session4fOnly'
+    }
+    if ($Session4mOnly) {
+        $fwdArgs += '-Session4mOnly'
     }
     if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
         $fwdArgs += @('-LogFile', $LogFile)
@@ -762,7 +767,7 @@ if (-not (Test-Path $resolvedExe)) {
     throw "Executable not found: $ExePath"
 }
 if (-not $PseudoLocaleOnly) {
-    if (-not $Session4dOnly -and -not $Session4fOnly -and -not (Test-Path $PortraitSourcePath)) {
+    if (-not $Session4dOnly -and -not $Session4fOnly -and -not $Session4mOnly -and -not (Test-Path $PortraitSourcePath)) {
         throw "Portrait source image not found: $PortraitSourcePath"
     }
 
@@ -2436,7 +2441,7 @@ try {
         Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
         return
     }
-    if (-not $Session4dOnly -and -not $Session4fOnly) {
+    if (-not $Session4dOnly -and -not $Session4fOnly -and -not $Session4mOnly) {
         Write-UiaLog "Generating 4s H.264 synthetic sample video from $PortraitSourcePath..."
         & $ffmpegCmd.Source -y -hide_banner -loglevel error -loop 1 -i $PortraitSourcePath -vf $CropFilter -t 4 -r 10 -c:v libx264 -pix_fmt yuv420p $sampleVideo
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path $sampleVideo)) {
@@ -2444,7 +2449,7 @@ try {
         }
     }
 
-    if (-not $Session4fOnly) {
+    if (-not $Session4fOnly -and -not $Session4mOnly) {
         Write-UiaLog "Generating 24s three-chapter MKV clip..."
         $metaText = ";FFMETADATA1`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=0`nEND=8000`ntitle=Intro`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=8000`nEND=16000`ntitle=Middle`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=16000`nEND=24000`ntitle=Finale`n"
         [System.IO.File]::WriteAllText($chapterMeta, $metaText, (New-Object System.Text.UTF8Encoding($false)))
@@ -2454,8 +2459,8 @@ try {
         }
     }
 
-    if ($Session4fOnly) {
-        Write-UiaLog "Skipping Sessions 1-4e for Session4fOnly..."
+    if ($Session4fOnly -or $Session4mOnly) {
+        Write-UiaLog "Skipping Sessions 1-4e for standalone session..."
     }
     elseif ($Session4dOnly) {
         Write-UiaLog "Initializing fresh schema playlist.db for Session4dOnly..."
@@ -4603,7 +4608,7 @@ print(json.dumps({
 
     } # end if (-not $Session4dOnly)
 
-    if (-not $Session4fOnly) {
+    if (-not $Session4fOnly -and -not $Session4mOnly) {
     # ================================================================
     # Session 4d: Playlist Undo (Ctrl+Z) — remove 500 of 1,000 entries and restore exact order, selection & bookmarks
     # ================================================================
@@ -5365,8 +5370,9 @@ finally:
 
     Close-Cleanly -Proc $pPn -Hwnd $hwndPn
     Write-UiaLog "PLAY_NEXT_UIA_OK=True QUEUED=2 ORDER_UNCHANGED=True FILTER_UNCHANGED=True"
-    } # end if (-not $Session4fOnly)
+    } # end if (-not $Session4fOnly -and -not $Session4mOnly)
 
+    if (-not $Session4mOnly) {
     # ================================================================
     # Session 4f: Packaged-exe checks for remembered tracks/delays,
     # 200-char bookmark scrolling (real mouse & keyboard), and chapter export
@@ -5821,6 +5827,218 @@ finally:
 
     if ($Session4fOnly) {
         Write-UiaLog "SESSION4F_ONLY_PASS=True"
+        return
+    }
+    } # end if (-not $Session4mOnly)
+
+    # ================================================================
+    # Session 4m: Preferred audio & subtitle languages (unopened vs manual)
+    # ================================================================
+    Write-UiaLog "[S4m] Generating two multi-track MKV clips (eng+fra audio, eng+spa subs)..."
+    $s4mProfile = Join-Path $workRoot 's_116_pref_lang_profile'
+    $s4mMediaDir = Join-Path $workRoot 's_116_pref_lang_media'
+    New-Item -ItemType Directory -Force -Path $s4mProfile, $s4mMediaDir | Out-Null
+    $s4mSubEng = Join-Path $s4mMediaDir 'eng.srt'
+    $s4mSubSpa = Join-Path $s4mMediaDir 'spa.srt'
+    $utf8NoBom4m = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($s4mSubEng, "1`n00:00:00,000 --> 00:00:10,000`nEnglish line`n", $utf8NoBom4m)
+    [System.IO.File]::WriteAllText($s4mSubSpa, "1`n00:00:00,000 --> 00:00:10,000`nLinea espanola`n", $utf8NoBom4m)
+    $s4mNewClip = Join-Path $s4mMediaDir 'pref_new.mkv'
+    $s4mOtherClip = Join-Path $s4mMediaDir 'pref_other.mkv'
+
+    foreach ($outMkv in @($s4mNewClip, $s4mOtherClip)) {
+        & $ffmpegCmd.Source -y -hide_banner -loglevel error `
+            -f lavfi -i 'color=c=black:s=160x120:r=5:d=10' `
+            -f lavfi -i 'sine=frequency=440:duration=10' `
+            -f lavfi -i 'sine=frequency=660:duration=10' `
+            -i $s4mSubEng -i $s4mSubSpa `
+            -map 0:v -map 1:a -map 2:a -map 3:s -map 4:s `
+            -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 5 `
+            -c:a aac -c:s subrip `
+            -metadata:s:a:0 language=eng -metadata:s:a:0 title=English `
+            -metadata:s:a:1 language=fra -metadata:s:a:1 title=French `
+            -metadata:s:s:0 language=eng -metadata:s:s:0 title=English `
+            -metadata:s:s:1 language=spa -metadata:s:s:1 title=Spanish `
+            $outMkv
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $outMkv)) {
+            throw "[S4m] ffmpeg failed to generate $outMkv."
+        }
+    }
+
+    function Open-SubmenuByKeyboard4m {
+        param([IntPtr]$Hwnd, [int]$PidVal, [object]$ParentPopup, [string]$ItemName, [System.Collections.Generic.HashSet[IntPtr]]$ExcludeHwnds)
+        $idx = $ParentPopup.Names.IndexOf($ItemName)
+        if ($idx -lt 0) { throw "[S4m] '$ItemName' not found in popup ($($ParentPopup.Names -join ', '))." }
+        for ($k = 0; $k -lt 40; $k++) {
+            if ($ParentPopup.Elements[$idx].Current.HasKeyboardFocus) { break }
+            [UiaWin32Helper]::SendKey(0x28) # VK_DOWN
+            Start-Sleep -Milliseconds 45
+        }
+        Start-Sleep -Milliseconds 80
+        [UiaWin32Helper]::SendKey(0x27) # VK_RIGHT
+        $dl = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $dl) {
+            $pop = @(Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $ExcludeHwnds) | Select-Object -First 1
+            if ($pop -and $pop.Elements.Count -gt 0) { return $pop }
+            Start-Sleep -Milliseconds 100
+        }
+        throw "[S4m] Right arrow on '$ItemName' did not open its submenu."
+    }
+
+    function Open-PlaybackMenu4m {
+        param([IntPtr]$Hwnd, [int]$PidVal, [System.Windows.Automation.AutomationElement]$MainEl, [string]$RequiredItem)
+        $stopEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Stop')))
+        [void][UiaWin32Helper]::SetForegroundWindow($Hwnd)
+        if ($stopEl) { try { $stopEl.SetFocus() } catch { } }
+        Start-Sleep -Milliseconds 60
+        [UiaWin32Helper]::SendAltKey(0x50) # Alt+P -> Playback
+        $dl = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $dl) {
+            $pop = @(Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $null) |
+                Where-Object { $_.Names -contains $RequiredItem } | Select-Object -First 1
+            if ($pop) { return $pop }
+            Start-Sleep -Milliseconds 100
+        }
+        throw "[S4m] Alt+P did not open Playback dropdown containing '$RequiredItem'."
+    }
+
+    function Select-PlaybackSubmenuItem4m {
+        param([IntPtr]$Hwnd, [int]$PidVal, [System.Windows.Automation.AutomationElement]$MainEl, [string]$Sub1, [string]$Sub2, [string]$ItemName)
+        $pb = Open-PlaybackMenu4m -Hwnd $Hwnd -PidVal $PidVal -MainEl $MainEl -RequiredItem $Sub1
+        $excl = New-Object 'System.Collections.Generic.HashSet[IntPtr]'
+        [void]$excl.Add($pb.Hwnd)
+        $s1 = Open-SubmenuByKeyboard4m -Hwnd $Hwnd -PidVal $PidVal -ParentPopup $pb -ItemName $Sub1 -ExcludeHwnds $excl
+        [void]$excl.Add($s1.Hwnd)
+        $s2 = Open-SubmenuByKeyboard4m -Hwnd $Hwnd -PidVal $PidVal -ParentPopup $s1 -ItemName $Sub2 -ExcludeHwnds $excl
+        $hitIdx = $s2.Names.IndexOf($ItemName)
+        if ($hitIdx -lt 0) { throw "[S4m] '$ItemName' not found in '$Sub2' ($($s2.Names -join ', '))." }
+        for ($k = 0; $k -lt 40; $k++) {
+            if ($s2.Elements[$hitIdx].Current.HasKeyboardFocus) { break }
+            [UiaWin32Helper]::SendKey(0x28) # VK_DOWN
+            Start-Sleep -Milliseconds 45
+        }
+        Start-Sleep -Milliseconds 60
+        [UiaWin32Helper]::SendKey(0x0D) # Enter
+        Start-Sleep -Milliseconds 180
+    }
+
+    function Read-CheckedTrackName4m {
+        param([IntPtr]$Hwnd, [int]$PidVal, [System.Windows.Automation.AutomationElement]$MainEl, [string]$SubName)
+        $pb = Open-PlaybackMenu4m -Hwnd $Hwnd -PidVal $PidVal -MainEl $MainEl -RequiredItem $SubName
+        $excl = New-Object 'System.Collections.Generic.HashSet[IntPtr]'
+        [void]$excl.Add($pb.Hwnd)
+        $subPopup = Open-SubmenuByKeyboard4m -Hwnd $Hwnd -PidVal $PidVal -ParentPopup $pb -ItemName $SubName -ExcludeHwnds $excl
+        $checked = ''
+        for ($i = 0; $i -lt $subPopup.Elements.Count; $i++) {
+            $el = $subPopup.Elements[$i]
+            try {
+                $tObj = $null
+                if ($el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$tObj)) {
+                    if (([System.Windows.Automation.TogglePattern]$tObj).Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On) {
+                        $checked = [string]$el.Current.Name
+                        break
+                    }
+                }
+            }
+            catch { }
+            try {
+                $isChecked = $el.GetCurrentPropertyValue([System.Windows.Automation.AutomationElement]::ItemStatusProperty)
+                if ([string]$isChecked -like '*Checked*') { $checked = [string]$el.Current.Name; break }
+            }
+            catch { }
+        }
+        [void][UiaWin32Helper]::SetForegroundWindow($Hwnd)
+        [UiaWin32Helper]::SendKey(0x1B); Start-Sleep -Milliseconds 60
+        [UiaWin32Helper]::SendKey(0x1B); Start-Sleep -Milliseconds 60
+        return $checked
+    }
+
+    function Select-TrackDirect4m {
+        param([IntPtr]$Hwnd, [int]$PidVal, [System.Windows.Automation.AutomationElement]$MainEl, [string]$SubName, [string]$MatchSub)
+        $pb = Open-PlaybackMenu4m -Hwnd $Hwnd -PidVal $PidVal -MainEl $MainEl -RequiredItem $SubName
+        $excl = New-Object 'System.Collections.Generic.HashSet[IntPtr]'
+        [void]$excl.Add($pb.Hwnd)
+        $subPopup = Open-SubmenuByKeyboard4m -Hwnd $Hwnd -PidVal $PidVal -ParentPopup $pb -ItemName $SubName -ExcludeHwnds $excl
+        $hitIdx = -1
+        for ($i = 0; $i -lt $subPopup.Names.Count; $i++) {
+            if ($subPopup.Names[$i] -like "*$MatchSub*") { $hitIdx = $i; break }
+        }
+        if ($hitIdx -lt 0) { throw "[S4m] Track matching '$MatchSub' not found in '$SubName' ($($subPopup.Names -join ', '))." }
+        for ($k = 0; $k -lt 40; $k++) {
+            if ($subPopup.Elements[$hitIdx].Current.HasKeyboardFocus) { break }
+            [UiaWin32Helper]::SendKey(0x28) # VK_DOWN
+            Start-Sleep -Milliseconds 45
+        }
+        Start-Sleep -Milliseconds 60
+        [UiaWin32Helper]::SendKey(0x0D) # Enter
+        Start-Sleep -Milliseconds 200
+    }
+
+    # 1) Configure preferred languages via UI menu and verify settings.json persistence.
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4mProfile, 'Process')
+    $p4m1 = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4m1)
+    $hwnd4m1 = Wait-UntilReady -Proc $p4m1 -ProfileDir $s4mProfile -TimeoutSeconds 60 -MinReadyCount 1
+    $main4m1 = Get-MainAutomationElement -Hwnd $hwnd4m1 -ProcessId $p4m1.Id
+    Select-PlaybackSubmenuItem4m -Hwnd $hwnd4m1 -PidVal $p4m1.Id -MainEl $main4m1 -Sub1 'Audio Track' -Sub2 'Preferred Audio Language' -ItemName 'French'
+    [void](Wait-StatusBarContains -MainEl $main4m1 -Substring 'Preferred audio language: French' -Context 'S4m pref audio')
+    Select-PlaybackSubmenuItem4m -Hwnd $hwnd4m1 -PidVal $p4m1.Id -MainEl $main4m1 -Sub1 'Subtitles' -Sub2 'Preferred Subtitle Language' -ItemName 'Spanish'
+    [void](Wait-StatusBarContains -MainEl $main4m1 -Substring 'Preferred subtitle language: Spanish' -Context 'S4m pref sub')
+    Close-Cleanly -Proc $p4m1 -Hwnd $hwnd4m1
+
+    $s4mSettings = Get-Content (Join-Path $s4mProfile 'settings.json') -Raw | ConvertFrom-Json
+    if ($s4mSettings.PreferredAudioLanguage -ne 'fr' -or $s4mSettings.PreferredSubtitleLanguage -ne 'es') {
+        throw "[S4m] Expected settings.json PreferredAudioLanguage='fr' and PreferredSubtitleLanguage='es', got audio='$($s4mSettings.PreferredAudioLanguage)' sub='$($s4mSettings.PreferredSubtitleLanguage)'."
+    }
+
+    # 2) Open pref_new.mkv (never opened before) -> must start on French audio & Spanish subtitles.
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4mProfile, 'Process')
+    $p4m2 = Start-Process -FilePath $resolvedExe -ArgumentList "`"$s4mNewClip`"" -PassThru
+    $spawnedProcs.Add($p4m2)
+    $hwnd4m2 = Wait-UntilReady -Proc $p4m2 -ProfileDir $s4mProfile -TimeoutSeconds 60 -MinReadyCount 2
+    $main4m2 = Get-MainAutomationElement -Hwnd $hwnd4m2 -ProcessId $p4m2.Id
+    Start-Sleep -Milliseconds 1200
+    $newAudio = Read-CheckedTrackName4m -Hwnd $hwnd4m2 -PidVal $p4m2.Id -MainEl $main4m2 -SubName 'Audio Track'
+    $newSub = Read-CheckedTrackName4m -Hwnd $hwnd4m2 -PidVal $p4m2.Id -MainEl $main4m2 -SubName 'Subtitles'
+    if ($newAudio -notlike '*French*' -or $newSub -notlike '*Spanish*') {
+        throw "[S4m] Unopened pref_new.mkv expected French/Spanish, got audio='$newAudio' sub='$newSub'."
+    }
+    # Hand-pick English audio & English subtitles on pref_new.mkv.
+    Select-TrackDirect4m -Hwnd $hwnd4m2 -PidVal $p4m2.Id -MainEl $main4m2 -SubName 'Audio Track' -MatchSub 'English'
+    Select-TrackDirect4m -Hwnd $hwnd4m2 -PidVal $p4m2.Id -MainEl $main4m2 -SubName 'Subtitles' -MatchSub 'English'
+    Close-Cleanly -Proc $p4m2 -Hwnd $hwnd4m2
+
+    # 3) Reopen pref_new.mkv -> hand-picked English tracks must WIN.
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4mProfile, 'Process')
+    $p4m3 = Start-Process -FilePath $resolvedExe -ArgumentList "`"$s4mNewClip`"" -PassThru
+    $spawnedProcs.Add($p4m3)
+    $hwnd4m3 = Wait-UntilReady -Proc $p4m3 -ProfileDir $s4mProfile -TimeoutSeconds 60 -MinReadyCount 3
+    $main4m3 = Get-MainAutomationElement -Hwnd $hwnd4m3 -ProcessId $p4m3.Id
+    Start-Sleep -Milliseconds 1200
+    $winAudio = Read-CheckedTrackName4m -Hwnd $hwnd4m3 -PidVal $p4m3.Id -MainEl $main4m3 -SubName 'Audio Track'
+    $winSub = Read-CheckedTrackName4m -Hwnd $hwnd4m3 -PidVal $p4m3.Id -MainEl $main4m3 -SubName 'Subtitles'
+    if ($winAudio -notlike '*English*' -or $winSub -notlike '*English*') {
+        throw "[S4m] Reopened pref_new.mkv expected manual English/English to win, got audio='$winAudio' sub='$winSub'."
+    }
+    Close-Cleanly -Proc $p4m3 -Hwnd $hwnd4m3
+
+    # 4) Open pref_other.mkv (never opened before) -> still gets French/Spanish.
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4mProfile, 'Process')
+    $p4m4 = Start-Process -FilePath $resolvedExe -ArgumentList "`"$s4mOtherClip`"" -PassThru
+    $spawnedProcs.Add($p4m4)
+    $hwnd4m4 = Wait-UntilReady -Proc $p4m4 -ProfileDir $s4mProfile -TimeoutSeconds 60 -MinReadyCount 4
+    $main4m4 = Get-MainAutomationElement -Hwnd $hwnd4m4 -ProcessId $p4m4.Id
+    Start-Sleep -Milliseconds 1200
+    $otherAudio = Read-CheckedTrackName4m -Hwnd $hwnd4m4 -PidVal $p4m4.Id -MainEl $main4m4 -SubName 'Audio Track'
+    $otherSub = Read-CheckedTrackName4m -Hwnd $hwnd4m4 -PidVal $p4m4.Id -MainEl $main4m4 -SubName 'Subtitles'
+    if ($otherAudio -notlike '*French*' -or $otherSub -notlike '*Spanish*') {
+        throw "[S4m] Unopened pref_other.mkv expected French/Spanish, got audio='$otherAudio' sub='$otherSub'."
+    }
+    Close-Cleanly -Proc $p4m4 -Hwnd $hwnd4m4
+
+    Write-UiaLog "PREFERRED_LANGUAGES_UIA_OK=True NEW_FILE_AUDIO=French NEW_FILE_SUB=Spanish MANUAL_WIN_AUDIO=English MANUAL_WIN_SUB=English"
+    if ($Session4mOnly) {
+        Write-UiaLog "SESSION4M_ONLY_PASS=True"
         return
     }
 

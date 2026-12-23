@@ -86,6 +86,10 @@ namespace MediaPlayer
 		private bool _pendingAudioTrackRestore;
 		private bool _pendingSubtitleTrackRestore;
 		private bool _pendingExternalSubtitleRestore;
+		private string _preferredAudioLanguage = string.Empty;
+		private string _preferredSubtitleLanguage = string.Empty;
+		private string? _pendingPreferredAudioLanguage;
+		private string? _pendingPreferredSubtitleLanguage;
 		private int _pendingAudioApplyAttempts;
 		private int _pendingSubtitleApplyAttempts;
 		private long _lastAbLoopSeekTick;
