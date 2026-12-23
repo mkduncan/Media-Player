@@ -142,8 +142,26 @@ jobs:
             if ($tagVersion -ne $propsVersion) {
               throw "Git tag 'v$tagVersion' does not match <Version>$propsVersion</Version> in Directory.Build.props."
             }
-            $expectedUtcDate = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
-            Write-Host "Verified tag v$tagVersion matches Directory.Build.props (expected UTC date $expectedUtcDate)."
+            $tagRefRaw = gh api "repos/${{ github.repository }}/git/ref/tags/${{ github.ref_name }}"
+            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($tagRefRaw)) {
+              throw "Failed to resolve tag ref '${{ github.ref_name }}'."
+            }
+            $tagRef = $tagRefRaw | ConvertFrom-Json
+            $tagDateRaw = ''
+            if ([string]$tagRef.object.type -eq 'tag') {
+              $tagObj = gh api "repos/${{ github.repository }}/git/tags/$($tagRef.object.sha)" | ConvertFrom-Json
+              if ($LASTEXITCODE -ne 0 -or -not $tagObj) { throw "Failed to read annotated tag object $($tagRef.object.sha)." }
+              $tagDateRaw = [string]$tagObj.tagger.date
+            } else {
+              $commitObj = gh api "repos/${{ github.repository }}/git/commits/$($tagRef.object.sha)" | ConvertFrom-Json
+              if ($LASTEXITCODE -ne 0 -or -not $commitObj) { throw "Failed to read tagged commit object $($tagRef.object.sha)." }
+              $tagDateRaw = [string]$commitObj.committer.date
+            }
+            if ([string]::IsNullOrWhiteSpace($tagDateRaw)) {
+              throw "Could not determine UTC date for tag '${{ github.ref_name }}'."
+            }
+            $expectedUtcDate = ([DateTimeOffset]::Parse($tagDateRaw)).ToUniversalTime().ToString('yyyy-MM-dd')
+            Write-Host "Verified tag v$tagVersion matches Directory.Build.props (tag UTC date $expectedUtcDate)."
           } else {
             $prevEap = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
@@ -500,31 +518,100 @@ jobs:
           Write-Host "PREVIOUS_CI_SOURCE=$prevCiSource"
 
           $baselineMutPctsList = New-Object System.Collections.Generic.List[string]
-          $mainMutResp = gh api "repos/${{ github.repository }}/actions/runs?branch=main&per_page=100" | ConvertFrom-Json
-          if ($LASTEXITCODE -eq 0 -and $mainMutResp) {
-            # Always exclude the candidate commit ($targetSha) so a genuine regression can never widen its own baseline.
-            $priorMutRuns = @($mainMutResp.workflow_runs) |
-              Where-Object { $_.path -eq '.github/workflows/mutation.yml' -and $_.status -eq 'completed' -and $_.conclusion -eq 'success' -and [int64]$_.id -lt [int64]$mutRun.id -and [string]$_.head_sha -ne $targetSha } |
-              Sort-Object -Property @{ Expression = { [int64]$_.id }; Descending = $true } |
-              Select-Object -First 3
-            $baseMutIdx = 0
-            foreach ($bmRun in @($priorMutRuns)) {
-              $baseMutIdx++
-              $bmDir = "artifacts/mutation-baseline-$baseMutIdx"
-              if (Test-Path $bmDir) { Remove-Item $bmDir -Recurse -Force }
-              $prevEap = $ErrorActionPreference
-              $ErrorActionPreference = 'Continue'
-              try {
-                gh run download $bmRun.id --dir $bmDir 2>$null
-                $bmDlExit = $LASTEXITCODE
+          $releasedShas = New-Object System.Collections.Generic.List[string]
+          $relListRaw = gh api "repos/${{ github.repository }}/releases?per_page=30"
+          if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($relListRaw)) {
+            $relListParsed = $relListRaw | ConvertFrom-Json
+            $publishedTags = New-Object System.Collections.Generic.List[object]
+            foreach ($relItem in $relListParsed) {
+              if ($null -ne $relItem -and $relItem.draft -ne $true -and $relItem.prerelease -ne $true -and -not [string]::IsNullOrWhiteSpace([string]$relItem.tag_name)) {
+                $publishedTags.Add($relItem)
               }
-              finally {
-                $ErrorActionPreference = $prevEap
+            }
+            $recentTags = @($publishedTags | Sort-Object -Property @{
+              Expression = {
+                $pAt = [string]$_.published_at
+                if (-not [string]::IsNullOrWhiteSpace($pAt)) { return [DateTimeOffset]::Parse($pAt).UtcDateTime }
+                return [DateTime]::MinValue
               }
-              if ($bmDlExit -ne 0) { continue }
-              $bmSummary = (pwsh tools/Format-MutationReleaseSummary.ps1 -ArtifactsRoot $bmDir -RunUrl ([string]$bmRun.html_url) | Select-Object -Last 1).Trim()
-              if ($LASTEXITCODE -eq 0 -and $bmSummary -match '(\d+\.\d+)%\s*killed') {
-                $baselineMutPctsList.Add($Matches[1])
+              Descending = $true
+            } | Select-Object -First 10)
+            foreach ($relEntry in $recentTags) {
+              $rTag = [string]$relEntry.tag_name
+              $rRefRaw = gh api "repos/${{ github.repository }}/git/ref/tags/$rTag" 2>$null
+              if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($rRefRaw)) { continue }
+              $rRef = $rRefRaw | ConvertFrom-Json
+              $rSha = [string]$rRef.object.sha
+              if ([string]$rRef.object.type -eq 'tag' -and -not [string]::IsNullOrWhiteSpace($rSha)) {
+                $rTagObj = gh api "repos/${{ github.repository }}/git/tags/$rSha" 2>$null | ConvertFrom-Json
+                if ($LASTEXITCODE -eq 0 -and $rTagObj) { $rSha = [string]$rTagObj.object.sha }
+              }
+              if (-not [string]::IsNullOrWhiteSpace($rSha) -and -not $rSha.Equals($targetSha, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $releasedShas.Add($rSha)
+              }
+            }
+          }
+          if ($releasedShas.Count -gt 0) {
+            $utf8NoBomMut = New-Object System.Text.UTF8Encoding ($false)
+            $mainMutJsonPath = 'artifacts/main-mutation-runs.json'
+            $releasedMutJsonPath = 'artifacts/released-mutation-runs.json'
+            $collectedMutRuns = New-Object System.Collections.Generic.List[object]
+            $seenMutRunIds = New-Object 'System.Collections.Generic.HashSet[int64]'
+            foreach ($rSha in $releasedShas) {
+              # Query per resolved release SHA without a branch filter so tag-dispatched mutation runs are included.
+              $shaMutRaw = gh api "repos/${{ github.repository }}/actions/workflows/mutation.yml/runs?head_sha=$rSha&status=completed&per_page=10" 2>$null
+              if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($shaMutRaw)) { continue }
+              $shaMutParsed = $shaMutRaw | ConvertFrom-Json
+              if ($null -eq $shaMutParsed -or -not ($shaMutParsed.PSObject.Properties.Name -contains 'workflow_runs')) { continue }
+              foreach ($candRun in $shaMutParsed.workflow_runs) {
+                if ($null -eq $candRun) { continue }
+                $candId = [int64]$candRun.id
+                if ($seenMutRunIds.Add($candId)) {
+                  $collectedMutRuns.Add($candRun)
+                }
+              }
+            }
+            if ($collectedMutRuns.Count -gt 0) {
+              New-Item -ItemType Directory -Force -Path 'artifacts' | Out-Null
+              $collectedJson = if ($collectedMutRuns.Count -eq 1) {
+                '[' + ($collectedMutRuns[0] | ConvertTo-Json -Depth 6) + ']'
+              } else {
+                $collectedMutRuns.ToArray() | ConvertTo-Json -Depth 6
+              }
+              [System.IO.File]::WriteAllText($mainMutJsonPath, $collectedJson, $utf8NoBomMut)
+              # Only compare against published release commits (never unreleased main runs or head_sha -ne $targetSha).
+              pwsh tools/Select-ReleasedMutationRuns.ps1 `
+                -RunsJsonPath $mainMutJsonPath `
+                -ReleasedShasCsv ($releasedShas.ToArray() -join ',') `
+                -BeforeRunId ([int64]$mutRun.id) `
+                -ExcludeCommitSha $targetSha `
+                -Limit 3 `
+                -OutJsonPath $releasedMutJsonPath
+              if ($LASTEXITCODE -ne 0) { throw "Select-ReleasedMutationRuns.ps1 exited with $LASTEXITCODE." }
+              $priorMutRunsRaw = [System.IO.File]::ReadAllText($releasedMutJsonPath, $utf8NoBomMut) | ConvertFrom-Json
+              $priorMutRuns = New-Object System.Collections.Generic.List[object]
+              foreach ($pmItem in $priorMutRunsRaw) {
+                if ($null -ne $pmItem) { $priorMutRuns.Add($pmItem) }
+              }
+              $baseMutIdx = 0
+              foreach ($bmRun in $priorMutRuns) {
+                $baseMutIdx++
+                $bmDir = "artifacts/mutation-baseline-$baseMutIdx"
+                if (Test-Path $bmDir) { Remove-Item $bmDir -Recurse -Force }
+                $prevEap = $ErrorActionPreference
+                $ErrorActionPreference = 'Continue'
+                try {
+                  gh run download $bmRun.id --dir $bmDir 2>$null
+                  $bmDlExit = $LASTEXITCODE
+                }
+                finally {
+                  $ErrorActionPreference = $prevEap
+                }
+                if ($bmDlExit -ne 0) { continue }
+                $bmSummary = (pwsh tools/Format-MutationReleaseSummary.ps1 -ArtifactsRoot $bmDir -RunUrl ([string]$bmRun.html_url) | Select-Object -Last 1).Trim()
+                if ($LASTEXITCODE -eq 0 -and $bmSummary -match '(\d+\.\d+)%\s*killed') {
+                  $baselineMutPctsList.Add($Matches[1])
+                }
               }
             }
           }
