@@ -402,7 +402,8 @@ namespace MediaPlayer
 				}
 				catch (Exception ex)
 				{
-					errors.Add(UiStrings.Format("Face_ClearPlaylistDbError", ex.Message));
+					Logger.Log(Logger.Level.Warning, $"Clear playlist database face data failed: {ex.Message}");
+					errors.Add(UiStrings.Get("Face_ClearPlaylistDbError"));
 				}
 			}
 
@@ -412,7 +413,8 @@ namespace MediaPlayer
 			}
 			catch (Exception ex)
 			{
-				errors.Add(UiStrings.Format("Face_ClearVolumeCacheError", ex.Message));
+				Logger.Log(Logger.Level.Warning, $"Clear volume cache face metadata failed: {ex.Message}");
+				errors.Add(UiStrings.Get("Face_ClearVolumeCacheError"));
 			}
 
 			try
@@ -428,7 +430,7 @@ namespace MediaPlayer
 						}
 						catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 						{
-							errors.Add(UiStrings.Format("Face_ClearSnapshotError", Path.GetFileName(entry), ex.Message));
+							errors.Add(UiStrings.Format("Face_ClearSnapshotError", Path.GetFileName(entry)));
 							Logger.Log(Logger.Level.Warning, $"Face snapshot delete failed: {ex.Message}");
 						}
 					}
@@ -436,7 +438,7 @@ namespace MediaPlayer
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 			{
-				errors.Add(UiStrings.Format("Face_ClearSnapshotDirError", ex.Message));
+				errors.Add(UiStrings.Get("Face_ClearSnapshotDirError"));
 				Logger.Log(Logger.Level.Warning, $"Face snapshot directory cleanup failed: {ex.Message}");
 			}
 
@@ -711,7 +713,7 @@ namespace MediaPlayer
 				catch (Exception ex)
 				{
 					Logger.Log(Logger.Level.Warning, $"Playlist face scan failed: {ex.Message}");
-					UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Format("Face_ScanFailed", ex.Message)), "FaceScanFailed");
+					UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get("Face_ScanFailed")), "FaceScanFailed");
 				}
 				finally
 				{
