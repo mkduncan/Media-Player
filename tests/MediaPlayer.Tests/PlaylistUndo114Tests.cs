@@ -511,5 +511,56 @@ namespace MediaPlayer.Tests
 				}
 			});
 		}
+
+		[Fact]
+		public void MainForm_UndoMoreThan2000Entries_PreservesFocusedRowFromEarlierBatch()
+		{
+			StaTestHelper.Run(() =>
+			{
+				var tempDir = Path.Combine(Path.GetTempPath(), $"mp_undo_multibatch_{Guid.NewGuid():N}");
+				Directory.CreateDirectory(tempDir);
+				try
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					var dbPath = Path.Combine(tempDir, "playlist.db");
+					using var db = new PlaylistDatabase(dbPath);
+					const int total = 2200;
+					var items = MakeOrderedPlaylist(tempDir, total, createFilesOnDisk: false);
+					StaTestHelper.WaitPumping(db.UpsertFilesAsync(items));
+
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm { SkipFileExistenceCheckForTests = true };
+					form.InitializeForTestsWithBackend(backend);
+					form.AttachPlaylistDatabaseForTests(db);
+					form.Show();
+					Application.DoEvents();
+
+					form.SetPlaylistForTests(items);
+					StaTestHelper.WaitPumping(form.RefreshPlaylistViewForTestsAsync(items, clearFirst: true));
+					Assert.Equal(total, form.PlaylistViewForTests.Items.Count);
+
+					// Select one item in batch 0 (index 100, focused) and one in batch 2 (index 2100).
+					using (form.PlaylistViewForTests.BeginBulkUpdate(announceReorderOnEnd: false))
+					{
+						form.PlaylistViewForTests.Items[100].Selected = true;
+						form.PlaylistViewForTests.Items[2100].Selected = true;
+						form.PlaylistViewForTests.Items[100].Focused = true;
+					}
+
+					StaTestHelper.WaitPumping(form.RemoveSelectedFromPlaylistForTestsAsync());
+					Assert.Equal(total - 2, form.PlaylistViewForTests.Items.Count);
+
+					StaTestHelper.WaitPumping(form.UndoPlaylistEditForTestsAsync());
+					Assert.Equal(total, form.PlaylistViewForTests.Items.Count);
+					Assert.Equal(2, form.PlaylistViewForTests.SelectedItems.Count);
+					Assert.NotNull(form.PlaylistViewForTests.FocusedItem);
+					Assert.Equal(items[100].FilePath, ((VideoFileInfo)form.PlaylistViewForTests.FocusedItem!.Tag!).FilePath);
+				}
+				finally
+				{
+					try { Directory.Delete(tempDir, recursive: true); } catch { }
+				}
+			});
+		}
 	}
 }

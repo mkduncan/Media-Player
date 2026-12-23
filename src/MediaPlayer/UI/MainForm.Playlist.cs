@@ -1228,6 +1228,8 @@ namespace MediaPlayer
 			}
 
 			var batchSize = rowData.Count <= singleShotThreshold ? rowData.Count : largePlaylistBatchSize;
+			ListViewItem? firstSelectedOverall = null;
+			ListViewItem? focusTargetOverall = null;
 			for (int index = 0; index < rowData.Count; index += batchSize)
 			{
 				if (generation != Volatile.Read(ref _playlistViewGeneration)) return;
@@ -1261,8 +1263,6 @@ namespace MediaPlayer
 							_playlistView.SetItemCountHint(rowData.Count);
 						}
 						var items = new List<ListViewItem>(count);
-						ListViewItem? firstSelected = null;
-						ListViewItem? focusTarget = null;
 						var batchEnd = batchStart + count;
 						for (int i = batchStart; i < batchEnd; i++)
 						{
@@ -1272,17 +1272,17 @@ namespace MediaPlayer
 							if (selectedPathsToRestore != null && selectedPathsToRestore.Contains(file.FilePath))
 							{
 								item.Selected = true;
-								firstSelected ??= item;
+								firstSelectedOverall ??= item;
 							}
 							if (!string.IsNullOrEmpty(focusedPathToRestore) &&
 								string.Equals(file.FilePath, focusedPathToRestore, StringComparison.OrdinalIgnoreCase))
 							{
-								focusTarget = item;
+								focusTargetOverall = item;
 							}
 							_filePathToListViewItem[file.FilePath] = item;
 							items.Add(item);
 						}
-						var effectiveFocus = focusTarget ?? firstSelected;
+						var effectiveFocus = focusTargetOverall ?? firstSelectedOverall;
 						if (singleShotReplace)
 						{
 							_playlistView.ReplaceItemsBulk(items.ToArray(), effectiveFocus, announceReorderOnEnd: false);
@@ -1292,30 +1292,30 @@ namespace MediaPlayer
 							_playlistView.Items.AddRange(items.ToArray());
 						}
 
-						if (selectedPathsToRestore != null && selectedPathsToRestore.Count > 0 && _playlistView.SelectedIndices.Count == 0)
-						{
-							foreach (var path in selectedPathsToRestore)
-							{
-								if (_filePathToListViewItem.TryGetValue(path, out var lvi))
-								{
-									lvi.Selected = true;
-									firstSelected ??= lvi;
-								}
-							}
-						}
-
-						if (!singleShotReplace)
-						{
-							effectiveFocus = focusTarget ?? firstSelected;
-							if (effectiveFocus != null)
-							{
-								effectiveFocus.Focused = true;
-								effectiveFocus.EnsureVisible();
-							}
-						}
-
 						if (isLastBatch)
 						{
+							if (selectedPathsToRestore != null && selectedPathsToRestore.Count > 0 && _playlistView.SelectedIndices.Count == 0)
+							{
+								foreach (var path in selectedPathsToRestore)
+								{
+									if (_filePathToListViewItem.TryGetValue(path, out var lvi))
+									{
+										lvi.Selected = true;
+										firstSelectedOverall ??= lvi;
+									}
+								}
+							}
+
+							if (!singleShotReplace)
+							{
+								effectiveFocus = focusTargetOverall ?? firstSelectedOverall;
+								if (effectiveFocus != null && effectiveFocus.ListView == _playlistView)
+								{
+									effectiveFocus.Focused = true;
+									effectiveFocus.EnsureVisible();
+								}
+							}
+
 							HighlightCurrentPlayingItem();
 						}
 					}
