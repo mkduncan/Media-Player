@@ -857,6 +857,14 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Status_UndidPlaylistClearOne" xml:space="preserve"><value>Undid clearing playlist (1 item restored)</value></data>
   <data name="Status_UndidPlaylistClear" xml:space="preserve"><value>Undid clearing playlist ({0:N0} items restored)</value></data>
   <data name="Status_NothingToUndo" xml:space="preserve"><value>Nothing to undo</value></data>
+  <data name="Menu_File_RedoPlaylistEdit" xml:space="preserve"><value>&amp;Redo Playlist Edit</value></data>
+  <data name="Menu_File_RedoPlaylistEditAcc" xml:space="preserve"><value>Redo Playlist Edit</value></data>
+  <data name="Shortcut_RedoPlaylistEdit" xml:space="preserve"><value>Redo playlist edit</value></data>
+  <data name="Status_RedidPlaylistRemoveOne" xml:space="preserve"><value>Redid removal of 1 playlist item</value></data>
+  <data name="Status_RedidPlaylistRemove" xml:space="preserve"><value>Redid removal of {0:N0} playlist items</value></data>
+  <data name="Status_RedidPlaylistClearOne" xml:space="preserve"><value>Redid clearing playlist (1 item removed)</value></data>
+  <data name="Status_RedidPlaylistClear" xml:space="preserve"><value>Redid clearing playlist ({0:N0} items removed)</value></data>
+  <data name="Status_NothingToRedo" xml:space="preserve"><value>Nothing to redo</value></data>
   <data name="Menu_Playback_PlayNextQueue" xml:space="preserve"><value>Play Next &amp;Queue</value></data>
   <data name="Menu_Playback_PlayNextQueueAcc" xml:space="preserve"><value>Play Next Queue</value></data>
   <data name="Menu_Playback_QueueSelected" xml:space="preserve"><value>&amp;Queue Selected to Play Next</value></data>

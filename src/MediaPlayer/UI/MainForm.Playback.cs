@@ -2923,6 +2923,9 @@ namespace MediaPlayer
 				case Keys.Control | Keys.Z:
 					_ = UndoPlaylistEditAsync();
 					break;
+				case Keys.Control | Keys.Y:
+					_ = RedoPlaylistEditAsync();
+					break;
 				case Keys.Q:
 					QueueSelectedToPlayNext();
 					break;

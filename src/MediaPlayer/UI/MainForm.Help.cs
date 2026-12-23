@@ -64,6 +64,7 @@ namespace MediaPlayer
 				new(grpPlaylist, "Enter", UiStrings.Get("Shortcut_PlaySelected")),
 				new(grpPlaylist, "Delete", UiStrings.Get("Shortcut_RemoveSelected")),
 				new(grpPlaylist, "Ctrl+Z", UiStrings.Get("Shortcut_UndoPlaylistEdit")),
+				new(grpPlaylist, "Ctrl+Y", UiStrings.Get("Shortcut_RedoPlaylistEdit")),
 				new(grpPlaylist, "Q", UiStrings.Get("Shortcut_PlayNextQueue")),
 				new(grpPlaylist, "Ctrl+Shift+Left", UiStrings.Get("Shortcut_MoveColLeft")),
 				new(grpPlaylist, "Ctrl+Shift+Right", UiStrings.Get("Shortcut_MoveColRight")),

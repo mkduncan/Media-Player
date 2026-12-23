@@ -37,7 +37,7 @@ namespace MediaPlayer
 	}
 
 	/// <summary>
-	/// Bounded LIFO stack of reversible playlist edits (removal and clear).
+	/// Bounded LIFO undo/redo stacks of reversible playlist edits (removal and clear).
 	/// </summary>
 	internal sealed class PlaylistUndoHistory
 	{
@@ -45,6 +45,7 @@ namespace MediaPlayer
 
 		private readonly int _maxEntries;
 		private readonly LinkedList<PlaylistUndoEntry> _entries = new();
+		private readonly LinkedList<PlaylistUndoEntry> _redoEntries = new();
 
 		public PlaylistUndoHistory(int maxEntries = DefaultMaxEntries)
 		{
@@ -52,30 +53,60 @@ namespace MediaPlayer
 		}
 
 		public bool CanUndo => _entries.Count > 0;
+		public bool CanRedo => _redoEntries.Count > 0;
 		public int Count => _entries.Count;
+		public int RedoCount => _redoEntries.Count;
 
 		public void Push(PlaylistUndoEntry? entry)
 		{
 			if (entry == null) return;
-			_entries.AddLast(entry);
-			while (_entries.Count > _maxEntries)
+			_redoEntries.Clear();
+			PushBounded(_entries, entry);
+		}
+
+		public void PushUndoFromRedo(PlaylistUndoEntry? entry)
+		{
+			if (entry == null) return;
+			PushBounded(_entries, entry);
+		}
+
+		public void PushRedo(PlaylistUndoEntry? entry)
+		{
+			if (entry == null) return;
+			PushBounded(_redoEntries, entry);
+		}
+
+		public bool TryPop(out PlaylistUndoEntry? entry) => TryPopLast(_entries, out entry);
+
+		public bool TryPopRedo(out PlaylistUndoEntry? entry) => TryPopLast(_redoEntries, out entry);
+
+		public void ClearRedo() => _redoEntries.Clear();
+
+		public void Clear()
+		{
+			_entries.Clear();
+			_redoEntries.Clear();
+		}
+
+		private void PushBounded(LinkedList<PlaylistUndoEntry> stack, PlaylistUndoEntry entry)
+		{
+			stack.AddLast(entry);
+			while (stack.Count > _maxEntries)
 			{
-				_entries.RemoveFirst();
+				stack.RemoveFirst();
 			}
 		}
 
-		public bool TryPop(out PlaylistUndoEntry? entry)
+		private static bool TryPopLast(LinkedList<PlaylistUndoEntry> stack, out PlaylistUndoEntry? entry)
 		{
-			if (_entries.Count == 0)
+			if (stack.Count == 0)
 			{
 				entry = null;
 				return false;
 			}
-			entry = _entries.Last!.Value;
-			_entries.RemoveLast();
+			entry = stack.Last!.Value;
+			stack.RemoveLast();
 			return true;
 		}
-
-		public void Clear() => _entries.Clear();
 	}
 }
