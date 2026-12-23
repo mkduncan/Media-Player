@@ -642,6 +642,12 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-22 | `d461bf0` | CodeQL (PR #114, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51179211543 | 1/1 | `0` open alerts |
 | 2026-12-22 | `57f9ca9` | CI (`main`, PR #114 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51183584734 | 3/3 | `735/735` passed (`0` skipped); `USER_VER=9 SETTINGS_VER=11`; `UNDO_PLAYLIST_UIA_OK=True`; `PLAY_NEXT_UIA_OK=True`; `ALL_UIA_CHECKS_PASSED=True`; `UPGRADE_COMPAT_ALL_PASSED=True`; `RESCAN_5000_PASS=True` (`767.0 ms` vs `4254.6 ms`, ratio `0.180`) |
 | 2026-12-22 | `57f9ca9` | CodeQL (`main`, PR #114 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51183584818 | 1/1 | `0` open alerts |
+| 2026-12-22 | `57f9ca9` | Mutation (`main`, PR #114 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51183950405 | 9/9 | All-files killed-only `93.89%` (`2,552/2,718`); DB killed-only `91.68%` (`1,411/1,539`: `PlaylistDatabase.cs` `87.79%`, `Bookmarks.cs` `92.38%`, `FaceSubjects.cs` `95.49%`, `Recovery.cs` `91.46%`) |
+| 2026-12-23 | `c930f14` | CI (PR #115, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51208450347 | 3/3 | `744/744` passed (`0` skipped); `ALL_UIA_CHECKS_PASSED=True`; `UPGRADED_DB_DAMAGE_OK=True MODES=7 BASELINES=v1.10.0,v1.13.0`; `UPGRADE_COMPAT_ALL_PASSED=True` |
+| 2026-12-23 | `c930f14` | CodeQL (PR #115, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51208450425 | 1/1 | `0` open alerts |
+| 2026-12-23 | `23ffe30` | CI (`main`, PR #115 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51215747113 | 3/3 | `744/744` passed (`0` skipped); `ALL_UIA_CHECKS_PASSED=True`; `UPGRADED_DB_DAMAGE_OK=True MODES=7 BASELINES=v1.10.0,v1.13.0`; `UPGRADE_COMPAT_ALL_PASSED=True`; `RESCAN_5000_PASS=True` (`992.3 ms` vs `5265.2 ms`, ratio `0.188`) |
+| 2026-12-23 | `23ffe30` | CodeQL (`main`, PR #115 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51215747129 | 1/1 | `0` open alerts |
+| 2026-12-23 | `bfe7ef7` | CI (PR #116, synced head) | https://github.com/mkduncan/Media-Player/actions/runs/51221405859 | 0/3 | Failed `744/745` (`0` skipped) on unrelated pre-existing `LibVlcPlayback_Deinterlace_CycleWithDKeyDuringPlayback_ReducesCombingAfterEverySwitch` (`PlaybackAndBookmarks180Tests.cs:440`, `Expected: 3, Actual: 2` on `Auto2`: `MeasureCurrentCombing` caps 3 live snapshots + combing analysis at 4,000 ms while each `SaveStillFrameAsync` allows 3,000 ms after LibVLC restart under coverage) |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -765,6 +771,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `feat/remember-track-preferences` | `31739cd` | #112 | Remember audio/subtitle tracks & delays per file (`playlist.db` `user_version = 9`, `MediaTrackPreferences`, fingerprint reattach, DDL compaction for page-1 `sqlite_master`, Codex P2 fixed & resolved, live LibVLC restart & move test); merged to `main` (`5ffbe5e`); remote branch deleted |
 | `feat/play-next-queue` | `5d68728` | #113 | Play Next FIFO queue (`Q`, context menu, `Playback > Play Next Queue` submenu, retry fallback, pruning on remove/clear/replace/undo, Codex P2s fixed & resolved, Session 4e `PLAY_NEXT_UIA_OK=True`, `45` shortcuts); merged to `main` (`aaac0df`); remote branch deleted |
 | `feat/export-bookmark-chapters` | `d461bf0` | #114 | Export bookmarks as embedded chapters into a copy via FFmpeg `-c copy` (`BookmarkChapterExporter`, `-map -0:d` for MP4/MKV re-exports, active-path duration guard, live MKV/MP4/`MP4->MKV` `ffprobe <= 1 ms` & SHA-256 unchanged tests, Codex P2s fixed & resolved); merged to `main` (`57f9ca9`); remote branch deleted |
+| `fix/upgraded-db-damage-recovery` | `c930f14` | #115 | Upgraded-DB damage matrix (`v1.10.0`/`v1.13.0`/fresh × 7 modes), WAL checksum validation & open-connection WAL snapshot, Codex P2s fixed & resolved, `UPGRADED_DB_DAMAGE_OK=True`; merged to `main` (`23ffe30`); remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 
