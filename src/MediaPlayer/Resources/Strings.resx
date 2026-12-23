@@ -484,6 +484,10 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Db_PlaylistQuarantined" xml:space="preserve"><value>Playlist database was corrupted and recreated ({0})</value></data>
   <data name="Db_PlaylistQuarantinedRecovered" xml:space="preserve"><value>Playlist database was corrupted and recreated ({0}); recovered {1} and {2}</value></data>
   <data name="Db_PlaylistQuarantinedRecoveredWithTracks" xml:space="preserve"><value>Playlist database was corrupted and recreated ({0}); recovered {1}, {2}, and {3}</value></data>
+  <data name="Db_PlaylistQuarantinedRecoveredWithPlaylist" xml:space="preserve"><value>Playlist database was corrupted and recreated ({0}); recovered {1}, {2}, and {3}</value></data>
+  <data name="Db_PlaylistQuarantinedRecoveredAll" xml:space="preserve"><value>Playlist database was corrupted and recreated ({0}); recovered {1}, {2}, {3}, and {4}</value></data>
+  <data name="Db_PlaylistEntrySingular" xml:space="preserve"><value>{0} playlist entry</value></data>
+  <data name="Db_PlaylistEntryPlural" xml:space="preserve"><value>{0} playlist entries</value></data>
   <data name="Db_BookmarkSingular" xml:space="preserve"><value>{0} bookmark</value></data>
   <data name="Db_BookmarkPlural" xml:space="preserve"><value>{0} bookmarks</value></data>
   <data name="Db_ResumePositionSingular" xml:space="preserve"><value>{0} resume position</value></data>

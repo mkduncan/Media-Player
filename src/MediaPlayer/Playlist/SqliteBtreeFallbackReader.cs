@@ -26,48 +26,47 @@ namespace MediaPlayer
 			string dbPath,
 			List<PlaylistDatabase.RecoveredBookmarkRow> bookmarks,
 			List<PlaylistDatabase.RecoveredPositionRow> positions) =>
-			TryScanRecoverableRows(dbPath, bookmarks, positions, new List<PlaylistDatabase.RecoveredTrackPreferenceRow>());
+			TryScanRecoverableRows(
+				dbPath,
+				bookmarks,
+				positions,
+				new List<PlaylistDatabase.RecoveredTrackPreferenceRow>(),
+				new List<PlaylistDatabase.RecoveredMediaFileRow>());
 
 		internal static void TryScanRecoverableRows(
 			string dbPath,
 			List<PlaylistDatabase.RecoveredBookmarkRow> bookmarks,
 			List<PlaylistDatabase.RecoveredPositionRow> positions,
-			List<PlaylistDatabase.RecoveredTrackPreferenceRow> trackPreferences)
+			List<PlaylistDatabase.RecoveredTrackPreferenceRow> trackPreferences) =>
+			TryScanRecoverableRows(
+				dbPath,
+				bookmarks,
+				positions,
+				trackPreferences,
+				new List<PlaylistDatabase.RecoveredMediaFileRow>());
+
+		internal static void TryScanRecoverableRows(
+			string dbPath,
+			List<PlaylistDatabase.RecoveredBookmarkRow> bookmarks,
+			List<PlaylistDatabase.RecoveredPositionRow> positions,
+			List<PlaylistDatabase.RecoveredTrackPreferenceRow> trackPreferences,
+			List<PlaylistDatabase.RecoveredMediaFileRow> mediaFiles)
 		{
 			try
 			{
-				var info = new FileInfo(dbPath);
-				if (!info.Exists || info.Length < 512)
+				if (!TryLoadDatabasePages(dbPath, out int pageSize, out var pages, out var freelistPages))
 				{
 					return;
 				}
-
-				var dbBytes = ReadAllBytesShared(dbPath);
-				int pageSize = ReadPageSize(dbBytes);
-				if (pageSize <= 0 || dbBytes.Length < pageSize)
-				{
-					return;
-				}
-
-				var pages = new Dictionary<uint, byte[]>();
-				uint completePageCount = (uint)(dbBytes.Length / pageSize);
-				for (uint p = 1; p <= completePageCount; p++)
-				{
-					int offset = checked((int)((p - 1) * pageSize));
-					var page = new byte[pageSize];
-					Buffer.BlockCopy(dbBytes, offset, page, 0, pageSize);
-					pages[p] = page;
-				}
-
-				OverlayCommittedWalPages(dbPath + "-wal", pageSize, pages);
 
 				var bmMap = new Dictionary<long, PlaylistDatabase.RecoveredBookmarkRow>();
 				var posMap = new Dictionary<string, PlaylistDatabase.RecoveredPositionRow>(StringComparer.OrdinalIgnoreCase);
 				var tpMap = new Dictionary<string, PlaylistDatabase.RecoveredTrackPreferenceRow>(StringComparer.OrdinalIgnoreCase);
+				var mfMap = new Dictionary<string, PlaylistDatabase.RecoveredMediaFileRow>(StringComparer.OrdinalIgnoreCase);
 
 				foreach (var pageNumber in pages.Keys.OrderBy(k => k))
 				{
-					if (pageNumber < 2)
+					if (pageNumber < 2 || freelistPages.Contains(pageNumber))
 					{
 						continue;
 					}
@@ -78,7 +77,7 @@ namespace MediaPlayer
 						continue;
 					}
 
-					ScanLeafPage(page, pageSize, pages, bmMap, posMap, tpMap);
+					ScanLeafPage(page, pageSize, pages, bmMap, posMap, tpMap, mfMap);
 				}
 
 				if (bookmarks.Count == 0 && bmMap.Count > 0)
@@ -93,10 +92,149 @@ namespace MediaPlayer
 				{
 					trackPreferences.AddRange(tpMap.Values);
 				}
+				if (mediaFiles.Count == 0 && mfMap.Count > 0)
+				{
+					mediaFiles.AddRange(mfMap.Values.OrderBy(m => m.RowId));
+				}
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OverflowException or ArgumentException)
 			{
 				Logger.Log(Logger.Level.Debug, $"SQLite B-tree fallback scan skipped: {ex.Message}");
+			}
+		}
+
+		internal static void TryScanMediaFiles(
+			string dbPath,
+			List<PlaylistDatabase.RecoveredMediaFileRow> mediaFiles)
+		{
+			try
+			{
+				if (!TryLoadDatabasePages(dbPath, out int pageSize, out var pages, out var freelistPages))
+				{
+					return;
+				}
+
+				var mfMap = new Dictionary<string, PlaylistDatabase.RecoveredMediaFileRow>(StringComparer.OrdinalIgnoreCase);
+				foreach (var pageNumber in pages.Keys.OrderBy(k => k))
+				{
+					if (pageNumber < 2 || freelistPages.Contains(pageNumber))
+					{
+						continue;
+					}
+
+					var page = pages[pageNumber];
+					if (page[0] != TableLeafPageType)
+					{
+						continue;
+					}
+
+					ScanLeafPageMediaFilesOnly(page, pageSize, pages, mfMap);
+				}
+
+				if (mfMap.Count == 0)
+				{
+					return;
+				}
+
+				var merged = new Dictionary<string, PlaylistDatabase.RecoveredMediaFileRow>(StringComparer.OrdinalIgnoreCase);
+				foreach (var existing in mediaFiles)
+				{
+					merged[existing.FilePath] = existing;
+				}
+				foreach (var kv in mfMap)
+				{
+					if (!merged.ContainsKey(kv.Key))
+					{
+						merged[kv.Key] = kv.Value;
+					}
+				}
+
+				mediaFiles.Clear();
+				mediaFiles.AddRange(merged.Values.OrderBy(m => m.RowId));
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OverflowException or ArgumentException)
+			{
+				Logger.Log(Logger.Level.Debug, $"SQLite B-tree media-file fallback scan skipped: {ex.Message}");
+			}
+		}
+
+		private static bool TryLoadDatabasePages(
+			string dbPath,
+			out int pageSize,
+			out Dictionary<uint, byte[]> pages,
+			out HashSet<uint> freelistPages)
+		{
+			pageSize = 0;
+			pages = new Dictionary<uint, byte[]>();
+			freelistPages = new HashSet<uint>();
+
+			var info = new FileInfo(dbPath);
+			if (!info.Exists || info.Length < 512)
+			{
+				return false;
+			}
+
+			var dbBytes = ReadAllBytesShared(dbPath);
+			pageSize = ReadPageSize(dbBytes);
+			if (pageSize <= 0 || dbBytes.Length < pageSize)
+			{
+				return false;
+			}
+
+			uint completePageCount = (uint)(dbBytes.Length / pageSize);
+			for (uint p = 1; p <= completePageCount; p++)
+			{
+				int offset = checked((int)((p - 1) * pageSize));
+				var page = new byte[pageSize];
+				Buffer.BlockCopy(dbBytes, offset, page, 0, pageSize);
+				pages[p] = page;
+			}
+
+			OverlayCommittedWalPages(dbPath + "-wal", pageSize, pages);
+			CollectFreelistPages(pages, pageSize, freelistPages);
+			return true;
+		}
+
+		private static void CollectFreelistPages(
+			Dictionary<uint, byte[]> pages,
+			int pageSize,
+			HashSet<uint> freelistPages)
+		{
+			if (!pages.TryGetValue(1, out var page1) || page1.Length < 40)
+			{
+				return;
+			}
+
+			uint trunkPage = BinaryPrimitives.ReadUInt32BigEndian(page1.AsSpan(32, 4));
+			int maxLeafEntries = (pageSize - 8) / 4;
+			int maxHops = pages.Count;
+			int hops = 0;
+
+			while (trunkPage != 0 && ++hops <= maxHops && freelistPages.Add(trunkPage))
+			{
+				if (!pages.TryGetValue(trunkPage, out var trunkBytes) || trunkBytes.Length < 8)
+				{
+					break;
+				}
+
+				uint nextTrunk = BinaryPrimitives.ReadUInt32BigEndian(trunkBytes.AsSpan(0, 4));
+				uint leafCountRaw = BinaryPrimitives.ReadUInt32BigEndian(trunkBytes.AsSpan(4, 4));
+				if (leafCountRaw > (uint)maxLeafEntries)
+				{
+					break;
+				}
+
+				int leafCount = (int)leafCountRaw;
+				for (int i = 0; i < leafCount; i++)
+				{
+					uint leafPage = BinaryPrimitives.ReadUInt32BigEndian(trunkBytes.AsSpan(8 + (i * 4), 4));
+					if (leafPage >= 2)
+					{
+						freelistPages.Add(leafPage);
+					}
+				}
+
+				trunkPage = nextTrunk;
 			}
 		}
 
@@ -248,7 +386,8 @@ namespace MediaPlayer
 			Dictionary<uint, byte[]> pages,
 			Dictionary<long, PlaylistDatabase.RecoveredBookmarkRow> bmMap,
 			Dictionary<string, PlaylistDatabase.RecoveredPositionRow> posMap,
-			Dictionary<string, PlaylistDatabase.RecoveredTrackPreferenceRow> tpMap)
+			Dictionary<string, PlaylistDatabase.RecoveredTrackPreferenceRow> tpMap,
+			Dictionary<string, PlaylistDatabase.RecoveredMediaFileRow> mfMap)
 		{
 			int cellCount = BinaryPrimitives.ReadUInt16BigEndian(page.AsSpan(3, 2));
 			int pointerArrayEnd = 8 + (cellCount * 2);
@@ -302,6 +441,64 @@ namespace MediaPlayer
 				else if (TryMatchTrackPreferenceRow(columns, out var tpRow) && tpRow != null && !tpMap.ContainsKey(tpRow.FilePath))
 				{
 					tpMap[tpRow.FilePath] = tpRow;
+				}
+				else if (TryMatchMediaFileRow(rowId, columns, out var mfRow) && mfRow != null && !mfMap.ContainsKey(mfRow.FilePath))
+				{
+					mfMap[mfRow.FilePath] = mfRow;
+				}
+			}
+		}
+
+		private static void ScanLeafPageMediaFilesOnly(
+			byte[] page,
+			int pageSize,
+			Dictionary<uint, byte[]> pages,
+			Dictionary<string, PlaylistDatabase.RecoveredMediaFileRow> mfMap)
+		{
+			int cellCount = BinaryPrimitives.ReadUInt16BigEndian(page.AsSpan(3, 2));
+			int pointerArrayEnd = 8 + (cellCount * 2);
+			if (cellCount <= 0 || pointerArrayEnd > pageSize)
+			{
+				return;
+			}
+
+			int maxLocal = pageSize - 35;
+			int minLocal = ((pageSize - 12) * 32 / 255) - 23;
+
+			for (int i = 0; i < cellCount; i++)
+			{
+				int cellOffset = BinaryPrimitives.ReadUInt16BigEndian(page.AsSpan(8 + (i * 2), 2));
+				if (cellOffset < pointerArrayEnd || cellOffset >= pageSize)
+				{
+					continue;
+				}
+
+				int pos = cellOffset;
+				if (!TryReadVarint(page, ref pos, out long payloadSizeLong) || payloadSizeLong <= 0 || payloadSizeLong > 1_048_576)
+				{
+					continue;
+				}
+				if (!TryReadVarint(page, ref pos, out long rowId))
+				{
+					continue;
+				}
+
+				int payloadSize = (int)payloadSizeLong;
+				var payload = ReadCellPayload(page, pos, payloadSize, pageSize, maxLocal, minLocal, pages);
+				if (payload == null)
+				{
+					continue;
+				}
+
+				var columns = ParseRecordColumns(payload);
+				if (columns == null)
+				{
+					continue;
+				}
+
+				if (TryMatchMediaFileRow(rowId, columns, out var mfRow) && mfRow != null && !mfMap.ContainsKey(mfRow.FilePath))
+				{
+					mfMap[mfRow.FilePath] = mfRow;
 				}
 			}
 		}
@@ -583,6 +780,83 @@ namespace MediaPlayer
 				updatedUtc,
 				fp);
 			return true;
+		}
+
+		private static bool TryMatchMediaFileRow(
+			long rowId,
+			List<object?> cols,
+			out PlaylistDatabase.RecoveredMediaFileRow? row)
+		{
+			row = null;
+			if (rowId <= 0 || cols.Count != 9)
+			{
+				return false;
+			}
+			if (cols[0] is not string filePath || string.IsNullOrWhiteSpace(filePath))
+			{
+				return false;
+			}
+			if (!TryReadNullableString(cols[1], out string filename) ||
+				!TryReadNullableString(cols[2], out string directory) ||
+				!TryReadNullableString(cols[4], out string lastPlayed) ||
+				!TryReadNullableString(cols[5], out string faceScanHash) ||
+				!TryReadNullableString(cols[6], out string faceSubjectsSummary) ||
+				!TryReadNullableString(cols[7], out string metadata))
+			{
+				return false;
+			}
+
+			long durationMs = 0L;
+			if (cols[3] != null)
+			{
+				if (cols[3] is not long durVal || durVal < 0)
+				{
+					return false;
+				}
+				durationMs = durVal;
+			}
+
+			if (cols[8] is not long inPlaylist || inPlaylist != 1L)
+			{
+				return false;
+			}
+
+			if (string.IsNullOrWhiteSpace(filename))
+			{
+				filename = Path.GetFileName(filePath);
+			}
+			if (string.IsNullOrWhiteSpace(directory))
+			{
+				directory = Path.GetDirectoryName(filePath) ?? string.Empty;
+			}
+
+			row = new PlaylistDatabase.RecoveredMediaFileRow(
+				rowId,
+				filePath,
+				filename,
+				directory,
+				durationMs,
+				lastPlayed,
+				faceScanHash,
+				faceSubjectsSummary,
+				metadata);
+			return true;
+		}
+
+		private static bool TryReadNullableString(object? value, out string result)
+		{
+			if (value == null)
+			{
+				result = string.Empty;
+				return true;
+			}
+			if (value is string s)
+			{
+				result = s;
+				return true;
+			}
+			result = string.Empty;
+			return false;
 		}
 
 		private static bool TryReadNullableInt(object? value, out int? result)

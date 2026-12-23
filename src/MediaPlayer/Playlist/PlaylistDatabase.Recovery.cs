@@ -27,6 +27,16 @@ namespace MediaPlayer
 			int SubtitleDelayMs,
 			string UpdatedUtc,
 			string ContentFingerprint);
+		internal sealed record RecoveredMediaFileRow(
+			long RowId,
+			string FilePath,
+			string Filename,
+			string Directory,
+			long DurationMs,
+			string LastPlayed,
+			string FaceScanHash,
+			string FaceSubjectsSummary,
+			string Metadata);
 
 		private void RecoverFromPostOpenCorruption(SqliteException ex)
 		{
@@ -34,10 +44,11 @@ namespace MediaPlayer
 			CloseConnection();
 			var (quarantinedDb, quarantinedWal) = QuarantineCorruptDatabaseFilesCore(_dbPath);
 			OpenAndInitializeSchema();
-			var (recoveredBookmarks, recoveredPositions, recoveredTrackPrefs) = RecoverAllFromQuarantinedCopy(quarantinedDb, quarantinedWal);
+			var (recoveredBookmarks, recoveredPositions, recoveredTrackPrefs, recoveredMediaFiles) = RecoverAllFromQuarantinedCopy(quarantinedDb, quarantinedWal);
 			LastRecoveryCountsForTests = (recoveredBookmarks, recoveredPositions);
 			LastRecoveredTrackPreferencesCountForTests = recoveredTrackPrefs;
-			var notice = BuildQuarantineNotice(_dbPath, recoveredBookmarks, recoveredPositions, recoveredTrackPrefs);
+			LastRecoveredMediaFilesCountForTests = recoveredMediaFiles;
+			var notice = BuildQuarantineNotice(_dbPath, recoveredBookmarks, recoveredPositions, recoveredTrackPrefs, recoveredMediaFiles);
 			StartupQuarantineNotice = notice;
 			DatabaseQuarantined?.Invoke(notice);
 		}
@@ -87,38 +98,53 @@ namespace MediaPlayer
 		}
 
 		internal static string BuildQuarantineNotice(string dbPath, int recoveredBookmarks, int recoveredPositions) =>
-			BuildQuarantineNotice(dbPath, recoveredBookmarks, recoveredPositions, 0);
+			BuildQuarantineNotice(dbPath, recoveredBookmarks, recoveredPositions, 0, 0);
 
-		internal static string BuildQuarantineNotice(string dbPath, int recoveredBookmarks, int recoveredPositions, int recoveredTrackPreferences)
+		internal static string BuildQuarantineNotice(string dbPath, int recoveredBookmarks, int recoveredPositions, int recoveredTrackPreferences) =>
+			BuildQuarantineNotice(dbPath, recoveredBookmarks, recoveredPositions, recoveredTrackPreferences, 0);
+
+		internal static string BuildQuarantineNotice(string dbPath, int recoveredBookmarks, int recoveredPositions, int recoveredTrackPreferences, int recoveredMediaFiles)
 		{
 			var fileName = Path.GetFileName(dbPath);
-			if (recoveredBookmarks <= 0 && recoveredPositions <= 0 && recoveredTrackPreferences <= 0)
+			if (recoveredBookmarks <= 0 && recoveredPositions <= 0 && recoveredTrackPreferences <= 0 && recoveredMediaFiles <= 0)
 			{
 				return UiStrings.Format("Db_PlaylistQuarantined", fileName);
 			}
 
 			var bmText = UiStrings.Format(recoveredBookmarks == 1 ? "Db_BookmarkSingular" : "Db_BookmarkPlural", recoveredBookmarks);
 			var posText = UiStrings.Format(recoveredPositions == 1 ? "Db_ResumePositionSingular" : "Db_ResumePositionPlural", recoveredPositions);
+			if (recoveredMediaFiles <= 0)
+			{
+				if (recoveredTrackPreferences <= 0)
+				{
+					return UiStrings.Format("Db_PlaylistQuarantinedRecovered", fileName, bmText, posText);
+				}
+
+				var tpOnlyText = UiStrings.Format(recoveredTrackPreferences == 1 ? "Db_TrackPreferenceSingular" : "Db_TrackPreferencePlural", recoveredTrackPreferences);
+				return UiStrings.Format("Db_PlaylistQuarantinedRecoveredWithTracks", fileName, bmText, posText, tpOnlyText);
+			}
+
+			var plText = UiStrings.Format(recoveredMediaFiles == 1 ? "Db_PlaylistEntrySingular" : "Db_PlaylistEntryPlural", recoveredMediaFiles);
 			if (recoveredTrackPreferences <= 0)
 			{
-				return UiStrings.Format("Db_PlaylistQuarantinedRecovered", fileName, bmText, posText);
+				return UiStrings.Format("Db_PlaylistQuarantinedRecoveredWithPlaylist", fileName, plText, bmText, posText);
 			}
 
 			var tpText = UiStrings.Format(recoveredTrackPreferences == 1 ? "Db_TrackPreferenceSingular" : "Db_TrackPreferencePlural", recoveredTrackPreferences);
-			return UiStrings.Format("Db_PlaylistQuarantinedRecoveredWithTracks", fileName, bmText, posText, tpText);
+			return UiStrings.Format("Db_PlaylistQuarantinedRecoveredAll", fileName, plText, bmText, posText, tpText);
 		}
 
 		internal (int Bookmarks, int ResumePositions) RecoverBookmarksAndPositionsFromQuarantinedCopy(string? quarantinedDbPath, string? quarantinedWalPath)
 		{
-			var (bm, pos, _) = RecoverAllFromQuarantinedCopy(quarantinedDbPath, quarantinedWalPath);
+			var (bm, pos, _, _) = RecoverAllFromQuarantinedCopy(quarantinedDbPath, quarantinedWalPath);
 			return (bm, pos);
 		}
 
-		internal (int Bookmarks, int ResumePositions, int TrackPreferences) RecoverAllFromQuarantinedCopy(string? quarantinedDbPath, string? quarantinedWalPath)
+		internal (int Bookmarks, int ResumePositions, int TrackPreferences, int MediaFiles) RecoverAllFromQuarantinedCopy(string? quarantinedDbPath, string? quarantinedWalPath)
 		{
 			if (_connection == null || string.IsNullOrWhiteSpace(quarantinedDbPath) || !File.Exists(quarantinedDbPath))
 			{
-				return (0, 0, 0);
+				return (0, 0, 0, 0);
 			}
 
 			var tempDir = Path.Combine(Path.GetTempPath(), $"mp-dbrec-{Guid.NewGuid():N}");
@@ -131,60 +157,112 @@ namespace MediaPlayer
 				var bookmarks = new List<RecoveredBookmarkRow>();
 				var positions = new List<RecoveredPositionRow>();
 				var trackPreferences = new List<RecoveredTrackPreferenceRow>();
+				var mediaFiles = new List<RecoveredMediaFileRow>();
+
+				bool AnyRecovered() => bookmarks.Count > 0 || positions.Count > 0 || trackPreferences.Count > 0 || mediaFiles.Count > 0;
 
 				bool anySchemaReadable = false;
+				bool mediaFilesSqlFailed = false;
+				bool mediaFilesFailedWithWal = hasWal;
+
 				// Attempt 1: temp copy including companion -wal (if present).
 				CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: hasWal);
-				anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences);
+				anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles, out bool mfFailed1);
+				mediaFilesSqlFailed |= mfFailed1;
 
 				// Attempt 2: retry without -wal in case the companion WAL itself was corrupt.
-				if (hasWal && bookmarks.Count == 0 && positions.Count == 0 && trackPreferences.Count == 0)
+				if (hasWal && !AnyRecovered())
 				{
 					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: false);
-					anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences);
+					anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles, out bool mfFailed2);
+					mediaFilesSqlFailed = mfFailed2;
+					mediaFilesFailedWithWal = false;
 				}
 
 				// Attempt 3: if only the 16-byte SQLite magic header on the temp copy is damaged, repair it and retry
 				// (with companion -wal first so uncheckpointed rows survive, then without -wal as fallback).
-				if (bookmarks.Count == 0 && positions.Count == 0 && trackPreferences.Count == 0)
+				if (!AnyRecovered())
 				{
 					if (hasWal)
 					{
 						CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: true);
 						if (TryRepairSqliteHeaderMagic(tempDbPath))
 						{
-							anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences);
+							anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles, out bool mfFailed3w);
+							mediaFilesSqlFailed = mfFailed3w;
+							mediaFilesFailedWithWal = true;
 						}
 					}
 
-					if (bookmarks.Count == 0 && positions.Count == 0 && trackPreferences.Count == 0)
+					if (!AnyRecovered())
 					{
 						CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: false);
 						if (TryRepairSqliteHeaderMagic(tempDbPath))
 						{
-							anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences);
+							anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles, out bool mfFailed3);
+							mediaFilesSqlFailed = mfFailed3;
+							mediaFilesFailedWithWal = false;
 						}
 					}
 				}
 
 				// Attempt 4: when sqlite_master itself is unreadable (e.g. a 2-page sqlite_master leaf page
 				// on an upgraded DB was truncated or damaged), fall back to the page-level B-tree leaf scanner.
-				if (!anySchemaReadable && bookmarks.Count == 0 && positions.Count == 0 && trackPreferences.Count == 0)
+				// Also run the B-tree leaf scan specifically for MediaFiles when a SQL read of MediaFiles failed
+				// so intact leaf pages (including ones stranded between two damaged pages) are recovered in rowid order.
+				if (!anySchemaReadable && !AnyRecovered())
 				{
 					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: hasWal);
-					SqliteBtreeFallbackReader.TryScanRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences);
+					SqliteBtreeFallbackReader.TryScanRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles);
+				}
+				else if (mediaFilesSqlFailed)
+				{
+					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: mediaFilesFailedWithWal);
+					SqliteBtreeFallbackReader.TryScanMediaFiles(tempDbPath, mediaFiles);
 				}
 
-				if (bookmarks.Count == 0 && positions.Count == 0 && trackPreferences.Count == 0)
+				if (!AnyRecovered())
 				{
-					return (0, 0, 0);
+					return (0, 0, 0, 0);
 				}
 
 				int insertedBookmarks = 0;
 				int insertedPositions = 0;
 				int insertedTrackPreferences = 0;
+				int insertedMediaFiles = 0;
 				using (var txn = _connection.BeginTransaction())
 				{
+					if (mediaFiles.Count > 0)
+					{
+						using var insMf = new SqliteCommand(@"
+							INSERT OR IGNORE INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata, InPlaylist)
+							VALUES (@FilePath, @Filename, @Directory, @DurationMs, @LastPlayed, @FaceScanHash, @FaceSubjectsSummary, @Metadata, 1);",
+							_connection, txn);
+						var pPath = insMf.Parameters.Add("@FilePath", SqliteType.Text);
+						var pFilename = insMf.Parameters.Add("@Filename", SqliteType.Text);
+						var pDir = insMf.Parameters.Add("@Directory", SqliteType.Text);
+						var pDur = insMf.Parameters.Add("@DurationMs", SqliteType.Integer);
+						var pLastPlayed = insMf.Parameters.Add("@LastPlayed", SqliteType.Text);
+						var pHash = insMf.Parameters.Add("@FaceScanHash", SqliteType.Text);
+						var pSubj = insMf.Parameters.Add("@FaceSubjectsSummary", SqliteType.Text);
+						var pMeta = insMf.Parameters.Add("@Metadata", SqliteType.Text);
+						foreach (var mf in mediaFiles)
+						{
+							pPath.Value = mf.FilePath;
+							pFilename.Value = mf.Filename;
+							pDir.Value = mf.Directory;
+							pDur.Value = mf.DurationMs;
+							pLastPlayed.Value = mf.LastPlayed;
+							pHash.Value = mf.FaceScanHash;
+							pSubj.Value = mf.FaceSubjectsSummary;
+							pMeta.Value = mf.Metadata;
+							if (insMf.ExecuteNonQuery() > 0)
+							{
+								insertedMediaFiles++;
+							}
+						}
+					}
+
 					if (bookmarks.Count > 0)
 					{
 						using var insBmWithId = new SqliteCommand(
@@ -320,7 +398,18 @@ namespace MediaPlayer
 					txn.Commit();
 				}
 
-				if (insertedTrackPreferences > 0)
+				if (insertedMediaFiles > 0)
+				{
+					if (insertedTrackPreferences > 0)
+					{
+						Logger.Log(Logger.Level.Info, $"Recovered {insertedMediaFiles} playlist entry(ies), {insertedBookmarks} bookmark(s), {insertedPositions} resume position(s), and {insertedTrackPreferences} track preference(s) from quarantined database copy.");
+					}
+					else
+					{
+						Logger.Log(Logger.Level.Info, $"Recovered {insertedMediaFiles} playlist entry(ies), {insertedBookmarks} bookmark(s), and {insertedPositions} resume position(s) from quarantined database copy.");
+					}
+				}
+				else if (insertedTrackPreferences > 0)
 				{
 					Logger.Log(Logger.Level.Info, $"Recovered {insertedBookmarks} bookmark(s), {insertedPositions} resume position(s), and {insertedTrackPreferences} track preference(s) from quarantined database copy.");
 				}
@@ -328,12 +417,12 @@ namespace MediaPlayer
 				{
 					Logger.Log(Logger.Level.Info, $"Recovered {insertedBookmarks} bookmark(s) and {insertedPositions} resume position(s) from quarantined database copy.");
 				}
-				return (insertedBookmarks, insertedPositions, insertedTrackPreferences);
+				return (insertedBookmarks, insertedPositions, insertedTrackPreferences, insertedMediaFiles);
 			}
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Warning, $"Bookmark and resume position recovery skipped: {ex.Message}");
-				return (0, 0, 0);
+				return (0, 0, 0, 0);
 			}
 			finally
 			{
@@ -416,7 +505,9 @@ namespace MediaPlayer
 			string tempDbPath,
 			List<RecoveredBookmarkRow> bookmarks,
 			List<RecoveredPositionRow> positions,
-			List<RecoveredTrackPreferenceRow> trackPreferences)
+			List<RecoveredTrackPreferenceRow> trackPreferences,
+			List<RecoveredMediaFileRow> mediaFiles,
+			out bool mediaFilesSqlFailed)
 		{
 			var csb = new SqliteConnectionStringBuilder($"Data Source={tempDbPath}")
 			{
@@ -425,6 +516,7 @@ namespace MediaPlayer
 			};
 
 			bool anySchemaReadable = false;
+			mediaFilesSqlFailed = false;
 			try
 			{
 				using var conn = new SqliteConnection(csb.ConnectionString);
@@ -432,6 +524,35 @@ namespace MediaPlayer
 				using (var busyCmd = new SqliteCommand("PRAGMA busy_timeout = 1000;", conn))
 				{
 					busyCmd.ExecuteNonQuery();
+				}
+
+				if (mediaFiles.Count == 0)
+				{
+					var mfCols = GetExistingColumns(conn, "MediaFiles");
+					anySchemaReadable |= mfCols.Count > 0;
+					if (mfCols.Contains("FilePath"))
+					{
+						var mfMap = new Dictionary<string, RecoveredMediaFileRow>(StringComparer.OrdinalIgnoreCase);
+						string fnExpr = mfCols.Contains("Filename") ? "Filename" : "''";
+						string dirExpr = mfCols.Contains("Directory") ? "Directory" : "''";
+						string durExpr = mfCols.Contains("DurationMs") ? "DurationMs" : "0";
+						string lpExpr = mfCols.Contains("LastPlayed") ? "LastPlayed" : "''";
+						string hashExpr = mfCols.Contains("FaceScanHash") ? "FaceScanHash" : "''";
+						string subjExpr = mfCols.Contains("FaceSubjectsSummary") ? "FaceSubjectsSummary" : "''";
+						string metaExpr = mfCols.Contains("Metadata") ? "Metadata" : "''";
+						string inPlExpr = mfCols.Contains("InPlaylist") ? "InPlaylist" : "1";
+						string selectSql =
+							$"SELECT rowid, FilePath, {fnExpr}, {dirExpr}, {durExpr}, {lpExpr}, {hashExpr}, {subjExpr}, {metaExpr}, {inPlExpr} FROM MediaFiles";
+
+						bool forwardFailed = !ReadMediaFilesScan(conn, $"{selectSql} ORDER BY rowid ASC;", mfMap);
+						if (forwardFailed)
+						{
+							mediaFilesSqlFailed = true;
+							_ = ReadMediaFilesScan(conn, $"{selectSql} ORDER BY rowid DESC;", mfMap);
+						}
+
+						mediaFiles.AddRange(mfMap.Values.OrderBy(m => m.RowId));
+					}
 				}
 
 				if (bookmarks.Count == 0)
@@ -646,6 +767,86 @@ namespace MediaPlayer
 
 			value = 0;
 			return false;
+		}
+
+		private static bool TryReadSafeInt64(SqliteDataReader reader, int ordinal, out long value)
+		{
+			if (reader.IsDBNull(ordinal))
+			{
+				value = 0L;
+				return true;
+			}
+
+			if (reader.GetValue(ordinal) is long l)
+			{
+				value = l;
+				return true;
+			}
+
+			value = 0L;
+			return false;
+		}
+
+		private static bool ReadMediaFilesScan(SqliteConnection conn, string sql, Dictionary<string, RecoveredMediaFileRow> target)
+		{
+			try
+			{
+				using var cmd = new SqliteCommand(sql, conn);
+				using var reader = cmd.ExecuteReader();
+				while (reader.Read())
+				{
+					if (!TryReadSafeInt64(reader, 0, out long rowId) ||
+						!TryReadSafeString(reader, 1, out var filePath) ||
+						string.IsNullOrWhiteSpace(filePath) ||
+						target.ContainsKey(filePath))
+					{
+						continue;
+					}
+
+					if (!TryReadSafeString(reader, 2, out var filename) ||
+						!TryReadSafeString(reader, 3, out var directory) ||
+						!TryReadSafeInt64(reader, 4, out long durationMs) ||
+						!TryReadSafeString(reader, 5, out var lastPlayed) ||
+						!TryReadSafeString(reader, 6, out var faceScanHash) ||
+						!TryReadSafeString(reader, 7, out var faceSubjectsSummary) ||
+						!TryReadSafeString(reader, 8, out var metadata) ||
+						!TryReadSafeInt32(reader, 9, out int inPlaylist))
+					{
+						continue;
+					}
+
+					if (inPlaylist == 0)
+					{
+						continue;
+					}
+
+					if (string.IsNullOrWhiteSpace(filename))
+					{
+						filename = Path.GetFileName(filePath);
+					}
+					if (string.IsNullOrWhiteSpace(directory))
+					{
+						directory = Path.GetDirectoryName(filePath) ?? string.Empty;
+					}
+
+					target[filePath] = new RecoveredMediaFileRow(
+						rowId,
+						filePath,
+						filename,
+						directory,
+						Math.Max(0L, durationMs),
+						lastPlayed,
+						faceScanHash,
+						faceSubjectsSummary,
+						metadata);
+				}
+
+				return true;
+			}
+			catch (SqliteException)
+			{
+				return false;
+			}
 		}
 
 		private static bool ReadTrackPreferenceScan(SqliteConnection conn, string sql, Dictionary<string, RecoveredTrackPreferenceRow> target)

@@ -22,6 +22,8 @@ param(
 
     [switch]$Session4fOnly,
 
+    [switch]$Session4iOnly,
+
     [string]$LogFile = ''
 )
 
@@ -51,6 +53,9 @@ if ($PSVersionTable.PSEdition -ne 'Desktop') {
     }
     if ($Session4fOnly) {
         $fwdArgs += '-Session4fOnly'
+    }
+    if ($Session4iOnly) {
+        $fwdArgs += '-Session4iOnly'
     }
     if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
         $fwdArgs += @('-LogFile', $LogFile)
@@ -762,7 +767,7 @@ if (-not (Test-Path $resolvedExe)) {
     throw "Executable not found: $ExePath"
 }
 if (-not $PseudoLocaleOnly) {
-    if (-not $Session4dOnly -and -not $Session4fOnly -and -not (Test-Path $PortraitSourcePath)) {
+    if (-not $Session4dOnly -and -not $Session4fOnly -and -not $Session4iOnly -and -not (Test-Path $PortraitSourcePath)) {
         throw "Portrait source image not found: $PortraitSourcePath"
     }
 
@@ -2436,7 +2441,7 @@ try {
         Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
         return
     }
-    if (-not $Session4dOnly -and -not $Session4fOnly) {
+    if (-not $Session4dOnly -and -not $Session4fOnly -and -not $Session4iOnly) {
         Write-UiaLog "Generating 4s H.264 synthetic sample video from $PortraitSourcePath..."
         & $ffmpegCmd.Source -y -hide_banner -loglevel error -loop 1 -i $PortraitSourcePath -vf $CropFilter -t 4 -r 10 -c:v libx264 -pix_fmt yuv420p $sampleVideo
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path $sampleVideo)) {
@@ -2444,7 +2449,7 @@ try {
         }
     }
 
-    if (-not $Session4fOnly) {
+    if (-not $Session4fOnly -and -not $Session4iOnly) {
         Write-UiaLog "Generating 24s three-chapter MKV clip..."
         $metaText = ";FFMETADATA1`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=0`nEND=8000`ntitle=Intro`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=8000`nEND=16000`ntitle=Middle`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=16000`nEND=24000`ntitle=Finale`n"
         [System.IO.File]::WriteAllText($chapterMeta, $metaText, (New-Object System.Text.UTF8Encoding($false)))
@@ -2454,8 +2459,8 @@ try {
         }
     }
 
-    if ($Session4fOnly) {
-        Write-UiaLog "Skipping Sessions 1-4e for Session4fOnly..."
+    if ($Session4fOnly -or $Session4iOnly) {
+        Write-UiaLog "Skipping Sessions 1-4e for standalone session..."
     }
     elseif ($Session4dOnly) {
         Write-UiaLog "Initializing fresh schema playlist.db for Session4dOnly..."
@@ -4603,7 +4608,7 @@ print(json.dumps({
 
     } # end if (-not $Session4dOnly)
 
-    if (-not $Session4fOnly) {
+    if (-not $Session4fOnly -and -not $Session4iOnly) {
     # ================================================================
     # Session 4d: Playlist Undo (Ctrl+Z) — remove 500 of 1,000 entries and restore exact order, selection & bookmarks
     # ================================================================
@@ -5367,6 +5372,7 @@ finally:
     Write-UiaLog "PLAY_NEXT_UIA_OK=True QUEUED=2 ORDER_UNCHANGED=True FILTER_UNCHANGED=True"
     } # end if (-not $Session4fOnly)
 
+    if (-not $Session4iOnly) {
     # ================================================================
     # Session 4f: Packaged-exe checks for remembered tracks/delays,
     # 200-char bookmark scrolling (real mouse & keyboard), and chapter export
@@ -5821,6 +5827,242 @@ finally:
 
     if ($Session4fOnly) {
         Write-UiaLog "SESSION4F_ONLY_PASS=True"
+        return
+    }
+    } # end if (-not $Session4iOnly)
+
+    # ================================================================
+    # Session 4i: Damaged playlist.db recovers playlist entries in exact
+    # non-alphabetical order with the recovered count in the notice
+    # ================================================================
+    Write-UiaLog "Starting Session 4i (Damaged playlist.db file-list recovery)..."
+    $s4iMediaDir = Join-Path $workRoot 's_115_rec_media'
+    $s4iSeedProfile = Join-Path $workRoot 's_115_rec_seed'
+    $s4iHdrProfile = Join-Path $workRoot 's_115_rec_hdr'
+    $s4iLeafProfile = Join-Path $workRoot 's_115_rec_leaf'
+    New-Item -ItemType Directory -Force -Path $s4iMediaDir, $s4iSeedProfile, $s4iHdrProfile, $s4iLeafProfile | Out-Null
+
+    $s4iBaseClip = Join-Path $s4iMediaDir '_template.mp4'
+    & $ffmpegCmd.Source -y -hide_banner -loglevel error -f lavfi -i 'testsrc=size=128x96:rate=5:duration=2' -c:v libx264 -preset ultrafast -pix_fmt yuv420p $s4iBaseClip
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $s4iBaseClip)) {
+        throw "[S4i] Failed to generate synthetic template clip via ffmpeg."
+    }
+
+    $s4iOrderedNames = New-Object System.Collections.Generic.List[string]
+    $s4iOrderedPaths = New-Object System.Collections.Generic.List[string]
+    for ($k = 0; $k -lt 120; $k++) {
+        $perm = (($k * 37) + 13) % 120
+        $fn = 'clip_{0:D3}_seq_{1:D3}.mp4' -f $perm, $k
+        $fp = Join-Path $s4iMediaDir $fn
+        Copy-Item -LiteralPath $s4iBaseClip -Destination $fp -Force
+        $s4iOrderedNames.Add($fn)
+        $s4iOrderedPaths.Add($fp)
+    }
+    Remove-Item -LiteralPath $s4iBaseClip -Force -ErrorAction SilentlyContinue
+
+    $s4iNeutralSettings = '{"SettingsVersion":"11","PlayOnAdd":false,"ResumePlayback":false}'
+    $utf8NoBom4i = New-Object System.Text.UTF8Encoding($false)
+    foreach ($prof in @($s4iSeedProfile, $s4iHdrProfile, $s4iLeafProfile)) {
+        [System.IO.File]::WriteAllText((Join-Path $prof 'settings.json'), $s4iNeutralSettings, $utf8NoBom4i)
+    }
+
+    # Launch once on clean seed profile to create genuine current-schema playlist.db.
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4iSeedProfile, 'Process')
+    $pS4iSeed = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($pS4iSeed)
+    $hwndS4iSeed = Wait-UntilReady -Proc $pS4iSeed -ProfileDir $s4iSeedProfile -TimeoutSeconds 60
+    Close-Cleanly -Proc $pS4iSeed -Hwnd $hwndS4iSeed
+
+    $s4iSeedDb = Join-Path $s4iSeedProfile 'playlist.db'
+    $s4iManifestPath = Join-Path $workRoot 's4i_manifest.json'
+    [System.IO.File]::WriteAllText($s4iManifestPath, ($s4iOrderedPaths | ConvertTo-Json -Compress), $utf8NoBom4i)
+
+    $s4iPy = @'
+import json, os, sqlite3, sys
+action = sys.argv[1]
+db_path = sys.argv[2]
+manifest_path = sys.argv[3]
+paths = json.load(open(manifest_path, 'r', encoding='utf-8'))
+
+def checkpoint(p):
+    con = sqlite3.connect(p)
+    try:
+        con.execute('PRAGMA wal_checkpoint(TRUNCATE);')
+    finally:
+        con.close()
+
+if action == 'seed':
+    con = sqlite3.connect(db_path)
+    try:
+        con.execute('PRAGMA journal_mode=WAL;')
+        for i, fp in enumerate(paths):
+            fn = os.path.basename(fp)
+            d = os.path.dirname(fp)
+            meta = json.dumps({'idx': str(i), 'pad': 'M' * 200})
+            con.execute(
+                'INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata, InPlaylist) VALUES (?,?,?,?,?,?,?,?,1);',
+                (fp, fn, d, 2000, '2026-12-23T01:00:00.0000000Z', '', '', meta))
+        con.execute('INSERT INTO Bookmarks (Id, FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (1, ?, "First Bm", 500, "2026-12-23T01:00:00.0000000Z", "");', (paths[0],))
+        con.execute('INSERT INTO Bookmarks (Id, FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (2, ?, "Second Bm", 1500, "2026-12-23T01:01:00.0000000Z", "");', (paths[0],))
+        con.execute('INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint) VALUES (?, 1200, 2000, "2026-12-23T01:02:00.0000000Z", "");', (paths[0],))
+        con.commit()
+    finally:
+        con.close()
+    checkpoint(db_path)
+    print('SEED_OK')
+elif action == 'corrupt_header':
+    with open(db_path, 'r+b') as f:
+        f.seek(0)
+        f.write(b'CORRUPT_HEADER!!')
+    print('HDR_CORRUPTED')
+elif action == 'corrupt_mid_leaf':
+    con = sqlite3.connect(db_path)
+    try:
+        ps = int(con.execute('PRAGMA page_size;').fetchone()[0])
+        roots = {int(r[0]) for r in con.execute('SELECT rootpage FROM sqlite_master WHERE rootpage IS NOT NULL;').fetchall()}
+    finally:
+        con.close()
+    checkpoint(db_path)
+    raw = open(db_path, 'rb').read()
+    page_count = len(raw) // ps
+    target_marker = os.path.basename(paths[60]).encode('ascii')
+    matched_page = -1
+    for p in range(2, page_count + 1):
+        if p in roots:
+            continue
+        start = (p - 1) * ps
+        if raw[start] != 0x0D:
+            continue
+        if target_marker in raw[start:start + ps]:
+            matched_page = p
+            break
+    if matched_page <= 1:
+        raise RuntimeError(f'Could not find leaf page containing {target_marker!r}')
+    wiped = raw[(matched_page - 1) * ps : matched_page * ps]
+    surviving = [os.path.basename(fp) for fp in paths if os.path.basename(fp).encode('ascii') not in wiped]
+    with open(db_path, 'r+b') as f:
+        f.seek((matched_page - 1) * ps)
+        f.write(b'\xff' * ps)
+    print(json.dumps({'wiped_page': matched_page, 'surviving': surviving}))
+elif action == 'read_state':
+    con = sqlite3.connect(db_path)
+    try:
+        files = [r[0] for r in con.execute('SELECT Filename FROM MediaFiles WHERE InPlaylist = 1 ORDER BY rowid ASC;').fetchall()]
+        bms = int(con.execute('SELECT COUNT(*) FROM Bookmarks;').fetchone()[0])
+        pos = int(con.execute('SELECT COUNT(*) FROM PlaybackPositions;').fetchone()[0])
+    finally:
+        con.close()
+    print(json.dumps({'files': files, 'bookmarks': bms, 'positions': pos}))
+'@
+    $s4iSeedOut = ($s4iPy | & $pythonCmd.Source - seed $s4iSeedDb $s4iManifestPath)
+    if ($LASTEXITCODE -ne 0) { throw "[S4i] Failed to seed playlist.db (exit=$LASTEXITCODE)." }
+
+    $getS4iPlaylistItems = {
+        param($PlEl)
+        $cond = New-Object System.Windows.Automation.OrCondition(
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)),
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))
+        $raw = $PlEl.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)
+        $list = New-Object System.Collections.Generic.List[string]
+        for ($idx = 0; $idx -lt $raw.Count; $idx++) {
+            $list.Add([string]$raw.Item($idx).Current.Name)
+        }
+        return ,$list
+    }
+
+    # Sub-case A: Header damage -> all 120 entries in exact non-alphabetical order + counts in notice.
+    $s4iHdrDb = Join-Path $s4iHdrProfile 'playlist.db'
+    Copy-Item -LiteralPath $s4iSeedDb -Destination $s4iHdrDb -Force
+    $null = ($s4iPy | & $pythonCmd.Source - corrupt_header $s4iHdrDb $s4iManifestPath)
+    if ($LASTEXITCODE -ne 0) { throw "[S4i-A] Failed to corrupt header." }
+
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4iHdrProfile, 'Process')
+    $pS4iA = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($pS4iA)
+    $hwndS4iA = Wait-UntilReady -Proc $pS4iA -ProfileDir $s4iHdrProfile -TimeoutSeconds 60
+    $mainS4iA = Get-MainAutomationElement -Hwnd $hwndS4iA -ProcessId $pS4iA.Id
+
+    if ((Get-ChildItem -LiteralPath $s4iHdrProfile -Filter 'playlist.db*.corrupt.*' -ErrorAction SilentlyContinue).Count -eq 0) {
+        throw "[S4i-A] Expected quarantined playlist.db.corrupt.* copy."
+    }
+    [void](Wait-StatusBarContains -MainEl $mainS4iA -Substring '120 playlist entries' -TimeoutMs 10000 -Context 'S4i-A playlist count')
+    [void](Wait-StatusBarContains -MainEl $mainS4iA -Substring '2 bookmarks' -TimeoutMs 5000 -Context 'S4i-A bookmark count')
+    [void](Wait-StatusBarContains -MainEl $mainS4iA -Substring '1 resume position' -TimeoutMs 5000 -Context 'S4i-A position count')
+
+    $plCond4i = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Playlist')
+    $plElA = $mainS4iA.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond4i)
+    if (-not $plElA) { throw "[S4i-A] Could not find 'Playlist' element." }
+    $itemsA = $null
+    $dlA = [DateTime]::UtcNow.AddSeconds(15)
+    while ([DateTime]::UtcNow -lt $dlA) {
+        $itemsA = & $getS4iPlaylistItems $plElA
+        if ($itemsA.Count -eq 120) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $itemsA -or $itemsA.Count -ne 120) {
+        throw "[S4i-A] Expected 120 UIA playlist items, got $(if ($itemsA) { $itemsA.Count } else { 0 })."
+    }
+    for ($i = 0; $i -lt 120; $i++) {
+        if ($itemsA[$i] -ne $s4iOrderedNames[$i]) {
+            throw "[S4i-A] UIA order mismatch at index ${i}: expected '$($s4iOrderedNames[$i])', got '$($itemsA[$i])'."
+        }
+    }
+    Close-Cleanly -Proc $pS4iA -Hwnd $hwndS4iA
+
+    $stateA = (($s4iPy | & $pythonCmd.Source - read_state $s4iHdrDb $s4iManifestPath) | ConvertFrom-Json)
+    if ($LASTEXITCODE -ne 0 -or $stateA.files.Count -ne 120 -or $stateA.bookmarks -ne 2 -or $stateA.positions -ne 1) {
+        throw "[S4i-A] SQLite state mismatch after header recovery."
+    }
+
+    # Sub-case B: Single middle leaf page damaged -> exact surviving subset in exact order + count in notice.
+    $s4iLeafDb = Join-Path $s4iLeafProfile 'playlist.db'
+    Copy-Item -LiteralPath $s4iSeedDb -Destination $s4iLeafDb -Force
+    $leafInfo = (($s4iPy | & $pythonCmd.Source - corrupt_mid_leaf $s4iLeafDb $s4iManifestPath) | ConvertFrom-Json)
+    if ($LASTEXITCODE -ne 0) { throw "[S4i-B] Failed to corrupt middle leaf page." }
+    $expectedB = @($leafInfo.surviving)
+    $expectedBCount = $expectedB.Count
+    if ($expectedBCount -lt 50 -or $expectedBCount -ge 120) {
+        throw "[S4i-B] Expected partial surviving count in [50, 119], got $expectedBCount."
+    }
+
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4iLeafProfile, 'Process')
+    $pS4iB = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($pS4iB)
+    $hwndS4iB = Wait-UntilReady -Proc $pS4iB -ProfileDir $s4iLeafProfile -TimeoutSeconds 60
+    $mainS4iB = Get-MainAutomationElement -Hwnd $hwndS4iB -ProcessId $pS4iB.Id
+
+    if ((Get-ChildItem -LiteralPath $s4iLeafProfile -Filter 'playlist.db*.corrupt.*' -ErrorAction SilentlyContinue).Count -eq 0) {
+        throw "[S4i-B] Expected quarantined playlist.db.corrupt.* copy."
+    }
+    [void](Wait-StatusBarContains -MainEl $mainS4iB -Substring "$expectedBCount playlist entries" -TimeoutMs 10000 -Context 'S4i-B playlist count')
+
+    $plElB = $mainS4iB.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond4i)
+    if (-not $plElB) { throw "[S4i-B] Could not find 'Playlist' element." }
+    $itemsB = $null
+    $dlB = [DateTime]::UtcNow.AddSeconds(15)
+    while ([DateTime]::UtcNow -lt $dlB) {
+        $itemsB = & $getS4iPlaylistItems $plElB
+        if ($itemsB.Count -eq $expectedBCount) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $itemsB -or $itemsB.Count -ne $expectedBCount) {
+        throw "[S4i-B] Expected $expectedBCount UIA playlist items, got $(if ($itemsB) { $itemsB.Count } else { 0 })."
+    }
+    for ($i = 0; $i -lt $expectedBCount; $i++) {
+        if ($itemsB[$i] -ne $expectedB[$i]) {
+            throw "[S4i-B] UIA order mismatch at index ${i}: expected '$($expectedB[$i])', got '$($itemsB[$i])'."
+        }
+    }
+    Close-Cleanly -Proc $pS4iB -Hwnd $hwndS4iB
+
+    $stateB = (($s4iPy | & $pythonCmd.Source - read_state $s4iLeafDb $s4iManifestPath) | ConvertFrom-Json)
+    if ($LASTEXITCODE -ne 0 -or $stateB.files.Count -ne $expectedBCount -or $stateB.bookmarks -ne 2 -or $stateB.positions -ne 1) {
+        throw "[S4i-B] SQLite state mismatch after middle leaf recovery."
+    }
+
+    Write-UiaLog "PLAYLIST_RECOVERY_UIA_OK=True HEADER_RECOVERED=120 PARTIAL_RECOVERED=$expectedBCount ORDER_MATCH=True NOTICE_COUNT_OK=True"
+    if ($Session4iOnly) {
+        Write-UiaLog "SESSION4I_ONLY_PASS=True"
         return
     }
 

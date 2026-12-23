@@ -478,26 +478,26 @@ namespace MediaPlayer.Tests
 
 				using (var target = new PlaylistDatabase(Path.Combine(dir, "target_invalid.db")))
 				{
-					Assert.Equal((0, 0, 0), target.RecoverAllFromQuarantinedCopy(null, null));
-					Assert.Equal((0, 0, 0), target.RecoverAllFromQuarantinedCopy(Path.Combine(dir, "missing.db"), null));
+					Assert.Equal((0, 0, 0, 0), target.RecoverAllFromQuarantinedCopy(null, null));
+					Assert.Equal((0, 0, 0, 0), target.RecoverAllFromQuarantinedCopy(Path.Combine(dir, "missing.db"), null));
 				}
 
 				using (var targetBm = new PlaylistDatabase(Path.Combine(dir, "target_bm.db")))
 				{
-					Assert.Equal((1, 0, 0), targetBm.RecoverAllFromQuarantinedCopy(bmDbPath, null));
+					Assert.Equal((1, 0, 0, 0), targetBm.RecoverAllFromQuarantinedCopy(bmDbPath, null));
 				}
 				using (var targetPos = new PlaylistDatabase(Path.Combine(dir, "target_pos.db")))
 				{
-					Assert.Equal((0, 1, 0), targetPos.RecoverAllFromQuarantinedCopy(posDbPath, null));
+					Assert.Equal((0, 1, 0, 0), targetPos.RecoverAllFromQuarantinedCopy(posDbPath, null));
 				}
 				using (var targetTp = new PlaylistDatabase(Path.Combine(dir, "target_tp.db")))
 				{
-					Assert.Equal((0, 0, 1), targetTp.RecoverAllFromQuarantinedCopy(tpDbPath, null));
+					Assert.Equal((0, 0, 1, 0), targetTp.RecoverAllFromQuarantinedCopy(tpDbPath, null));
 				}
 
 				var disposedTarget = new PlaylistDatabase(Path.Combine(dir, "target_disposed.db"));
 				disposedTarget.Dispose();
-				Assert.Equal((0, 0, 0), disposedTarget.RecoverAllFromQuarantinedCopy(bmDbPath, null));
+				Assert.Equal((0, 0, 0, 0), disposedTarget.RecoverAllFromQuarantinedCopy(bmDbPath, null));
 
 				Logger.Shutdown();
 				var logText = File.ReadAllText(logPath);
