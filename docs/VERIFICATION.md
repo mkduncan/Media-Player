@@ -695,6 +695,14 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-23 | `7732746` | CodeQL (`main`, PR #124 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51287835132 | 1/1 | `0` open alerts |
 | 2026-12-23 | `267655e` | CI (PR #125, `docs/records-1.14.0`) | https://github.com/mkduncan/Media-Player/actions/runs/51288547470 | 2/2 | `767/767` passed (`580` distinct test methods, `0` skipped); `82.04%` lines (`20,239/24,669`) / `70.08%` branches (`8,871/12,658`); `Publish` skipped on docs+test PR |
 | 2026-12-23 | `267655e` | CodeQL (PR #125, `docs/records-1.14.0`) | https://github.com/mkduncan/Media-Player/actions/runs/51288539273 | 1/1 | `0` open alerts |
+| 2026-12-23 | `7732746` | Mutation testing (`workflow_dispatch`, cancelled) | https://github.com/mkduncan/Media-Player/actions/runs/51287877565 | 8/9 | `Mutation (database quarantine & recovery)` (job `158431366525`) cancelled at `40m` timeout while testing `466` mutants (8/9 other jobs succeeded) |
+| 2026-12-23 | `879e94b` | CI (`main`, PR #125 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51297177340 | 3/3 | `767/767` passed (`0` skipped); docs + schema/shortcut sync test green |
+| 2026-12-23 | `879e94b` | CodeQL (`main`, PR #125 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51297177230 | 1/1 | `0` open alerts |
+| 2026-12-23 | `1866656` | CI (PR #126, `chore/release-1.14.0`) | https://github.com/mkduncan/Media-Player/actions/runs/51297507178 | 3/3 | `767/767` passed (`0` skipped); `82.05%` lines (`20,241/24,669`) / `70.10%` branches (`8,874/12,658`) |
+| 2026-12-23 | `1866656` | CodeQL (PR #126, `chore/release-1.14.0`) | https://github.com/mkduncan/Media-Player/actions/runs/51297507169 | 1/1 | `0` open alerts |
+| 2026-12-23 | `d920528` | CI (`main`, PR #126 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51303277931 | 3/3 | `767/767` passed (`0` skipped); `82.04%` lines (`20,240/24,669`) / `70.09%` branches (`8,872/12,658`); `UNDO_PLAYLIST_UIA_OK=True` (`S4U_DELETE_MS=1312`, `S4U_UNDO_MS=1018`, `S4U_REDO_MS=1300`); `REMEMBERED_TRACKS_UIA_OK=True`; `LONG_BOOKMARK_200_SCROLL_UIA_OK=True`; `CHAPTER_EXPORT_UIA_OK=True MAX_TIME_DELTA_MS=0.000`; `ALL_UIA_CHECKS_PASSED=True`; `UPGRADED_DB_DAMAGE_OK=True TRACK_PREFS_RECOVERY_OK=True`; `RESCAN_5000_PASS=True` (`1062.8 ms` vs `5136.0 ms`, ratio `0.207`) |
+| 2026-12-23 | `d920528` | CodeQL (`main`, PR #126 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51303277967 | 1/1 | `0` open alerts |
+| 2026-12-23 | `d920528` | Mutation testing (`workflow_dispatch`, cancelled) | https://github.com/mkduncan/Media-Player/actions/runs/51303324687 | 8/9 | `Mutation (database quarantine & recovery)` (job `158483642691`, `466` mutants tested) cancelled at `40m7s` (`timeout-minutes: 40`); `database core & media` succeeded in `30m47s`, `database bookmarks & positions` in `19m2s`, and all 6 other jobs succeeded |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -829,6 +837,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `fix/mutation-compare-released-only` | `ac92562` | #116 | Restricted release mutation baselines to released commits only (with `90%` regression self-test) and validated `CHANGELOG.md` dates against tag commit UTC date; merged to `main` (`1e00dcc`); remote branch deleted |
 | `feat/playlist-redo` | `8961080` | #124 | Added bounded `Ctrl+Y` redo stack (`PlaylistUndoHistory.cs`, `MainForm.Playlist.cs`, `46` shortcuts, Session 4d `REDO_PLAYLIST_UIA_OK=True`), cancelled/drained `FaceScan` on clear/remove redo (Codex P2 fixed & resolved); merged to `main` (`7732746`); remote branch deleted |
 | `docs/records-1.14.0` | `267655e` | #125 | Updated `CHANGELOG.md` (`[Unreleased]` w/ `Changed behaviour`), `README.md`, `docs/architecture.md`, `AGENTS.md`, `docs/VERIFICATION.md`, and added `Documentation_SchemaVersionAndShortcutCount_MatchCode`; merged to `main` (`879e94b`); remote branch deleted |
+| `chore/release-1.14.0` | `1866656` | #126 | `v1.14.0` version bump, dated `CHANGELOG.md`, README counts, and `docs/VERIFICATION.md`; merged to `main` (`d920528`); remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 
