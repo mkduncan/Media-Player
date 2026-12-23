@@ -25,7 +25,14 @@ namespace MediaPlayer
 		internal static void TryScanBookmarksAndPositions(
 			string dbPath,
 			List<PlaylistDatabase.RecoveredBookmarkRow> bookmarks,
-			List<PlaylistDatabase.RecoveredPositionRow> positions)
+			List<PlaylistDatabase.RecoveredPositionRow> positions) =>
+			TryScanRecoverableRows(dbPath, bookmarks, positions, new List<PlaylistDatabase.RecoveredTrackPreferenceRow>());
+
+		internal static void TryScanRecoverableRows(
+			string dbPath,
+			List<PlaylistDatabase.RecoveredBookmarkRow> bookmarks,
+			List<PlaylistDatabase.RecoveredPositionRow> positions,
+			List<PlaylistDatabase.RecoveredTrackPreferenceRow> trackPreferences)
 		{
 			try
 			{
@@ -56,6 +63,7 @@ namespace MediaPlayer
 
 				var bmMap = new Dictionary<long, PlaylistDatabase.RecoveredBookmarkRow>();
 				var posMap = new Dictionary<string, PlaylistDatabase.RecoveredPositionRow>(StringComparer.OrdinalIgnoreCase);
+				var tpMap = new Dictionary<string, PlaylistDatabase.RecoveredTrackPreferenceRow>(StringComparer.OrdinalIgnoreCase);
 
 				foreach (var pageNumber in pages.Keys.OrderBy(k => k))
 				{
@@ -70,7 +78,7 @@ namespace MediaPlayer
 						continue;
 					}
 
-					ScanLeafPage(page, pageSize, pages, bmMap, posMap);
+					ScanLeafPage(page, pageSize, pages, bmMap, posMap, tpMap);
 				}
 
 				if (bookmarks.Count == 0 && bmMap.Count > 0)
@@ -80,6 +88,10 @@ namespace MediaPlayer
 				if (positions.Count == 0 && posMap.Count > 0)
 				{
 					positions.AddRange(posMap.Values);
+				}
+				if (trackPreferences.Count == 0 && tpMap.Count > 0)
+				{
+					trackPreferences.AddRange(tpMap.Values);
 				}
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OverflowException or ArgumentException)
@@ -235,7 +247,8 @@ namespace MediaPlayer
 			int pageSize,
 			Dictionary<uint, byte[]> pages,
 			Dictionary<long, PlaylistDatabase.RecoveredBookmarkRow> bmMap,
-			Dictionary<string, PlaylistDatabase.RecoveredPositionRow> posMap)
+			Dictionary<string, PlaylistDatabase.RecoveredPositionRow> posMap,
+			Dictionary<string, PlaylistDatabase.RecoveredTrackPreferenceRow> tpMap)
 		{
 			int cellCount = BinaryPrimitives.ReadUInt16BigEndian(page.AsSpan(3, 2));
 			int pointerArrayEnd = 8 + (cellCount * 2);
@@ -285,6 +298,10 @@ namespace MediaPlayer
 				else if (TryMatchPositionRow(columns, out var posRow) && posRow != null && !posMap.ContainsKey(posRow.FilePath))
 				{
 					posMap[posRow.FilePath] = posRow;
+				}
+				else if (TryMatchTrackPreferenceRow(columns, out var tpRow) && tpRow != null && !tpMap.ContainsKey(tpRow.FilePath))
+				{
+					tpMap[tpRow.FilePath] = tpRow;
 				}
 			}
 		}
@@ -513,6 +530,75 @@ namespace MediaPlayer
 
 			row = new PlaylistDatabase.RecoveredPositionRow(filePath, posMs, durMs, updatedUtc, fp);
 			return true;
+		}
+
+		private static bool TryMatchTrackPreferenceRow(
+			List<object?> cols,
+			out PlaylistDatabase.RecoveredTrackPreferenceRow? row)
+		{
+			row = null;
+			if (cols.Count != 12)
+			{
+				return false;
+			}
+			if (cols[0] is not string filePath || string.IsNullOrWhiteSpace(filePath))
+			{
+				return false;
+			}
+			if (!TryReadNullableInt(cols[1], out int? audioTrackId) ||
+				!TryReadNullableInt(cols[2], out int? audioTrackIndex) ||
+				!TryReadNullableInt(cols[4], out int? subtitleTrackId) ||
+				!TryReadNullableInt(cols[5], out int? subtitleTrackIndex))
+			{
+				return false;
+			}
+			if (cols[3] is not string audioTrackName ||
+				cols[6] is not string subtitleTrackName ||
+				cols[7] is not string externalSubtitlePath ||
+				cols[11] is not string fp)
+			{
+				return false;
+			}
+			if (cols[8] is not long audioDelayLong || audioDelayLong < int.MinValue || audioDelayLong > int.MaxValue ||
+				cols[9] is not long subtitleDelayLong || subtitleDelayLong < int.MinValue || subtitleDelayLong > int.MaxValue)
+			{
+				return false;
+			}
+			if (cols[10] is not string updatedUtc || !LooksLikeIsoUtcTimestamp(updatedUtc))
+			{
+				return false;
+			}
+
+			row = new PlaylistDatabase.RecoveredTrackPreferenceRow(
+				filePath,
+				audioTrackId,
+				audioTrackIndex,
+				audioTrackName,
+				subtitleTrackId,
+				subtitleTrackIndex,
+				subtitleTrackName,
+				externalSubtitlePath,
+				(int)audioDelayLong,
+				(int)subtitleDelayLong,
+				updatedUtc,
+				fp);
+			return true;
+		}
+
+		private static bool TryReadNullableInt(object? value, out int? result)
+		{
+			if (value == null)
+			{
+				result = null;
+				return true;
+			}
+			if (value is long l && l >= int.MinValue && l <= int.MaxValue)
+			{
+				result = (int)l;
+				return true;
+			}
+			result = null;
+			return false;
 		}
 
 		private static bool LooksLikeIsoUtcTimestamp(string value)
