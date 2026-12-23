@@ -267,11 +267,12 @@ namespace MediaPlayer
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or TimeoutException)
 			{
+				Logger.Log(Logger.Level.Warning, $"Chapter export failed for {normDest}: {ex.Message}");
 				return new BookmarkChapterExportResult(
 					false,
 					null,
 					0,
-					UiStrings.Format("Status_ExportChaptersFailed", ex.Message));
+					UiStrings.Format("Status_ExportChaptersFailed", Path.GetFileName(normDest)));
 			}
 			finally
 			{

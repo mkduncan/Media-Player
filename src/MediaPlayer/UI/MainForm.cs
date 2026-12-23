@@ -262,7 +262,7 @@ namespace MediaPlayer
 			catch (Exception ex) when (!_isClosing && !IsDisposed)
 			{
 				Logger.Log(Logger.Level.Critical, $"Initialization failed: {ex}");
-				MessageBox.Show(this, UiStrings.Format("MainForm_InitFailed", UiStrings.Get("App_Name"), Environment.NewLine, ex.Message),
+				MessageBox.Show(this, UiStrings.Format("MainForm_InitFailed", UiStrings.Get("App_Name"), Environment.NewLine),
 					UiStrings.Get("App_Name"), MessageBoxButtons.OK, MessageBoxIcon.Error);
 				Close();
 			}
@@ -1402,7 +1402,7 @@ namespace MediaPlayer
 		catch (Exception ex)
 		{
 			Logger.Log(Logger.Level.Error, $"Open file location failed: {ex.Message}");
-			MessageBox.Show(UiStrings.Format("Dialog_OpenFileLocError", ex.Message), UiStrings.Get("Common_Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+			MessageBox.Show(UiStrings.Get("Dialog_OpenFileLocError"), UiStrings.Get("Common_Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
 		}
 	}
 

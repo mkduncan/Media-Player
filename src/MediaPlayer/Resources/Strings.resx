@@ -24,6 +24,7 @@
   <data name="Common_None" xml:space="preserve"><value>None</value></data>
   <data name="Common_Off" xml:space="preserve"><value>Off</value></data>
   <data name="Common_Error" xml:space="preserve"><value>Error</value></data>
+  <data name="Common_DetailsWrittenToLog" xml:space="preserve"><value>Details were written to the log.</value></data>
   <data name="Common_Ready" xml:space="preserve"><value>Ready</value></data>
   <data name="Common_Status" xml:space="preserve"><value>Status</value></data>
   <data name="Common_Disable" xml:space="preserve"><value>Disable</value></data>
@@ -40,9 +41,9 @@
 
   <!-- Program startup / crash dialogs -->
   <data name="Program_AlreadyRunning" xml:space="preserve"><value>{0} is already running.</value></data>
-  <data name="Program_UnexpectedCrash" xml:space="preserve"><value>{0} has to close because of an unexpected error.{1}{1}{2}</value></data>
-  <data name="Program_UnhandledUiError" xml:space="preserve"><value>Something went wrong, but you can keep using {0}.{1}{1}{2}{1}{1}Details were written to the log (Help &gt; Open Log Folder).</value></data>
-  <data name="MainForm_InitFailed" xml:space="preserve"><value>{0} couldn't start.{1}{1}{2}</value></data>
+  <data name="Program_UnexpectedCrash" xml:space="preserve"><value>{0} has to close because of an unexpected error.{1}{1}Details were written to the log.</value></data>
+  <data name="Program_UnhandledUiError" xml:space="preserve"><value>Something went wrong, but you can keep using {0}.{1}{1}Details were written to the log (Help &gt; Open Log Folder).</value></data>
+  <data name="MainForm_InitFailed" xml:space="preserve"><value>{0} couldn't start.{1}{1}Details were written to the log.</value></data>
   <data name="MainForm_StatusInitializing" xml:space="preserve"><value>Initializing...</value></data>
   <data name="MainForm_StatusInitializingVlc" xml:space="preserve"><value>Initializing VLC...</value></data>
   <data name="MainForm_VlcInitFailed" xml:space="preserve"><value>The video engine (LibVLC) could not be started, so the player has to close. Details were written to the log.</value></data>
@@ -363,7 +364,7 @@ Your media files on disk and any saved face subjects (managed under Tools &gt; C
   <data name="Dialog_NoSelectionTitle" xml:space="preserve"><value>No Selection</value></data>
   <data name="Dialog_SelectVideoFirst" xml:space="preserve"><value>Please select a video first.</value></data>
   <data name="Dialog_FileNotFound" xml:space="preserve"><value>File not found or invalid path.</value></data>
-  <data name="Dialog_OpenFileLocError" xml:space="preserve"><value>Error opening file location: {0}</value></data>
+  <data name="Dialog_OpenFileLocError" xml:space="preserve"><value>Couldn't open the file location. Details were written to the log.</value></data>
   <data name="Dialog_AddFilesFailed" xml:space="preserve"><value>Couldn't add the files.{0}{0}{1}</value></data>
   <data name="Status_LoadedPlaylistTruncated" xml:space="preserve"><value>Loaded playlist (stopped at {0:N0}-entry limit)</value></data>
   <data name="Status_FolderOrFileNotFound" xml:space="preserve"><value>Folder or file not found</value></data>
@@ -414,7 +415,7 @@ Choose No to export standard media metadata only.</value></data>
   <data name="Cache_UsageText" xml:space="preserve"><value>Scan cache: {0}{1}Thumbnails: {2:N0} ({3})</value></data>
   <data name="Cache_ClearedOne" xml:space="preserve"><value>Cleared 1 saved playback position and all bookmarks.</value></data>
   <data name="Cache_ClearedMany" xml:space="preserve"><value>Cleared {0:N0} saved playback positions and all bookmarks.</value></data>
-  <data name="Cache_CleanError" xml:space="preserve"><value>Couldn't clean the cache.{0}{0}{1}</value></data>
+  <data name="Cache_CleanError" xml:space="preserve"><value>Couldn't clean the cache.{0}{0}Details were written to the log.</value></data>
   <data name="Cache_ConfirmDeleteHeading" xml:space="preserve"><value>Delete all cache data?</value></data>
   <data name="Cache_ConfirmDeleteText" xml:space="preserve"><value>This permanently deletes {0} of cached scan results and thumbnails for every drive. Folders will be fully rescanned and thumbnails rebuilt the next time they are needed.{1}{1}Saved playback resume positions and bookmarks are also cleared; your playlist, settings and face-analysis models are kept.</value></data>
   <data name="Cache_DeleteAllButton" xml:space="preserve"><value>Delete all</value></data>
@@ -423,8 +424,8 @@ Choose No to export standard media metadata only.</value></data>
   <data name="Cache_DeletedAll" xml:space="preserve"><value>Deleted all cache data and freed {0}.</value></data>
   <data name="Cache_FilesInUse" xml:space="preserve"><value>{0}{1}{1}{2} in use and could not be deleted. Run Clean Cache again to remove them.</value></data>
   <data name="Cache_StatsTitle" xml:space="preserve"><value>Cache Statistics</value></data>
-  <data name="Cache_StatsError" xml:space="preserve"><value>Error retrieving cache statistics: {0}</value></data>
-  <data name="Cache_DbViewerError" xml:space="preserve"><value>Error opening database viewer: {0}</value></data>
+  <data name="Cache_StatsError" xml:space="preserve"><value>Couldn't retrieve cache statistics. Details were written to the log.</value></data>
+  <data name="Cache_DbViewerError" xml:space="preserve"><value>Couldn't open the database viewer. Details were written to the log.</value></data>
 
   <!-- Face Analysis dialogs & status -->
   <data name="Face_ConsentNotice" xml:space="preserve"><value>Optional on-device face analysis can detect faces, compute numeric face identity embeddings, and optionally estimate age, gender, and race/ethnicity.
@@ -475,7 +476,7 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Face_NoRecognitionModel" xml:space="preserve"><value>Playlist face scan: face recognition model could not be loaded (see log)</value></data>
   <data name="Face_ScanCancelled" xml:space="preserve"><value>Playlist face scan cancelled</value></data>
   <data name="Face_ScanRequiresFfmpeg" xml:space="preserve"><value>Playlist face scan requires FFmpeg on PATH to sample video frames</value></data>
-  <data name="Face_ScanFailed" xml:space="preserve"><value>Playlist face scan failed: {0}</value></data>
+  <data name="Face_ScanFailed" xml:space="preserve"><value>Playlist face scan failed (see log)</value></data>
   <data name="Face_ReadyWithWarnings" xml:space="preserve"><value>Face detection ready ({0} — see log)</value></data>
   <data name="Face_Ready" xml:space="preserve"><value>Face detection ready</value></data>
 
@@ -712,11 +713,11 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="DbViewer_TableStats" xml:space="preserve"><value>{0} rows: {1:N0}</value></data>
   <data name="DbViewer_RowCount" xml:space="preserve"><value>{0:N0} rows</value></data>
   <data name="DbViewer_LoadFailed" xml:space="preserve"><value>Couldn't load data</value></data>
-  <data name="DbViewer_LoadFailedBody" xml:space="preserve"><value>Couldn't load the table.{0}{0}{1}</value></data>
+  <data name="DbViewer_LoadFailedBody" xml:space="preserve"><value>Couldn't load the table.{0}{0}Details were written to the log.</value></data>
   <data name="DbViewer_Exporting" xml:space="preserve"><value>Exporting...</value></data>
   <data name="DbViewer_Exported" xml:space="preserve"><value>Exported to {0}</value></data>
   <data name="DbViewer_ExportFailed" xml:space="preserve"><value>Export failed</value></data>
-  <data name="DbViewer_ExportFailedBody" xml:space="preserve"><value>Couldn't export the table.{0}{0}{1}</value></data>
+  <data name="DbViewer_ExportFailedBody" xml:space="preserve"><value>Couldn't export the table.{0}{0}Details were written to the log.</value></data>
   <data name="DbViewer_ExportTitle" xml:space="preserve"><value>Export</value></data>
 
   <!-- Playback errors, scan/thumbnail/cache progress, cache statistics, and face analysis messages -->
@@ -759,10 +760,10 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Face_ActionAutoScanPlaylist" xml:space="preserve"><value>Auto-Scan Added Videos for Faces</value></data>
   <data name="Face_ActionScanPlaylist" xml:space="preserve"><value>Scan Playlist for Faces</value></data>
   <data name="Face_ClearScanStopTimeout" xml:space="preserve"><value>Active face scan did not stop within the cancellation timeout.</value></data>
-  <data name="Face_ClearPlaylistDbError" xml:space="preserve"><value>Playlist database: {0}</value></data>
-  <data name="Face_ClearVolumeCacheError" xml:space="preserve"><value>Volume cache: {0}</value></data>
-  <data name="Face_ClearSnapshotError" xml:space="preserve"><value>Snapshot {0}: {1}</value></data>
-  <data name="Face_ClearSnapshotDirError" xml:space="preserve"><value>Snapshot directory: {0}</value></data>
+  <data name="Face_ClearPlaylistDbError" xml:space="preserve"><value>Playlist database: couldn't clear all face data (see log).</value></data>
+  <data name="Face_ClearVolumeCacheError" xml:space="preserve"><value>Volume cache: couldn't clear all face data (see log).</value></data>
+  <data name="Face_ClearSnapshotError" xml:space="preserve"><value>Snapshot {0}: couldn't delete file (see log).</value></data>
+  <data name="Face_ClearSnapshotDirError" xml:space="preserve"><value>Snapshot directory: couldn't clear all files (see log).</value></data>
   <data name="Face_ScanCountScanned" xml:space="preserve"><value>{0:N0} scanned</value></data>
   <data name="Face_ScanCountCached" xml:space="preserve"><value>{0:N0} cached</value></data>
   <data name="Face_ScanCountFailed" xml:space="preserve"><value>{0:N0} failed</value></data>

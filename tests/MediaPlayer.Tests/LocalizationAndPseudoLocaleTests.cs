@@ -427,9 +427,15 @@ namespace MediaPlayer.Tests
 				("face_meta_return", "public static string GetSubjectsDisplay(VideoFileInfo f)\n{\n\treturn \"0 subjects\";\n}", false),
 				("playlist_throw", "throw new FileNotFoundException(\"Playlist file not found.\", filePath);", false),
 				("playlist_size_throw", "throw new InvalidDataException($\"The playlist is {mb} MB; too large.\");", false),
+				("playlist_wrapped_throw", "throw WithLocalizedUserMessage(new InvalidDataException(\"Raw too large\"), \"Raw too large\");", false),
 				("previously_unlisted_bg", "progress.Report(new BackgroundWorkProgress(0, 1, \"Queued work item\"));", false),
 				("raw_scan_ex_message", "progress?.Report(new ScanProgress(ScanStatus.Error, 1, 2, 0, ex.Message, path));", false),
-				("raw_probe_ex_message", "info.ProbeErrorMessage = lastEx?.Message ?? \"FFProbe failed\";", false)
+				("raw_probe_ex_message", "info.ProbeErrorMessage = lastEx?.Message ?? \"FFProbe failed\";", false),
+				("form_msgbox_ex", "catch (Exception ex) { MessageBox.Show(this, UiStrings.Format(\"Key\", ex.Message)); }", true),
+				("form_multiline_msgbox_ex", "catch (IOException ioFailure)\n{\n\tMessageBox.Show(\n\t\tthis,\n\t\tioFailure.Message);\n}", true),
+				("form_errors_add_ex", "catch (Exception ex) { errors.Add(UiStrings.Format(\"Face_ClearPlaylistDbError\", ex.Message)); }", true),
+				("form_status_format_ex", "catch (Exception ex) { SetStatus(UiStrings.Format(\"Face_ScanFailed\", ex.Message)); }", true),
+				("nonform_export_ex", "catch (IOException ex) { return new BookmarkChapterExportResult(false, null, 0, UiStrings.Format(\"Status_ExportChaptersFailed\", ex.Message)); }", false)
 			};
 
 			foreach (var (name, snippet, scanAll) in planted)
@@ -450,7 +456,9 @@ namespace MediaPlayer.Tests
 				"\tLogger.Level.Warning,",
 				"\t\"Restored face-analysis switches were suspended\");",
 				"_preampValueLabel.Text = string.Format(CultureInfo.CurrentCulture, \"{0:+0.0;-0.0;0.0} dB\", 0f);",
-				"UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get(\"Common_Ready\")), \"StatusContext Name\");"
+				"UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get(\"Common_Ready\")), \"StatusContext Name\");",
+				"catch (Exception ex) { Logger.Log(Logger.Level.Warning, $\"Single-line log: {ex.Message}\"); }",
+				"catch (Exception ex) { Logger.Log(\n\tLogger.Level.Error,\n\t$\"Multi-line log: {ex.Message}\"); }"
 			});
 			Assert.Empty(UiLiteralStringGuard.FindViolations(clean, "clean.cs", scanAllFormMultiWord: true));
 		}
@@ -639,6 +647,36 @@ namespace MediaPlayer.Tests
 			var missingEx = Assert.Throws<FileNotFoundException>(() => PlaylistFiles.LoadWithReport(Path.Combine(Path.GetTempPath(), $"missing_{Guid.NewGuid():N}.m3u")));
 			Assert.True(IsPseudoLocalized(missingEx.Message), $"Expected pseudo-localized PlaylistFiles error, got: '{missingEx.Message}'");
 			Assert.DoesNotContain("Playlist file not found", missingEx.Message, StringComparison.Ordinal);
+			Assert.True(PlaylistFiles.TryGetLocalizedUserMessage(missingEx, out var missingDetail));
+			Assert.Equal(missingEx.Message, missingDetail);
+			Assert.True(IsPseudoLocalized(missingDetail));
+
+			var oversizedPath = Path.Combine(Path.GetTempPath(), $"oversized_{Guid.NewGuid():N}.m3u");
+			try
+			{
+				using (var fs = new FileStream(oversizedPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+				{
+					fs.SetLength(17L * 1024 * 1024);
+				}
+				var tooLargeEx = Assert.Throws<InvalidDataException>(() => PlaylistFiles.LoadWithReport(oversizedPath));
+				Assert.True(PlaylistFiles.TryGetLocalizedUserMessage(tooLargeEx, out var tooLargeDetail));
+				var dialogBody = UiStrings.Format("Dialog_AddFilesFailed", Environment.NewLine, tooLargeDetail);
+				Assert.True(IsPseudoLocalized(dialogBody), $"Expected pseudo-localized dialog body, got: '{dialogBody}'");
+				Assert.Contains("17 MB", dialogBody, StringComparison.Ordinal);
+				Assert.DoesNotContain("maximum supported size", dialogBody, StringComparison.OrdinalIgnoreCase);
+				Assert.DoesNotContain("Couldn't add", dialogBody, StringComparison.OrdinalIgnoreCase);
+			}
+			finally
+			{
+				try { if (File.Exists(oversizedPath)) File.Delete(oversizedPath); } catch { }
+			}
+
+			var rawEx = new IOException("raw english disk error");
+			Assert.False(PlaylistFiles.TryGetLocalizedUserMessage(rawEx, out var rawDetail));
+			Assert.Equal(string.Empty, rawDetail);
+			var fallbackBody = UiStrings.Format("Dialog_AddFilesFailed", Environment.NewLine, UiStrings.Get("Common_DetailsWrittenToLog"));
+			Assert.True(IsPseudoLocalized(fallbackBody), $"Expected pseudo-localized fallback body, got: '{fallbackBody}'");
+			Assert.DoesNotContain("raw english disk error", fallbackBody, StringComparison.OrdinalIgnoreCase);
 		}
 
 		[Fact]
@@ -691,6 +729,74 @@ namespace MediaPlayer.Tests
 				try { Directory.Delete(tempDir, recursive: true); } catch { }
 			}
 		}
+
+		[Fact]
+		public void ClearAllFaceDataCoreAsync_ShowsLocalizedResourceErrorsAndLogsRawExceptions()
+		{
+			var repoRoot = FindRepoRoot();
+			var resxPath = Path.Combine(repoRoot, "src", "MediaPlayer", "Resources", "Strings.resx");
+			var neutral = LoadResxEntries(resxPath);
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_clear_err_l10n_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+
+			FileStream? playlistLock = null;
+			FileStream? cacheLock = null;
+			var logPath = Path.Combine(tempDir, "clear_err.log");
+			try
+			{
+				using var dataScope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+				using var resOverride = UiStrings.OverrideResolverForTests(key =>
+					neutral.TryGetValue(key, out var val) ? PseudoLocalizer.Transform(val) : key);
+
+				Logger.Initialize(logPath);
+
+				var lockedPlaylistCorrupt = Path.Combine(AppPaths.DataDirectory, "playlist.db.corrupt.locked");
+				playlistLock = new FileStream(lockedPlaylistCorrupt, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+
+				Directory.CreateDirectory(AppPaths.DiskCacheDirectory);
+				var lockedCacheCorrupt = Path.Combine(AppPaths.DiskCacheDirectory, "cache.db.corrupt.locked");
+				cacheLock = new FileStream(lockedCacheCorrupt, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+
+				IReadOnlyList<string> clearErrors = Array.Empty<string>();
+				using (var db = new PlaylistDatabase(AppPaths.PlaylistDatabasePath))
+				{
+					StaTestHelper.Run(() =>
+					{
+						using var backend = new FakePlaybackBackend();
+						using var form = new MainForm();
+						form.InitializeForTestsWithBackend(backend);
+						form.AttachPlaylistDatabaseForTests(db);
+
+						var clearTask = form.ClearAllFaceDataCoreAsync();
+						StaTestHelper.WaitPumping(clearTask, TimeSpan.FromSeconds(15));
+						(_, clearErrors) = clearTask.GetAwaiter().GetResult();
+					});
+				}
+
+				Logger.Shutdown();
+
+				Assert.Equal(2, clearErrors.Count);
+				foreach (var err in clearErrors)
+				{
+					Assert.True(IsPseudoLocalized(err), $"Expected pseudo-localized clear error, got: '{err}'");
+					Assert.DoesNotContain("Failed to delete", err, StringComparison.OrdinalIgnoreCase);
+					Assert.DoesNotContain("Failed to clear face metadata", err, StringComparison.OrdinalIgnoreCase);
+				}
+
+				Assert.True(File.Exists(logPath), $"Expected log file at {logPath}");
+				var log = File.ReadAllText(logPath);
+				Assert.Contains("Failed to delete", log, StringComparison.Ordinal);
+				Assert.Contains("Failed to clear face metadata", log, StringComparison.Ordinal);
+			}
+			finally
+			{
+				Logger.Shutdown();
+				playlistLock?.Dispose();
+				cacheLock?.Dispose();
+				Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
 	}
 
 	internal static class UiLiteralStringGuard
@@ -700,15 +806,24 @@ namespace MediaPlayer.Tests
 			RegexOptions.Compiled);
 
 		private static readonly Regex s_userExceptionThrowRegex = new(
-			@"throw\s+new\s+(?:FileNotFoundException|InvalidDataException|NotSupportedException)\s*\(",
+			@"(?:\bthrow\s+)?new\s+(?:FileNotFoundException|InvalidDataException|NotSupportedException)\s*\(|\bWithLocalizedUserMessage\s*\(",
 			RegexOptions.Compiled);
 
 		private static readonly Regex s_displayMethodHeaderRegex = new(
 			@"^\s*(?:public|internal|private|protected)\s+(?:static\s+)?string\s+(?:BuildSummaryLine|GetSubjectsDisplay|LocalizeStoredSummaryText|LocalizeLabel|LocalizeSubjectName|FormatProbeErrorForDisplay|FormatMenuLabel|FormatTooltipLabel|FormatNearestSummary|FormatNavigationAnnouncement|FormatDefaultName|DescribeEnabledModules|LocalizedEffectiveName)\s*(?:\(|=>)",
 			RegexOptions.Compiled);
 
-		private static readonly Regex s_rawExceptionMessageSinkRegex = new(
-			@"(?:new\s+(?:ScanProgress|BackgroundWorkProgress)\s*\([^;]*|ProbeErrorMessage\s*=[^;]*|SetStatus\s*\(\s*)\b(?:ex|lastEx|err|error)\??\.Message\b",
+		private static readonly Regex s_catchVarRegex = new(
+			@"\bcatch\s*\([^)]*?\b([A-Za-z_][A-Za-z0-9_]*)\s*\)",
+			RegexOptions.Compiled);
+
+		private static readonly string[] s_defaultExceptionVars =
+		{
+			"ex", "lastEx", "err", "error", "exception", "innerEx", "ioEx", "sqlEx"
+		};
+
+		private static readonly Regex s_rawExceptionSinkPrefixRegex = new(
+			@"(?:new\s+(?:ScanProgress|BackgroundWorkProgress|BookmarkChapterExportResult)\s*\(|ProbeErrorMessage\s*=|SetStatus\s*\(|RaiseAutomationNotification\s*\(|MessageBox\.Show\s*\(|UiStrings\.Format\s*\(|errors\.Add\s*\(|\.(?:Text|ToolTipText|AccessibleName|AccessibleDescription)\s*=)",
 			RegexOptions.Compiled);
 
 		private static readonly Regex s_ignoreLineRegex = new(
@@ -737,8 +852,24 @@ namespace MediaPlayer.Tests
 		public static List<string> FindViolations(string sourceText, string fileName, bool scanAllFormMultiWord)
 		{
 			var isPlaylistFiles = fileName.Replace('\\', '/').EndsWith("Playlist/PlaylistFiles.cs", StringComparison.OrdinalIgnoreCase);
+			var isFormOrAppUi = scanAllFormMultiWord || fileName.Replace('\\', '/').EndsWith("App/Main.cs", StringComparison.OrdinalIgnoreCase);
 			var withoutComments = StripCommentsPreservingLines(sourceText);
 			var scrubbed = StripIgnoredInvocationsPreservingLines(withoutComments, stripExceptionThrows: !isPlaylistFiles);
+
+			var exVars = new HashSet<string>(s_defaultExceptionVars, StringComparer.Ordinal);
+			foreach (Match cm in s_catchVarRegex.Matches(scrubbed))
+			{
+				var name = cm.Groups[1].Value;
+				if (!string.Equals(name, "when", StringComparison.Ordinal) &&
+					!name.EndsWith("Exception", StringComparison.Ordinal))
+				{
+					exVars.Add(name);
+				}
+			}
+			var exVarPattern = @"\b(?:" + string.Join("|", exVars.OrderByDescending(v => v.Length).Select(Regex.Escape)) + @")\??\.Message\b";
+			var exceptionMsgRegex = new Regex(exVarPattern, RegexOptions.Compiled);
+			var nonUiExceptionSinkRegex = new Regex(s_rawExceptionSinkPrefixRegex + @"[^;]*" + exVarPattern, RegexOptions.Compiled);
+
 			var lines = scrubbed.Split('\n');
 			var violations = new List<string>();
 
@@ -767,7 +898,7 @@ namespace MediaPlayer.Tests
 					}
 				}
 
-				if (s_rawExceptionMessageSinkRegex.IsMatch(rawLine))
+				if (isFormOrAppUi ? exceptionMsgRegex.IsMatch(rawLine) : nonUiExceptionSinkRegex.IsMatch(rawLine))
 				{
 					violations.Add($"{fileName}:{idx + 1}: raw exception .Message passed to user-visible sink | {rawLine.Trim()}");
 				}
@@ -895,8 +1026,8 @@ namespace MediaPlayer.Tests
 		private static string StripIgnoredInvocationsPreservingLines(string text, bool stripExceptionThrows = true)
 		{
 			var pattern = stripExceptionThrows
-				? @"\b(?:Logger\.Log|Debug\.WriteLine|Trace\.WriteLine)\s*\(|throw\s+new\s+[A-Za-z0-9_.]*Exception\s*\("
-				: @"\b(?:Logger\.Log|Debug\.WriteLine|Trace\.WriteLine)\s*\(";
+				? @"\b(?:Logger\.Log|Debug\.WriteLine|Trace\.WriteLine|Console\.Error\.WriteLine)\s*\(|throw\s+new\s+[A-Za-z0-9_.]*Exception\s*\("
+				: @"\b(?:Logger\.Log|Debug\.WriteLine|Trace\.WriteLine|Console\.Error\.WriteLine)\s*\(";
 			var callRegex = new Regex(pattern, RegexOptions.Compiled);
 			var sb = new System.Text.StringBuilder(text.Length);
 			int pos = 0;

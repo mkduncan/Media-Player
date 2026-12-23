@@ -88,7 +88,10 @@ namespace MediaPlayer
 				or InvalidDataException or System.Xml.XmlException or Newtonsoft.Json.JsonException)
 			{
 				Logger.Log(Logger.Level.Warning, $"Adding files failed: {ex.Message}");
-				MessageBox.Show(this, UiStrings.Format("Dialog_AddFilesFailed", Environment.NewLine, ex.Message),
+				var detail = PlaylistFiles.TryGetLocalizedUserMessage(ex, out var localizedDetail)
+					? localizedDetail
+					: UiStrings.Get("Common_DetailsWrittenToLog");
+				MessageBox.Show(this, UiStrings.Format("Dialog_AddFilesFailed", Environment.NewLine, detail),
 					UiStrings.Get("Dialog_AddFilesTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 			}
 		}
@@ -220,7 +223,7 @@ namespace MediaPlayer
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Error, $"Clean cache failed: {ex.Message}");
-				MessageBox.Show(this, UiStrings.Format("Cache_CleanError", Environment.NewLine, ex.Message),
+				MessageBox.Show(this, UiStrings.Format("Cache_CleanError", Environment.NewLine),
 					UiStrings.Get("Cache_Title"), MessageBoxButtons.OK, MessageBoxIcon.Error);
 			}
 		}
@@ -382,7 +385,7 @@ namespace MediaPlayer
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Error, $"Cache stats failed: {ex.Message}");
-				MessageBox.Show(UiStrings.Format("Cache_StatsError", ex.Message), UiStrings.Get("Common_Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+				MessageBox.Show(UiStrings.Get("Cache_StatsError"), UiStrings.Get("Common_Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
 			}
 		}
 
@@ -396,7 +399,7 @@ namespace MediaPlayer
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Error, $"Database viewer failed: {ex.Message}");
-				MessageBox.Show(UiStrings.Format("Cache_DbViewerError", ex.Message), UiStrings.Get("Common_Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+				MessageBox.Show(UiStrings.Get("Cache_DbViewerError"), UiStrings.Get("Common_Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
 			}
 		}
 
