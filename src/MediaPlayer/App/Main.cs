@@ -74,7 +74,7 @@ namespace MediaPlayer
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Critical, $"Application crashed: {ex}");
-				MessageBox.Show(UiStrings.Format("Program_UnexpectedCrash", UiStrings.Get("App_Name"), Environment.NewLine, ex.Message),
+				MessageBox.Show(UiStrings.Format("Program_UnexpectedCrash", UiStrings.Get("App_Name"), Environment.NewLine),
 					UiStrings.Get("App_Name"), MessageBoxButtons.OK, MessageBoxIcon.Error);
 			}
 			finally
@@ -101,7 +101,7 @@ namespace MediaPlayer
 			try
 			{
 				MessageBox.Show(
-					UiStrings.Format("Program_UnhandledUiError", UiStrings.Get("App_Name"), Environment.NewLine, ex.Message),
+					UiStrings.Format("Program_UnhandledUiError", UiStrings.Get("App_Name"), Environment.NewLine),
 					UiStrings.Get("App_Name"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 			}
 			finally

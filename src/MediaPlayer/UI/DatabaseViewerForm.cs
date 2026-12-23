@@ -287,7 +287,7 @@ namespace MediaPlayer
 			{
 				Logger.Log(Logger.Level.Warning, $"Database viewer load failed: {ex.Message}");
 				SetStatus(UiStrings.Get("DbViewer_LoadFailed"));
-				MessageBox.Show(this, UiStrings.Format("DbViewer_LoadFailedBody", Environment.NewLine, ex.Message),
+				MessageBox.Show(this, UiStrings.Format("DbViewer_LoadFailedBody", Environment.NewLine),
 					UiStrings.Get("DbViewer_Title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 			}
 		}
@@ -314,7 +314,7 @@ namespace MediaPlayer
 			{
 				Logger.Log(Logger.Level.Warning, $"Database export failed: {ex.Message}");
 				SetStatus(UiStrings.Get("DbViewer_ExportFailed"));
-				MessageBox.Show(this, UiStrings.Format("DbViewer_ExportFailedBody", Environment.NewLine, ex.Message),
+				MessageBox.Show(this, UiStrings.Format("DbViewer_ExportFailedBody", Environment.NewLine),
 					UiStrings.Get("DbViewer_ExportTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 			}
 		}

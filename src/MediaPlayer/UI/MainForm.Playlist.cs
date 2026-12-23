@@ -1670,7 +1670,10 @@ namespace MediaPlayer
 				Logger.Log(Logger.Level.Warning, $"Load playlist failed: {ex.Message}");
 				if (showDialogs)
 				{
-					MessageBox.Show(this, UiStrings.Format("Dialog_OpenPlaylistError", Path.GetFileName(filePath), Environment.NewLine, ex.Message),
+					var detail = PlaylistFiles.TryGetLocalizedUserMessage(ex, out var localizedDetail)
+						? localizedDetail
+						: UiStrings.Get("Common_DetailsWrittenToLog");
+					MessageBox.Show(this, UiStrings.Format("Dialog_OpenPlaylistError", Path.GetFileName(filePath), Environment.NewLine, detail),
 						UiStrings.Get("Dialog_OpenPlaylistTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 				}
 				return false;
@@ -1785,7 +1788,10 @@ namespace MediaPlayer
 				Logger.Log(Logger.Level.Warning, $"Save playlist failed: {ex.Message}");
 				if (showDialogs)
 				{
-					MessageBox.Show(this, UiStrings.Format("Dialog_SavePlaylistError", Environment.NewLine, ex.Message),
+					var detail = PlaylistFiles.TryGetLocalizedUserMessage(ex, out var localizedDetail)
+						? localizedDetail
+						: UiStrings.Get("Common_DetailsWrittenToLog");
+					MessageBox.Show(this, UiStrings.Format("Dialog_SavePlaylistError", Environment.NewLine, detail),
 						UiStrings.Get("Dialog_SavePlaylistTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 				}
 				else
