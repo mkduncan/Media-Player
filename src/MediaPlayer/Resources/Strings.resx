@@ -127,6 +127,12 @@
   <data name="Menu_View_Columns" xml:space="preserve"><value>Columns</value></data>
   <data name="Menu_View_DisplayMode" xml:space="preserve"><value>Display Mode</value></data>
   <data name="Menu_View_Theme" xml:space="preserve"><value>Theme</value></data>
+  <data name="Menu_View_TextSize" xml:space="preserve"><value>&amp;Text Size</value></data>
+  <data name="Menu_View_TextSizeAcc" xml:space="preserve"><value>Text Size</value></data>
+  <data name="Menu_View_TextSizePercent" xml:space="preserve"><value>{0}%</value></data>
+  <data name="Menu_View_TextSizePercentDefault" xml:space="preserve"><value>{0}% (Default)</value></data>
+  <data name="Menu_View_TextSizePercentAcc" xml:space="preserve"><value>Text size {0}%</value></data>
+  <data name="Status_TextSizeChanged" xml:space="preserve"><value>Text size set to {0}%</value></data>
   <data name="Menu_View_EnableFaceDetection" xml:space="preserve"><value>Enable Face Detection</value></data>
   <data name="Menu_View_ShowFaceBoxes" xml:space="preserve"><value>Show Face Bounding Boxes</value></data>
   <data name="Menu_View_EstimateAgeGender" xml:space="preserve"><value>Estimate Age and Gender</value></data>

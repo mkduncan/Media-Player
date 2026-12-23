@@ -218,6 +218,10 @@ namespace MediaPlayer
 		private ToolStripMenuItem _rotation180Item = null!;
 		private ToolStripMenuItem _rotation270Item = null!;
 		private readonly Dictionary<UITheme, ToolStripMenuItem> _themeMenuItems = new();
+		private readonly Dictionary<int, ToolStripMenuItem> _textSizeMenuItems = new();
+		private int _textSizePercent = UiTextScale.DefaultPercent;
+		private float _playlistBaseFontSize;
+		private Font? _playlistScaledFont;
 		private readonly Dictionary<float, ToolStripMenuItem> _speedMenuItems = new();
 		private static readonly float[] PlaybackSpeedPresets = { 0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f };
 
@@ -250,6 +254,8 @@ namespace MediaPlayer
 					_userPreferenceSubscribed = false;
 				}
 				_nowPlayingFont?.Dispose();
+				_playlistScaledFont?.Dispose();
+				_playlistScaledFont = null;
 				_filterFieldBorder?.Dispose();
 			};
 		}
@@ -813,6 +819,24 @@ namespace MediaPlayer
 			viewMenu.DropDownItems.Add(_faceAnalysisLinkAcrossVideosMenuItem);
 			viewMenu.DropDownItems.Add(new ToolStripSeparator());
 			viewMenu.DropDownItems.Add(themeMenu);
+			var textSizeMenu = new ToolStripMenuItem(UiStrings.Get("Menu_View_TextSize"))
+			{
+				AccessibleName = UiStrings.Get("Menu_View_TextSizeAcc")
+			};
+			foreach (int pct in UiTextScale.Presets)
+			{
+				int capturedPct = pct;
+				string label = pct == UiTextScale.DefaultPercent
+					? UiStrings.Format("Menu_View_TextSizePercentDefault", pct)
+					: UiStrings.Format("Menu_View_TextSizePercent", pct);
+				var item = new ToolStripMenuItem(label, null, (_, __) => SetTextSizePercent(capturedPct, save: true))
+				{
+					AccessibleName = UiStrings.Format("Menu_View_TextSizePercentAcc", pct)
+				};
+				_textSizeMenuItems[pct] = item;
+				textSizeMenu.DropDownItems.Add(item);
+			}
+			viewMenu.DropDownItems.Add(textSizeMenu);
 
 			var toolsMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Tools"));
 			_rescanMenuItem = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Tools_RescanLastFolder"), null, async (_, __) => await RescanLastDirectoryAsync()), IconType.Refresh);
@@ -1818,6 +1842,8 @@ namespace MediaPlayer
 		{
 			foreach (var pair in _themeMenuItems)
 				pair.Value.Checked = pair.Key == _currentTheme;
+			foreach (var pair in _textSizeMenuItems)
+				pair.Value.Checked = pair.Key == _textSizePercent;
 			_playlistViewDetailsItem.Checked = _playlistViewMode == PlaylistViewMode.Details;
 			_playlistViewThumbnailsItem.Checked = _playlistViewMode == PlaylistViewMode.Thumbnails;
 			_playlistViewHiddenItem.Checked = _playlistViewMode == PlaylistViewMode.Hidden;
@@ -1847,6 +1873,49 @@ namespace MediaPlayer
 			if (_themeColors.IsHighContrast)
 			{
 				SetStatus(UiStrings.Get("Status_HighContrastActive"));
+			}
+		}
+
+		internal int TextSizePercentForTests => _textSizePercent;
+		internal void SetTextSizePercentForTests(int percent) => SetTextSizePercent(percent, save: true);
+
+		private void SetTextSizePercent(int percent, bool save = true)
+		{
+			int clamped = UiTextScale.ClampPercent(percent);
+			_textSizePercent = clamped;
+			UiTextScale.SetCurrentPercent(clamped);
+
+			if (_playlistView != null && !_playlistView.IsDisposed)
+			{
+				if (_playlistBaseFontSize <= 0f)
+				{
+					_playlistBaseFontSize = _playlistView.Font.Size;
+				}
+				var nextFont = new Font(
+					_playlistView.Font.FontFamily,
+					_playlistBaseFontSize * (clamped / 100f),
+					_playlistView.Font.Style,
+					_playlistView.Font.Unit);
+				var previousFont = _playlistScaledFont;
+				_playlistScaledFont = nextFont;
+				_playlistView.Font = nextFont;
+				previousFont?.Dispose();
+
+				foreach (ListViewItem lvi in _playlistView.Items)
+				{
+					lvi.Font = null;
+				}
+				HighlightCurrentPlayingItem();
+				_playlistView.Invalidate();
+			}
+
+			SyncMenuCheckedStates();
+			if (save)
+			{
+				RequestSaveUserSettings();
+				var msg = UiStrings.Format("Status_TextSizeChanged", clamped);
+				SetStatus(msg);
+				AnnouncePlaylistAction(msg);
 			}
 		}
 

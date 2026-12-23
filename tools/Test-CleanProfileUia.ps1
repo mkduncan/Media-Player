@@ -22,6 +22,8 @@ param(
 
     [switch]$Session4fOnly,
 
+    [switch]$TextSize150Only,
+
     [string]$LogFile = ''
 )
 
@@ -43,6 +45,14 @@ if ($PSVersionTable.PSEdition -ne 'Desktop') {
     if (-not [string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
         $fwdArgs += @('-PseudoLocaleExePath', $PseudoLocaleExePath)
     }
+    if ($TextSize150Only) {
+        if ([string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
+            throw "TextSize150Only requires -PseudoLocaleExePath."
+        }
+        Invoke-TextSize150PseudoSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs
+        Write-UiaLog "TEXT_SIZE_150_ONLY_PASS=True"
+        return
+    }
     if ($PseudoLocaleOnly) {
         $fwdArgs += '-PseudoLocaleOnly'
     }
@@ -51,6 +61,9 @@ if ($PSVersionTable.PSEdition -ne 'Desktop') {
     }
     if ($Session4fOnly) {
         $fwdArgs += '-Session4fOnly'
+    }
+    if ($TextSize150Only) {
+        $fwdArgs += '-TextSize150Only'
     }
     if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
         $fwdArgs += @('-LogFile', $LogFile)
@@ -761,7 +774,7 @@ $resolvedExe = (Resolve-Path $ExePath).Path
 if (-not (Test-Path $resolvedExe)) {
     throw "Executable not found: $ExePath"
 }
-if (-not $PseudoLocaleOnly) {
+if (-not $PseudoLocaleOnly -and -not $TextSize150Only) {
     if (-not $Session4dOnly -and -not $Session4fOnly -and -not (Test-Path $PortraitSourcePath)) {
         throw "Portrait source image not found: $PortraitSourcePath"
     }
@@ -1567,9 +1580,10 @@ function Test-NoCaptionClipping {
     param(
         [System.Windows.Automation.AutomationElement]$RootEl,
         [System.Windows.Automation.TreeWalker]$Walker,
-        [string]$ContextLabel
+        [string]$ContextLabel,
+        [double]$FontSizePt = 9.0
     )
-    $font = New-Object System.Drawing.Font('Segoe UI', 9.0)
+    $font = New-Object System.Drawing.Font('Segoe UI', [float]$FontSizePt)
     $clipped = New-Object System.Collections.Generic.List[string]
     try {
         $all = $RootEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
@@ -1607,6 +1621,258 @@ function Test-NoCaptionClipping {
         $font.Dispose()
     }
     return $clipped
+}
+
+function Invoke-TextSize150PseudoSession {
+    param(
+        [string]$PseudoExe,
+        [string]$WorkRoot,
+        [object[]]$InteractiveTypes,
+        [System.Windows.Automation.TreeWalker]$Walker,
+        [System.Collections.Generic.List[System.Diagnostics.Process]]$SpawnedProcs
+    )
+    $resolvedPseudo = (Resolve-Path -LiteralPath $PseudoExe).Path
+    $ffmpegCmdLocal = Get-Command ffmpeg -ErrorAction SilentlyContinue
+    if (-not $ffmpegCmdLocal) { throw "[S5g] ffmpeg.exe not found on PATH." }
+    $pythonCmdLocal = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $pythonCmdLocal) { throw "[S5g] python.exe not found on PATH." }
+
+    $s5gProfile = Join-Path $WorkRoot 's5g_text150_profile'
+    $s5gMedia = Join-Path $WorkRoot 's5g_text150_media'
+    New-Item -ItemType Directory -Force -Path $s5gProfile, $s5gMedia | Out-Null
+    $s5gClip = Join-Path $s5gMedia 's5_text150_clip.mp4'
+    & $ffmpegCmdLocal.Source -y -hide_banner -loglevel error -f lavfi -i 'testsrc=size=128x96:rate=5:duration=2' -c:v libx264 -preset ultrafast -pix_fmt yuv420p $s5gClip
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $s5gClip)) {
+        throw "[S5g] Failed to generate clip."
+    }
+
+    $s5gSettingsPath = Join-Path $s5gProfile 'settings.json'
+    [System.IO.File]::WriteAllText($s5gSettingsPath, '{"SettingsVersion":"11","PlayOnAdd":false,"ResumePlayback":false}', (New-Object System.Text.UTF8Encoding($false)))
+
+    # Seed launch #0 to create schema playlist.db, then insert 1 clip.
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s5gProfile, 'Process')
+    $pSeed = Start-Process -FilePath $resolvedPseudo -PassThru
+    $SpawnedProcs.Add($pSeed)
+    $hSeed = Wait-UntilReady -Proc $pSeed -ProfileDir $s5gProfile -TimeoutSeconds 60
+    Close-Cleanly -Proc $pSeed -Hwnd $hSeed
+
+    $s5gDb = Join-Path $s5gProfile 'playlist.db'
+    $seedPy = "import os, sqlite3, sys; c=sqlite3.connect(sys.argv[1]); c.execute('INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata, InPlaylist) VALUES (?,?,?,?,?,?,?,?,1);', (sys.argv[2], os.path.basename(sys.argv[2]), os.path.dirname(sys.argv[2]), 2000, '', '', '', '')); c.commit(); c.close()"
+    $null = (& $pythonCmdLocal.Source -c $seedPy $s5gDb $s5gClip)
+    if ($LASTEXITCODE -ne 0) { throw "[S5g] Failed to seed clip into playlist.db." }
+
+    $getFirstRowH = {
+        param($MainEl)
+        $plEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Table)))
+        if (-not $plEl) {
+            $plEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataGrid)))
+        }
+        if (-not $plEl) { return 0.0 }
+        $rowCond = New-Object System.Windows.Automation.OrCondition(
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)),
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))
+        $row = $plEl.FindFirst([System.Windows.Automation.TreeScope]::Children, $rowCond)
+        if (-not $row) { return 0.0 }
+        return [double]$row.Current.BoundingRectangle.Height
+    }
+
+    $s5gLog = Join-Path (Join-Path $s5gProfile 'Logs') 'app.log'
+    if (Test-Path -LiteralPath $s5gLog) { Remove-Item -LiteralPath $s5gLog -Force }
+
+    # Launch #1: measure baseline row height, select 150% via View > Text Size menu, close.
+    $p1 = Start-Process -FilePath $resolvedPseudo -PassThru
+    $SpawnedProcs.Add($p1)
+    $h1 = Wait-UntilReady -Proc $p1 -ProfileDir $s5gProfile -TimeoutSeconds 60
+    $m1 = Get-MainAutomationElement -Hwnd $h1 -ProcessId $p1.Id
+    $dlH1 = [DateTime]::UtcNow.AddSeconds(10)
+    $rowH100 = 0.0
+    while ([DateTime]::UtcNow -lt $dlH1) {
+        $rowH100 = & $getFirstRowH $m1
+        if ($rowH100 -gt 0) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if ($rowH100 -le 0) { throw "[S5g] Could not measure baseline playlist row height at 100%." }
+
+    [void][UiaWin32Helper]::SetForegroundWindow($h1)
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendAltKey(0x56) # Alt+V -> View menu
+    $viewPop = $null
+    $dlV = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $dlV) {
+        $viewPop = Get-PopupMenuItems -MainHwnd $h1 -ProcessId $p1.Id -ExcludeHwnds $null | Select-Object -First 1
+        if ($viewPop) { break }
+        Start-Sleep -Milliseconds 80
+    }
+    if (-not $viewPop) { throw "[S5g] Alt+V did not open View menu." }
+    # Text Size is the last item in View menu (right below Theme).
+    $tsIdx = $viewPop.Elements.Count - 1
+    for ($k = 0; $k -lt 30; $k++) {
+        if ($viewPop.Elements[$tsIdx].Current.HasKeyboardFocus) { break }
+        [UiaWin32Helper]::SendKey(0x28)
+        Start-Sleep -Milliseconds 40
+    }
+    [UiaWin32Helper]::SendKey(0x27) # Right -> Text Size submenu
+    $excl = New-Object 'System.Collections.Generic.HashSet[IntPtr]'
+    [void]$excl.Add($viewPop.Hwnd)
+    $tsPop = $null
+    $dlTs = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $dlTs) {
+        $tsPop = Get-PopupMenuItems -MainHwnd $h1 -ProcessId $p1.Id -ExcludeHwnds $excl |
+            Where-Object { ($_.Names | Where-Object { $_ -like '*150%*' }).Count -gt 0 } |
+            Select-Object -First 1
+        if ($tsPop) { break }
+        Start-Sleep -Milliseconds 80
+    }
+    if (-not $tsPop) { throw "[S5g] Text Size submenu did not expose 150% option." }
+    $idx150 = -1
+    for ($i = 0; $i -lt $tsPop.Names.Count; $i++) { if ($tsPop.Names[$i] -like '*150%*') { $idx150 = $i; break } }
+    for ($k = 0; $k -lt 10; $k++) {
+        if ($tsPop.Elements[$idx150].Current.HasKeyboardFocus) { break }
+        [UiaWin32Helper]::SendKey(0x28)
+        Start-Sleep -Milliseconds 40
+    }
+    [UiaWin32Helper]::SendKey(0x0D) # Enter -> select 150%
+    [void](Wait-StatusBarContains -MainEl $m1 -Substring '150%' -TimeoutMs 8000 -Context 'S5g select 150%')
+    Start-Sleep -Milliseconds 250
+    Close-Cleanly -Proc $p1 -Hwnd $h1
+
+    $s1 = Get-Content -LiteralPath $s5gSettingsPath -Raw | ConvertFrom-Json
+    if ([int]$s1.TextSizePercent -ne 150) {
+        throw "[S5g] Expected TextSizePercent=150 in settings.json after close, got $($s1.TextSizePercent)."
+    }
+
+    # Launch #2 (restart): verify 150% persisted, playlist row grew, and dialogs have 0 clipping/overlap at 150%.
+    if (Test-Path -LiteralPath $s5gLog) { Remove-Item -LiteralPath $s5gLog -Force }
+    $p2 = Start-Process -FilePath $resolvedPseudo -PassThru
+    $SpawnedProcs.Add($p2)
+    $h2 = Wait-UntilReady -Proc $p2 -ProfileDir $s5gProfile -TimeoutSeconds 60
+    $m2 = Get-MainAutomationElement -Hwnd $h2 -ProcessId $p2.Id
+    $dlH2 = [DateTime]::UtcNow.AddSeconds(10)
+    $rowH150 = 0.0
+    while ([DateTime]::UtcNow -lt $dlH2) {
+        $rowH150 = & $getFirstRowH $m2
+        if ($rowH150 -gt 0) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if ($rowH150 -le $rowH100) {
+        throw "[S5g] Expected playlist row height at 150% ($rowH150) > 100% ($rowH100) after restart."
+    }
+
+    # Picture & Sound (Ctrl+E) at 150%
+    [void][UiaWin32Helper]::SetForegroundWindow($h2)
+    [UiaWin32Helper]::SendCtrlKey(0x45)
+    $picWin = $null
+    $dlP = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $dlP) {
+        $picWin = [UiaWin32Helper]::GetVisibleWindowsForProcess($p2.Id) | Where-Object { $_.Hwnd -ne $h2 -and (Test-IsPseudoLocalized $_.Title) } | Select-Object -First 1
+        if ($picWin) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $picWin) { throw "[S5g] Ctrl+E did not open Picture & Sound at 150%." }
+    $picEl = [System.Windows.Automation.AutomationElement]::FromHandle($picWin.Hwnd)
+    $picClip = @(Test-NoCaptionClipping -RootEl $picEl -Walker $Walker -ContextLabel 'PicSound150' -FontSizePt 13.5)
+    $dlgTypes = $InteractiveTypes + @([System.Windows.Automation.ControlType]::CheckBox)
+    $picAll = $picEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    $picLeaves = New-Object System.Collections.Generic.List[object]
+    foreach ($el in $picAll) {
+        $ct = $el.Current.ControlType
+        if ($dlgTypes -notcontains $ct -or -not $el.Current.IsKeyboardFocusable) { continue }
+        $par = $null; try { $par = $Walker.GetParent($el) } catch { }
+        if ($par -and $par.Current.ControlType -in @([System.Windows.Automation.ControlType]::ScrollBar, [System.Windows.Automation.ControlType]::Slider, [System.Windows.Automation.ControlType]::ComboBox)) { continue }
+        $picLeaves.Add($el)
+    }
+    $picOvl = 0
+    for ($i = 0; $i -lt $picLeaves.Count; $i++) {
+        $ra = $picLeaves[$i].Current.BoundingRectangle
+        if ($ra.IsEmpty) { continue }
+        for ($j = $i + 1; $j -lt $picLeaves.Count; $j++) {
+            $rb = $picLeaves[$j].Current.BoundingRectangle
+            if ($rb.IsEmpty) { continue }
+            $ix = [Math]::Min($ra.Right, $rb.Right) - [Math]::Max($ra.Left, $rb.Left)
+            $iy = [Math]::Min($ra.Bottom, $rb.Bottom) - [Math]::Max($ra.Top, $rb.Top)
+            if ($ix -gt 1 -and $iy -gt 1) { $picOvl++ }
+        }
+    }
+    if ($picClip.Count -gt 0 -or $picOvl -gt 0) {
+        throw "[S5g] Picture & Sound @ 150% clipping/overlap: clipped=$($picClip -join '; ') overlapped=$picOvl"
+    }
+    [void][UiaWin32Helper]::SetForegroundWindow($picWin.Hwnd)
+    [UiaWin32Helper]::SendKey(0x1B)
+    Start-Sleep -Milliseconds 150
+
+    # Keyboard Shortcuts (F1) at 150%
+    [void][UiaWin32Helper]::SetForegroundWindow($h2)
+    [UiaWin32Helper]::SendKey(0x70)
+    $scWin = $null
+    $dlS = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $dlS) {
+        $scWin = [UiaWin32Helper]::GetVisibleWindowsForProcess($p2.Id) | Where-Object { $_.Hwnd -ne $h2 -and $_.Hwnd -ne $picWin.Hwnd -and (Test-IsPseudoLocalized $_.Title) } | Select-Object -First 1
+        if ($scWin) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $scWin) { throw "[S5g] F1 did not open Keyboard Shortcuts at 150%." }
+    $scEl = [System.Windows.Automation.AutomationElement]::FromHandle($scWin.Hwnd)
+    $scClip = @(Test-NoCaptionClipping -RootEl $scEl -Walker $Walker -ContextLabel 'Shortcuts150' -FontSizePt 13.5)
+    if ($scClip.Count -gt 0) {
+        throw "[S5g] Keyboard Shortcuts @ 150% clipping: $($scClip -join '; ')"
+    }
+    [void][UiaWin32Helper]::SetForegroundWindow($scWin.Hwnd)
+    [UiaWin32Helper]::SendKey(0x1B)
+    Start-Sleep -Milliseconds 150
+
+    # Load the seeded clip so Go to Time (Ctrl+G) is enabled, then audit Go to Time at 150%.
+    $plCond5g = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Playlist')
+    $plEl5g = $m2.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond5g)
+    if (-not $plEl5g) {
+        $plEl5g = $m2.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Table)))
+    }
+    if (-not $plEl5g) { throw "[S5g] Could not find Playlist control before Ctrl+G." }
+    $rowCond5g = New-Object System.Windows.Automation.OrCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))
+    $firstRow5g = $plEl5g.FindFirst([System.Windows.Automation.TreeScope]::Children, $rowCond5g)
+    if ($firstRow5g) {
+        try { $firstRow5g.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() } catch { }
+    }
+    [void][UiaWin32Helper]::SetForegroundWindow($h2)
+    $plEl5g.SetFocus()
+    Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendKey(0x0D) # Enter -> open s5_text150_clip.mp4
+    $dlLoad = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $dlLoad) {
+        $sb5g = New-Object System.Text.StringBuilder 512
+        [void][UiaWin32Helper]::GetWindowText($h2, $sb5g, $sb5g.Capacity)
+        if ($sb5g.ToString().IndexOf('s5_text150_clip.mp4', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { break }
+        Start-Sleep -Milliseconds 120
+    }
+    Start-Sleep -Milliseconds 250
+
+    # Go to Time (Ctrl+G) at 150%
+    [void][UiaWin32Helper]::SetForegroundWindow($h2)
+    [UiaWin32Helper]::SendCtrlKey(0x47)
+    $gtWin = $null
+    $dlG = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $dlG) {
+        $gtWin = [UiaWin32Helper]::GetVisibleWindowsForProcess($p2.Id) | Where-Object { $_.Hwnd -ne $h2 -and $_.Hwnd -ne $scWin.Hwnd -and (Test-IsPseudoLocalized $_.Title) } | Select-Object -First 1
+        if ($gtWin) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $gtWin) { throw "[S5g] Ctrl+G did not open Go to Time at 150%." }
+    $gtEl = [System.Windows.Automation.AutomationElement]::FromHandle($gtWin.Hwnd)
+    $gtClip = @(Test-NoCaptionClipping -RootEl $gtEl -Walker $Walker -ContextLabel 'GoTo150' -FontSizePt 13.5)
+    if ($gtClip.Count -gt 0) {
+        throw "[S5g] Go to Time @ 150% clipping: $($gtClip -join '; ')"
+    }
+    [void][UiaWin32Helper]::SetForegroundWindow($gtWin.Hwnd)
+    [UiaWin32Helper]::SendKey(0x1B)
+    Start-Sleep -Milliseconds 150
+
+    Close-Cleanly -Proc $p2 -Hwnd $h2
+    $s2 = Get-Content -LiteralPath $s5gSettingsPath -Raw | ConvertFrom-Json
+    if ([int]$s2.TextSizePercent -ne 150) {
+        throw "[S5g] TextSizePercent lost after second restart: $($s2.TextSizePercent)."
+    }
+    Write-UiaLog "TEXT_SIZE_150_PSEUDO_OK=True RESTART_PERSISTED=True LIST_ROW_H_100=$([int]$rowH100) LIST_ROW_H_150=$([int]$rowH150) PIC_SOUND_150_CLIPPED=0 PIC_SOUND_150_OVERLAPPED=0 SHORTCUTS_150_CLIPPED=0 GOTO_150_CLIPPED=0"
 }
 
 function Invoke-PseudoLocaleSession {
@@ -2394,6 +2660,7 @@ function Invoke-PseudoLocaleSession {
         Write-UiaLog "[S5] Scan error pseudo-localized: '$scanErrCell'"
 
         Write-UiaLog "S5_PSEUDO_PASS=True EXIT=0 MAIN_UIA=$($s5Audit.Checked) MAIN_PSEUDO=$mainPseudoOk PIC_SOUND_UIA=$($picControls.Count) PIC_SOUND_PSEUDO=$picPseudoOk SHORTCUTS_PSEUDO=$shortcutsPseudoOk SCAN_PROGRESS_PSEUDO_OK=True COULDNT_PLAY_PSEUDO_OK=True PLAYLIST_OPEN_ERR_PSEUDO_OK=True FACE_SUMMARY_PSEUDO_OK=True FACE_LABEL_PSEUDO_OK=True SCAN_ERROR_PSEUDO_OK=True CLIPPED=0 OVERLAPPED=0"
+        Invoke-TextSize150PseudoSession -PseudoExe $PseudoExe -WorkRoot $WorkRoot -InteractiveTypes $InteractiveTypes -Walker $Walker -SpawnedProcs $SpawnedProcs
     }
     finally {
         [Environment]::SetEnvironmentVariable('MEDIAPLAYER_UI_CULTURE', $prevCultureEnv, 'Process')
@@ -2416,6 +2683,14 @@ New-Item -ItemType Directory -Force -Path $s1Profile, $s2Profile, $s3Profile, $s
 $prevDataDir = [Environment]::GetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', 'Process')
 $prevForceHc = [Environment]::GetEnvironmentVariable('MEDIAPLAYER_FORCE_HIGH_CONTRAST', 'Process')
 try {
+    if ($TextSize150Only) {
+        if ([string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
+            throw "TextSize150Only requires -PseudoLocaleExePath."
+        }
+        Invoke-TextSize150PseudoSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs
+        Write-UiaLog "TEXT_SIZE_150_ONLY_PASS=True"
+        return
+    }
     if ($PseudoLocaleOnly) {
         if ([string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
             throw "-PseudoLocaleExePath is required when -PseudoLocaleOnly is specified."

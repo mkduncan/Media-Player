@@ -80,6 +80,7 @@ namespace MediaPlayer
 			}
 
 			SetTheme(settings.Theme);
+			SetTextSizePercent(settings.TextSizePercent, save: false);
 			_volumeBar.Value = Math.Max(_volumeBar.Minimum, Math.Min(_volumeBar.Maximum, settings.VolumePercent));
 			if (settings.IsMuted)
 			{
@@ -184,6 +185,7 @@ namespace MediaPlayer
 			{
 				SettingsVersion = _preservedHigherSettingsVersion ?? UserSettings.CurrentSettingsVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
 				Theme = _currentTheme,
+				TextSizePercent = _textSizePercent,
 				VolumePercent = _isMuted ? _volumeBeforeMute : _volumeBar.Value,
 				IsMuted = _isMuted,
 				WindowX = bounds.X,

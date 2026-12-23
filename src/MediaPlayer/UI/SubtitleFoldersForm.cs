@@ -91,7 +91,11 @@ namespace MediaPlayer
 			AccessibleName = title;
 			Icon = AppIcon.Get();
 			HandleCreated += (_, __) => WindowTheming.ApplyTitleBar(this, _theme);
-			Size = new Size(640, 380);
+			UiTextScale.ApplyToDialog(this);
+			float sf = UiTextScale.ScaleFactor;
+			int maxW = Math.Max(480, (Screen.PrimaryScreen?.WorkingArea.Width ?? 1280) - 48);
+			int maxH = Math.Max(280, (Screen.PrimaryScreen?.WorkingArea.Height ?? 768) - 48);
+			Size = new Size(Math.Min((int)(640 * sf), maxW), Math.Min((int)(380 * sf), maxH));
 			MinimumSize = new Size(480, 280);
 			StartPosition = FormStartPosition.CenterParent;
 			FormBorderStyle = FormBorderStyle.Sizable;
@@ -105,10 +109,11 @@ namespace MediaPlayer
 			{
 				Dock = DockStyle.Top,
 				AutoSize = true,
-				MaximumSize = new Size(600, 0),
+				MaximumSize = new Size(Math.Max(200, ClientSize.Width - Padding.Horizontal), 0),
 				Padding = new Padding(0, 0, 0, 8),
 				Text = UiStrings.Get("SubFolders_Instruction")
 			};
+			SizeChanged += (_, __) => _instructionLabel.MaximumSize = new Size(Math.Max(200, ClientSize.Width - Padding.Horizontal), 0);
 
 			_foldersList = new ListBox
 			{
