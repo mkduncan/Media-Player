@@ -142,6 +142,7 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playback | `Ctrl+D` | Add bookmark |
 | Playback | `Ctrl+G` | Go to time |
 | Playback | `Ctrl+Shift+B` | Manage bookmarks |
+| Playback | `Ctrl+Shift+F` | Find bookmark in library |
 | Playback | `Ctrl+Left` / `Ctrl+Right` | Scroll long bookmark names (Left / Right for small steps in Manage Bookmarks) |
 | Playback | `Shift+Home` / `Shift+End` | Jump to start / end of bookmark name (in Manage Bookmarks) |
 | Playback | `F2` | Next bookmark |

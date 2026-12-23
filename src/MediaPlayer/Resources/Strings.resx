@@ -880,4 +880,22 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Status_AlreadyInPlayNextQueue" xml:space="preserve"><value>Selected items are already in the Play Next queue</value></data>
   <data name="Status_SelectPlaylistItemToQueue" xml:space="preserve"><value>Select a playlist item to queue</value></data>
   <data name="Status_PlayNextQueueCleared" xml:space="preserve"><value>Play Next queue cleared</value></data>
+  <data name="Menu_Playback_FindBookmark" xml:space="preserve"><value>&amp;Find Bookmark...</value></data>
+  <data name="Shortcut_FindBookmark" xml:space="preserve"><value>Find bookmark in library</value></data>
+  <data name="FindBookmarks_Title" xml:space="preserve"><value>Find Bookmark</value></data>
+  <data name="FindBookmarks_SearchLabel" xml:space="preserve"><value>Search bookmark &amp;names:</value></data>
+  <data name="FindBookmarks_SearchPlaceholder" xml:space="preserve"><value>Type part of a bookmark name...</value></data>
+  <data name="FindBookmarks_SearchAcc" xml:space="preserve"><value>Search bookmark names</value></data>
+  <data name="FindBookmarks_ListAcc" xml:space="preserve"><value>Matching bookmarks</value></data>
+  <data name="FindBookmarks_StatusAcc" xml:space="preserve"><value>Bookmark search status</value></data>
+  <data name="FindBookmarks_Loading" xml:space="preserve"><value>Loading bookmarks...</value></data>
+  <data name="FindBookmarks_NoneSaved" xml:space="preserve"><value>No bookmarks saved in the library.</value></data>
+  <data name="FindBookmarks_NoMatches" xml:space="preserve"><value>No bookmarks match your search.</value></data>
+  <data name="FindBookmarks_FileSingular" xml:space="preserve"><value>file</value></data>
+  <data name="FindBookmarks_FilePlural" xml:space="preserve"><value>files</value></data>
+  <data name="FindBookmarks_CountAll" xml:space="preserve"><value>{0} {1} across {2} {3}.</value></data>
+  <data name="FindBookmarks_CountFiltered" xml:space="preserve"><value>Showing {0} of {1} {2}.</value></data>
+  <data name="FindBookmarks_OpenMnemonic" xml:space="preserve"><value>&amp;Open</value></data>
+  <data name="FindBookmarks_OpenAcc" xml:space="preserve"><value>Open selected bookmark</value></data>
+  <data name="Status_BookmarkFileMissing" xml:space="preserve"><value>The file for this bookmark could not be found.</value></data>
 </root>
