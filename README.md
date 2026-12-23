@@ -152,6 +152,7 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playlist | `Enter` | Play the selected file |
 | Playlist | `Delete` | Remove the selected file |
 | Playlist | `Ctrl+Z` | Undo playlist edit |
+| Playlist | `Ctrl+Y` | Redo playlist edit |
 | Playlist | `Q` | Queue selected file to play next |
 | Playlist | `Ctrl+Shift+Left` | Move playlist column left |
 | Playlist | `Ctrl+Shift+Right` | Move playlist column right |

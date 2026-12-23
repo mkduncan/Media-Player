@@ -562,5 +562,211 @@ namespace MediaPlayer.Tests
 				}
 			});
 		}
+
+		[Fact]
+		public void PlaylistUndoHistory_RedoStackBoundsPushClearsRedoAndClear()
+		{
+			var history = new PlaylistUndoHistory(maxEntries: 2);
+			var sample = new VideoFileInfo { FilePath = @"C:\v\r.mp4", Filename = "r.mp4" };
+			PlaylistUndoEntry MakeEntry(int count) =>
+				new(PlaylistUndoKind.RemoveEntries, new[] { sample }, new[] { sample.FilePath }, sample.FilePath, null, count);
+
+			Assert.False(history.CanRedo);
+			Assert.Equal(0, history.RedoCount);
+			Assert.False(history.TryPopRedo(out var emptyRedo));
+			Assert.Null(emptyRedo);
+
+			history.PushRedo(null);
+			history.PushUndoFromRedo(null);
+			Assert.False(history.CanRedo);
+			Assert.False(history.CanUndo);
+
+			history.PushRedo(MakeEntry(1));
+			history.PushRedo(MakeEntry(2));
+			history.PushRedo(MakeEntry(3));
+			Assert.Equal(2, history.RedoCount);
+			Assert.True(history.CanRedo);
+
+			Assert.True(history.TryPopRedo(out var r1));
+			Assert.Equal(3, r1!.AffectedCount);
+			Assert.Equal(1, history.RedoCount);
+
+			history.PushUndoFromRedo(MakeEntry(10));
+			Assert.Equal(1, history.Count);
+			Assert.Equal(1, history.RedoCount);
+
+			// New undoable edit clears redo stack.
+			history.Push(MakeEntry(11));
+			Assert.Equal(2, history.Count);
+			Assert.False(history.CanRedo);
+			Assert.Equal(0, history.RedoCount);
+
+			history.PushRedo(MakeEntry(4));
+			Assert.True(history.CanRedo);
+			history.ClearRedo();
+			Assert.False(history.CanRedo);
+			Assert.Equal(2, history.Count);
+
+			history.PushRedo(MakeEntry(5));
+			history.Clear();
+			Assert.False(history.CanUndo);
+			Assert.False(history.CanRedo);
+			Assert.Equal(0, history.Count);
+			Assert.Equal(0, history.RedoCount);
+		}
+
+		[Fact]
+		public void MainForm_Remove500Of1000_UndoThenRedo_RestoresExactPostRemoveListAndDb()
+		{
+			StaTestHelper.Run(() =>
+			{
+				var tempDir = Path.Combine(Path.GetTempPath(), $"mp_redo_500_{Guid.NewGuid():N}");
+				Directory.CreateDirectory(tempDir);
+				try
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					var dbPath = Path.Combine(tempDir, "playlist.db");
+					using var db = new PlaylistDatabase(dbPath);
+					var items = MakeOrderedPlaylist(tempDir, 1000, createFilesOnDisk: false);
+					StaTestHelper.WaitPumping(db.UpsertFilesAsync(items));
+					StaTestHelper.WaitPumping(db.AddBookmarkAsync(items[250].FilePath, "Keep Me", 4000));
+
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm { SkipFileExistenceCheckForTests = true };
+					form.InitializeForTestsWithBackend(backend);
+					form.AttachPlaylistDatabaseForTests(db);
+					form.Show();
+					Application.DoEvents();
+
+					Assert.False(form.RedoPlaylistEditMenuItemForTests.Enabled);
+					Assert.False(form.RedoPlaylistContextMenuItemForTests.Enabled);
+
+					form.SetPlaylistForTests(items);
+					StaTestHelper.WaitPumping(form.RefreshPlaylistViewForTestsAsync(items, clearFirst: true));
+					using (form.PlaylistViewForTests.BeginBulkUpdate(announceReorderOnEnd: false))
+					{
+						for (int i = 100; i < 600; i++)
+						{
+							form.PlaylistViewForTests.Items[i].Selected = true;
+						}
+						form.PlaylistViewForTests.Items[250].Focused = true;
+					}
+
+					StaTestHelper.WaitPumping(form.RemoveSelectedFromPlaylistForTestsAsync());
+					var expectedAfterRemove = form.GetPlaylistSnapshotForTests().Select(f => f.FilePath).ToList();
+					Assert.Equal(500, expectedAfterRemove.Count);
+					Assert.False(form.CanRedoPlaylistEditForTests);
+					Assert.False(form.RedoPlaylistEditMenuItemForTests.Enabled);
+
+					StaTestHelper.WaitPumping(form.UndoPlaylistEditForTestsAsync());
+					Assert.Equal(1000, form.GetPlaylistSnapshotForTests().Count);
+					Assert.True(form.CanRedoPlaylistEditForTests);
+					Assert.True(form.RedoPlaylistEditMenuItemForTests.Enabled);
+					Assert.True(form.RedoPlaylistContextMenuItemForTests.Enabled);
+
+					StaTestHelper.WaitPumping(form.RedoPlaylistEditForTestsAsync());
+					Assert.Equal(expectedAfterRemove, form.GetPlaylistSnapshotForTests().Select(f => f.FilePath).ToList());
+					Assert.Equal(expectedAfterRemove, form.PlaylistViewForTests.Items.Cast<ListViewItem>().Select(l => ((VideoFileInfo)l.Tag!).FilePath).ToList());
+					Assert.Equal(expectedAfterRemove, StaTestHelper.WaitPumping(db.GetAllFilesAsync()).Select(f => f.FilePath).ToList());
+					Assert.Single(StaTestHelper.WaitPumping(db.GetBookmarksAsync(items[250].FilePath)));
+					Assert.Equal(UiStrings.Format("Status_RedidPlaylistRemove", 500), form.StatusLabelForTests.Text);
+					Assert.False(form.CanRedoPlaylistEditForTests);
+					Assert.False(form.RedoPlaylistEditMenuItemForTests.Enabled);
+					Assert.True(form.CanUndoPlaylistEditForTests);
+					Assert.True(form.UndoPlaylistEditMenuItemForTests.Enabled);
+
+					// Undo again restores exact 1,000-item order.
+					StaTestHelper.WaitPumping(form.UndoPlaylistEditForTestsAsync());
+					Assert.Equal(items.Select(f => f.FilePath).ToList(), form.GetPlaylistSnapshotForTests().Select(f => f.FilePath).ToList());
+					Assert.True(form.CanRedoPlaylistEditForTests);
+				}
+				finally
+				{
+					try { Directory.Delete(tempDir, recursive: true); } catch { }
+				}
+			});
+		}
+
+		[Fact]
+		public void MainForm_ClearUndoRedo_SequentialUndoRedo_NewEditClearsRedo_AndEditorDeferral()
+		{
+			StaTestHelper.Run(() =>
+			{
+				var tempDir = Path.Combine(Path.GetTempPath(), $"mp_redo_seq_{Guid.NewGuid():N}");
+				Directory.CreateDirectory(tempDir);
+				try
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					var dbPath = Path.Combine(tempDir, "playlist.db");
+					using var db = new PlaylistDatabase(dbPath);
+					var items = MakeOrderedPlaylist(tempDir, 5, createFilesOnDisk: false);
+					StaTestHelper.WaitPumping(db.UpsertFilesAsync(items));
+
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm { SkipFileExistenceCheckForTests = true };
+					form.InitializeForTestsWithBackend(backend);
+					form.AttachPlaylistDatabaseForTests(db);
+					form.Show();
+					Application.DoEvents();
+
+					form.SetPlaylistForTests(items);
+					StaTestHelper.WaitPumping(form.RefreshPlaylistViewForTestsAsync(items, clearFirst: true));
+
+					// Remove1 (item 0) -> Remove2 (item 1) -> Undo -> Undo -> Redo -> Redo.
+					form.PlaylistViewForTests.Items[0].Selected = true;
+					StaTestHelper.WaitPumping(form.RemoveSelectedFromPlaylistForTestsAsync());
+					Assert.Equal(4, form.GetPlaylistSnapshotForTests().Count);
+
+					form.PlaylistViewForTests.Items[0].Selected = true;
+					StaTestHelper.WaitPumping(form.RemoveSelectedFromPlaylistForTestsAsync());
+					Assert.Equal(3, form.GetPlaylistSnapshotForTests().Count);
+
+					StaTestHelper.WaitPumping(form.UndoPlaylistEditForTestsAsync());
+					Assert.Equal(4, form.GetPlaylistSnapshotForTests().Count);
+					StaTestHelper.WaitPumping(form.UndoPlaylistEditForTestsAsync());
+					Assert.Equal(5, form.GetPlaylistSnapshotForTests().Count);
+
+					StaTestHelper.WaitPumping(form.RedoPlaylistEditForTestsAsync());
+					Assert.Equal(4, form.GetPlaylistSnapshotForTests().Count);
+					Assert.Equal(UiStrings.Get("Status_RedidPlaylistRemoveOne"), form.StatusLabelForTests.Text);
+
+					// Ctrl+Y inside filter TextBox must NOT hijack editor redo or trigger playlist redo.
+					form.FilterSearchTextBoxForTests.Focus();
+					Application.DoEvents();
+					var ctrlYInEditor = new KeyEventArgs(Keys.Control | Keys.Y);
+					form.InvokeKeyDownForTests(ctrlYInEditor);
+					Assert.False(ctrlYInEditor.Handled);
+					Assert.Equal(4, form.GetPlaylistSnapshotForTests().Count);
+					Assert.True(form.CanRedoPlaylistEditForTests);
+
+					StaTestHelper.WaitPumping(form.RedoPlaylistEditForTestsAsync());
+					Assert.Equal(3, form.GetPlaylistSnapshotForTests().Count);
+					Assert.False(form.CanRedoPlaylistEditForTests);
+
+					// Undo then new removal clears redo stack.
+					StaTestHelper.WaitPumping(form.UndoPlaylistEditForTestsAsync());
+					Assert.True(form.CanRedoPlaylistEditForTests);
+					form.PlaylistViewForTests.Items[0].Selected = true;
+					StaTestHelper.WaitPumping(form.RemoveSelectedFromPlaylistForTestsAsync());
+					Assert.False(form.CanRedoPlaylistEditForTests);
+					StaTestHelper.WaitPumping(form.RedoPlaylistEditForTestsAsync());
+					Assert.Equal(UiStrings.Get("Status_NothingToRedo"), form.StatusLabelForTests.Text);
+
+					// Clear -> Undo -> Redo empties playlist and DB.
+					StaTestHelper.WaitPumping(form.ClearPlaylistForTestsAsync());
+					Assert.Empty(form.GetPlaylistSnapshotForTests());
+					StaTestHelper.WaitPumping(form.UndoPlaylistEditForTestsAsync());
+					Assert.Equal(3, form.GetPlaylistSnapshotForTests().Count);
+					StaTestHelper.WaitPumping(form.RedoPlaylistEditForTestsAsync());
+					Assert.Empty(form.GetPlaylistSnapshotForTests());
+					Assert.Empty(StaTestHelper.WaitPumping(db.GetAllFilesAsync()));
+					Assert.Equal(UiStrings.Format("Status_RedidPlaylistClear", 3), form.StatusLabelForTests.Text);
+				}
+				finally
+				{
+					try { Directory.Delete(tempDir, recursive: true); } catch { }
+				}
+			});
+		}
 	}
 }

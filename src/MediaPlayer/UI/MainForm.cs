@@ -130,6 +130,8 @@ namespace MediaPlayer
 		private ToolStripMenuItem _savePlaylistMenuItem = null!;
 		private ToolStripMenuItem _undoPlaylistEditMenuItem = null!;
 		private ToolStripMenuItem _undoPlaylistContextMenuItem = null!;
+		private ToolStripMenuItem _redoPlaylistEditMenuItem = null!;
+		private ToolStripMenuItem _redoPlaylistContextMenuItem = null!;
 		private ToolStripMenuItem _rescanMenuItem = null!;
 		private ToolStripMenuItem _scanPlaylistFacesMenuItem = null!;
 		private ToolStripMenuItem _rescanPlaylistFacesMenuItem = null!;
@@ -541,6 +543,13 @@ namespace MediaPlayer
 				Enabled = false
 			};
 			fileMenu.DropDownItems.Add(_undoPlaylistEditMenuItem);
+			_redoPlaylistEditMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_File_RedoPlaylistEdit"), null, async (_, __) => await RedoPlaylistEditAsync())
+			{
+				ShortcutKeyDisplayString = "Ctrl+Y",
+				AccessibleName = UiStrings.Get("Menu_File_RedoPlaylistEditAcc"),
+				Enabled = false
+			};
+			fileMenu.DropDownItems.Add(_redoPlaylistEditMenuItem);
 			fileMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_File_OpenFileLocation"), null, (_, __) => OpenPlaylistItemFileLocation()), IconType.Folder));
 			fileMenu.DropDownItems.Add(new ToolStripSeparator());
 			fileMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_File_Exit"), null, (_, __) => Close())
@@ -1346,6 +1355,13 @@ namespace MediaPlayer
 			Enabled = false
 		};
 		_playlistContextMenuStrip.Items.Add(_undoPlaylistContextMenuItem);
+		_redoPlaylistContextMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_File_RedoPlaylistEdit"), null, async (_, __) => await RedoPlaylistEditAsync())
+		{
+			ShortcutKeyDisplayString = "Ctrl+Y",
+			AccessibleName = UiStrings.Get("Menu_File_RedoPlaylistEditAcc"),
+			Enabled = false
+		};
+		_playlistContextMenuStrip.Items.Add(_redoPlaylistContextMenuItem);
 		_playlistContextMenuStrip.Items.Add(new ToolStripSeparator());
 			_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Tools_ScanFaces"), null, (_, __) => StartPlaylistFaceScan()), IconType.FaceScan));
 			_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_File_OpenFileLocation"), null, (_, __) => OpenPlaylistItemFileLocation()), IconType.Folder));

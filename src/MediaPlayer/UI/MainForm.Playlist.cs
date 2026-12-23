@@ -145,10 +145,14 @@ namespace MediaPlayer
 		internal PlaylistDatabase? PlaylistDatabaseForTests => _playlistDatabase;
 		internal Task ClearPlaylistForTestsAsync() => ClearPlaylistAsync();
 		internal bool CanUndoPlaylistEditForTests { get { lock (_stateLock) return _playlistUndoHistory.CanUndo; } }
+		internal bool CanRedoPlaylistEditForTests { get { lock (_stateLock) return _playlistUndoHistory.CanRedo; } }
 		internal ToolStripMenuItem UndoPlaylistEditMenuItemForTests => _undoPlaylistEditMenuItem;
 		internal ToolStripMenuItem UndoPlaylistContextMenuItemForTests => _undoPlaylistContextMenuItem;
+		internal ToolStripMenuItem RedoPlaylistEditMenuItemForTests => _redoPlaylistEditMenuItem;
+		internal ToolStripMenuItem RedoPlaylistContextMenuItemForTests => _redoPlaylistContextMenuItem;
 		internal Task RemoveSelectedFromPlaylistForTestsAsync() => RemoveSelectedFromPlaylistAsync();
 		internal Task UndoPlaylistEditForTestsAsync() => UndoPlaylistEditAsync();
+		internal Task RedoPlaylistEditForTestsAsync() => RedoPlaylistEditAsync();
 
 		private void ClearPlaylistUndoHistory()
 		{
@@ -162,9 +166,11 @@ namespace MediaPlayer
 		private void UpdateUndoMenuState()
 		{
 			bool canUndo;
+			bool canRedo;
 			lock (_stateLock)
 			{
 				canUndo = _playlistUndoHistory.CanUndo;
+				canRedo = _playlistUndoHistory.CanRedo;
 			}
 			UiHelpers.SafeInvoke(this, () =>
 			{
@@ -172,6 +178,10 @@ namespace MediaPlayer
 					_undoPlaylistEditMenuItem.Enabled = canUndo;
 				if (_undoPlaylistContextMenuItem != null && !_undoPlaylistContextMenuItem.IsDisposed)
 					_undoPlaylistContextMenuItem.Enabled = canUndo;
+				if (_redoPlaylistEditMenuItem != null && !_redoPlaylistEditMenuItem.IsDisposed)
+					_redoPlaylistEditMenuItem.Enabled = canRedo;
+				if (_redoPlaylistContextMenuItem != null && !_redoPlaylistContextMenuItem.IsDisposed)
+					_redoPlaylistContextMenuItem.Enabled = canRedo;
 			}, "UpdateUndoMenuState");
 		}
 		internal List<VideoFileInfo> GetPlaylistSnapshotForTests() => GetPlaylistSnapshot();
@@ -958,6 +968,7 @@ namespace MediaPlayer
 
 		private void AddOrUpdatePlaylistEntries(List<VideoFileInfo> files, bool replace, bool refreshView)
 		{
+			bool addedNewFile = false;
 			lock (_stateLock)
 			{
 				if (replace)
@@ -982,13 +993,22 @@ namespace MediaPlayer
 						{
 							PlaylistPathIndex.SetIndex(_playlistPathIndex, file.FilePath, _playlist.Count);
 							_playlist.Add(file);
+							addedNewFile = true;
 						}
+					}
+					if (addedNewFile)
+					{
+						_playlistUndoHistory.ClearRedo();
 					}
 				}
 
 				RebuildPlaylistPathIndexLocked();
 				if (!SortPlaylistLocked() && _shuffleMode == ShuffleMode.All)
 					BuildShuffledPlaylistLocked();
+			}
+			if (addedNewFile)
+			{
+				UpdateUndoMenuState();
 			}
 			if (refreshView)
 			{
@@ -1939,6 +1959,24 @@ namespace MediaPlayer
 			await _playlistEditGate.WaitAsync().ConfigureAwait(true);
 			try
 			{
+				var preUndoSelectedPaths = new List<string>();
+				string? preUndoFocusedPath = null;
+				if (_playlistView != null && !_playlistView.IsDisposed)
+				{
+					await UiHelpers.RunOnUiThreadAsync(this, () =>
+					{
+						if (_playlistView == null || _playlistView.IsDisposed) return;
+						foreach (ListViewItem lvi in _playlistView.SelectedItems)
+						{
+							if (lvi.Tag is VideoFileInfo v) preUndoSelectedPaths.Add(v.FilePath);
+						}
+						if (_playlistView.FocusedItem?.Tag is VideoFileInfo fv)
+						{
+							preUndoFocusedPath = fv.FilePath;
+						}
+					}, "CaptureSelectionBeforeUndo").ConfigureAwait(true);
+				}
+
 				PlaylistUndoEntry? entry;
 				List<VideoFileInfo>? restoredPlaylist = null;
 				lock (_stateLock)
@@ -1949,6 +1987,18 @@ namespace MediaPlayer
 					}
 					else
 					{
+						var preUndoSnapshot = _playlist.ToList();
+						var preUndoPlayingPath = _currentIndex >= 0 && _currentIndex < _playlist.Count
+							? _playlist[_currentIndex].FilePath
+							: null;
+						_playlistUndoHistory.PushRedo(new PlaylistUndoEntry(
+							entry.Kind,
+							preUndoSnapshot,
+							preUndoSelectedPaths,
+							preUndoFocusedPath,
+							preUndoPlayingPath,
+							entry.AffectedCount));
+
 						Interlocked.Increment(ref _playlistGeneration);
 						var currentByPath = new Dictionary<string, VideoFileInfo>(StringComparer.OrdinalIgnoreCase);
 						foreach (var existing in _playlist)
@@ -2046,6 +2096,151 @@ namespace MediaPlayer
 							statusMessage);
 					}
 				}, "AnnouncePlaylistUndo");
+			}
+			finally
+			{
+				_playlistEditGate.Release();
+			}
+		}
+
+		private async Task RedoPlaylistEditAsync()
+		{
+			await _playlistEditGate.WaitAsync().ConfigureAwait(true);
+			try
+			{
+				var preRedoSelectedPaths = new List<string>();
+				string? preRedoFocusedPath = null;
+				if (_playlistView != null && !_playlistView.IsDisposed)
+				{
+					await UiHelpers.RunOnUiThreadAsync(this, () =>
+					{
+						if (_playlistView == null || _playlistView.IsDisposed) return;
+						foreach (ListViewItem lvi in _playlistView.SelectedItems)
+						{
+							if (lvi.Tag is VideoFileInfo v) preRedoSelectedPaths.Add(v.FilePath);
+						}
+						if (_playlistView.FocusedItem?.Tag is VideoFileInfo fv)
+						{
+							preRedoFocusedPath = fv.FilePath;
+						}
+					}, "CaptureSelectionBeforeRedo").ConfigureAwait(true);
+				}
+
+				PlaylistUndoEntry? entry;
+				List<VideoFileInfo>? restoredPlaylist = null;
+				lock (_stateLock)
+				{
+					if (!_playlistUndoHistory.TryPopRedo(out entry) || entry == null)
+					{
+						entry = null;
+					}
+					else
+					{
+						var preRedoSnapshot = _playlist.ToList();
+						var preRedoPlayingPath = _currentIndex >= 0 && _currentIndex < _playlist.Count
+							? _playlist[_currentIndex].FilePath
+							: null;
+						_playlistUndoHistory.PushUndoFromRedo(new PlaylistUndoEntry(
+							entry.Kind,
+							preRedoSnapshot,
+							preRedoSelectedPaths,
+							preRedoFocusedPath,
+							preRedoPlayingPath,
+							entry.AffectedCount));
+
+						Interlocked.Increment(ref _playlistGeneration);
+						var currentByPath = new Dictionary<string, VideoFileInfo>(StringComparer.OrdinalIgnoreCase);
+						foreach (var existing in _playlist)
+						{
+							currentByPath[existing.FilePath] = existing;
+						}
+						restoredPlaylist = new List<VideoFileInfo>(entry.PlaylistSnapshot.Count);
+						foreach (var snapFile in entry.PlaylistSnapshot)
+						{
+							restoredPlaylist.Add(currentByPath.TryGetValue(snapFile.FilePath, out var currentFile) ? currentFile : snapFile);
+						}
+
+						_playlist.Clear();
+						_playlist.AddRange(restoredPlaylist);
+						RebuildPlaylistPathIndexLocked();
+						_playNextQueue.PruneMissing(_playlistPathIndex);
+						if (!string.IsNullOrWhiteSpace(_activeMediaFilePath) &&
+							TryGetPlaylistIndexLocked(_activeMediaFilePath, out var activeIdx))
+						{
+							_currentIndex = activeIdx;
+						}
+						else if (!string.IsNullOrWhiteSpace(entry.CurrentPlayingFilePath) &&
+							_playbackBackend?.IsActive == true &&
+							TryGetPlaylistIndexLocked(entry.CurrentPlayingFilePath, out var curIdx))
+						{
+							_currentIndex = curIdx;
+						}
+						else
+						{
+							_currentIndex = -1;
+						}
+
+						if (_shuffleMode == ShuffleMode.All)
+							BuildShuffledPlaylistLocked();
+					}
+				}
+
+				if (entry == null || restoredPlaylist == null)
+				{
+					UpdateUndoMenuState();
+					SetStatus(UiStrings.Get("Status_NothingToRedo"));
+					return;
+				}
+
+				if (entry.Kind == PlaylistUndoKind.ClearPlaylist && restoredPlaylist.Count == 0)
+				{
+					await RunPlaybackActionAsync(async () => await StopAndDisposeCurrentMediaAsync()).ConfigureAwait(true);
+				}
+
+				if (_playlistDatabase != null)
+				{
+					await _playlistDatabase.ReplaceAllMediaFilesAsync(restoredPlaylist).ConfigureAwait(true);
+				}
+
+				var visible = GetVisiblePlaylistSnapshot();
+				var selectedSet = entry.SelectedFilePaths.Count > 0
+					? new HashSet<string>(entry.SelectedFilePaths, StringComparer.OrdinalIgnoreCase)
+					: null;
+				await RefreshPlaylistViewAsync(
+					visible,
+					clearFirst: true,
+					selectedPathsToRestore: selectedSet,
+					focusedPathToRestore: entry.FocusedFilePath).ConfigureAwait(true);
+
+				if (_playlistDatabase != null && !string.IsNullOrWhiteSpace(_activeMediaFilePath))
+				{
+					await RefreshActiveBookmarksAsync(_activeMediaFilePath).ConfigureAwait(true);
+				}
+
+				if (_playlistView != null && !_playlistView.IsDisposed && _playlistView.View == View.LargeIcon)
+				{
+					ScheduleThumbnailUpdate();
+				}
+
+				UpdateUndoMenuState();
+				var statusMessage = entry.Kind == PlaylistUndoKind.ClearPlaylist
+					? (entry.AffectedCount == 1
+						? UiStrings.Get("Status_RedidPlaylistClearOne")
+						: UiStrings.Format("Status_RedidPlaylistClear", entry.AffectedCount))
+					: (entry.AffectedCount == 1
+						? UiStrings.Get("Status_RedidPlaylistRemoveOne")
+						: UiStrings.Format("Status_RedidPlaylistRemove", entry.AffectedCount));
+				SetStatus(statusMessage);
+				UiHelpers.SafeInvoke(this, () =>
+				{
+					if (_playlistView != null && !_playlistView.IsDisposed && _playlistView.IsHandleCreated)
+					{
+						_playlistView.AccessibilityObject.RaiseAutomationNotification(
+							AutomationNotificationKind.ActionCompleted,
+							AutomationNotificationProcessing.MostRecent,
+							statusMessage);
+					}
+				}, "AnnouncePlaylistRedo");
 			}
 			finally
 			{

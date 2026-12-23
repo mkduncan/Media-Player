@@ -1884,13 +1884,13 @@ function Invoke-PseudoLocaleSession {
         if ($groupsPseudoOk -ne 5) {
             throw "[S5] Expected 5 pseudo-localized shortcut group headers, found $groupsPseudoOk (rows=$rowCount)."
         }
-        if ($shortcutsPseudoOk -ne 45) {
-            throw "[S5] Expected 45 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
+        if ($shortcutsPseudoOk -ne 46) {
+            throw "[S5] Expected 46 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
         }
         [void][UiaWin32Helper]::SetForegroundWindow($scWin.Hwnd)
         [UiaWin32Helper]::SendKey(0x1B)
         Start-Sleep -Milliseconds 200
-        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/45 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
+        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/46 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
 
         if ($clippedAll.Count -gt 0) {
             throw "[S5] Found $($clippedAll.Count) clipped text control(s): $($clippedAll -join '; ')"
@@ -4756,6 +4756,23 @@ print(json.dumps(order))
         throw "[S4u] After Delete expected UIA=500 and DB=500, got UIA=$afterDelUiaCount DB=$afterDelDbCount EXITED=$($pUndo.HasExited)."
     }
 
+    $expectedAfterDeleteOrder = New-Object 'System.Collections.Generic.List[string]'
+    for ($di = 0; $di -lt $curItems.Count; $di++) {
+        $expectedAfterDeleteOrder.Add([string]$curItems[$di].Current.Name)
+    }
+    $expectedRemainingCount = $expectedUndoOrder.Count - 500
+    if ($expectedAfterDeleteOrder.Count -ne $expectedRemainingCount) {
+        throw "[S4u] Expected $expectedRemainingCount remaining items after Delete, got $($expectedAfterDeleteOrder.Count)."
+    }
+    $remIdx = 0
+    for ($ei = 0; $ei -lt 1000; $ei++) {
+        if ($ei -ge 100 -and $ei -lt 600) { continue }
+        if ($expectedAfterDeleteOrder[$remIdx] -ne $expectedUndoOrder[$ei]) {
+            throw "[S4u] Post-delete UIA order mismatch at index ${remIdx}: expected '$($expectedUndoOrder[$ei])', got '$($expectedAfterDeleteOrder[$remIdx])'."
+        }
+        $remIdx++
+    }
+
     # Press Ctrl+Z (0x5A) to undo the 500-item removal.
     Write-UiaLog "[S4u] Delete verified (UIA=500, DB=500, ${s4uDeleteMs}ms); sending Ctrl+Z"
     [void][UiaWin32Helper]::SetForegroundWindow($hwndUndo)
@@ -4949,9 +4966,7 @@ print(json.dumps([{'name': r[0], 'pos_ms': int(r[1])} for r in rows]))
     [UiaWin32Helper]::SendKey(0x1B) # Esc
     Start-Sleep -Milliseconds 150
 
-    Close-Cleanly -Proc $pUndo -Hwnd $hwndUndo
-
-    # Verify DB rowid order persists cleanly after shutdown.
+    # Verify DB rowid order matches full 1,000 items right after undo.
     $dbOrderPy = @'
 import json, sqlite3, sys
 con = sqlite3.connect(sys.argv[1])
@@ -4961,21 +4976,105 @@ finally:
     con.close()
 print(json.dumps(rows))
 '@
+    $dbOrderUndoJson = ($dbOrderPy | & python - $sUndoDb)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($dbOrderUndoJson)) {
+        throw "[S4u] Failed to query DB rowid order after undo (exit=$LASTEXITCODE)."
+    }
+    $dbOrderAfterUndo = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($dItem in ($dbOrderUndoJson | ConvertFrom-Json)) { $dbOrderAfterUndo.Add([string]$dItem) }
+    if ($dbOrderAfterUndo.Count -ne 1000) {
+        throw "[S4u] Expected 1000 DB rows after undo, got $($dbOrderAfterUndo.Count)."
+    }
+    for ($di = 0; $di -lt 1000; $di++) {
+        if ($dbOrderAfterUndo[$di] -ne $expectedUndoOrder[$di]) {
+            throw "[S4u] DB rowid order mismatch after undo at index ${di}: expected '$($expectedUndoOrder[$di])', got '$($dbOrderAfterUndo[$di])'."
+        }
+    }
+
+    # Clear the filter and wait until all 1,000 items are visible again, then send Ctrl+Y (0x59) to redo the 500-item removal.
+    $fltEl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('')
+    $unfltDl = [DateTime]::UtcNow.AddSeconds(10)
+    $unfltCount = -1
+    while ([DateTime]::UtcNow -lt $unfltDl) {
+        try {
+            $plEl = $mainUndo.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond)
+            if ($plEl) {
+                $unfltItems = & $getPlaylistItems $plEl
+                $unfltCount = $unfltItems.Count
+                if ($unfltCount -eq 1000) { break }
+            }
+        }
+        catch { }
+        Start-Sleep -Milliseconds 150
+    }
+    if ($unfltCount -ne 1000) {
+        throw "[S4u] Clearing filter before Ctrl+Y did not restore 1000 visible items (got $unfltCount)."
+    }
+
+    Write-UiaLog "[S4u] Undo DB verified (1000 rows) and filter cleared; sending Ctrl+Y"
+    [void][UiaWin32Helper]::SetForegroundWindow($hwndUndo)
+    $plEl.SetFocus()
+    Start-Sleep -Milliseconds 120
+    $redoSw = [System.Diagnostics.Stopwatch]::StartNew()
+    [UiaWin32Helper]::SendCtrlKey(0x59)
+    [void](Wait-StatusBarContains -MainEl $mainUndo -Substring 'Redid removal of 500 playlist items' -TimeoutMs 10000 -Context 'S4u Ctrl+Y')
+
+    $redoDl = [DateTime]::UtcNow.AddSeconds(10)
+    $redoneItems = $null
+    $afterRedoUiaCount = -1
+    $afterRedoDbCount = -1
+    while ([DateTime]::UtcNow -lt $redoDl) {
+        $plEl = $mainUndo.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond)
+        if ($plEl) {
+            $redoneItems = & $getPlaylistItems $plEl
+            $afterRedoUiaCount = $redoneItems.Count
+        }
+        $afterRedoDbCount = [int](Invoke-SqliteQueryJson -DbPath $sUndoDb -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM MediaFiles WHERE InPlaylist=1').fetchone()[0])")
+        if ($afterRedoUiaCount -eq 500 -and $afterRedoDbCount -eq 500) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    $redoSw.Stop()
+    $s4uRedoMs = [int]$redoSw.ElapsedMilliseconds
+    if ($null -eq $redoneItems -or $afterRedoUiaCount -ne 500 -or $afterRedoDbCount -ne 500) {
+        throw "[S4u] After Ctrl+Y expected UIA=500 and DB=500, got UIA=$afterRedoUiaCount DB=$afterRedoDbCount EXITED=$($pUndo.HasExited)."
+    }
+
+    for ($ri = 0; $ri -lt 500; $ri++) {
+        $actRedoName = [string]$redoneItems[$ri].Current.Name
+        if ($actRedoName -ne $expectedAfterDeleteOrder[$ri]) {
+            throw "[S4u] Redone UIA playlist order mismatch at index ${ri}: expected '$($expectedAfterDeleteOrder[$ri])', got '$actRedoName'."
+        }
+    }
+
+    $bmAfterRedoJson = ($bmVerifyPy | & python - $sUndoDb)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($bmAfterRedoJson)) {
+        throw "[S4u] Failed to query bookmarks after redo (exit=$LASTEXITCODE)."
+    }
+    $bmAfterRedo = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($bItem in ($bmAfterRedoJson | ConvertFrom-Json)) { $bmAfterRedo.Add($bItem) }
+    if ($bmAfterRedo.Count -ne 4) {
+        throw "[S4u] Expected 4 bookmarks preserved after redo, got $($bmAfterRedo.Count)."
+    }
+
+    Close-Cleanly -Proc $pUndo -Hwnd $hwndUndo
+
+    # Verify DB rowid order persists cleanly after redo and shutdown.
     $dbOrderJson = ($dbOrderPy | & python - $sUndoDb)
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($dbOrderJson)) {
-        throw "[S4u] Failed to query DB rowid order after undo+close (exit=$LASTEXITCODE)."
+        throw "[S4u] Failed to query DB rowid order after redo+close (exit=$LASTEXITCODE)."
     }
     $dbOrderAfter = New-Object 'System.Collections.Generic.List[string]'
     foreach ($dItem in ($dbOrderJson | ConvertFrom-Json)) { $dbOrderAfter.Add([string]$dItem) }
-    if ($dbOrderAfter.Count -ne 1000) {
-        throw "[S4u] Expected 1000 DB rows after close, got $($dbOrderAfter.Count)."
+    if ($dbOrderAfter.Count -ne 500) {
+        throw "[S4u] Expected 500 DB rows after redo+close, got $($dbOrderAfter.Count)."
     }
-    for ($di = 0; $di -lt 1000; $di++) {
-        if ($dbOrderAfter[$di] -ne $expectedUndoOrder[$di]) {
-            throw "[S4u] DB rowid order mismatch after undo+close at index ${di}: expected '$($expectedUndoOrder[$di])', got '$($dbOrderAfter[$di])'."
+    for ($di = 0; $di -lt 500; $di++) {
+        if ($dbOrderAfter[$di] -ne $expectedAfterDeleteOrder[$di]) {
+            throw "[S4u] DB rowid order mismatch after redo+close at index ${di}: expected '$($expectedAfterDeleteOrder[$di])', got '$($dbOrderAfter[$di])'."
         }
     }
-    Write-UiaLog "UNDO_PLAYLIST_UIA_OK=True ITEMS=1000 REMOVED=500 RESTORED=1000 SELECTION_RESTORED=500 BOOKMARKS_INTACT=4 S4U_DELETE_MS=$s4uDeleteMs S4U_UNDO_MS=$s4uUndoMs S4U_FILTER_MS=$s4uFilterMs"
+    Write-UiaLog "UNDO_PLAYLIST_UIA_OK=True ITEMS=1000 REMOVED=500 RESTORED=1000 REDONE=500 SELECTION_RESTORED=500 BOOKMARKS_INTACT=4 S4U_DELETE_MS=$s4uDeleteMs S4U_UNDO_MS=$s4uUndoMs S4U_REDO_MS=$s4uRedoMs S4U_FILTER_MS=$s4uFilterMs"
+    Write-UiaLog "REDO_PLAYLIST_UIA_OK=True ITEMS=1000 REMOVED=500 RESTORED=1000 REDONE=500 BOOKMARKS_INTACT=4 S4U_REDO_MS=$s4uRedoMs"
 
     if ($Session4dOnly) {
         Write-UiaLog "SESSION4D_ONLY_PASS=True"
