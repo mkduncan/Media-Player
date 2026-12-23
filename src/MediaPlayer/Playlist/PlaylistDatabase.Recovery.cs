@@ -14,6 +14,19 @@ namespace MediaPlayer
 
 		internal sealed record RecoveredBookmarkRow(long Id, string FilePath, string Name, long PositionMs, string CreatedUtc, string ContentFingerprint);
 		internal sealed record RecoveredPositionRow(string FilePath, long PositionMs, long DurationMs, string UpdatedUtc, string ContentFingerprint);
+		internal sealed record RecoveredTrackPreferenceRow(
+			string FilePath,
+			int? AudioTrackId,
+			int? AudioTrackIndex,
+			string AudioTrackName,
+			int? SubtitleTrackId,
+			int? SubtitleTrackIndex,
+			string SubtitleTrackName,
+			string ExternalSubtitlePath,
+			int AudioDelayMs,
+			int SubtitleDelayMs,
+			string UpdatedUtc,
+			string ContentFingerprint);
 
 		private void RecoverFromPostOpenCorruption(SqliteException ex)
 		{
@@ -21,9 +34,10 @@ namespace MediaPlayer
 			CloseConnection();
 			var (quarantinedDb, quarantinedWal) = QuarantineCorruptDatabaseFilesCore(_dbPath);
 			OpenAndInitializeSchema();
-			var (recoveredBookmarks, recoveredPositions) = RecoverBookmarksAndPositionsFromQuarantinedCopy(quarantinedDb, quarantinedWal);
+			var (recoveredBookmarks, recoveredPositions, recoveredTrackPrefs) = RecoverAllFromQuarantinedCopy(quarantinedDb, quarantinedWal);
 			LastRecoveryCountsForTests = (recoveredBookmarks, recoveredPositions);
-			var notice = BuildQuarantineNotice(_dbPath, recoveredBookmarks, recoveredPositions);
+			LastRecoveredTrackPreferencesCountForTests = recoveredTrackPrefs;
+			var notice = BuildQuarantineNotice(_dbPath, recoveredBookmarks, recoveredPositions, recoveredTrackPrefs);
 			StartupQuarantineNotice = notice;
 			DatabaseQuarantined?.Invoke(notice);
 		}
@@ -72,24 +86,39 @@ namespace MediaPlayer
 			return (quarantinedDbPath, quarantinedWalPath);
 		}
 
-		internal static string BuildQuarantineNotice(string dbPath, int recoveredBookmarks, int recoveredPositions)
+		internal static string BuildQuarantineNotice(string dbPath, int recoveredBookmarks, int recoveredPositions) =>
+			BuildQuarantineNotice(dbPath, recoveredBookmarks, recoveredPositions, 0);
+
+		internal static string BuildQuarantineNotice(string dbPath, int recoveredBookmarks, int recoveredPositions, int recoveredTrackPreferences)
 		{
 			var fileName = Path.GetFileName(dbPath);
-			if (recoveredBookmarks <= 0 && recoveredPositions <= 0)
+			if (recoveredBookmarks <= 0 && recoveredPositions <= 0 && recoveredTrackPreferences <= 0)
 			{
 				return UiStrings.Format("Db_PlaylistQuarantined", fileName);
 			}
 
 			var bmText = UiStrings.Format(recoveredBookmarks == 1 ? "Db_BookmarkSingular" : "Db_BookmarkPlural", recoveredBookmarks);
 			var posText = UiStrings.Format(recoveredPositions == 1 ? "Db_ResumePositionSingular" : "Db_ResumePositionPlural", recoveredPositions);
-			return UiStrings.Format("Db_PlaylistQuarantinedRecovered", fileName, bmText, posText);
+			if (recoveredTrackPreferences <= 0)
+			{
+				return UiStrings.Format("Db_PlaylistQuarantinedRecovered", fileName, bmText, posText);
+			}
+
+			var tpText = UiStrings.Format(recoveredTrackPreferences == 1 ? "Db_TrackPreferenceSingular" : "Db_TrackPreferencePlural", recoveredTrackPreferences);
+			return UiStrings.Format("Db_PlaylistQuarantinedRecoveredWithTracks", fileName, bmText, posText, tpText);
 		}
 
 		internal (int Bookmarks, int ResumePositions) RecoverBookmarksAndPositionsFromQuarantinedCopy(string? quarantinedDbPath, string? quarantinedWalPath)
 		{
+			var (bm, pos, _) = RecoverAllFromQuarantinedCopy(quarantinedDbPath, quarantinedWalPath);
+			return (bm, pos);
+		}
+
+		internal (int Bookmarks, int ResumePositions, int TrackPreferences) RecoverAllFromQuarantinedCopy(string? quarantinedDbPath, string? quarantinedWalPath)
+		{
 			if (_connection == null || string.IsNullOrWhiteSpace(quarantinedDbPath) || !File.Exists(quarantinedDbPath))
 			{
-				return (0, 0);
+				return (0, 0, 0);
 			}
 
 			var tempDir = Path.Combine(Path.GetTempPath(), $"mp-dbrec-{Guid.NewGuid():N}");
@@ -101,57 +130,59 @@ namespace MediaPlayer
 
 				var bookmarks = new List<RecoveredBookmarkRow>();
 				var positions = new List<RecoveredPositionRow>();
+				var trackPreferences = new List<RecoveredTrackPreferenceRow>();
 
 				bool anySchemaReadable = false;
 				// Attempt 1: temp copy including companion -wal (if present).
 				CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: hasWal);
-				anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions);
+				anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences);
 
 				// Attempt 2: retry without -wal in case the companion WAL itself was corrupt.
-				if (hasWal && bookmarks.Count == 0 && positions.Count == 0)
+				if (hasWal && bookmarks.Count == 0 && positions.Count == 0 && trackPreferences.Count == 0)
 				{
 					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: false);
-					anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions);
+					anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences);
 				}
 
 				// Attempt 3: if only the 16-byte SQLite magic header on the temp copy is damaged, repair it and retry
 				// (with companion -wal first so uncheckpointed rows survive, then without -wal as fallback).
-				if (bookmarks.Count == 0 && positions.Count == 0)
+				if (bookmarks.Count == 0 && positions.Count == 0 && trackPreferences.Count == 0)
 				{
 					if (hasWal)
 					{
 						CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: true);
 						if (TryRepairSqliteHeaderMagic(tempDbPath))
 						{
-							anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions);
+							anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences);
 						}
 					}
 
-					if (bookmarks.Count == 0 && positions.Count == 0)
+					if (bookmarks.Count == 0 && positions.Count == 0 && trackPreferences.Count == 0)
 					{
 						CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: false);
 						if (TryRepairSqliteHeaderMagic(tempDbPath))
 						{
-							anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions);
+							anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences);
 						}
 					}
 				}
 
 				// Attempt 4: when sqlite_master itself is unreadable (e.g. a 2-page sqlite_master leaf page
 				// on an upgraded DB was truncated or damaged), fall back to the page-level B-tree leaf scanner.
-				if (!anySchemaReadable && bookmarks.Count == 0 && positions.Count == 0)
+				if (!anySchemaReadable && bookmarks.Count == 0 && positions.Count == 0 && trackPreferences.Count == 0)
 				{
 					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: hasWal);
-					SqliteBtreeFallbackReader.TryScanBookmarksAndPositions(tempDbPath, bookmarks, positions);
+					SqliteBtreeFallbackReader.TryScanRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences);
 				}
 
-				if (bookmarks.Count == 0 && positions.Count == 0)
+				if (bookmarks.Count == 0 && positions.Count == 0 && trackPreferences.Count == 0)
 				{
-					return (0, 0);
+					return (0, 0, 0);
 				}
 
 				int insertedBookmarks = 0;
 				int insertedPositions = 0;
+				int insertedTrackPreferences = 0;
 				using (var txn = _connection.BeginTransaction())
 				{
 					if (bookmarks.Count > 0)
@@ -231,16 +262,78 @@ namespace MediaPlayer
 						}
 					}
 
+					if (trackPreferences.Count > 0)
+					{
+						using var insTp = new SqliteCommand(@"
+							INSERT INTO MediaTrackPreferences (
+								FilePath, AudioTrackId, AudioTrackIndex, AudioTrackName,
+								SubtitleTrackId, SubtitleTrackIndex, SubtitleTrackName, ExternalSubtitlePath,
+								AudioDelayMs, SubtitleDelayMs, UpdatedUtc, ContentFingerprint)
+							VALUES (
+								@FilePath, @AudioTrackId, @AudioTrackIndex, @AudioTrackName,
+								@SubtitleTrackId, @SubtitleTrackIndex, @SubtitleTrackName, @ExternalSubtitlePath,
+								@AudioDelayMs, @SubtitleDelayMs, @UpdatedUtc, @Fp)
+							ON CONFLICT(FilePath) DO UPDATE SET
+								AudioTrackId = excluded.AudioTrackId,
+								AudioTrackIndex = excluded.AudioTrackIndex,
+								AudioTrackName = excluded.AudioTrackName,
+								SubtitleTrackId = excluded.SubtitleTrackId,
+								SubtitleTrackIndex = excluded.SubtitleTrackIndex,
+								SubtitleTrackName = excluded.SubtitleTrackName,
+								ExternalSubtitlePath = excluded.ExternalSubtitlePath,
+								AudioDelayMs = excluded.AudioDelayMs,
+								SubtitleDelayMs = excluded.SubtitleDelayMs,
+								UpdatedUtc = excluded.UpdatedUtc,
+								ContentFingerprint = excluded.ContentFingerprint;",
+							_connection, txn);
+						var pPath = insTp.Parameters.Add("@FilePath", SqliteType.Text);
+						var pAudioId = insTp.Parameters.Add("@AudioTrackId", SqliteType.Integer);
+						var pAudioIdx = insTp.Parameters.Add("@AudioTrackIndex", SqliteType.Integer);
+						var pAudioName = insTp.Parameters.Add("@AudioTrackName", SqliteType.Text);
+						var pSubId = insTp.Parameters.Add("@SubtitleTrackId", SqliteType.Integer);
+						var pSubIdx = insTp.Parameters.Add("@SubtitleTrackIndex", SqliteType.Integer);
+						var pSubName = insTp.Parameters.Add("@SubtitleTrackName", SqliteType.Text);
+						var pExtSub = insTp.Parameters.Add("@ExternalSubtitlePath", SqliteType.Text);
+						var pAudioDelay = insTp.Parameters.Add("@AudioDelayMs", SqliteType.Integer);
+						var pSubDelay = insTp.Parameters.Add("@SubtitleDelayMs", SqliteType.Integer);
+						var pUpdated = insTp.Parameters.Add("@UpdatedUtc", SqliteType.Text);
+						var pFp = insTp.Parameters.Add("@Fp", SqliteType.Text);
+						foreach (var tp in trackPreferences)
+						{
+							pPath.Value = tp.FilePath;
+							pAudioId.Value = (object?)tp.AudioTrackId ?? DBNull.Value;
+							pAudioIdx.Value = (object?)tp.AudioTrackIndex ?? DBNull.Value;
+							pAudioName.Value = tp.AudioTrackName;
+							pSubId.Value = (object?)tp.SubtitleTrackId ?? DBNull.Value;
+							pSubIdx.Value = (object?)tp.SubtitleTrackIndex ?? DBNull.Value;
+							pSubName.Value = tp.SubtitleTrackName;
+							pExtSub.Value = tp.ExternalSubtitlePath;
+							pAudioDelay.Value = tp.AudioDelayMs;
+							pSubDelay.Value = tp.SubtitleDelayMs;
+							pUpdated.Value = tp.UpdatedUtc;
+							pFp.Value = tp.ContentFingerprint;
+							insTp.ExecuteNonQuery();
+							insertedTrackPreferences++;
+						}
+					}
+
 					txn.Commit();
 				}
 
-				Logger.Log(Logger.Level.Info, $"Recovered {insertedBookmarks} bookmark(s) and {insertedPositions} resume position(s) from quarantined database copy.");
-				return (insertedBookmarks, insertedPositions);
+				if (insertedTrackPreferences > 0)
+				{
+					Logger.Log(Logger.Level.Info, $"Recovered {insertedBookmarks} bookmark(s), {insertedPositions} resume position(s), and {insertedTrackPreferences} track preference(s) from quarantined database copy.");
+				}
+				else
+				{
+					Logger.Log(Logger.Level.Info, $"Recovered {insertedBookmarks} bookmark(s) and {insertedPositions} resume position(s) from quarantined database copy.");
+				}
+				return (insertedBookmarks, insertedPositions, insertedTrackPreferences);
 			}
 			catch (Exception ex)
 			{
 				Logger.Log(Logger.Level.Warning, $"Bookmark and resume position recovery skipped: {ex.Message}");
-				return (0, 0);
+				return (0, 0, 0);
 			}
 			finally
 			{
@@ -319,7 +412,11 @@ namespace MediaPlayer
 			return true;
 		}
 
-		private static bool TryReadRecoverableRows(string tempDbPath, List<RecoveredBookmarkRow> bookmarks, List<RecoveredPositionRow> positions)
+		private static bool TryReadRecoverableRows(
+			string tempDbPath,
+			List<RecoveredBookmarkRow> bookmarks,
+			List<RecoveredPositionRow> positions,
+			List<RecoveredTrackPreferenceRow> trackPreferences)
 		{
 			var csb = new SqliteConnectionStringBuilder($"Data Source={tempDbPath}")
 			{
@@ -376,6 +473,37 @@ namespace MediaPlayer
 						}
 
 						positions.AddRange(posMap.Values);
+					}
+				}
+
+				if (trackPreferences.Count == 0)
+				{
+					var tpCols = GetExistingColumns(conn, "MediaTrackPreferences");
+					anySchemaReadable |= tpCols.Count > 0;
+					if (tpCols.Contains("FilePath"))
+					{
+						var tpMap = new Dictionary<string, RecoveredTrackPreferenceRow>(StringComparer.OrdinalIgnoreCase);
+						string audioIdExpr = tpCols.Contains("AudioTrackId") ? "AudioTrackId" : "NULL";
+						string audioIdxExpr = tpCols.Contains("AudioTrackIndex") ? "AudioTrackIndex" : "NULL";
+						string audioNameExpr = tpCols.Contains("AudioTrackName") ? "AudioTrackName" : "''";
+						string subIdExpr = tpCols.Contains("SubtitleTrackId") ? "SubtitleTrackId" : "NULL";
+						string subIdxExpr = tpCols.Contains("SubtitleTrackIndex") ? "SubtitleTrackIndex" : "NULL";
+						string subNameExpr = tpCols.Contains("SubtitleTrackName") ? "SubtitleTrackName" : "''";
+						string extSubExpr = tpCols.Contains("ExternalSubtitlePath") ? "ExternalSubtitlePath" : "''";
+						string audioDelayExpr = tpCols.Contains("AudioDelayMs") ? "AudioDelayMs" : "0";
+						string subDelayExpr = tpCols.Contains("SubtitleDelayMs") ? "SubtitleDelayMs" : "0";
+						string updatedExpr = tpCols.Contains("UpdatedUtc") ? "UpdatedUtc" : "''";
+						string fpExpr = tpCols.Contains("ContentFingerprint") ? "ContentFingerprint" : "''";
+						string selectSql =
+							$"SELECT FilePath, {audioIdExpr}, {audioIdxExpr}, {audioNameExpr}, {subIdExpr}, {subIdxExpr}, {subNameExpr}, {extSubExpr}, {audioDelayExpr}, {subDelayExpr}, {updatedExpr}, {fpExpr} FROM MediaTrackPreferences";
+
+						bool forwardFailed = !ReadTrackPreferenceScan(conn, $"{selectSql} ORDER BY rowid ASC;", tpMap);
+						if (forwardFailed)
+						{
+							_ = ReadTrackPreferenceScan(conn, $"{selectSql} ORDER BY rowid DESC;", tpMap);
+						}
+
+						trackPreferences.AddRange(tpMap.Values);
 					}
 				}
 			}
@@ -456,6 +584,113 @@ namespace MediaPlayer
 					{
 						target[filePath] = new RecoveredPositionRow(filePath, posMs, durMs, updatedUtc, fp);
 					}
+				}
+
+				return true;
+			}
+			catch (SqliteException)
+			{
+				return false;
+			}
+		}
+
+		private static bool TryReadSafeString(SqliteDataReader reader, int ordinal, out string value)
+		{
+			if (reader.IsDBNull(ordinal))
+			{
+				value = string.Empty;
+				return true;
+			}
+
+			if (reader.GetValue(ordinal) is string s)
+			{
+				value = s;
+				return true;
+			}
+
+			value = string.Empty;
+			return false;
+		}
+
+		private static bool TryReadSafeNullableInt32(SqliteDataReader reader, int ordinal, out int? value)
+		{
+			if (reader.IsDBNull(ordinal))
+			{
+				value = null;
+				return true;
+			}
+
+			if (reader.GetValue(ordinal) is long l && l >= int.MinValue && l <= int.MaxValue)
+			{
+				value = (int)l;
+				return true;
+			}
+
+			value = null;
+			return false;
+		}
+
+		private static bool TryReadSafeInt32(SqliteDataReader reader, int ordinal, out int value)
+		{
+			if (reader.IsDBNull(ordinal))
+			{
+				value = 0;
+				return true;
+			}
+
+			if (reader.GetValue(ordinal) is long l && l >= int.MinValue && l <= int.MaxValue)
+			{
+				value = (int)l;
+				return true;
+			}
+
+			value = 0;
+			return false;
+		}
+
+		private static bool ReadTrackPreferenceScan(SqliteConnection conn, string sql, Dictionary<string, RecoveredTrackPreferenceRow> target)
+		{
+			try
+			{
+				using var cmd = new SqliteCommand(sql, conn);
+				using var reader = cmd.ExecuteReader();
+				while (reader.Read())
+				{
+					if (!TryReadSafeString(reader, 0, out var filePath) ||
+						string.IsNullOrWhiteSpace(filePath) ||
+						target.ContainsKey(filePath))
+					{
+						continue;
+					}
+
+					if (!TryReadSafeNullableInt32(reader, 1, out int? audioTrackId) ||
+						!TryReadSafeNullableInt32(reader, 2, out int? audioTrackIndex) ||
+						!TryReadSafeString(reader, 3, out var audioTrackName) ||
+						!TryReadSafeNullableInt32(reader, 4, out int? subtitleTrackId) ||
+						!TryReadSafeNullableInt32(reader, 5, out int? subtitleTrackIndex) ||
+						!TryReadSafeString(reader, 6, out var subtitleTrackName) ||
+						!TryReadSafeString(reader, 7, out var externalSubtitlePath) ||
+						!TryReadSafeInt32(reader, 8, out int audioDelayMs) ||
+						!TryReadSafeInt32(reader, 9, out int subtitleDelayMs) ||
+						!TryReadSafeString(reader, 10, out var updatedUtc) ||
+						!TryReadSafeString(reader, 11, out var fp))
+					{
+						continue;
+					}
+
+					target[filePath] = new RecoveredTrackPreferenceRow(
+						filePath,
+						audioTrackId,
+						audioTrackIndex,
+						audioTrackName,
+						subtitleTrackId,
+						subtitleTrackIndex,
+						subtitleTrackName,
+						externalSubtitlePath,
+						audioDelayMs,
+						subtitleDelayMs,
+						updatedUtc,
+						fp);
 				}
 
 				return true;
