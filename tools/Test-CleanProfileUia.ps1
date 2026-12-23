@@ -5394,7 +5394,7 @@ finally:
     # --- Part 1: Remembered tracks & delays across restart ---
     Write-UiaLog "[S4f] Launching packaged exe #1 with multi-track MKV..."
     [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4fProfile, 'Process')
-    $p4f1 = Start-Process -FilePath $resolvedExe -ArgumentList @($multiTrackVideo) -PassThru
+    $p4f1 = Start-Process -FilePath $resolvedExe -ArgumentList "`"$multiTrackVideo`"" -PassThru
     $spawnedProcs.Add($p4f1)
     $hwnd4f1 = Wait-UntilReady -Proc $p4f1 -ProfileDir $s4fProfile -TimeoutSeconds 60
     $main4f1 = Get-MainAutomationElement -Hwnd $hwnd4f1 -ProcessId $p4f1.Id
@@ -5448,7 +5448,7 @@ finally:
     $s4fLog = Join-Path $s4fProfile 'Logs\app.log'
     if (Test-Path $s4fLog) { Remove-Item $s4fLog -Force -ErrorAction SilentlyContinue }
     [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4fProfile, 'Process')
-    $p4f2 = Start-Process -FilePath $resolvedExe -ArgumentList @($multiTrackVideo) -PassThru
+    $p4f2 = Start-Process -FilePath $resolvedExe -ArgumentList "`"$multiTrackVideo`"" -PassThru
     $spawnedProcs.Add($p4f2)
     $hwnd4f2 = Wait-UntilReady -Proc $p4f2 -ProfileDir $s4fProfile -TimeoutSeconds 60
     $main4f2 = Get-MainAutomationElement -Hwnd $hwnd4f2 -ProcessId $p4f2.Id
