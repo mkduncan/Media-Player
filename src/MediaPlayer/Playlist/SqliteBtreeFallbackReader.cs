@@ -134,9 +134,20 @@ namespace MediaPlayer
 				{
 					return;
 				}
+				bool bigEndianWords = magic == WalMagicBigEndian;
 
 				uint walPageSize = BinaryPrimitives.ReadUInt32BigEndian(walBytes.AsSpan(8, 4));
 				if (walPageSize != (uint)pageSize)
+				{
+					return;
+				}
+
+				// Validate WAL header checksum over bytes 0..24 before trusting salts or frames.
+				(uint s0, uint s1) = (0u, 0u);
+				(s0, s1) = ComputeWalChecksum(walBytes.AsSpan(0, 24), bigEndianWords, s0, s1);
+				uint expectedHdrCksum0 = BinaryPrimitives.ReadUInt32BigEndian(walBytes.AsSpan(24, 4));
+				uint expectedHdrCksum1 = BinaryPrimitives.ReadUInt32BigEndian(walBytes.AsSpan(28, 4));
+				if (s0 != expectedHdrCksum0 || s1 != expectedHdrCksum1)
 				{
 					return;
 				}
@@ -159,6 +170,17 @@ namespace MediaPlayer
 
 					uint pageNumber = BinaryPrimitives.ReadUInt32BigEndian(walBytes.AsSpan(offset, 4));
 					if (pageNumber == 0)
+					{
+						break;
+					}
+
+					// Advance cumulative SQLite WAL checksum over frame bytes 0..8 and page payload.
+					(s0, s1) = ComputeWalChecksum(walBytes.AsSpan(offset, 8), bigEndianWords, s0, s1);
+					var payloadSpan = walBytes.AsSpan(offset + WalFrameHeaderSize, pageSize);
+					(s0, s1) = ComputeWalChecksum(payloadSpan, bigEndianWords, s0, s1);
+					uint expectedFrameCksum0 = BinaryPrimitives.ReadUInt32BigEndian(walBytes.AsSpan(offset + 16, 4));
+					uint expectedFrameCksum1 = BinaryPrimitives.ReadUInt32BigEndian(walBytes.AsSpan(offset + 20, 4));
+					if (s0 != expectedFrameCksum0 || s1 != expectedFrameCksum1)
 					{
 						break;
 					}
@@ -187,6 +209,25 @@ namespace MediaPlayer
 			{
 				// Ignore unreadable/corrupt companion WAL during fallback scan.
 			}
+		}
+
+		private static (uint S0, uint S1) ComputeWalChecksum(ReadOnlySpan<byte> data, bool bigEndianWords, uint s0, uint s1)
+		{
+			unchecked
+			{
+				for (int i = 0; i + 8 <= data.Length; i += 8)
+				{
+					uint x0 = bigEndianWords
+						? BinaryPrimitives.ReadUInt32BigEndian(data.Slice(i, 4))
+						: BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(i, 4));
+					uint x1 = bigEndianWords
+						? BinaryPrimitives.ReadUInt32BigEndian(data.Slice(i + 4, 4))
+						: BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(i + 4, 4));
+					s0 += x0 + s1;
+					s1 += x1 + s0;
+				}
+			}
+			return (s0, s1);
 		}
 
 		private static void ScanLeafPage(

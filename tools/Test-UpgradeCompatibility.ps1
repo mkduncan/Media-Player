@@ -950,14 +950,43 @@ elif action == "damage":
             f.seek(0)
             f.write(b"CORRUPT_HEADER!!")
     elif mode == "wal":
-        con = sqlite3.connect(db_path)
+        import os, shutil, tempfile
+        stage_dir = tempfile.mkdtemp(prefix="mp-wal-stage-")
         try:
-            con.execute("INSERT INTO Bookmarks (Id, FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (3, ?, ?, ?, ?, ?);",
-                        (clip_path, "WAL Mark", 9999, "2026-12-22T10:15:00.0000000Z", "v2:100:aaaa"))
-            con.execute("UPDATE PlaybackPositions SET PositionMs = 22222 WHERE FilePath = ?;", (clip_path,))
-            con.commit()
+            stage_db = os.path.join(stage_dir, "stage.db")
+            shutil.copy2(db_path, stage_db)
+            con = sqlite3.connect(stage_db)
+            try:
+                con.execute("PRAGMA journal_mode=WAL;")
+                con.execute("PRAGMA wal_autocheckpoint=0;")
+                con.execute("INSERT INTO Bookmarks (Id, FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (3, ?, ?, ?, ?, ?);",
+                            (clip_path, "WAL Mark", 9999, "2026-12-22T10:15:00.0000000Z", "v2:100:aaaa"))
+                con.execute("UPDATE PlaybackPositions SET PositionMs = 22222 WHERE FilePath = ?;", (clip_path,))
+                con.commit()
+                # Snapshot base DB and live -wal while connection stays open so close-time checkpoint cannot erase WAL frames.
+                shutil.copy2(stage_db, db_path)
+                shutil.copy2(stage_db + "-wal", db_path + "-wal")
+            finally:
+                con.close()
+            stale_shm = db_path + "-shm"
+            if os.path.exists(stale_shm):
+                os.remove(stale_shm)
+            wal_path = db_path + "-wal"
+            if not os.path.exists(wal_path) or os.path.getsize(wal_path) <= 32:
+                raise AssertionError("Expected live uncheckpointed WAL file (>32 bytes) before header corruption.")
+            probe_db = os.path.join(stage_dir, "probe_no_wal.db")
+            shutil.copy2(db_path, probe_db)
+            pcon = sqlite3.connect(probe_db)
+            try:
+                base_bm = pcon.execute("SELECT COUNT(*) FROM Bookmarks;").fetchone()[0]
+                wal_bm = pcon.execute("SELECT COUNT(*) FROM Bookmarks WHERE Name = 'WAL Mark';").fetchone()[0]
+                base_pos = pcon.execute("SELECT PositionMs FROM PlaybackPositions WHERE FilePath = ?;", (clip_path,)).fetchone()[0]
+            finally:
+                pcon.close()
+            if base_bm != 2 or wal_bm != 0 or base_pos != 12345:
+                raise AssertionError(f"Expected WAL changes only in -wal, got base_bm={base_bm}, wal_bm={wal_bm}, base_pos={base_pos}")
         finally:
-            con.close()
+            shutil.rmtree(stage_dir, ignore_errors=True)
         with open(db_path, "r+b") as f:
             f.seek(0)
             f.write(b"CORRUPT_WAL_HDR!")

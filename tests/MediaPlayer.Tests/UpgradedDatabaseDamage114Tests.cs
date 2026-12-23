@@ -295,20 +295,7 @@ namespace MediaPlayer.Tests
 				}
 				case "wal":
 				{
-					// Leave a live uncheckpointed bookmark + position in -wal, then corrupt header magic.
-					using (var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
-					{
-						conn.Open();
-						using var bm = new SqliteCommand(
-							"INSERT INTO Bookmarks (Id, FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (3, 'C:\\media\\clip_0002.mp4', 'WAL Mark', 9999, '2026-12-22T10:15:00.0000000Z', 'v2:200:bbbb');",
-							conn);
-						bm.ExecuteNonQuery();
-						using var pos = new SqliteCommand(
-							"UPDATE PlaybackPositions SET PositionMs = 22222 WHERE FilePath = 'C:\\media\\clip_0001.mp4';",
-							conn);
-						pos.ExecuteNonQuery();
-					}
-					SqliteConnection.ClearAllPools();
+					CreateUncheckpointedWalSnapshot(dbPath);
 					using var fs = new FileStream(dbPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
 					var badMagic = Encoding.ASCII.GetBytes("CORRUPT_WAL_HDR!");
 					fs.Seek(0, SeekOrigin.Begin);
@@ -433,6 +420,141 @@ namespace MediaPlayer.Tests
 				Assert.Equal(resNew.PosCount, res110.PosCount);
 				Assert.Equal(resNew.Bookmarks, res110.Bookmarks);
 				Assert.Equal(resNew.Positions, res110.Positions);
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		private static void CopyFileShared(string source, string destination)
+		{
+			using var src = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+			using var dst = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None);
+			src.CopyTo(dst);
+		}
+
+		private static void CreateUncheckpointedWalSnapshot(string dbPath)
+		{
+			var stageDir = CreateTempDir("wal_stage");
+			try
+			{
+				var stageDb = Path.Combine(stageDir, "stage.db");
+				File.Copy(dbPath, stageDb, overwrite: true);
+				using (var conn = new SqliteConnection($"Data Source={stageDb};Pooling=False"))
+				{
+					conn.Open();
+					using (var wal = new SqliteCommand("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;", conn))
+					{
+						wal.ExecuteNonQuery();
+					}
+					using (var bm = new SqliteCommand(
+						"INSERT INTO Bookmarks (Id, FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (3, 'C:\\media\\clip_0002.mp4', 'WAL Mark', 9999, '2026-12-22T10:15:00.0000000Z', 'v2:200:bbbb');",
+						conn))
+					{
+						bm.ExecuteNonQuery();
+					}
+					using (var pos = new SqliteCommand(
+						"UPDATE PlaybackPositions SET PositionMs = 22222 WHERE FilePath = 'C:\\media\\clip_0001.mp4';",
+						conn))
+					{
+						pos.ExecuteNonQuery();
+					}
+
+					// Snapshot main DB and companion -wal while the connection is still open so close-time checkpoint cannot erase WAL frames.
+					CopyFileShared(stageDb, dbPath);
+					CopyFileShared(stageDb + "-wal", dbPath + "-wal");
+				}
+				var staleShm = dbPath + "-shm";
+				if (File.Exists(staleShm))
+				{
+					File.Delete(staleShm);
+				}
+
+				Assert.True(File.Exists(dbPath + "-wal") && new FileInfo(dbPath + "-wal").Length > 32,
+					"Expected live uncheckpointed WAL file (>32 bytes) before corruption.");
+
+				// Prove the extra bookmark and updated position exist only in the WAL, not in the base DB.
+				var probeDb = Path.Combine(stageDir, "probe_no_wal.db");
+				File.Copy(dbPath, probeDb, overwrite: true);
+				using (var probe = new SqliteConnection($"Data Source={probeDb};Pooling=False"))
+				{
+					probe.Open();
+					using var bmCnt = new SqliteCommand("SELECT COUNT(*) FROM Bookmarks;", probe);
+					Assert.Equal(2L, Convert.ToInt64(bmCnt.ExecuteScalar()));
+					using var walBmCnt = new SqliteCommand("SELECT COUNT(*) FROM Bookmarks WHERE Name = 'WAL Mark';", probe);
+					Assert.Equal(0L, Convert.ToInt64(walBmCnt.ExecuteScalar()));
+					using var posCmd = new SqliteCommand("SELECT PositionMs FROM PlaybackPositions WHERE FilePath = 'C:\\media\\clip_0001.mp4';", probe);
+					Assert.Equal(12_345L, Convert.ToInt64(posCmd.ExecuteScalar()));
+				}
+			}
+			finally
+			{
+				SafeDeleteDir(stageDir);
+			}
+		}
+
+		[Fact]
+		public void SqliteBtreeFallbackReader_ValidatesWalChecksums_RejectsCorruptFrameAndCorruptHeader()
+		{
+			var dir = CreateTempDir("wal_cksum");
+			try
+			{
+				var dbPath = CreateUpgradedDatabase(dir, "wal_cksum.db", sourceUserVersion: 8);
+				Assert.Equal(0x05, ReadPage1Type(dbPath));
+				var (ps, _) = ReadSchemaRoots(dbPath);
+				CreateUncheckpointedWalSnapshot(dbPath);
+
+				// Also verify direct B-tree fallback against valid uncheckpointed WAL frames.
+				var rawDb = File.ReadAllBytes(dbPath);
+				var truncDb = Path.Combine(dir, "wal_trunc.db");
+				File.WriteAllBytes(truncDb, rawDb.Take(rawDb.Length - ps * 2).ToArray());
+				var truncWal = truncDb + "-wal";
+				var validWalBytes = File.ReadAllBytes(dbPath + "-wal");
+				File.WriteAllBytes(truncWal, validWalBytes);
+
+				var validBms = new List<PlaylistDatabase.RecoveredBookmarkRow>();
+				var validPos = new List<PlaylistDatabase.RecoveredPositionRow>();
+				SqliteBtreeFallbackReader.TryScanBookmarksAndPositions(truncDb, validBms, validPos);
+				Assert.Contains(validBms, b => b.Name == "WAL Mark" && b.PositionMs == 9_999L);
+				Assert.Contains(validPos, p => p.PositionMs == 22_222L);
+
+				// Flip 1 byte in a WAL frame payload while keeping text record structure completely valid ('WAL Mark' -> 'XAL Mark').
+				var badFrameWal = (byte[])validWalBytes.Clone();
+				var needle = Encoding.UTF8.GetBytes("WAL Mark");
+				int hit = -1;
+				for (int i = 32; i + needle.Length <= badFrameWal.Length; i++)
+				{
+					if (badFrameWal.AsSpan(i, needle.Length).SequenceEqual(needle))
+					{
+						hit = i;
+						break;
+					}
+				}
+				Assert.True(hit >= 32, "Expected 'WAL Mark' text inside uncheckpointed WAL frame.");
+				badFrameWal[hit] = (byte)'X';
+				File.WriteAllBytes(truncWal, badFrameWal);
+
+				var badFrameBms = new List<PlaylistDatabase.RecoveredBookmarkRow>();
+				var badFramePos = new List<PlaylistDatabase.RecoveredPositionRow>();
+				SqliteBtreeFallbackReader.TryScanBookmarksAndPositions(truncDb, badFrameBms, badFramePos);
+				Assert.DoesNotContain(badFrameBms, b => b.Name == "XAL Mark" || b.Name == "WAL Mark");
+				Assert.Equal(2, badFrameBms.Count);
+				Assert.Single(badFramePos);
+				Assert.Equal(12_345L, badFramePos[0].PositionMs);
+
+				// Flip 1 byte in the WAL header checksum (offset 24): entire WAL must be rejected.
+				var badHdrWal = (byte[])validWalBytes.Clone();
+				badHdrWal[24] ^= 0xFF;
+				File.WriteAllBytes(truncWal, badHdrWal);
+
+				var badHdrBms = new List<PlaylistDatabase.RecoveredBookmarkRow>();
+				var badHdrPos = new List<PlaylistDatabase.RecoveredPositionRow>();
+				SqliteBtreeFallbackReader.TryScanBookmarksAndPositions(truncDb, badHdrBms, badHdrPos);
+				Assert.DoesNotContain(badHdrBms, b => b.Name == "WAL Mark");
+				Assert.Equal(2, badHdrBms.Count);
+				Assert.Single(badHdrPos);
+				Assert.Equal(12_345L, badHdrPos[0].PositionMs);
 			}
 			finally
 			{
