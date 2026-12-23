@@ -2262,5 +2262,137 @@ namespace MediaPlayer
 				_playlistEditGate.Release();
 			}
 		}
+
+		private void ShowRelinkMovedFolderDialog()
+		{
+			if (_playlistDatabase == null) return;
+			List<string> playlistPaths;
+			lock (_stateLock)
+			{
+				playlistPaths = _playlist.Select(v => v.FilePath).ToList();
+			}
+			using var dialog = new RelinkMovedFolderForm(
+				_playlistDatabase,
+				playlistPaths,
+				_themeColors,
+				(oldRoot, newRoot) => RelinkMovedFolderAsync(oldRoot, newRoot));
+			dialog.Owner = this;
+			dialog.ShowDialog(this);
+		}
+
+		internal async Task<FolderRelinkResult> RelinkMovedFolderAsync(string oldFolderRoot, string newFolderRoot)
+		{
+			var normOld = FolderRelinkPlanner.NormalizeFolderRoot(oldFolderRoot);
+			var normNew = FolderRelinkPlanner.NormalizeFolderRoot(newFolderRoot);
+			if (normOld == null || normNew == null || string.Equals(normOld, normNew, StringComparison.OrdinalIgnoreCase))
+			{
+				SetStatus(UiStrings.Get("Status_RelinkNoChanges"));
+				return default;
+			}
+
+			await _playlistEditGate.WaitAsync().ConfigureAwait(true);
+			try
+			{
+				Interlocked.Increment(ref _playlistGeneration);
+				lock (_pendingPlaylistAddsLock)
+				{
+					_pendingPlaylistAdds.Clear();
+				}
+				_backgroundWork.Cancel(BackgroundWorkKind.MediaScan);
+				_backgroundWork.Cancel(BackgroundWorkKind.ThumbnailGeneration);
+				_backgroundWork.Cancel(BackgroundWorkKind.FaceScan);
+				await _backgroundWork.WaitForKindIdleAsync(BackgroundWorkKind.MediaScan, TimeSpan.FromSeconds(10)).ConfigureAwait(true);
+				await _backgroundWork.WaitForKindIdleAsync(BackgroundWorkKind.FaceScan, TimeSpan.FromSeconds(10)).ConfigureAwait(true);
+
+				var trackedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+				if (_playlistDatabase != null)
+				{
+					var dbPaths = await _playlistDatabase.GetAllTrackedFilePathsAsync().ConfigureAwait(true);
+					for (int i = 0; i < dbPaths.Count; i++)
+					{
+						trackedPaths.Add(dbPaths[i]);
+					}
+				}
+				lock (_stateLock)
+				{
+					for (int i = 0; i < _playlist.Count; i++)
+					{
+						if (!string.IsNullOrWhiteSpace(_playlist[i].FilePath))
+						{
+							trackedPaths.Add(_playlist[i].FilePath);
+						}
+					}
+				}
+
+				var mappings = await Task.Run(() =>
+					FolderRelinkPlanner.BuildRelinkMappings(trackedPaths, normOld, normNew)).ConfigureAwait(true);
+				if (mappings.Count == 0)
+				{
+					SetStatus(UiStrings.Get("Status_RelinkNoChanges"));
+					return default;
+				}
+
+				var result = _playlistDatabase != null
+					? await _playlistDatabase.RelinkPathsAsync(mappings, normOld, normNew).ConfigureAwait(true)
+					: default;
+
+				var pathMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+				for (int i = 0; i < mappings.Count; i++)
+				{
+					pathMap[mappings[i].OldPath] = mappings[i].NewPath;
+				}
+
+				int inMemoryUpdated = 0;
+				lock (_stateLock)
+				{
+					for (int i = 0; i < _playlist.Count; i++)
+					{
+						if (pathMap.TryGetValue(_playlist[i].FilePath, out var newPath))
+						{
+							_playlist[i] = _playlist[i].WithRelinkedPath(newPath);
+							inMemoryUpdated++;
+						}
+					}
+					RebuildPlaylistPathIndexLocked();
+					_playNextQueue.RelinkPaths(pathMap);
+					_playlistUndoHistory.Clear();
+				}
+
+				if (_lastScannedDirectory != null &&
+					FolderRelinkPlanner.TryRewritePath(System.IO.Path.Combine(_lastScannedDirectory, "_sentinel_"), normOld, normNew, out var newSentinel))
+				{
+					_lastScannedDirectory = System.IO.Path.GetDirectoryName(newSentinel);
+					RequestSaveUserSettings();
+				}
+
+				string? activeRefreshPath = null;
+				if (!string.IsNullOrWhiteSpace(_activeMediaFilePath) && pathMap.TryGetValue(_activeMediaFilePath, out var newActivePath))
+				{
+					_activeMediaFilePath = newActivePath;
+					activeRefreshPath = newActivePath;
+				}
+
+				await RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true).ConfigureAwait(true);
+				if (activeRefreshPath != null && _playlistDatabase != null)
+				{
+					await RefreshActiveBookmarksAsync(activeRefreshPath).ConfigureAwait(true);
+				}
+
+				UpdateUndoMenuState();
+				int entryCount = Math.Max(result.RelinkedMediaFiles, inMemoryUpdated);
+				var message = UiStrings.Format(
+					"Status_RelinkedFolder",
+					entryCount,
+					result.RelinkedBookmarks,
+					result.RelinkedPlaybackPositions);
+				SetStatus(message);
+				AnnouncePlaylistAction(message);
+				return result with { RelinkedMediaFiles = entryCount };
+			}
+			finally
+			{
+				_playlistEditGate.Release();
+			}
+		}
 	}
 }

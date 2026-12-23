@@ -22,6 +22,8 @@ param(
 
     [switch]$Session4fOnly,
 
+    [switch]$Session4hOnly,
+
     [string]$LogFile = ''
 )
 
@@ -51,6 +53,9 @@ if ($PSVersionTable.PSEdition -ne 'Desktop') {
     }
     if ($Session4fOnly) {
         $fwdArgs += '-Session4fOnly'
+    }
+    if ($Session4hOnly) {
+        $fwdArgs += '-Session4hOnly'
     }
     if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
         $fwdArgs += @('-LogFile', $LogFile)
@@ -762,7 +767,7 @@ if (-not (Test-Path $resolvedExe)) {
     throw "Executable not found: $ExePath"
 }
 if (-not $PseudoLocaleOnly) {
-    if (-not $Session4dOnly -and -not $Session4fOnly -and -not (Test-Path $PortraitSourcePath)) {
+    if (-not $Session4dOnly -and -not $Session4fOnly -and -not $Session4hOnly -and -not (Test-Path $PortraitSourcePath)) {
         throw "Portrait source image not found: $PortraitSourcePath"
     }
 
@@ -2436,7 +2441,7 @@ try {
         Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
         return
     }
-    if (-not $Session4dOnly -and -not $Session4fOnly) {
+    if (-not $Session4dOnly -and -not $Session4fOnly -and -not $Session4hOnly) {
         Write-UiaLog "Generating 4s H.264 synthetic sample video from $PortraitSourcePath..."
         & $ffmpegCmd.Source -y -hide_banner -loglevel error -loop 1 -i $PortraitSourcePath -vf $CropFilter -t 4 -r 10 -c:v libx264 -pix_fmt yuv420p $sampleVideo
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path $sampleVideo)) {
@@ -2444,7 +2449,7 @@ try {
         }
     }
 
-    if (-not $Session4fOnly) {
+    if (-not $Session4fOnly -and -not $Session4hOnly) {
         Write-UiaLog "Generating 24s three-chapter MKV clip..."
         $metaText = ";FFMETADATA1`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=0`nEND=8000`ntitle=Intro`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=8000`nEND=16000`ntitle=Middle`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=16000`nEND=24000`ntitle=Finale`n"
         [System.IO.File]::WriteAllText($chapterMeta, $metaText, (New-Object System.Text.UTF8Encoding($false)))
@@ -2456,6 +2461,9 @@ try {
 
     if ($Session4fOnly) {
         Write-UiaLog "Skipping Sessions 1-4e for Session4fOnly..."
+    }
+    if ($Session4hOnly) {
+        Write-UiaLog "Skipping Sessions 1-4f for Session4hOnly..."
     }
     elseif ($Session4dOnly) {
         Write-UiaLog "Initializing fresh schema playlist.db for Session4dOnly..."
@@ -4603,7 +4611,7 @@ print(json.dumps({
 
     } # end if (-not $Session4dOnly)
 
-    if (-not $Session4fOnly) {
+    if (-not $Session4fOnly -and -not $Session4hOnly) {
     # ================================================================
     # Session 4d: Playlist Undo (Ctrl+Z) — remove 500 of 1,000 entries and restore exact order, selection & bookmarks
     # ================================================================
@@ -5367,6 +5375,7 @@ finally:
     Write-UiaLog "PLAY_NEXT_UIA_OK=True QUEUED=2 ORDER_UNCHANGED=True FILTER_UNCHANGED=True"
     } # end if (-not $Session4fOnly)
 
+    if (-not $Session4hOnly) {
     # ================================================================
     # Session 4f: Packaged-exe checks for remembered tracks/delays,
     # 200-char bookmark scrolling (real mouse & keyboard), and chapter export
@@ -5821,6 +5830,220 @@ finally:
 
     if ($Session4fOnly) {
         Write-UiaLog "SESSION4F_ONLY_PASS=True"
+        return
+    }
+    } # end if (-not $Session4hOnly)
+
+    # ================================================================
+    # Session 4h: Relink Moved Folder (500 files across 10 subfolders)
+    # ================================================================
+    Write-UiaLog "=== Session 4h: Relink Moved Folder (500 files) ==="
+    $s4hProfile = Join-Path $workRoot 's4h_relink_profile'
+    $s4hOldRoot = Join-Path $workRoot 'old_lib_500'
+    $s4hNewRoot = Join-Path $workRoot 'relocated_500'
+    New-Item -ItemType Directory -Force -Path $s4hProfile, $s4hOldRoot | Out-Null
+    $pythonCmd4h = Get-Command python -ErrorAction Stop
+    $ffmpegCmd4h = Get-Command ffmpeg -ErrorAction Stop
+
+    for ($sub = 0; $sub -lt 10; $sub++) {
+        New-Item -ItemType Directory -Force -Path (Join-Path $s4hOldRoot "sub_$sub") | Out-Null
+    }
+    for ($fi = 0; $fi -lt 500; $fi++) {
+        $subDir = Join-Path $s4hOldRoot ('sub_{0}' -f ($fi % 10))
+        $fp = Join-Path $subDir ('clip_{0:D3}.mp4' -f $fi)
+        if ($fi -eq 150) {
+            & $ffmpegCmd4h.Source -y -loglevel error -f lavfi -i "testsrc=size=320x240:rate=5:duration=15" -c:v libx264 -g 5 -pix_fmt yuv420p -movflags +faststart $fp
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path $fp)) { throw "[S4h] ffmpeg failed generating clip_150.mp4." }
+        }
+        else {
+            [System.IO.File]::WriteAllBytes($fp, [byte[]]@(0, 0, 0, 1))
+        }
+    }
+
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4hProfile, 'Process')
+    $p4h1 = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4h1)
+    $hwnd4h1 = Wait-UntilReady -Proc $p4h1 -ProfileDir $s4hProfile -TimeoutSeconds 60
+    Start-Sleep -Milliseconds 400
+    Close-Cleanly -Proc $p4h1 -Hwnd $hwnd4h1
+
+    $s4hDb = Join-Path $s4hProfile 'playlist.db'
+    if (-not (Test-Path $s4hDb)) { throw "[S4h] playlist.db missing at $s4hDb." }
+
+    $seedPy4h = @'
+import os, sqlite3, sys
+db_path, old_root = sys.argv[1], sys.argv[2]
+con = sqlite3.connect(db_path)
+cur = con.cursor()
+for fi in range(500):
+    sub = os.path.join(old_root, f"sub_{fi % 10}")
+    fname = f"clip_{fi:03d}.mp4"
+    fpath = os.path.join(sub, fname)
+    cur.execute(
+        "INSERT OR REPLACE INTO MediaFiles (FilePath, Filename, Directory, DurationMs, InPlaylist) VALUES (?, ?, ?, 15000, 1)",
+        (fpath, fname, sub),
+    )
+    bname = "Relinked Scene" if fi == 150 else f"BM_{fi:03d}"
+    bpos = 8000 if fi == 150 else 3000 + fi * 10
+    cur.execute(
+        "INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (?, ?, ?, '2026-12-23T00:00:00Z', '')",
+        (fpath, bname, bpos),
+    )
+    rpos = 6000 if fi == 150 else 5000 + fi * 5
+    cur.execute(
+        "INSERT OR REPLACE INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint) VALUES (?, ?, 15000, '2026-12-23T00:00:00Z', '')",
+        (fpath, rpos),
+    )
+con.commit()
+con.close()
+print("SEEDED_500_OK")
+'@
+    $seedPy4hPath = Join-Path $workRoot 'seed_s4h.py'
+    [System.IO.File]::WriteAllText($seedPy4hPath, $seedPy4h, [System.Text.UTF8Encoding]::new($false))
+    $seedOut4h = & $pythonCmd4h.Source $seedPy4hPath $s4hDb $s4hOldRoot
+    if ($LASTEXITCODE -ne 0) { throw "[S4h] Seeding 500 files failed: $seedOut4h" }
+
+    # Move the entire 500-file library folder so old_lib_500 no longer exists.
+    Move-Item -Path $s4hOldRoot -Destination $s4hNewRoot
+    if (Test-Path $s4hOldRoot) { throw "[S4h] old_lib_500 should not exist after Move-Item." }
+
+    $s4hAppLog = Join-Path $s4hProfile 'Logs\app.log'
+    if (Test-Path $s4hAppLog) { Remove-Item -Path $s4hAppLog -Force -ErrorAction SilentlyContinue }
+
+    $p4h2 = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4h2)
+    $hwnd4h2 = Wait-UntilReady -Proc $p4h2 -ProfileDir $s4hProfile -TimeoutSeconds 60
+    $main4h2 = Get-MainAutomationElement -Hwnd $hwnd4h2 -ProcessId $p4h2.Id
+    Start-Sleep -Milliseconds 600
+
+    # Open File > Relink Moved Folder... via keyboard (Alt+F, arrow down, Enter).
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4h2)
+    Start-Sleep -Milliseconds 120
+    [UiaWin32Helper]::SendAltKey(0x46) # Alt+F
+    $filePopup4h = $null
+    $fpDl4h = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $fpDl4h) {
+        $popups = Get-PopupMenuItems -MainHwnd $hwnd4h2 -ProcessId $p4h2.Id -ExcludeHwnds $null
+        if ($popups -and $popups.Names.Count -gt 0) {
+            $filePopup4h = $popups
+            break
+        }
+        Start-Sleep -Milliseconds 80
+    }
+    if (-not $filePopup4h) { throw "[S4h] Alt+F did not open File popup menu." }
+    $relinkMenuIdx = -1
+    for ($mi = 0; $mi -lt $filePopup4h.Names.Count; $mi++) {
+        if ($filePopup4h.Names[$mi] -like '*Relink*Moved*Folder*') { $relinkMenuIdx = $mi; break }
+    }
+    if ($relinkMenuIdx -lt 0) {
+        throw "[S4h] 'Relink Moved Folder...' not found in File menu ($($filePopup4h.Names -join ', '))."
+    }
+    for ($k = 0; $k -lt 20; $k++) {
+        if ($filePopup4h.Elements[$relinkMenuIdx].Current.HasKeyboardFocus) { break }
+        [UiaWin32Helper]::SendKey(0x28) # Down
+        Start-Sleep -Milliseconds 50
+    }
+    Assert-MenuItemFocused -TargetEl $filePopup4h.Elements[$relinkMenuIdx] -ExpectedName $filePopup4h.Names[$relinkMenuIdx] -ProcessId $p4h2.Id -SessionLabel 'S4h' -ActionLabel 'Enter'
+    [UiaWin32Helper]::SendKey(0x0D) # Enter
+
+    $relinkWin4h = $null
+    $rwDl4h = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $rwDl4h) {
+        $relinkWin4h = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4h2.Id) |
+            Where-Object { $_.Hwnd -ne $hwnd4h2 -and $_.Title -eq 'Relink Moved Folder' } |
+            Select-Object -First 1
+        if ($relinkWin4h) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $relinkWin4h) { throw "[S4h] 'Relink Moved Folder' dialog did not open within 10s." }
+
+    $relinkEl4h = [System.Windows.Automation.AutomationElement]::FromHandle($relinkWin4h.Hwnd)
+    $oldBoxCond4h = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ComboBox)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Original folder path')))
+    $newBoxCond4h = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'New folder location')))
+    $relinkBtnCond4h = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Relink folder')))
+    $textCond4h = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+
+    $oldBoxEl4h = $null
+    $newBoxEl4h = $null
+    $relinkBtnEl4h = $null
+    $detDl4h = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $detDl4h) {
+        $oldBoxEl4h = $relinkEl4h.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $oldBoxCond4h)
+        $newBoxEl4h = $relinkEl4h.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $newBoxCond4h)
+        $relinkBtnEl4h = $relinkEl4h.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $relinkBtnCond4h)
+        if ($oldBoxEl4h -and $newBoxEl4h -and $relinkBtnEl4h) {
+            $vpOld = $oldBoxEl4h.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+            if ($vpOld.Current.Value -like '*old_lib_500*') { break }
+        }
+        Start-Sleep -Milliseconds 120
+    }
+    if (-not $oldBoxEl4h -or -not $newBoxEl4h -or -not $relinkBtnEl4h) {
+        throw "[S4h] Missing controls in Relink Moved Folder dialog."
+    }
+    $detectedOld = [string]$oldBoxEl4h.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+    if ($detectedOld -notlike '*old_lib_500*') {
+        throw "[S4h] Expected auto-detected old_lib_500, got '$detectedOld'."
+    }
+
+    $newBoxEl4h.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($s4hNewRoot)
+    $prevDl4h = [DateTime]::UtcNow.AddSeconds(10)
+    $previewOk4h = $false
+    while ([DateTime]::UtcNow -lt $prevDl4h) {
+        $texts = @($relinkEl4h.FindAll([System.Windows.Automation.TreeScope]::Descendants, $textCond4h) | ForEach-Object { [string]$_.Current.Name })
+        if (($texts | Where-Object { $_ -match '500' -and $_ -match 'relink' }) -and $relinkBtnEl4h.Current.IsEnabled) {
+            $previewOk4h = $true
+            break
+        }
+        Start-Sleep -Milliseconds 120
+    }
+    if (-not $previewOk4h) {
+        throw "[S4h] Preview did not show 500 matching files or Relink button stayed disabled."
+    }
+
+    [void][UiaWin32Helper]::SetForegroundWindow($relinkWin4h.Hwnd)
+    $relinkBtnEl4h.SetFocus()
+    Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendKey(0x0D) # Enter -> Relink!
+
+    [void](Wait-StatusBarContains -MainEl $main4h2 -Substring 'Relinked 500 entries, 500 bookmarks, and 500 resume positions.' -Context 'Relink 500 files')
+    Close-Cleanly -Proc $p4h2 -Hwnd $hwnd4h2
+
+    $verifyPy4h = @'
+import os, sqlite3, sys
+db_path, old_root, new_root = sys.argv[1], sys.argv[2], sys.argv[3]
+con = sqlite3.connect(db_path)
+cur = con.cursor()
+old_mf = cur.execute("SELECT COUNT(*) FROM MediaFiles WHERE FilePath LIKE ?", (old_root + '%',)).fetchone()[0]
+new_mf = cur.execute("SELECT COUNT(*) FROM MediaFiles WHERE FilePath LIKE ?", (new_root + '%',)).fetchone()[0]
+old_bm = cur.execute("SELECT COUNT(*) FROM Bookmarks WHERE FilePath LIKE ?", (old_root + '%',)).fetchone()[0]
+new_bm = cur.execute("SELECT COUNT(*) FROM Bookmarks WHERE FilePath LIKE ?", (new_root + '%',)).fetchone()[0]
+old_pos = cur.execute("SELECT COUNT(*) FROM PlaybackPositions WHERE FilePath LIKE ?", (old_root + '%',)).fetchone()[0]
+new_pos = cur.execute("SELECT COUNT(*) FROM PlaybackPositions WHERE FilePath LIKE ?", (new_root + '%',)).fetchone()[0]
+clip150 = os.path.join(new_root, "sub_0", "clip_150.mp4")
+bm150 = cur.execute("SELECT Name, PositionMs FROM Bookmarks WHERE FilePath = ?", (clip150,)).fetchone()
+pos150 = cur.execute("SELECT PositionMs FROM PlaybackPositions WHERE FilePath = ?", (clip150,)).fetchone()
+con.close()
+assert old_mf == 0 and new_mf == 500, f"MediaFiles old={old_mf} new={new_mf}"
+assert old_bm == 0 and new_bm == 500, f"Bookmarks old={old_bm} new={new_bm}"
+assert old_pos == 0 and new_pos == 500, f"Positions old={old_pos} new={new_pos}"
+assert bm150 == ("Relinked Scene", 8000), f"bm150={bm150}"
+assert pos150 == (6000,), f"pos150={pos150}"
+print("VERIFY_500_OK")
+'@
+    $verifyPy4hPath = Join-Path $workRoot 'verify_s4h.py'
+    [System.IO.File]::WriteAllText($verifyPy4hPath, $verifyPy4h, [System.Text.UTF8Encoding]::new($false))
+    $verifyOut4h = & $pythonCmd4h.Source $verifyPy4hPath $s4hDb $s4hOldRoot $s4hNewRoot
+    if ($LASTEXITCODE -ne 0) { throw "[S4h] SQLite verification failed: $verifyOut4h" }
+
+    Write-UiaLog "RELINK_FOLDER_UIA_OK=True ENTRIES=500 BOOKMARKS=500 POSITIONS=500"
+    if ($Session4hOnly) {
+        Write-UiaLog "SESSION4H_ONLY_PASS=True"
         return
     }
 

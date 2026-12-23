@@ -247,6 +247,13 @@ namespace MediaPlayer.Tests
 							Assert.True(IsPseudoLocalized(bmDlg.Text));
 							AssertNoClippingOrOverlap(bmDlg, "ManageBookmarksForm");
 						}
+						using (var relinkDlg = new RelinkMovedFolderForm(db, Array.Empty<string>(), theme, (_, __) => System.Threading.Tasks.Task.FromResult(default(FolderRelinkResult))))
+						{
+							relinkDlg.Show();
+							Application.DoEvents();
+							Assert.True(IsPseudoLocalized(relinkDlg.Text));
+							AssertNoClippingOrOverlap(relinkDlg, "RelinkMovedFolderForm");
+						}
 						using (var subjDlg = new ManageFaceSubjectsForm(db, theme))
 						{
 							subjDlg.Show();

@@ -105,6 +105,44 @@ namespace MediaPlayer
 			}
 			return $"{size:F2} {SizeUnits[unit]}";
 		}
+
+		internal VideoFileInfo WithRelinkedPath(string newFilePath) => new()
+		{
+			FilePath = newFilePath,
+			Filename = System.IO.Path.GetFileName(newFilePath),
+			Extension = System.IO.Path.GetExtension(newFilePath),
+			Directory = System.IO.Path.GetDirectoryName(newFilePath) ?? string.Empty,
+			FileSize = FileSize,
+			LastModified = LastModified,
+			LastAccessed = LastAccessed,
+			CreationDate = CreationDate,
+			DurationMs = DurationMs,
+			Width = Width,
+			Height = Height,
+			FrameRate = FrameRate,
+			VideoBitrate = VideoBitrate,
+			VideoCodec = VideoCodec,
+			FormatName = FormatName,
+			PixelFormat = PixelFormat,
+			AspectRatio = AspectRatio,
+			HasAudio = HasAudio,
+			AudioChannels = AudioChannels,
+			AudioSampleRate = AudioSampleRate,
+			AudioBitrate = AudioBitrate,
+			AudioCodec = AudioCodec,
+			Title = Title,
+			Artist = Artist,
+			Album = Album,
+			Genre = Genre,
+			Comment = Comment,
+			Metadata = new Dictionary<string, string>(Metadata, StringComparer.OrdinalIgnoreCase),
+			ThumbnailPath = ThumbnailPath,
+			ProbingError = ProbingError,
+			ProbeErrorMessage = ProbeErrorMessage,
+			FileHash = FileHash,
+			LastScanned = LastScanned,
+			ScanCount = ScanCount
+		};
 	}
 
 	public sealed record ScanProgress(

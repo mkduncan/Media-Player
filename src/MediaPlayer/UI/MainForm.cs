@@ -551,6 +551,10 @@ namespace MediaPlayer
 			};
 			fileMenu.DropDownItems.Add(_redoPlaylistEditMenuItem);
 			fileMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_File_OpenFileLocation"), null, (_, __) => OpenPlaylistItemFileLocation()), IconType.Folder));
+			fileMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_File_RelinkMovedFolder"), null, (_, __) => BeginInvoke(ShowRelinkMovedFolderDialog))
+			{
+				AccessibleName = UiStrings.Get("Menu_File_RelinkMovedFolderAcc")
+			}, IconType.Folder));
 			fileMenu.DropDownItems.Add(new ToolStripSeparator());
 			fileMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_File_Exit"), null, (_, __) => Close())
 			{
