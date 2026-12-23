@@ -988,8 +988,23 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			Assert.Contains("tools/Get-ReleaseNotes.ps1", notesSection, StringComparison.Ordinal);
 			Assert.DoesNotContain("-CiRunUrl", notesSection, StringComparison.Ordinal);
 			Assert.Contains("tools/Get-ReleaseComparison.ps1", notesSection, StringComparison.Ordinal);
+			Assert.Contains("tools/Select-ReleasedMutationRuns.ps1", notesSection, StringComparison.Ordinal);
+			Assert.Contains("-ReleasedShasCsv", notesSection, StringComparison.Ordinal);
+			Assert.Contains("-ExcludeCommitSha $targetSha", notesSection, StringComparison.Ordinal);
 			Assert.Contains("head_sha -ne $targetSha", notesSection, StringComparison.Ordinal);
 			Assert.DoesNotContain("[int64]$_.id -le [int64]$mutRun.id", notesSection, StringComparison.Ordinal);
+			// Push-branch tag UTC date check must read the tag/commit date instead of runner wall clock.
+			var versionStepIdx = yaml.IndexOf("- name: Verify version, tag match, and changelog UTC date", StringComparison.Ordinal);
+			Assert.True(versionStepIdx >= 0);
+			var versionStepEnd = yaml.IndexOf("- uses: actions/setup-dotnet", versionStepIdx, StringComparison.Ordinal);
+			var versionStep = yaml.Substring(versionStepIdx, versionStepEnd - versionStepIdx);
+			var pushBranchIdx = versionStep.IndexOf("if ('${{ github.event_name }}' -eq 'push')", StringComparison.Ordinal);
+			var elseBranchIdx = versionStep.IndexOf("} else {", pushBranchIdx, StringComparison.Ordinal);
+			Assert.True(pushBranchIdx >= 0 && elseBranchIdx > pushBranchIdx);
+			var pushDateBranch = versionStep.Substring(pushBranchIdx, elseBranchIdx - pushBranchIdx);
+			Assert.Contains("git/ref/tags/", pushDateBranch, StringComparison.Ordinal);
+			Assert.Contains("tagger.date", pushDateBranch, StringComparison.Ordinal);
+			Assert.DoesNotContain("Get-Date", pushDateBranch, StringComparison.Ordinal);
 			Assert.Contains("-ComparisonMarkdownPath", notesSection, StringComparison.Ordinal);
 			Assert.Contains("RELEASE_NOTES_SHA256=", notesSection, StringComparison.Ordinal);
 			Assert.Contains("tools/Test-ReleaseNotesText.ps1", notesSection, StringComparison.Ordinal);
@@ -1277,7 +1292,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 				var varText = File.ReadAllText(varMd);
 				Assert.Contains("(CI vs CI):", varText, StringComparison.Ordinal);
 				Assert.Contains("80.98%", varText, StringComparison.Ordinal);
-				Assert.Contains("last 3 baseline runs: 94.17%-94.25%", varText, StringComparison.Ordinal);
+				Assert.Contains("last 3 released baseline runs: 94.17%-94.25%", varText, StringComparison.Ordinal);
 				Assert.Contains("run-to-run variation", varText, StringComparison.Ordinal);
 				Assert.DoesNotContain(", regression)", varText, StringComparison.Ordinal);
 
@@ -1285,8 +1300,135 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 				Assert.Contains("regressions=1", step4["cmp_real_drop"].Output, StringComparison.Ordinal);
 				Assert.Contains("metrics=mutation_killed", step4["cmp_real_drop"].Output, StringComparison.Ordinal);
 				var dropText = File.ReadAllText(dropMd);
-				Assert.Contains("last 3 baseline runs: 94.17%-94.25%", dropText, StringComparison.Ordinal);
+				Assert.Contains("last 3 released baseline runs: 94.17%-94.25%", dropText, StringComparison.Ordinal);
 				Assert.Contains(", regression)", dropText, StringComparison.Ordinal);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void SelectReleasedMutationRunsAndComparison_ExcludesUnreleasedMainRunsAndFlags90PctAsRegression()
+		{
+			var repoRoot = FindRepoRoot();
+			var selectorScript = Path.Combine(repoRoot, "tools", "Select-ReleasedMutationRuns.ps1");
+			var cmpScript = Path.Combine(repoRoot, "tools", "Get-ReleaseComparison.ps1");
+			Assert.True(File.Exists(selectorScript), $"Missing {selectorScript}");
+
+			var tempDir = Path.Combine(Path.GetTempPath(), $"ReleasedMutSelTest_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				const string shaV1130 = "7dec5c499b3112779716cdb72b7d8dd8293bb4cb";
+				const string shaUnreleasedLow = "232d36d111111111111111111111111111111111";
+				const string shaV1121 = "be67e2a222222222222222222222222222222222";
+				const string shaV1120 = "f4ba56753e72bd6596bae034ed1859f294acd51e";
+				const string shaCandidate = "57f9ca98cf83cc67257b205e4566e9745e2899bb";
+
+				var runsPath = Path.Combine(tempDir, "main-runs.json");
+				var selectedPath = Path.Combine(tempDir, "selected-runs.json");
+				var prevRelPath = Path.Combine(tempDir, "prev-rel.json");
+				var regMd = Path.Combine(tempDir, "reg90.md");
+				var regJson = Path.Combine(tempDir, "reg90.json");
+				var varMd = Path.Combine(tempDir, "var9430.md");
+				var varJson = Path.Combine(tempDir, "var9430.json");
+
+				File.WriteAllText(runsPath, $$"""
+				{
+				  "workflow_runs": [
+				    { "id": 51999999999, "path": ".github/workflows/mutation.yml", "status": "completed", "conclusion": "success", "head_sha": "{{shaCandidate}}" },
+				    { "id": 51072566529, "path": ".github/workflows/mutation.yml", "status": "completed", "conclusion": "success", "head_sha": "{{shaV1130}}" },
+				    { "id": 50955348416, "path": ".github/workflows/mutation.yml", "status": "completed", "conclusion": "success", "head_sha": "{{shaUnreleasedLow}}" },
+				    { "id": 50895277845, "path": ".github/workflows/mutation.yml", "status": "completed", "conclusion": "success", "head_sha": "{{shaV1121}}" },
+				    { "id": 50659950184, "path": ".github/workflows/mutation.yml", "status": "completed", "conclusion": "success", "head_sha": "{{shaV1120}}" },
+				    { "id": 50600000000, "path": ".github/workflows/ci.yml", "status": "completed", "conclusion": "success", "head_sha": "{{shaV1120}}" }
+				  ]
+				}
+				""");
+
+				File.WriteAllText(prevRelPath, """
+				[
+				  {
+				    "tag_name": "v1.13.0",
+				    "draft": false,
+				    "prerelease": false,
+				    "published_at": "2026-12-22T14:44:23Z",
+				    "body": "### Build and Verification\n  - Full unfiltered xUnit suite (`714/714 passed (0 skipped)`) with Coverlet Cobertura coverage report\n  - Coverage summary (solution): Lines 80.69% (17500/21688), Branches 68.80% (7300/10610)\n  - Mutation testing (report-only, 15 files): 94.55% killed (2445/2586, 10 timeouts; 95.00% detected, 2457/2586)\n",
+				    "assets": [
+				      { "name": "MediaPlayer-1.13.0-win-x64.zip", "size": 204589659 }
+				    ]
+				  }
+				]
+				""");
+
+				var batch = RunPowerShellBatch(tempDir, new List<(string Id, string ScriptPath, System.Collections.Generic.Dictionary<string, object> Params)>
+				{
+					("select", selectorScript, new System.Collections.Generic.Dictionary<string, object>
+					{
+						["RunsJsonPath"] = runsPath,
+						["ReleasedShasCsv"] = $"{shaV1130},{shaV1121},{shaV1120}",
+						["BeforeRunId"] = 51999999999L,
+						["ExcludeCommitSha"] = shaCandidate,
+						["Limit"] = 3,
+						["OutJsonPath"] = selectedPath
+					}),
+					("cmp_90", cmpScript, new System.Collections.Generic.Dictionary<string, object>
+					{
+						["PreviousReleaseJsonPath"] = prevRelPath,
+						["TestSummary"] = "735/735 passed (0 skipped)",
+						["CoverageSummary"] = "Coverage summary (solution): Lines 81.00% (17600/21728), Branches 69.60% (7400/10632)",
+						["MutationSummary"] = "Mutation testing (report-only, 15 files): 90.00% killed (2327/2586, 10 timeouts; 90.40% detected, 2338/2586)",
+						["BaselineMutationKilledPcts"] = "94.55,94.17,94.25",
+						["ZipBytes"] = 204580000L,
+						["OutMarkdownPath"] = regMd,
+						["OutJsonPath"] = regJson
+					}),
+					("cmp_9430", cmpScript, new System.Collections.Generic.Dictionary<string, object>
+					{
+						["PreviousReleaseJsonPath"] = prevRelPath,
+						["TestSummary"] = "735/735 passed (0 skipped)",
+						["CoverageSummary"] = "Coverage summary (solution): Lines 81.00% (17600/21728), Branches 69.60% (7400/10632)",
+						["MutationSummary"] = "Mutation testing (report-only, 15 files): 94.30% killed (2439/2586, 10 timeouts; 94.70% detected, 2449/2586)",
+						["BaselineMutationKilledPcts"] = "94.55,94.17,94.25",
+						["ZipBytes"] = 204580000L,
+						["OutMarkdownPath"] = varMd,
+						["OutJsonPath"] = varJson
+					})
+				});
+
+				Assert.True(batch["select"].Passed, $"select failed: {batch["select"].Output}");
+				Assert.Contains("RELEASED_MUTATION_RUNS_SELECTED=3 released_shas=3", batch["select"].Output, StringComparison.Ordinal);
+				using (var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(selectedPath)))
+				{
+					var ids = doc.RootElement.EnumerateArray().Select(e => e.GetProperty("id").GetInt64()).ToList();
+					Assert.Equal(new long[] { 51072566529L, 50895277845L, 50659950184L }, ids);
+					Assert.DoesNotContain(50955348416L, ids);
+					Assert.DoesNotContain(51999999999L, ids);
+				}
+
+				Assert.True(batch["cmp_90"].Passed, $"cmp_90 failed: {batch["cmp_90"].Output}");
+				Assert.Contains("RELEASE_COMPARISON_OK=True previous=v1.13.0 regressions=1 metrics=mutation_killed", batch["cmp_90"].Output, StringComparison.Ordinal);
+				var regMdText = File.ReadAllText(regMd);
+				Assert.Contains("last 3 released baseline runs: 94.17%-94.55%, regression", regMdText, StringComparison.Ordinal);
+				Assert.Contains("Measured regressions against `v1.13.0`: Mutation score (killed).", regMdText, StringComparison.Ordinal);
+				using (var regDoc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(regJson)))
+				{
+					var mut = regDoc.RootElement.GetProperty("metrics").EnumerateArray().Single(e => e.GetProperty("key").GetString() == "mutation_killed");
+					Assert.True(mut.GetProperty("isRegression").GetBoolean());
+					Assert.False(mut.GetProperty("withinVariation").GetBoolean());
+					Assert.Equal("94.17%-94.55%", mut.GetProperty("recentRange").GetString());
+				}
+
+				Assert.True(batch["cmp_9430"].Passed, $"cmp_9430 failed: {batch["cmp_9430"].Output}");
+				Assert.Contains("regressions=0", batch["cmp_9430"].Output, StringComparison.Ordinal);
+				using (var varDoc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(varJson)))
+				{
+					var mut = varDoc.RootElement.GetProperty("metrics").EnumerateArray().Single(e => e.GetProperty("key").GetString() == "mutation_killed");
+					Assert.False(mut.GetProperty("isRegression").GetBoolean());
+					Assert.True(mut.GetProperty("withinVariation").GetBoolean());
+				}
 			}
 			finally
 			{
