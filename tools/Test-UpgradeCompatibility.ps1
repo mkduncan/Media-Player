@@ -445,9 +445,26 @@ try:
     ver = con.execute("PRAGMA user_version;").fetchone()[0]
     bms = [{"name": r[0], "pos_ms": int(r[1])} for r in con.execute("SELECT Name, PositionMs FROM Bookmarks ORDER BY PositionMs ASC, Id ASC;").fetchall()]
     pos = [int(r[0]) for r in con.execute("SELECT PositionMs FROM PlaybackPositions;").fetchall()]
+    has_tp = con.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='MediaTrackPreferences';").fetchone()[0] > 0
+    if has_tp:
+        tps = [{
+            "file_path": r[0],
+            "audio_id": r[1],
+            "audio_idx": r[2],
+            "audio_name": r[3],
+            "sub_id": r[4],
+            "sub_idx": r[5],
+            "sub_name": r[6],
+            "ext_sub": r[7],
+            "audio_delay": int(r[8]),
+            "sub_delay": int(r[9]),
+            "fp": r[10],
+        } for r in con.execute("SELECT FilePath, AudioTrackId, AudioTrackIndex, AudioTrackName, SubtitleTrackId, SubtitleTrackIndex, SubtitleTrackName, ExternalSubtitlePath, AudioDelayMs, SubtitleDelayMs, ContentFingerprint FROM MediaTrackPreferences ORDER BY FilePath ASC;").fetchall()]
+    else:
+        tps = []
 finally:
     con.close()
-print(json.dumps({"user_version": int(ver), "bookmarks": bms, "positions": pos}))
+print(json.dumps({"user_version": int(ver), "bookmarks": bms, "positions": pos, "track_prefs": tps}))
 '@
     $raw = ($py | & python - $DbPath)
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($raw)) {
@@ -900,6 +917,9 @@ if action == "seed":
                     (clip_path, ("L" * 200) + "_END", 18765, "2026-12-22T10:05:00.0000000Z", "v2:100:aaaa"))
         con.execute("INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint) VALUES (?, ?, ?, ?, ?);",
                     (clip_path, 12345, 24000, "2026-12-22T10:10:00.0000000Z", "v2:100:aaaa"))
+        con.execute("DELETE FROM MediaTrackPreferences;")
+        con.execute("INSERT INTO MediaTrackPreferences (FilePath, AudioTrackId, AudioTrackIndex, AudioTrackName, SubtitleTrackId, SubtitleTrackIndex, SubtitleTrackName, ExternalSubtitlePath, AudioDelayMs, SubtitleDelayMs, UpdatedUtc, ContentFingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);",
+                    (clip_path, 2, 1, "French", 4, 2, "English", "C:\\subs\\clip.srt", -150, 250, "2026-12-22T10:12:00.0000000Z", "v2:100:aaaa"))
         con.commit()
     finally:
         con.close()
@@ -962,6 +982,7 @@ elif action == "damage":
                 con.execute("INSERT INTO Bookmarks (Id, FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (3, ?, ?, ?, ?, ?);",
                             (clip_path, "WAL Mark", 9999, "2026-12-22T10:15:00.0000000Z", "v2:100:aaaa"))
                 con.execute("UPDATE PlaybackPositions SET PositionMs = 22222 WHERE FilePath = ?;", (clip_path,))
+                con.execute("UPDATE MediaTrackPreferences SET AudioTrackId = 3, AudioTrackIndex = 2, AudioTrackName = 'Japanese', AudioDelayMs = -350, SubtitleDelayMs = 450 WHERE FilePath = ?;", (clip_path,))
                 con.commit()
                 # Snapshot base DB and live -wal while connection stays open so close-time checkpoint cannot erase WAL frames.
                 shutil.copy2(stage_db, db_path)
@@ -981,10 +1002,11 @@ elif action == "damage":
                 base_bm = pcon.execute("SELECT COUNT(*) FROM Bookmarks;").fetchone()[0]
                 wal_bm = pcon.execute("SELECT COUNT(*) FROM Bookmarks WHERE Name = 'WAL Mark';").fetchone()[0]
                 base_pos = pcon.execute("SELECT PositionMs FROM PlaybackPositions WHERE FilePath = ?;", (clip_path,)).fetchone()[0]
+                base_tp = pcon.execute("SELECT AudioTrackName, AudioDelayMs FROM MediaTrackPreferences WHERE FilePath = ?;", (clip_path,)).fetchone()
             finally:
                 pcon.close()
-            if base_bm != 2 or wal_bm != 0 or base_pos != 12345:
-                raise AssertionError(f"Expected WAL changes only in -wal, got base_bm={base_bm}, wal_bm={wal_bm}, base_pos={base_pos}")
+            if base_bm != 2 or wal_bm != 0 or base_pos != 12345 or base_tp != ("French", -150):
+                raise AssertionError(f"Expected WAL changes only in -wal, got base_bm={base_bm}, wal_bm={wal_bm}, base_pos={base_pos}, base_tp={base_tp}")
         finally:
             shutil.rmtree(stage_dir, ignore_errors=True)
         with open(db_path, "r+b") as f:
@@ -1051,25 +1073,34 @@ elif action == "damage":
                 # Assert exact non-vacuous expected counts for each damage mode.
                 $bmCount = @($state.bookmarks).Count
                 $posList = @($state.positions | ForEach-Object { [int64]$_ })
+                $tpList = @($state.track_prefs)
                 switch ($mode) {
                     { $_ -in @('file_list', 'truncated', 'header') } {
-                        if ($bmCount -ne 2 -or ($posList -notcontains 12345L)) {
-                            throw "[DAMAGE] Mode=$mode Baseline=$label unexpected counts: bm=$bmCount pos=$($posList -join ',')"
+                        if ($bmCount -ne 2 -or ($posList -notcontains 12345L) -or $tpList.Count -ne 1 -or
+                            $tpList[0].audio_name -ne 'French' -or [int]$tpList[0].audio_delay -ne -150 -or
+                            [int]$tpList[0].sub_delay -ne 250 -or $tpList[0].ext_sub -ne 'C:\subs\clip.srt') {
+                            throw "[DAMAGE] Mode=$mode Baseline=$label unexpected state: bm=$bmCount pos=$($posList -join ',') tp=$($tpList | ConvertTo-Json -Compress)"
                         }
                     }
                     'wal' {
-                        if ($bmCount -ne 3 -or ($posList -notcontains 22222L)) {
-                            throw "[DAMAGE] Mode=$mode Baseline=$label unexpected counts: bm=$bmCount pos=$($posList -join ',')"
+                        if ($bmCount -ne 3 -or ($posList -notcontains 22222L) -or $tpList.Count -ne 1 -or
+                            $tpList[0].audio_name -ne 'Japanese' -or [int]$tpList[0].audio_delay -ne -350 -or
+                            [int]$tpList[0].sub_delay -ne 450 -or $tpList[0].ext_sub -ne 'C:\subs\clip.srt') {
+                            throw "[DAMAGE] Mode=$mode Baseline=$label unexpected state: bm=$bmCount pos=$($posList -join ',') tp=$($tpList | ConvertTo-Json -Compress)"
                         }
                     }
                     { $_ -in @('bookmarks', 'both') } {
-                        if ($bmCount -ne 0 -or ($posList -notcontains 12345L)) {
-                            throw "[DAMAGE] Mode=$mode Baseline=$label unexpected counts: bm=$bmCount pos=$($posList -join ',')"
+                        if ($bmCount -ne 0 -or ($posList -notcontains 12345L) -or $tpList.Count -ne 1 -or
+                            $tpList[0].audio_name -ne 'French' -or [int]$tpList[0].audio_delay -ne -150 -or
+                            [int]$tpList[0].sub_delay -ne 250 -or $tpList[0].ext_sub -ne 'C:\subs\clip.srt') {
+                            throw "[DAMAGE] Mode=$mode Baseline=$label unexpected state: bm=$bmCount pos=$($posList -join ',') tp=$($tpList | ConvertTo-Json -Compress)"
                         }
                     }
                     'all_tables' {
-                        if ($bmCount -ne 0 -or $posList.Count -ne 0) {
-                            throw "[DAMAGE] Mode=$mode Baseline=$label unexpected counts: bm=$bmCount pos=$($posList -join ',')"
+                        if ($bmCount -ne 0 -or $posList.Count -ne 0 -or $tpList.Count -ne 1 -or
+                            $tpList[0].audio_name -ne 'French' -or [int]$tpList[0].audio_delay -ne -150 -or
+                            [int]$tpList[0].sub_delay -ne 250 -or $tpList[0].ext_sub -ne 'C:\subs\clip.srt') {
+                            throw "[DAMAGE] Mode=$mode Baseline=$label unexpected state: bm=$bmCount pos=$($posList -join ',') tp=$($tpList | ConvertTo-Json -Compress)"
                         }
                     }
                 }
@@ -1084,7 +1115,7 @@ elif action == "damage":
             }
             Write-UpgLog "[DAMAGE] MODE=$mode PASS (v1.10.0 == v1.13.0 == fresh)"
         }
-        Write-UpgLog "UPGRADED_DB_DAMAGE_OK=True MODES=7 BASELINES=v1.10.0,v1.13.0"
+        Write-UpgLog "UPGRADED_DB_DAMAGE_OK=True MODES=7 BASELINES=v1.10.0,v1.13.0 TRACK_PREFS_RECOVERY_OK=True"
     }
     elseif ($DamageMatrixOnly) {
         throw "DamageMatrixOnly requires both v1.10.0 and v1.13.0 baselines."
