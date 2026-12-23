@@ -4392,6 +4392,24 @@ print(json.dumps({
     if (-not $recHelpOk) {
         throw "[S4] Relaunched clip on recovered profile did not expose '$bm1Name' or '$bm2Name' in Seek HelpText."
     }
+    # Wait for playback to reach the recovered resume position before sending Shift+F2 so fast UIA startup
+    # does not invoke Previous Bookmark while LibVLC is still at 00:00.
+    $minRecElapsedSec = [Math]::Max(5, [int][Math]::Floor($maxRecoveredPosMs / 1000.0) - 2)
+    $recPosDl = [DateTime]::UtcNow.AddSeconds(20)
+    $recPosReached = $false
+    $lastRecClock = '<none>'
+    while ([DateTime]::UtcNow -lt $recPosDl) {
+        $recEl = Get-ElapsedSecondsFromUi -MainEl $main4c2
+        if ($null -ne $recEl) {
+            $lastRecClock = $recEl.Raw
+            if ($recEl.Elapsed -ge $minRecElapsedSec) { $recPosReached = $true; break }
+        }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $recPosReached) {
+        throw "[S4] Relaunched clip on recovered profile did not reach recovered resume position (>=${minRecElapsedSec}s; last clock=$lastRecClock, maxRecoveredPosMs=$maxRecoveredPosMs)."
+    }
+    Write-UiaLog "[S4] Recovered clip reached resume clock $lastRecClock (min=${minRecElapsedSec}s)"
     $stopBtn4c2 = $main4c2.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Stop')))
     if (-not $stopBtn4c2) { throw "[S4] Could not find 'Stop' button on recovered profile window." }
     [void][UiaWin32Helper]::SetForegroundWindow($hwnd4c2)
