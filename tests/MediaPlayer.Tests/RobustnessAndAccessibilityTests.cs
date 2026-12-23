@@ -112,6 +112,55 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public void Documentation_SchemaVersionAndShortcutCount_MatchCode()
+		{
+			var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+			var expectedSchema = PlaylistDatabase.CurrentSchemaVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);
+			var expectedShortcuts = MainForm.KeyboardShortcuts.Count;
+
+			var readmeText = File.ReadAllText(Path.Combine(repoRoot, "README.md"));
+			var readmeSchemaMatches = System.Text.RegularExpressions.Regex.Matches(
+				readmeText,
+				@"(?:`playlist\.db`|SQLite)\s*\(`user_version\s*=\s*(\d+)`\)");
+			Assert.True(readmeSchemaMatches.Count >= 2, $"Expected at least 2 current schema-version declarations in README.md, found {readmeSchemaMatches.Count}.");
+			Assert.All(readmeSchemaMatches.Cast<System.Text.RegularExpressions.Match>(), m =>
+				Assert.Equal(expectedSchema, m.Groups[1].Value));
+
+			var archText = File.ReadAllText(Path.Combine(repoRoot, "docs", "architecture.md"));
+			var archSchemaMatches = System.Text.RegularExpressions.Regex.Matches(
+				archText,
+				@"`(?:PRAGMA\s+)?user_version\s*=\s*(\d+)`");
+			Assert.True(archSchemaMatches.Count >= 2, $"Expected at least 2 schema-version declarations in docs/architecture.md, found {archSchemaMatches.Count}.");
+			Assert.All(archSchemaMatches.Cast<System.Text.RegularExpressions.Match>(), m =>
+				Assert.Equal(expectedSchema, m.Groups[1].Value));
+
+			var agentsText = File.ReadAllText(Path.Combine(repoRoot, "AGENTS.md"));
+			var agentsSchemaMatches = System.Text.RegularExpressions.Regex.Matches(
+				agentsText,
+				@"`PRAGMA user_version`\s*\(currently\s*`(\d+)`");
+			var agentsMatch = Assert.Single(agentsSchemaMatches.Cast<System.Text.RegularExpressions.Match>());
+			Assert.Equal(expectedSchema, agentsMatch.Groups[1].Value);
+
+			var captionMatches = System.Text.RegularExpressions.Regex.Matches(
+				readmeText,
+				@"list all (\d+)");
+			var captionMatch = Assert.Single(captionMatches.Cast<System.Text.RegularExpressions.Match>());
+			Assert.Equal(expectedShortcuts, int.Parse(captionMatch.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
+
+			var readmeLines = File.ReadAllLines(Path.Combine(repoRoot, "README.md"));
+			int tableStart = Array.FindIndex(readmeLines, l => l.Trim() == "| Group | Keys | Action |");
+			Assert.True(tableStart >= 0, "Could not locate Keyboard Shortcuts table in README.md.");
+			int rowCount = 0;
+			for (int i = tableStart + 2; i < readmeLines.Length; i++)
+			{
+				var line = readmeLines[i].Trim();
+				if (!line.StartsWith('|')) break;
+				rowCount++;
+			}
+			Assert.Equal(expectedShortcuts, rowCount);
+		}
+
+		[Fact]
 		public void KeyboardShortcuts_AllKeysAppearInAccessibilityDocTable()
 		{
 			var shortcuts = MainForm.KeyboardShortcuts;
