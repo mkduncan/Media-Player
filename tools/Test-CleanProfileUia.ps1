@@ -18,6 +18,8 @@ param(
 
     [switch]$PseudoLocaleOnly,
 
+    [switch]$Session4dOnly,
+
     [string]$LogFile = ''
 )
 
@@ -41,6 +43,9 @@ if ($PSVersionTable.PSEdition -ne 'Desktop') {
     }
     if ($PseudoLocaleOnly) {
         $fwdArgs += '-PseudoLocaleOnly'
+    }
+    if ($Session4dOnly) {
+        $fwdArgs += '-Session4dOnly'
     }
     if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
         $fwdArgs += @('-LogFile', $LogFile)
@@ -678,7 +683,7 @@ if (-not (Test-Path $resolvedExe)) {
     throw "Executable not found: $ExePath"
 }
 if (-not $PseudoLocaleOnly) {
-    if (-not (Test-Path $PortraitSourcePath)) {
+    if (-not $Session4dOnly -and -not (Test-Path $PortraitSourcePath)) {
         throw "Portrait source image not found: $PortraitSourcePath"
     }
 
@@ -759,7 +764,7 @@ function Get-MainAutomationElement([IntPtr]$Hwnd, [int]$ProcessId) {
             throw "AutomationElement.FromHandle returned null for HWND $Hwnd."
         }
         $all = $el.FindAll(
-            [System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.TreeScope]::Children,
             [System.Windows.Automation.Condition]::TrueCondition)
         if ($all.Count -eq 0) {
             throw "UI Automation returned 0 descendant controls for PID $ProcessId HWND $Hwnd."
@@ -1223,7 +1228,10 @@ function Get-StatusBarTexts {
     $sbCond = New-Object System.Windows.Automation.PropertyCondition(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
         [System.Windows.Automation.ControlType]::StatusBar)
-    $sb = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $sbCond)
+    $sb = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Children, $sbCond)
+    if (-not $sb) {
+        $sb = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $sbCond)
+    }
     if (-not $sb) { return @() }
     $txtCond = New-Object System.Windows.Automation.PropertyCondition(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
@@ -2349,10 +2357,12 @@ try {
         Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
         return
     }
-    Write-UiaLog "Generating 4s H.264 synthetic sample video from $PortraitSourcePath..."
-    & $ffmpegCmd.Source -y -hide_banner -loglevel error -loop 1 -i $PortraitSourcePath -vf $CropFilter -t 4 -r 10 -c:v libx264 -pix_fmt yuv420p $sampleVideo
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $sampleVideo)) {
-        throw "ffmpeg failed to generate sample video at $sampleVideo."
+    if (-not $Session4dOnly) {
+        Write-UiaLog "Generating 4s H.264 synthetic sample video from $PortraitSourcePath..."
+        & $ffmpegCmd.Source -y -hide_banner -loglevel error -loop 1 -i $PortraitSourcePath -vf $CropFilter -t 4 -r 10 -c:v libx264 -pix_fmt yuv420p $sampleVideo
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $sampleVideo)) {
+            throw "ffmpeg failed to generate sample video at $sampleVideo."
+        }
     }
 
     Write-UiaLog "Generating 24s three-chapter MKV clip..."
@@ -2362,6 +2372,16 @@ try {
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $chapterVideo)) {
         throw "ffmpeg failed to generate 3-chapter clip at $chapterVideo."
     }
+
+    if ($Session4dOnly) {
+        Write-UiaLog "Initializing fresh schema playlist.db for Session4dOnly..."
+        [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s1Profile, 'Process')
+        $pSeed4d = Start-Process -FilePath $resolvedExe -PassThru
+        $spawnedProcs.Add($pSeed4d)
+        $hwndSeed4d = Wait-UntilReady -Proc $pSeed4d -ProfileDir $s1Profile -TimeoutSeconds 60
+        Close-Cleanly -Proc $pSeed4d -Hwnd $hwndSeed4d
+    }
+    else {
 
     # ================================================================
     # Session 1: First run, schema/settings v4, consent false, 0 downloads, UIA audit
@@ -4479,6 +4499,8 @@ print(json.dumps({
     Write-UiaLog "[S4] Corrupt DB recovery end-to-end verified (DB_RECOVERY_UIA_OK=True DB_RECOVERY_EXACT_TIMES_OK=True; stats=$recoveredStats)"
     Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True BOOKMARKS_LIST_UIA_OK=True SCAN_ANNOUNCE_UIA_OK=True GOTO_TIME_KB_OK=True GOTO_TIME_FFMPEG_OK=True SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=$tickContrastStr DB_RECOVERY_UIA_OK=True DB_RECOVERY_EXACT_TIMES_OK=True"
 
+    } # end if (-not $Session4dOnly)
+
     # ================================================================
     # Session 4d: Playlist Undo (Ctrl+Z) — remove 500 of 1,000 entries and restore exact order, selection & bookmarks
     # ================================================================
@@ -4608,10 +4630,11 @@ print(json.dumps(order))
     [void][UiaWin32Helper]::SetForegroundWindow($hwndUndo)
     $plEl.SetFocus()
     Start-Sleep -Milliseconds 120
+    $delSw = [System.Diagnostics.Stopwatch]::StartNew()
     [UiaWin32Helper]::SendKey(0x2E)
-    [void](Wait-StatusBarContains -MainEl $mainUndo -Substring 'Removed 500 items from playlist' -TimeoutMs 45000 -Context 'S4u Delete')
+    [void](Wait-StatusBarContains -MainEl $mainUndo -Substring 'Removed 500 items from playlist' -TimeoutMs 10000 -Context 'S4u Delete')
 
-    $delDl = [DateTime]::UtcNow.AddSeconds(20)
+    $delDl = [DateTime]::UtcNow.AddSeconds(10)
     $afterDelUiaCount = -1
     $afterDelDbCount = -1
     while ([DateTime]::UtcNow -lt $delDl) {
@@ -4624,19 +4647,22 @@ print(json.dumps(order))
         if ($afterDelUiaCount -eq 500 -and $afterDelDbCount -eq 500) { break }
         Start-Sleep -Milliseconds 200
     }
+    $delSw.Stop()
+    $s4uDeleteMs = [int]$delSw.ElapsedMilliseconds
     if ($afterDelUiaCount -ne 500 -or $afterDelDbCount -ne 500) {
         throw "[S4u] After Delete expected UIA=500 and DB=500, got UIA=$afterDelUiaCount DB=$afterDelDbCount EXITED=$($pUndo.HasExited)."
     }
 
     # Press Ctrl+Z (0x5A) to undo the 500-item removal.
-    Write-UiaLog "[S4u] Delete verified (UIA=500, DB=500); sending Ctrl+Z"
+    Write-UiaLog "[S4u] Delete verified (UIA=500, DB=500, ${s4uDeleteMs}ms); sending Ctrl+Z"
     [void][UiaWin32Helper]::SetForegroundWindow($hwndUndo)
     $plEl.SetFocus()
     Start-Sleep -Milliseconds 120
+    $undoSw = [System.Diagnostics.Stopwatch]::StartNew()
     [UiaWin32Helper]::SendCtrlKey(0x5A)
-    [void](Wait-StatusBarContains -MainEl $mainUndo -Substring 'Undid removal of 500 playlist items' -TimeoutMs 45000 -Context 'S4u Ctrl+Z')
+    [void](Wait-StatusBarContains -MainEl $mainUndo -Substring 'Undid removal of 500 playlist items' -TimeoutMs 10000 -Context 'S4u Ctrl+Z')
 
-    $restDl = [DateTime]::UtcNow.AddSeconds(20)
+    $restDl = [DateTime]::UtcNow.AddSeconds(10)
     $restoredItems = $null
     $afterUndoUiaCount = -1
     $afterUndoDbCount = -1
@@ -4650,6 +4676,8 @@ print(json.dumps(order))
         if ($afterUndoUiaCount -eq 1000 -and $afterUndoDbCount -eq 1000) { break }
         Start-Sleep -Milliseconds 200
     }
+    $undoSw.Stop()
+    $s4uUndoMs = [int]$undoSw.ElapsedMilliseconds
     if ($null -eq $restoredItems -or $afterUndoUiaCount -ne 1000 -or $afterUndoDbCount -ne 1000) {
         throw "[S4u] After Ctrl+Z expected UIA=1000 and DB=1000, got UIA=$afterUndoUiaCount DB=$afterUndoDbCount EXITED=$($pUndo.HasExited)."
     }
@@ -4714,10 +4742,14 @@ print(json.dumps([{'name': r[0], 'pos_ms': int(r[1])} for r in rows]))
     # Play the restored bookmark clip (index 250, inside removed 500) and verify Manage Bookmarks UIA list.
     # Win32 SysListView32 SelectionItemPattern.Select() adds to multi-selection instead of clearing it,
     # so filter the playlist view to the single restored clip and select it via Home before pressing Enter.
-    $fltEl = $mainUndo.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Playlist metadata filter')))
+    $mbCondU = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuBar)
+    $mbElU = $mainUndo.FindFirst([System.Windows.Automation.TreeScope]::Children, $mbCondU)
+    $fltRootU = if ($mbElU) { $mbElU } else { $mainUndo }
+    $fltEl = $fltRootU.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Playlist metadata filter')))
     if (-not $fltEl) { throw "[S4u] Could not find 'Playlist metadata filter' box." }
+    $fltSw = [System.Diagnostics.Stopwatch]::StartNew()
     $fltEl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('clip_0250_bm.mkv')
-    $fltDl = [DateTime]::UtcNow.AddSeconds(45)
+    $fltDl = [DateTime]::UtcNow.AddSeconds(10)
     $filteredItems = $null
     while ([DateTime]::UtcNow -lt $fltDl) {
         try {
@@ -4730,6 +4762,8 @@ print(json.dumps([{'name': r[0], 'pos_ms': int(r[1])} for r in rows]))
         catch { }
         Start-Sleep -Milliseconds 150
     }
+    $fltSw.Stop()
+    $s4uFilterMs = [int]$fltSw.ElapsedMilliseconds
     if (-not $plEl -or $null -eq $filteredItems -or $filteredItems.Count -ne 1 -or [string]$filteredItems[0].Current.Name -ne 'clip_0250_bm.mkv') {
         $fCnt = if ($null -ne $filteredItems) { $filteredItems.Count } else { -1 }
         throw "[S4u] Expected filtered playlist to show only 'clip_0250_bm.mkv', got count=$fCnt."
@@ -4838,7 +4872,12 @@ print(json.dumps(rows))
             throw "[S4u] DB rowid order mismatch after undo+close at index ${di}: expected '$($expectedUndoOrder[$di])', got '$($dbOrderAfter[$di])'."
         }
     }
-    Write-UiaLog "UNDO_PLAYLIST_UIA_OK=True ITEMS=1000 REMOVED=500 RESTORED=1000 SELECTION_RESTORED=500 BOOKMARKS_INTACT=4"
+    Write-UiaLog "UNDO_PLAYLIST_UIA_OK=True ITEMS=1000 REMOVED=500 RESTORED=1000 SELECTION_RESTORED=500 BOOKMARKS_INTACT=4 S4U_DELETE_MS=$s4uDeleteMs S4U_UNDO_MS=$s4uUndoMs S4U_FILTER_MS=$s4uFilterMs"
+
+    if ($Session4dOnly) {
+        Write-UiaLog "SESSION4D_ONLY_PASS=True"
+        return
+    }
 
     # ================================================================
     # Session 4e: Play Next queue (Q) preserves sort order & filter via keyboard

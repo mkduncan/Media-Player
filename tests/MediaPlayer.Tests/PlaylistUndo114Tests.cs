@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -7,12 +8,19 @@ using System.Windows.Forms;
 using MediaPlayer.FaceAnalysis;
 using MediaPlayer.Resources;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace MediaPlayer.Tests
 {
 	[Collection("DiskDatabase")]
 	public class PlaylistUndo114Tests
 	{
+		private readonly ITestOutputHelper _output;
+
+		public PlaylistUndo114Tests(ITestOutputHelper output)
+		{
+			_output = output;
+		}
 		private static VideoFileInfo MakeVideo(string directory, int index, long durationMs = 24_000, Dictionary<string, string>? metadata = null)
 		{
 			int mixed = (index * 37 + 13) % 1000;
@@ -409,6 +417,93 @@ namespace MediaPlayer.Tests
 					};
 					Assert.Equal(expectedOrder, form.GetPlaylistSnapshotForTests().Select(i => i.FilePath).ToArray());
 					Assert.Equal(expectedOrder, StaTestHelper.WaitPumping(db.GetAllFilesAsync()).Select(i => i.FilePath).ToArray());
+				}
+				finally
+				{
+					try { Directory.Delete(tempDir, recursive: true); } catch { }
+				}
+			});
+		}
+
+		[Fact]
+		public void MainForm_Remove500Of1000_WithoutUia_CompletesWithin2SecondsAndRaisesSingleBulkEvent()
+		{
+			StaTestHelper.Run(() =>
+			{
+				var tempDir = Path.Combine(Path.GetTempPath(), $"mp_undo_perf_{Guid.NewGuid():N}");
+				Directory.CreateDirectory(tempDir);
+				try
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					var dbPath = Path.Combine(tempDir, "playlist.db");
+					using var db = new PlaylistDatabase(dbPath);
+					var items = MakeOrderedPlaylist(tempDir, 1000, createFilesOnDisk: true);
+					StaTestHelper.WaitPumping(db.UpsertFilesAsync(items));
+
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm { SkipFileExistenceCheckForTests = true };
+					form.InitializeForTestsWithBackend(backend);
+					form.AttachPlaylistDatabaseForTests(db);
+					form.Show();
+					Application.DoEvents();
+
+					StaTestHelper.WaitPumping(form.RestoreSavedPlaylistForTestsAsync(db));
+					StaTestHelper.WaitPumping(form.RefreshPlaylistViewForTestsAsync(form.GetPlaylistSnapshotForTests(), clearFirst: true));
+					Assert.Equal(1000, form.PlaylistViewForTests.Items.Count);
+
+					var expectedSelectedPaths = items.Skip(100).Take(500).Select(i => i.FilePath).ToList();
+					using (form.PlaylistViewForTests.BeginBulkUpdate(announceReorderOnEnd: false))
+					{
+						for (int i = 100; i < 600; i++)
+						{
+							form.PlaylistViewForTests.Items[i].Selected = true;
+						}
+						form.PlaylistViewForTests.Items[250].Focused = true;
+					}
+					Assert.Equal(500, form.PlaylistViewForTests.SelectedItems.Count);
+
+					int beforeRemoveEvents = form.PlaylistViewForTests.BulkReorderEventCountForTests;
+					var removeSw = Stopwatch.StartNew();
+					StaTestHelper.WaitPumping(form.RemoveSelectedFromPlaylistForTestsAsync());
+					removeSw.Stop();
+					_output.WriteLine($"REMOVE_500_OF_1000_NO_UIA_MS={removeSw.Elapsed.TotalMilliseconds:F1}");
+
+					Assert.True(removeSw.Elapsed <= TimeSpan.FromSeconds(2),
+						$"Removing 500 of 1,000 entries without UIA took {removeSw.Elapsed.TotalMilliseconds:F1} ms (limit 2000 ms).");
+					Assert.Equal(1, form.PlaylistViewForTests.BulkReorderEventCountForTests - beforeRemoveEvents);
+					Assert.Equal(500, form.GetPlaylistSnapshotForTests().Count);
+					Assert.Equal(500, form.PlaylistViewForTests.Items.Count);
+					Assert.Equal(500, StaTestHelper.WaitPumping(db.GetAllFilesAsync()).Count);
+
+					int beforeUndoEvents = form.PlaylistViewForTests.BulkReorderEventCountForTests;
+					var undoSw = Stopwatch.StartNew();
+					StaTestHelper.WaitPumping(form.UndoPlaylistEditForTestsAsync());
+					undoSw.Stop();
+					_output.WriteLine($"UNDO_500_OF_1000_NO_UIA_MS={undoSw.Elapsed.TotalMilliseconds:F1}");
+
+					Assert.True(undoSw.Elapsed <= TimeSpan.FromSeconds(2),
+						$"Undoing removal of 500 of 1,000 entries without UIA took {undoSw.Elapsed.TotalMilliseconds:F1} ms (limit 2000 ms).");
+					Assert.Equal(1, form.PlaylistViewForTests.BulkReorderEventCountForTests - beforeUndoEvents);
+					Assert.Equal(1000, form.PlaylistViewForTests.Items.Count);
+					Assert.Equal(500, form.PlaylistViewForTests.SelectedItems.Count);
+					Assert.Equal(items[250].FilePath, ((VideoFileInfo)form.PlaylistViewForTests.FocusedItem!.Tag!).FilePath);
+
+					var expectedOrder = items.Select(i => i.FilePath).ToList();
+					Assert.Equal(expectedOrder, form.GetPlaylistSnapshotForTests().Select(i => i.FilePath).ToList());
+					var uiOrder = new List<string>(1000);
+					foreach (ListViewItem lvi in form.PlaylistViewForTests.Items)
+					{
+						uiOrder.Add(((VideoFileInfo)lvi.Tag!).FilePath);
+					}
+					Assert.Equal(expectedOrder, uiOrder);
+					Assert.Equal(expectedOrder, StaTestHelper.WaitPumping(db.GetAllFilesAsync()).Select(i => i.FilePath).ToList());
+
+					var restoredSelectedPaths = new List<string>(500);
+					foreach (ListViewItem lvi in form.PlaylistViewForTests.SelectedItems)
+					{
+						restoredSelectedPaths.Add(((VideoFileInfo)lvi.Tag!).FilePath);
+					}
+					Assert.Equal(expectedSelectedPaths, restoredSelectedPaths);
 				}
 				finally
 				{
