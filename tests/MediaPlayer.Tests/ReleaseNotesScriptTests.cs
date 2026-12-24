@@ -1515,11 +1515,12 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			var configNames = Regex.Matches(yaml, @"--config-file\s+([^\s]+)")
 				.Select(m => m.Groups[1].Value)
 				.ToList();
-			Assert.Equal(9, configNames.Count);
+			Assert.Equal(10, configNames.Count);
 			Assert.Contains("stryker-db-core.json", configNames);
 			Assert.Contains("stryker-db-recovery.json", configNames);
 			Assert.Contains("stryker-db-bookmarks.json", configNames);
 			Assert.Contains("stryker-db-faces.json", configNames);
+			Assert.Contains("stryker-db-fallback.json", configNames);
 			Assert.False(File.Exists(Path.Combine(testsDir, "stryker-db.json")), "Old monolithic stryker-db.json should be removed.");
 
 			var dbFilesOnDisk = Directory.EnumerateFiles(playlistDir, "PlaylistDatabase*.cs")
@@ -1531,8 +1532,11 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			Assert.Equal(
 				new[] { "PlaylistDatabase.Bookmarks.cs", "PlaylistDatabase.cs", "PlaylistDatabase.FaceSubjects.cs", "PlaylistDatabase.Recovery.cs" },
 				dbFilesOnDisk);
+			Assert.True(File.Exists(Path.Combine(playlistDir, "SqliteBtreeFallbackReader.cs")), "Missing SqliteBtreeFallbackReader.cs.");
 
-			var dbCoverageCounts = dbFilesOnDisk.ToDictionary(n => n, _ => 0, StringComparer.OrdinalIgnoreCase);
+			var dbCoverageCounts = dbFilesOnDisk
+				.Append("SqliteBtreeFallbackReader.cs")
+				.ToDictionary(n => n, _ => 0, StringComparer.OrdinalIgnoreCase);
 			foreach (var configName in configNames)
 			{
 				var cfgPath = Path.Combine(testsDir, configName);

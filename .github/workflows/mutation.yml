@@ -404,3 +404,46 @@ jobs:
           name: stryker-database-faces-report
           path: artifacts/stryker/database-faces
           retention-days: 14
+
+  mutation-database-fallback:
+    name: Mutation (database B-tree fallback reader)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Restore solution
+        run: dotnet restore MediaPlayer.sln
+
+      - name: Install dotnet-stryker (5.2.0)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --global dotnet-stryker --version 5.2.0
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Run Stryker.NET on SqliteBtreeFallbackReader
+        working-directory: tests/MediaPlayer.Tests
+        run: dotnet stryker --config-file stryker-db-fallback.json --output ../../artifacts/stryker/database-fallback
+
+      - name: Summarize mutation score
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path 'artifacts/stryker/database-fallback') {
+            pwsh tools/Write-MutationSummary.ps1 -ReportDirectory artifacts/stryker/database-fallback -SuiteName 'Mutation (SQLite B-tree Fallback Reader)'
+          }
+
+      - name: Upload mutation report (database-fallback)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stryker-database-fallback-report
+          path: artifacts/stryker/database-fallback
+          retention-days: 14

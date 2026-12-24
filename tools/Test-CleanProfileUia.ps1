@@ -5819,6 +5819,120 @@ finally:
     $maxDeltaFmt = '{0:F3}' -f $maxDeltaMs
     Write-UiaLog "CHAPTER_EXPORT_UIA_OK=True CHAPTERS=2 OUTPUT=uia_multitrack_chapters.mkv MAX_TIME_DELTA_MS=$maxDeltaFmt"
 
+    # --- Part 4: Corrupt-DB track-preference recovery on packaged/release exe ---
+    $s4fCorruptProfile = Join-Path $workRoot 's_114_features_corrupt_profile'
+    Copy-Item -Path $s4fProfile -Destination $s4fCorruptProfile -Recurse -Force
+    $s4fCorruptLog = Join-Path (Join-Path $s4fCorruptProfile 'Logs') 'app.log'
+    if (Test-Path -LiteralPath $s4fCorruptLog) { Remove-Item -LiteralPath $s4fCorruptLog -Force }
+    $s4fCorruptDb = Join-Path $s4fCorruptProfile 'playlist.db'
+    $s4fCorruptPy = @'
+import json, sqlite3, sys
+db_path = sys.argv[1]
+con = sqlite3.connect(db_path)
+try:
+    con.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+    page_size = con.execute("PRAGMA page_size;").fetchone()[0]
+    rows = con.execute("SELECT name, rootpage FROM sqlite_master WHERE rootpage IS NOT NULL;").fetchall()
+    media_page = None
+    other_pages = set()
+    for name, rp in rows:
+        if name.lower() == "mediafiles":
+            media_page = int(rp)
+        elif name.lower() in ("mediatrackpreferences", "bookmarks", "playbackpositions"):
+            other_pages.add(int(rp))
+    tp_rows = con.execute("SELECT AudioTrackName, SubtitleTrackName, AudioDelayMs, SubtitleDelayMs FROM MediaTrackPreferences;").fetchall()
+finally:
+    con.close()
+if media_page is None or media_page <= 1 or media_page in other_pages:
+    raise SystemExit(f"Invalid MediaFiles rootpage={media_page}, other={sorted(other_pages)}")
+if len(tp_rows) != 1:
+    raise SystemExit(f"Expected 1 MediaTrackPreferences row before corruption, got {len(tp_rows)}")
+a_name, s_name, a_delay, s_delay = tp_rows[0]
+if "french" not in (a_name or "").lower() or "spanish" not in (s_name or "").lower() or int(a_delay) != 100 or int(s_delay) != 50:
+    raise SystemExit(f"Unexpected MediaTrackPreferences before corruption: {tp_rows[0]}")
+with open(db_path, "r+b") as f:
+    f.seek((media_page - 1) * page_size)
+    f.write(b"\xff" * page_size)
+    f.flush()
+print(json.dumps({"page": media_page, "tp_count": len(tp_rows)}))
+'@
+    $s4fCorruptInfoJson = ($s4fCorruptPy | & $pythonCmd.Source - $s4fCorruptDb)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($s4fCorruptInfoJson)) {
+        throw "[S4f] Failed to corrupt MediaFiles rootpage for track-preference recovery check (exit=$LASTEXITCODE)."
+    }
+    Write-UiaLog "[S4f] Corrupted MediaFiles rootpage in $s4fCorruptProfile ($s4fCorruptInfoJson)"
+
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4fCorruptProfile, 'Process')
+    $p4fRec1 = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4fRec1)
+    $hwnd4fRec1 = Wait-UntilReady -Proc $p4fRec1 -ProfileDir $s4fCorruptProfile -TimeoutSeconds 60 -MinReadyCount 1
+    $main4fRec1 = Get-MainAutomationElement -Hwnd $hwnd4fRec1 -ProcessId $p4fRec1.Id
+    $recNotice4f = Wait-StatusBarContains -MainEl $main4fRec1 -Substring 'recovered' -TimeoutMs 10000 -Context 'track-preference recovery notice'
+    if ($recNotice4f.IndexOf('1 track preference', [System.StringComparison]::OrdinalIgnoreCase) -lt 0) {
+        throw "[S4f] Recovery notice '$recNotice4f' did not mention '1 track preference'."
+    }
+    $s4fCorruptBackups = @(Get-ChildItem -Path $s4fCorruptProfile -Filter 'playlist.db.corrupt.*' -ErrorAction SilentlyContinue)
+    if ($s4fCorruptBackups.Count -lt 1) {
+        throw "[S4f] Expected quarantined playlist.db.corrupt.* file in $s4fCorruptProfile."
+    }
+    Close-Cleanly -Proc $p4fRec1 -Hwnd $hwnd4fRec1
+
+    $tpRecJson = & $pythonCmd.Source -c "import json, sqlite3, sys; con = sqlite3.connect(sys.argv[1]); rows = con.execute('SELECT AudioTrackName, SubtitleTrackName, AudioDelayMs, SubtitleDelayMs FROM MediaTrackPreferences').fetchall(); con.close(); print(json.dumps({'count': len(rows), 'audio': '' if not rows else rows[0][0], 'sub': '' if not rows else rows[0][1], 'adelay': 0 if not rows else rows[0][2], 'sdelay': 0 if not rows else rows[0][3]}))" $s4fCorruptDb
+    if ($LASTEXITCODE -ne 0) { throw "[S4f] Failed to query rebuilt MediaTrackPreferences." }
+    $tpRecObj = $tpRecJson | ConvertFrom-Json
+    if (-not $tpRecObj -or [int]$tpRecObj.count -ne 1 -or $tpRecObj.audio -notlike '*French*' -or $tpRecObj.sub -notlike '*Spanish*' -or [int]$tpRecObj.adelay -ne 100 -or [int]$tpRecObj.sdelay -ne 50) {
+        throw "[S4f] Unexpected rebuilt MediaTrackPreferences after recovery: $tpRecJson"
+    }
+
+    if (Test-Path -LiteralPath $s4fCorruptLog) { Remove-Item -LiteralPath $s4fCorruptLog -Force -ErrorAction SilentlyContinue }
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4fCorruptProfile, 'Process')
+    $p4fRec2 = Start-Process -FilePath $resolvedExe -ArgumentList "`"$multiTrackVideo`"" -PassThru
+    $spawnedProcs.Add($p4fRec2)
+    $hwnd4fRec2 = Wait-UntilReady -Proc $p4fRec2 -ProfileDir $s4fCorruptProfile -TimeoutSeconds 60 -MinReadyCount 1
+    $main4fRec2 = Get-MainAutomationElement -Hwnd $hwnd4fRec2 -ProcessId $p4fRec2.Id
+
+    $recRestoreDl = [DateTime]::UtcNow.AddSeconds(15)
+    $recDelaysOk = $false
+    while ([DateTime]::UtcNow -lt $recRestoreDl) {
+        $sbJoinedRec = (Get-StatusBarTexts -MainEl $main4fRec2) -join ' | '
+        $t4fRec = Get-ElapsedSecondsFromUi -MainEl $main4fRec2
+        if ($t4fRec -and $t4fRec.Elapsed -ge 1 -and $sbJoinedRec -like '*Sub +50 ms*' -and $sbJoinedRec -like '*Audio +100 ms*') {
+            $recDelaysOk = $true
+            break
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    if (-not $recDelaysOk) {
+        $sbNowRec = (Get-StatusBarTexts -MainEl $main4fRec2) -join ' | '
+        throw "[S4f] Recovered delays were not restored on relaunch (saw: $sbNowRec)."
+    }
+
+    $audioSubRec = Open-NamedPlaybackSubmenuByKeyboard -Hwnd $hwnd4fRec2 -PidVal $p4fRec2.Id -MainEl $main4fRec2 -SubmenuName 'Audio Track'
+    $frRecIdx = -1
+    for ($i = 0; $i -lt $audioSubRec.Names.Count; $i++) {
+        if ($audioSubRec.Names[$i] -like '*French*') { $frRecIdx = $i }
+    }
+    if ($frRecIdx -lt 0) { throw "[S4f] French audio track missing after recovery: $($audioSubRec.Names -join ', ')" }
+    $frRecChecked = Test-MenuItemChecked -ItemEl $audioSubRec.Elements[$frRecIdx]
+    [UiaWin32Helper]::SendKey(0x1B); Start-Sleep -Milliseconds 80; [UiaWin32Helper]::SendKey(0x1B); Start-Sleep -Milliseconds 120
+    if ($frRecChecked -ne $true) {
+        throw "[S4f] Expected French audio track checked after recovery (got $frRecChecked)."
+    }
+
+    $subSubRec = Open-NamedPlaybackSubmenuByKeyboard -Hwnd $hwnd4fRec2 -PidVal $p4fRec2.Id -MainEl $main4fRec2 -SubmenuName 'Subtitles'
+    $spRecIdx = -1
+    for ($i = 0; $i -lt $subSubRec.Names.Count; $i++) {
+        if ($subSubRec.Names[$i] -like '*Spanish*') { $spRecIdx = $i }
+    }
+    if ($spRecIdx -lt 0) { throw "[S4f] Spanish subtitle track missing after recovery: $($subSubRec.Names -join ', ')" }
+    $spRecChecked = Test-MenuItemChecked -ItemEl $subSubRec.Elements[$spRecIdx]
+    [UiaWin32Helper]::SendKey(0x1B); Start-Sleep -Milliseconds 80; [UiaWin32Helper]::SendKey(0x1B); Start-Sleep -Milliseconds 120
+    if ($spRecChecked -ne $true) {
+        throw "[S4f] Expected Spanish subtitle track checked after recovery (got $spRecChecked)."
+    }
+    Close-Cleanly -Proc $p4fRec2 -Hwnd $hwnd4fRec2
+    Write-UiaLog "TRACK_PREFS_RECOVERY_UIA_OK=True AUDIO=French SUB=Spanish AUDIO_DELAY_MS=100 SUB_DELAY_MS=50 QUARANTINED=$($s4fCorruptBackups.Count)"
+
     if ($Session4fOnly) {
         Write-UiaLog "SESSION4F_ONLY_PASS=True"
         return
