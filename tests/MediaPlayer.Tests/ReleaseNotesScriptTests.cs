@@ -1764,6 +1764,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 						RedirectStandardError = true,
 						CreateNoWindow = true
 					};
+					psi.Environment["NO_COLOR"] = "1";
 					psi.ArgumentList.Add("-NonInteractive");
 					psi.ArgumentList.Add("-NoProfile");
 					psi.ArgumentList.Add("-File");
@@ -1788,6 +1789,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 						RedirectStandardError = true,
 						CreateNoWindow = true
 					};
+					psi.Environment["NO_COLOR"] = "1";
 					wrapperPsi.ArgumentList.Add("-NonInteractive");
 					wrapperPsi.ArgumentList.Add("-NoProfile");
 					wrapperPsi.ArgumentList.Add("-Command");
@@ -1885,6 +1887,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 						RedirectStandardError = true,
 						CreateNoWindow = true
 					};
+					psi.Environment["NO_COLOR"] = "1";
 					psi.ArgumentList.Add("-NonInteractive");
 					psi.ArgumentList.Add("-NoProfile");
 					psi.ArgumentList.Add("-Command");
@@ -1997,6 +2000,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 						RedirectStandardError = true,
 						CreateNoWindow = true
 					};
+					psi.Environment["NO_COLOR"] = "1";
 					psi.ArgumentList.Add("-NonInteractive");
 					psi.ArgumentList.Add("-NoProfile");
 					psi.ArgumentList.Add("-File");
@@ -2062,6 +2066,146 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			Assert.Contains("types: [opened, synchronize, reopened, ready_for_review]", codeqlYaml, StringComparison.Ordinal);
 			Assert.Contains("name: Analyze (C#)", codeqlYaml, StringComparison.Ordinal);
 			Assert.Contains("!github.event.pull_request.draft", codeqlYaml, StringComparison.Ordinal);
+		}
+
+		[Fact]
+		public void ReleaseMutationGate_RejectsPartialMutationRunsAndEnforcesMinReports()
+		{
+			var repoRoot = FindRepoRoot();
+			var findScript = Path.Combine(repoRoot, "tools", "Find-SameTreeRun.ps1");
+			var summaryScript = Path.Combine(repoRoot, "tools", "Format-MutationReleaseSummary.ps1");
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_mutgate_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				const string sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+				const string tree = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+				string[] requiredJobs =
+				{
+					"Mutation (filter parser & CSV)",
+					"Mutation (default columns & sorting)",
+					"Mutation (extended columns)",
+					"Mutation (playlist readers & writers)",
+					"Mutation (settings, paths & sort/column model)",
+					"Mutation (database core & media)",
+					"Mutation (database quarantine & recovery)",
+					"Mutation (database bookmarks & positions)",
+					"Mutation (database face subjects)",
+					"Mutation (database B-tree fallback reader)"
+				};
+
+				var runsPath = Path.Combine(tempDir, "runs.json");
+				File.WriteAllText(runsPath, $$"""
+					{"workflow_runs":[{"id":2001,"path":".github/workflows/mutation.yml","status":"completed","conclusion":"success","head_sha":"{{sha}}","html_url":"https://github.com/mkduncan/Media-Player/actions/runs/2001"}]}
+					""");
+				var treesPath = Path.Combine(tempDir, "trees.json");
+				File.WriteAllText(treesPath, "{\"" + sha + "\":\"" + tree + "\"}");
+
+				string MakeJobsJson(bool allSuccess)
+				{
+					var entries = new System.Collections.Generic.List<string>();
+					foreach (var name in requiredJobs)
+					{
+						var conc = allSuccess || name == "Mutation (database B-tree fallback reader)" ? "success" : "skipped";
+						entries.Add("{\"name\":\"" + name + "\",\"status\":\"completed\",\"conclusion\":\"" + conc + "\"}");
+					}
+					return "{\"2001\":[" + string.Join(",", entries) + "]}";
+				}
+
+				var jobsPartial = Path.Combine(tempDir, "jobs_partial.json");
+				var jobsFull = Path.Combine(tempDir, "jobs_full.json");
+				File.WriteAllText(jobsPartial, MakeJobsJson(false));
+				File.WriteAllText(jobsFull, MakeJobsJson(true));
+
+				string EscapePs(string s) => s.Replace("'", "''");
+				(int Exit, string StdOut, string StdErr) RunFind(string jobsPath)
+				{
+					var reqLiteral = string.Join(",", System.Linq.Enumerable.Select(requiredJobs, j => "'" + EscapePs(j) + "'"));
+					var cmd = $"& '{EscapePs(findScript)}' -WorkflowPath '.github/workflows/mutation.yml' -TreeSha '{tree}' -RequiredJobs @({reqLiteral}) -RunsJsonPath '{EscapePs(runsPath)}' -CommitTreesJsonPath '{EscapePs(treesPath)}' -JobsJsonMapPath '{EscapePs(jobsPath)}'";
+					var psi = new ProcessStartInfo("pwsh")
+					{
+						UseShellExecute = false,
+						RedirectStandardOutput = true,
+						RedirectStandardError = true,
+						CreateNoWindow = true
+					};
+					psi.Environment["NO_COLOR"] = "1";
+					psi.ArgumentList.Add("-NonInteractive");
+					psi.ArgumentList.Add("-NoProfile");
+					psi.ArgumentList.Add("-Command");
+					psi.ArgumentList.Add(cmd);
+					using var p = Process.Start(psi)!;
+					var o = p.StandardOutput.ReadToEnd();
+					var e = p.StandardError.ReadToEnd();
+					Assert.True(p.WaitForExit(30_000));
+					return (p.ExitCode, o, e);
+				}
+
+				var partial = RunFind(jobsPartial);
+				Assert.True(partial.Exit == 0, $"{partial.StdOut} {partial.StdErr}");
+				Assert.Contains("SAME_TREE_RUN_FOUND=False", partial.StdOut, StringComparison.Ordinal);
+
+				var full = RunFind(jobsFull);
+				Assert.True(full.Exit == 0, $"{full.StdOut} {full.StdErr}");
+				Assert.Contains("SAME_TREE_RUN_FOUND=True", full.StdOut, StringComparison.Ordinal);
+
+				// Format-MutationReleaseSummary.ps1 -MinReports 10 must reject 1 report, default succeeds.
+				var repDir = Path.Combine(tempDir, "mut-art", "stryker-database-fallback-report");
+				Directory.CreateDirectory(repDir);
+				File.WriteAllText(Path.Combine(repDir, "mutation-report.json"), """
+					{"files":{"SqliteBtreeFallbackReader.cs":{"mutants":[{"status":"Killed"},{"status":"Survived"}]}}}
+					""");
+				var artRoot = Path.Combine(tempDir, "mut-art");
+
+				(int Exit, string StdOut, string StdErr) RunSummary(int? minReports)
+				{
+					var psi = new ProcessStartInfo("pwsh")
+					{
+						UseShellExecute = false,
+						RedirectStandardOutput = true,
+						RedirectStandardError = true,
+						CreateNoWindow = true
+					};
+					psi.Environment["NO_COLOR"] = "1";
+					psi.ArgumentList.Add("-NonInteractive");
+					psi.ArgumentList.Add("-NoProfile");
+					psi.ArgumentList.Add("-File");
+					psi.ArgumentList.Add(summaryScript);
+					psi.ArgumentList.Add("-ArtifactsRoot");
+					psi.ArgumentList.Add(artRoot);
+					if (minReports.HasValue)
+					{
+						psi.ArgumentList.Add("-MinReports");
+						psi.ArgumentList.Add(minReports.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+					}
+					using var p = Process.Start(psi)!;
+					var o = p.StandardOutput.ReadToEnd();
+					var e = p.StandardError.ReadToEnd();
+					Assert.True(p.WaitForExit(30_000));
+					return (p.ExitCode, o, e);
+				}
+
+				var okSingle = RunSummary(null);
+				Assert.True(okSingle.Exit == 0, $"{okSingle.StdOut} {okSingle.StdErr}");
+				Assert.Contains("50.00% killed (1/2", okSingle.StdOut, StringComparison.Ordinal);
+
+				var badPartial = RunSummary(10);
+				Assert.True(badPartial.Exit != 0, "Expected -MinReports 10 to reject a single mutation report.");
+				var combinedBad = Regex.Replace(
+					Regex.Replace(badPartial.StdOut + badPartial.StdErr, @"\x1B\[[0-9;]*[A-Za-z]", string.Empty),
+					@"(?:\r?\n\s*\|\s*|\s+)",
+					" ");
+				Assert.Contains("partial mutation run rejected", combinedBad, StringComparison.OrdinalIgnoreCase);
+
+				// Verify release.yml enforces exact-commit 10-job validation and passes -MinReports 10.
+				var relYaml = File.ReadAllText(Path.Combine(repoRoot, ".github", "workflows", "release.yml"));
+				Assert.Contains("Skipping partial/incomplete mutation run", relYaml, StringComparison.Ordinal);
+				Assert.Contains("-MinReports 10", relYaml, StringComparison.Ordinal);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
 		}
 
 		private static string FindRepoRoot()
