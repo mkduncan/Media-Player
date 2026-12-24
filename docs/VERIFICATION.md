@@ -753,6 +753,27 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-24 | `370f986` | CodeQL (PR #133 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51560980425 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
 | 2026-12-24 | `370f986` | CI (PR #133 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51565011371 | 4/4 | `788/788`, `82.42%`L/`70.23%`B, `ALL_UIA_CHECKS_PASSED=True`, `RESCAN_5000_PASS=True` |
 | 2026-12-24 | `370f986` | CodeQL (PR #133 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51565011261 | 2/2 | `0` open alerts |
+| 2026-12-24 | `6299679` | CI (`main`, PR #133 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51569879462 | 1/1 (reused) | Same-tree reuse pointing to PR #133 CI `51565011371` |
+| 2026-12-24 | `6299679` | CodeQL (`main`, PR #133 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51569879376 | 1/1 (reused) | Same-tree reuse pointing to PR #133 CodeQL `51565011261` |
+| 2026-12-24 | `276e912` | CI (PR #132 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51570582251 | 2/2 | Draft quick checks passed; Codex approved `276e912` |
+| 2026-12-24 | `276e912` | CodeQL (PR #132 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51570582282 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
+| 2026-12-24 | `276e912` | CI (PR #132 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51574167368 | 4/4 | `796/796`, `82.60%`L/`70.69%`B, `TRACK_PREFS_RECOVERY_UIA_OK=True`, `ALL_UIA_CHECKS_PASSED=True` |
+| 2026-12-24 | `276e912` | CodeQL (PR #132 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51574167032 | 2/2 | `0` open alerts |
+| 2026-12-24 | `276e912` | Mutation (PR #132 manual) | https://github.com/mkduncan/Media-Player/actions/runs/51570572953 | 10/10 | `database-fallback`: `329/379` killed (`86.81%`, `>= 85%`) |
+| 2026-12-24 | `e65caeb` | CI (`main`, PR #132 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51579201174 | 1/1 (reused) | Same-tree reuse pointing to PR #132 CI `51574167368` |
+| 2026-12-24 | `e65caeb` | CodeQL (`main`, PR #132 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51579201219 | 1/1 (reused) | Same-tree reuse pointing to PR #132 CodeQL `51574167032` |
+| 2026-12-24 | `877318d` | CI (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51579651850 | 2/2 | Draft quick checks passed; superseded by Codex P2 fix |
+| 2026-12-24 | `877318d` | CodeQL (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51579651917 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
+| 2026-12-24 | `b0d3d07` | CI (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51582486259 | 2/2 | Draft quick checks passed; superseded by Codex P2 #2 fix |
+| 2026-12-24 | `b0d3d07` | CodeQL (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51582486240 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
+| 2026-12-24 | `877318d` | Mutation (PR #134 fallback) | https://github.com/mkduncan/Media-Player/actions/runs/51579647767 | 1/1 | `408/482` killed (`84.65%`, `23` timeouts; superseded by fallback cleanup) |
+| 2026-12-24 | `1d9ca70` | CI (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51586449784 | 2/2 | Draft quick checks passed |
+| 2026-12-24 | `1d9ca70` | CodeQL (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51586449802 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
+| 2026-12-24 | `1d9ca70` | Mutation (PR #134 fallback) | https://github.com/mkduncan/Media-Player/actions/runs/51586449202 | 1/1 | `SqliteBtreeFallbackReader`: `398/457` killed (`87.09%`, `1` without coverage) |
+| 2026-12-24 | `1d9ca70` | CI (PR #134 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51592209865 | 4/4 | `811/811`, `PLAYLIST_RECOVERY_UIA_OK=True`, `ALL_UIA_CHECKS_PASSED=True`; superseded by Codex P2 #3 |
+| 2026-12-24 | `1d9ca70` | CodeQL (PR #134 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51592209793 | 2/2 | `0` open alerts |
+| 2026-12-24 | `02e4229` | CI (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51648323941 | 2/2 | Draft quick checks passed; newest state read completely before the older one |
+| 2026-12-24 | `c74e7d6` | CI (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51650168240 | 2/2 | Draft quick checks passed; Codex: no new finding |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -894,6 +915,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `proof/item2-revert-chapter-stderr` | `fe697ad` | #130 | Closed unmerged (CI `51549590843` failed `2/783` as expected) to keep `refs/pull/130/head`; remote branch deleted |
 | `proof/item8-framestep-without-fix` | `b75bb66` | #131 | Closed unmerged (CI `51549775291` `1/50`, `51551879667` `5/788`) to keep `refs/pull/131/head`; remote branch deleted |
 | `fix/frame-step-reliability` | `370f986` | #133 | Monotonic paused frame-step target + `SetPause(true)` (50/50 LibVLC, proved by PR #131, Codex P1 resolved); merged to `main` (`6299679`); remote branch deleted |
+| `test/prove-recovery-code` | `276e912` | #132 | `SqliteBtreeFallbackReader` Stryker suite (`329/379` `86.81%`), strict 10-job mutation release gate + `-MinReports 10`, Session 4f Part 4 `TRACK_PREFS_RECOVERY_UIA_OK=True`, Codex P1 resolved; merged to `main` (`e65caeb`); remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 

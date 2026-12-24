@@ -196,10 +196,15 @@ namespace MediaPlayer.Tests
 				db.DatabaseQuarantined += msg => events.Add(msg);
 
 				var files = await db.GetAllFilesAsync();
-				Assert.Empty(files);
+				Assert.Equal(120, files.Count);
+				Assert.Equal(
+					Enumerable.Range(0, 120).Select(i => $@"C:\media\clip_{i:D4}.mp4").ToList(),
+					files.Select(f => f.FilePath).ToList());
+				Assert.Equal(120, db.LastRecoveredMediaFilesCountForTests);
 				Assert.Single(events);
 				var notice = events[0];
 				Assert.Contains("playlist.db", notice, StringComparison.Ordinal);
+				Assert.Contains("120 playlist entries", notice, StringComparison.Ordinal);
 				Assert.Contains("2 bookmarks", notice, StringComparison.Ordinal);
 				Assert.Contains("1 resume position", notice, StringComparison.Ordinal);
 				Assert.Equal((2, 1), db.LastRecoveryCountsForTests);
@@ -1625,8 +1630,11 @@ namespace MediaPlayer.Tests
 				Assert.Single(events);
 
 				var all = await db.GetAllFilesAsync();
-				Assert.Single(all);
-				Assert.Equal(@"C:\media\retried.mp4", all[0].FilePath);
+				Assert.Equal(121, all.Count);
+				Assert.Equal(
+					Enumerable.Range(0, 120).Select(i => $@"C:\media\seed_{i:D4}.mp4").ToList(),
+					all.Take(120).Select(f => f.FilePath).ToList());
+				Assert.Equal(@"C:\media\retried.mp4", all[120].FilePath);
 			}
 			finally
 			{
