@@ -288,5 +288,121 @@ namespace MediaPlayer.Tests
 				SafeDeleteDir(dir);
 			}
 		}
+
+		[Fact]
+		public void UserSettings_RememberTrackPreferences_DefaultsTrueAndRoundTripsFalse()
+		{
+			var defaults = new UserSettings();
+			Assert.True(defaults.RememberTrackPreferences);
+
+			var dir = CreateTempDir("remset");
+			try
+			{
+				using var scope = AppPaths.OverrideDataDirectoryForTests(dir);
+				var updated = new UserSettings { RememberTrackPreferences = false };
+				updated.Save();
+				var loaded = UserSettings.Load();
+				Assert.False(loaded.RememberTrackPreferences);
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public void LibVlcPlayback_WhenRememberTrackPreferencesOff_OpensOnDefaultTracksAfterRestart()
+		{
+			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();
+			Assert.False(string.IsNullOrWhiteSpace(ffmpegExe), "ffmpeg.exe must be available on PATH.");
+
+			var dir = CreateTempDir("remoff");
+			var dataDir = Path.Combine(dir, "data");
+			Directory.CreateDirectory(dataDir);
+			try
+			{
+				var clip = CreateMultiTrackMkv(ffmpegExe!, dir, "no_remember.mkv");
+				using var scope = AppPaths.OverrideDataDirectoryForTests(dataDir);
+
+				StaTestHelper.Run(() =>
+				{
+					// Session 1: RememberTrackPreferences = false, no preferred language; hand-pick French/Spanish.
+					using (var form = new MainForm())
+					{
+						form.Show();
+						try
+						{
+							Assert.True(WaitUntil(() => !form.IsDisposed && form.IsReady, 60_000));
+							Assert.True(form.RememberTrackPreferencesForTests);
+							form.SetRememberTrackPreferencesForTests(false);
+							Assert.False(form.RememberTrackPreferencesMenuItemForTests.Checked);
+							form.SetPreferredAudioLanguageForTests(string.Empty);
+							form.SetPreferredSubtitleLanguageForTests(string.Empty);
+							var backend = form.PlaybackBackendForTests!;
+							backend.Volume = 0;
+
+							form.SetPlaylistForTests(new[]
+							{
+								new VideoFileInfo { FilePath = clip, Filename = Path.GetFileName(clip), Directory = dir, DurationMs = 10_000 }
+							});
+							StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+							Assert.True(WaitUntil(() => backend.GetAudioTracks().Count(t => t.Id >= 0) >= 2 && backend.GetSubtitleTracks().Count(t => t.Id >= 0) >= 2, 15_000));
+							var frAudio = backend.GetAudioTracks().First(t => t.Id >= 0 && t.Name.Contains("French", StringComparison.OrdinalIgnoreCase));
+							var esSub = backend.GetSubtitleTracks().First(t => t.Id >= 0 && t.Name.Contains("Spanish", StringComparison.OrdinalIgnoreCase));
+							form.SelectAudioTrack(frAudio.Id);
+							form.SelectSubtitleTrack(esSub.Id);
+						}
+						finally
+						{
+							if (!form.IsDisposed) form.Close();
+							Application.DoEvents();
+						}
+					}
+
+					// Ensure DB has no saved track preference for this clip while switch was off.
+					using (var db = new PlaylistDatabase(AppPaths.PlaylistDatabasePath))
+					{
+						Assert.Null(StaTestHelper.WaitPumping(db.GetTrackPreferenceAsync(clip)));
+					}
+
+					// Session 2 (restart): RememberTrackPreferences persists false; clip must open on default audio (English), NOT French.
+					using (var form2 = new MainForm())
+					{
+						form2.Show();
+						try
+						{
+							Assert.True(WaitUntil(() => !form2.IsDisposed && form2.IsReady, 60_000));
+							Assert.False(form2.RememberTrackPreferencesForTests);
+							Assert.False(form2.RememberTrackPreferencesMenuItemForTests.Checked);
+							var backend2 = form2.PlaybackBackendForTests!;
+							backend2.Volume = 0;
+
+							form2.SetPlaylistForTests(new[]
+							{
+								new VideoFileInfo { FilePath = clip, Filename = Path.GetFileName(clip), Directory = dir, DurationMs = 10_000 }
+							});
+							StaTestHelper.WaitPumping(form2.PlayIndexForTestsAsync(0));
+							Assert.True(WaitUntil(() => backend2.GetAudioTracks().Count(t => t.Id >= 0) >= 2, 15_000));
+							Thread.Sleep(500);
+							Application.DoEvents();
+							var activeAudio = backend2.GetAudioTracks().FirstOrDefault(t => t.Id == backend2.AudioTrackId);
+							var activeSub = backend2.GetSubtitleTracks().FirstOrDefault(t => t.Id == backend2.SubtitleTrackId);
+							Assert.NotNull(activeAudio.Name);
+							Assert.Contains("English", activeAudio.Name, StringComparison.OrdinalIgnoreCase);
+							Assert.DoesNotContain("Spanish", activeSub.Name ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+						}
+						finally
+						{
+							if (!form2.IsDisposed) form2.Close();
+							Application.DoEvents();
+						}
+					}
+				});
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
 	}
 }

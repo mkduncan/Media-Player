@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Preferred audio and subtitle languages and Remember Track Preferences switch (`UserSettings.cs`, `PreferredTrackLanguageHelper.cs`, `MainForm.cs`, `MainForm.Settings.cs`, `MainForm.Playback.cs`, `Resources/Strings.resx`, `tests/MediaPlayer.Tests/PreferredTrackLanguages116Tests.cs`, `tools/Test-CleanProfileUia.ps1`):** Added preferred audio/subtitle language submenus under **Playback > Audio Track** and **Playback > Subtitles** so unopened files start on the chosen language while manually picked tracks still win, and added **Playback > Remember Track Preferences** (default on) so disabling it opens files on their default tracks after a restart.
+
 ## [1.14.0] - 2026-12-23
 
 Feature, safety, and verification release adding **Undo / Redo** (`Ctrl+Z` / `Ctrl+Y`) for multi-select playlist edits, **remembered per-file audio/subtitle tracks and timing delays** (`playlist.db` `user_version = 9`), a FIFO **Play Next queue** (`Q`), and **Export Chapters...** (FFmpeg `-c copy` copy leaving originals untouched). Hardens upgraded-database corruption recovery across all 7 damage modes from `v1.10.0` and `v1.13.0` (including remembered track-preference recovery, verified by revert proof), verifies remembered tracks, 200-character bookmark horizontal scrolling, and chapter export on the packaged executable, keeps 500-of-1,000 removal fast (`<= 2 s` without UIA, `<= 10 s` UIA), localizes remaining error messages under a form `ex.Message` guard (verified by proof PR), restricts release mutation baselines to released commits only, enforces tag-commit UTC dates on `CHANGELOG.md`, updates `README.md`/`docs/architecture.md`/`AGENTS.md` with a documentation parity test, and adds targeted database mutation tests. Adds no dependencies.

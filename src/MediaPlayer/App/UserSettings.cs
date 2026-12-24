@@ -48,6 +48,7 @@ namespace MediaPlayer
 		public float PlaybackRate { get; set; } = 1.0f;
 		public bool PlayOnAdd { get; set; } = true;
 		public bool ResumePlayback { get; set; } = true;
+		public bool RememberTrackPreferences { get; set; } = true;
 		public bool ShowSeekBarBookmarkTicks { get; set; } = true;
 		public bool AutoLoadSidecarSubtitles { get; set; } = true;
 		public string PreferredAudioLanguage { get; set; } = string.Empty;

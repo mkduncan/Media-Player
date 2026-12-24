@@ -30,6 +30,8 @@ namespace MediaPlayer
 			_playOnAddMenuItem.Checked = settings.PlayOnAdd;
 			_resumePlayback = settings.ResumePlayback;
 			_resumePlaybackMenuItem.Checked = settings.ResumePlayback;
+			_rememberTrackPreferences = settings.RememberTrackPreferences;
+			_rememberTrackPreferencesMenuItem.Checked = settings.RememberTrackPreferences;
 			_showSeekBarBookmarkTicks = settings.ShowSeekBarBookmarkTicks;
 			_seekBar.ShowBookmarkTicks = _showSeekBarBookmarkTicks;
 			_autoLoadSidecarSubtitles = settings.AutoLoadSidecarSubtitles;
@@ -209,6 +211,7 @@ namespace MediaPlayer
 				PlaybackRate = _playbackRate,
 				PlayOnAdd = _playOnAdd,
 				ResumePlayback = _resumePlayback,
+				RememberTrackPreferences = _rememberTrackPreferences,
 				ShowSeekBarBookmarkTicks = _showSeekBarBookmarkTicks,
 				AutoLoadSidecarSubtitles = _autoLoadSidecarSubtitles,
 				PreferredAudioLanguage = PreferredTrackLanguageHelper.SanitizeLanguageCode(_preferredAudioLanguage, allowOff: false),

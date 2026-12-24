@@ -124,8 +124,11 @@ namespace MediaPlayer
 		internal void PopulateAudioTrackMenuForTests() => PopulateAudioTrackMenu();
 		internal string PreferredAudioLanguageForTests => _preferredAudioLanguage;
 		internal string PreferredSubtitleLanguageForTests => _preferredSubtitleLanguage;
+		internal bool RememberTrackPreferencesForTests => _rememberTrackPreferences;
+		internal ToolStripMenuItem RememberTrackPreferencesMenuItemForTests => _rememberTrackPreferencesMenuItem;
 		internal void SetPreferredAudioLanguageForTests(string code) => SetPreferredAudioLanguage(code);
 		internal void SetPreferredSubtitleLanguageForTests(string code) => SetPreferredSubtitleLanguage(code);
+		internal void SetRememberTrackPreferencesForTests(bool enabled) => SetRememberTrackPreferences(enabled);
 		internal void CycleShuffleModeForTests() => CycleShuffleMode();
 		internal void CycleLoopModeForTests() => CycleLoopMode();
 		internal void SetDisplayModeForTests(VideoDisplayMode mode) => SetDisplayMode(mode);
@@ -267,6 +270,26 @@ namespace MediaPlayer
 			{
 				message = UiStrings.Format("Status_PreferredSubtitleLanguageSet", PreferredTrackLanguageHelper.GetDisplayName(_preferredSubtitleLanguage, allowOff: true));
 			}
+			SetStatus(message);
+			AnnouncePlaylistAction(message);
+			RequestSaveUserSettings();
+		}
+
+		private void ToggleRememberTrackPreferences() =>
+			SetRememberTrackPreferences(!_rememberTrackPreferences);
+
+		private void SetRememberTrackPreferences(bool enabled)
+		{
+			_rememberTrackPreferences = enabled;
+			if (!enabled)
+			{
+				_hasActiveTrackPreferenceChanges = false;
+			}
+			if (_rememberTrackPreferencesMenuItem != null)
+			{
+				_rememberTrackPreferencesMenuItem.Checked = enabled;
+			}
+			var message = UiStrings.Get(enabled ? "Status_RememberTrackPreferencesOn" : "Status_RememberTrackPreferencesOff");
 			SetStatus(message);
 			AnnouncePlaylistAction(message);
 			RequestSaveUserSettings();
@@ -915,7 +938,7 @@ namespace MediaPlayer
 						: (stored >= PlaybackResumePolicy.MinResumeMs ? stored : 0);
 				}
 
-				MediaTrackPreference? savedTrackPref = _playlistDatabase != null
+				MediaTrackPreference? savedTrackPref = _rememberTrackPreferences && _playlistDatabase != null
 					? await _playlistDatabase.GetTrackPreferenceAsync(file.FilePath).ConfigureAwait(true)
 					: null;
 
@@ -1082,7 +1105,7 @@ namespace MediaPlayer
 
 		private void PersistActiveTrackPreferenceSync()
 		{
-			if (!_hasActiveTrackPreferenceChanges || _activeTrackPreference == null || _playlistDatabase == null || string.IsNullOrWhiteSpace(_activeMediaFilePath))
+			if (!_rememberTrackPreferences || !_hasActiveTrackPreferenceChanges || _activeTrackPreference == null || _playlistDatabase == null || string.IsNullOrWhiteSpace(_activeMediaFilePath))
 			{
 				return;
 			}
@@ -1345,6 +1368,7 @@ namespace MediaPlayer
 
 		private void RecordAndPersistAudioTrackPreference(int trackId)
 		{
+			if (!_rememberTrackPreferences) return;
 			var backend = _playbackBackend;
 			if (backend == null || string.IsNullOrWhiteSpace(_activeMediaFilePath)) return;
 			var (id, index, name) = MediaTrackSelectionHelper.CaptureTrackSelection(backend.GetAudioTracks(), trackId);
@@ -1359,6 +1383,7 @@ namespace MediaPlayer
 
 		private void RecordAndPersistSubtitleTrackPreference(int trackId)
 		{
+			if (!_rememberTrackPreferences) return;
 			var backend = _playbackBackend;
 			if (backend == null || string.IsNullOrWhiteSpace(_activeMediaFilePath)) return;
 			var (id, index, name) = MediaTrackSelectionHelper.CaptureTrackSelection(backend.GetSubtitleTracks(), trackId);
@@ -1383,6 +1408,7 @@ namespace MediaPlayer
 
 		private void RecordAndPersistExternalSubtitlePreference(string normalizedPath)
 		{
+			if (!_rememberTrackPreferences) return;
 			if (string.IsNullOrWhiteSpace(_activeMediaFilePath)) return;
 			UpdateAndPersistTrackPreference(p => p with
 			{
@@ -1396,6 +1422,7 @@ namespace MediaPlayer
 
 		private void RecordAndPersistDelayPreferences()
 		{
+			if (!_rememberTrackPreferences) return;
 			if (string.IsNullOrWhiteSpace(_activeMediaFilePath)) return;
 			UpdateAndPersistTrackPreference(p => p with
 			{
@@ -1406,6 +1433,7 @@ namespace MediaPlayer
 
 		private void UpdateAndPersistTrackPreference(Func<MediaTrackPreference, MediaTrackPreference> mutator)
 		{
+			if (!_rememberTrackPreferences) return;
 			var path = _activeMediaFilePath;
 			if (string.IsNullOrWhiteSpace(path)) return;
 			var fp = _activeMediaFingerprint ?? string.Empty;

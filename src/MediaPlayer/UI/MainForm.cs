@@ -72,6 +72,7 @@ namespace MediaPlayer
 		private bool _isMuted;
 		private bool _playOnAdd = true;
 		private bool _resumePlayback = true;
+		private bool _rememberTrackPreferences = true;
 		private bool _showSeekBarBookmarkTicks = true;
 		private bool _autoLoadSidecarSubtitles = true;
 		private List<string> _extraSubtitleFolders = new();
@@ -217,6 +218,7 @@ namespace MediaPlayer
 		private ToolStripMenuItem _goToTimeMenuItem = null!;
 		private ToolStripMenuItem _pictureAndSoundMenuItem = null!;
 		private ToolStripMenuItem _resumePlaybackMenuItem = null!;
+		private ToolStripMenuItem _rememberTrackPreferencesMenuItem = null!;
 		private ToolStripMenuItem _rotation0Item = null!;
 		private ToolStripMenuItem _rotation90Item = null!;
 		private ToolStripMenuItem _rotation180Item = null!;
@@ -737,6 +739,15 @@ namespace MediaPlayer
 				Checked = true,
 				AccessibleName = UiStrings.Get("Menu_Playback_ResumePlayback")
 			};
+			_rememberTrackPreferencesMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_RememberTrackPreferences"), null, (_, __) =>
+			{
+				ToggleRememberTrackPreferences();
+			})
+			{
+				CheckOnClick = false,
+				Checked = true,
+				AccessibleName = UiStrings.Get("Menu_Playback_RememberTrackPreferences")
+			};
 			_playOnAddMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_PlayWhenAdding"), null, (_, __) =>
 			{
 				_playOnAdd = _playOnAddMenuItem.Checked;
@@ -748,6 +759,7 @@ namespace MediaPlayer
 			};
 			playbackMenu.DropDownItems.Add(new ToolStripSeparator());
 			playbackMenu.DropDownItems.Add(_resumePlaybackMenuItem);
+			playbackMenu.DropDownItems.Add(_rememberTrackPreferencesMenuItem);
 			playbackMenu.DropDownItems.Add(_playOnAddMenuItem);
 
 			var viewMenu = new ToolStripMenuItem(UiStrings.Get("Menu_View"));
@@ -1838,6 +1850,7 @@ namespace MediaPlayer
 			_rotation180Item.Checked = _videoRotation == VideoRotation.Rotate180;
 			_rotation270Item.Checked = _videoRotation == VideoRotation.Rotate270;
 			_resumePlaybackMenuItem.Checked = _resumePlayback;
+			_rememberTrackPreferencesMenuItem.Checked = _rememberTrackPreferences;
 			_playOnAddMenuItem.Checked = _playOnAdd;
 			SyncChaptersMenuVisibility();
 		}

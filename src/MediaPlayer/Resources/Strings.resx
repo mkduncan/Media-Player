@@ -136,6 +136,9 @@
   <data name="Menu_Playback_PictureAndSound" xml:space="preserve"><value>Picture &amp;&amp; Sound...</value></data>
   <data name="Menu_Playback_PictureAndSoundAcc" xml:space="preserve"><value>Picture &amp; Sound...</value></data>
   <data name="Menu_Playback_ResumePlayback" xml:space="preserve"><value>Resume Playback</value></data>
+  <data name="Menu_Playback_RememberTrackPreferences" xml:space="preserve"><value>Remember Track Preferences</value></data>
+  <data name="Status_RememberTrackPreferencesOn" xml:space="preserve"><value>Remember track preferences: On</value></data>
+  <data name="Status_RememberTrackPreferencesOff" xml:space="preserve"><value>Remember track preferences: Off</value></data>
   <data name="Menu_Playback_PlayWhenAdding" xml:space="preserve"><value>Play When Adding Files</value></data>
 
   <data name="Menu_View" xml:space="preserve"><value>&amp;View</value></data>

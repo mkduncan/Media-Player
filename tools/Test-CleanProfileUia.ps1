@@ -5845,8 +5845,9 @@ finally:
     [System.IO.File]::WriteAllText($s4mSubSpa, "1`n00:00:00,000 --> 00:00:10,000`nLinea espanola`n", $utf8NoBom4m)
     $s4mNewClip = Join-Path $s4mMediaDir 'pref_new.mkv'
     $s4mOtherClip = Join-Path $s4mMediaDir 'pref_other.mkv'
+    $s4mNoRememberClip = Join-Path $s4mMediaDir 'pref_no_remember.mkv'
 
-    foreach ($outMkv in @($s4mNewClip, $s4mOtherClip)) {
+    foreach ($outMkv in @($s4mNewClip, $s4mOtherClip, $s4mNoRememberClip)) {
         & $ffmpegCmd.Source -y -hide_banner -loglevel error `
             -f lavfi -i 'color=c=black:s=160x120:r=5:d=10' `
             -f lavfi -i 'sine=frequency=440:duration=10' `
@@ -6036,7 +6037,50 @@ finally:
     }
     Close-Cleanly -Proc $p4m4 -Hwnd $hwnd4m4
 
-    Write-UiaLog "PREFERRED_LANGUAGES_UIA_OK=True NEW_FILE_AUDIO=French NEW_FILE_SUB=Spanish MANUAL_WIN_AUDIO=English MANUAL_WIN_SUB=English"
+    # 5) Turn off Remember Track Preferences and reset preferred languages; hand-pick non-default tracks, restart, and verify defaults return.
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4mProfile, 'Process')
+    $p4m5 = Start-Process -FilePath $resolvedExe -ArgumentList "`"$s4mNoRememberClip`"" -PassThru
+    $spawnedProcs.Add($p4m5)
+    $hwnd4m5 = Wait-UntilReady -Proc $p4m5 -ProfileDir $s4mProfile -TimeoutSeconds 60 -MinReadyCount 5
+    $main4m5 = Get-MainAutomationElement -Hwnd $hwnd4m5 -ProcessId $p4m5.Id
+    Select-PlaybackSubmenuItem4m -Hwnd $hwnd4m5 -PidVal $p4m5.Id -MainEl $main4m5 -Sub1 'Audio Track' -Sub2 'Preferred Audio Language' -ItemName 'Default (media)'
+    [void](Wait-StatusBarContains -MainEl $main4m5 -Substring 'Preferred audio language reset to media default' -Context 'S4m reset audio lang')
+    Select-PlaybackSubmenuItem4m -Hwnd $hwnd4m5 -PidVal $p4m5.Id -MainEl $main4m5 -Sub1 'Subtitles' -Sub2 'Preferred Subtitle Language' -ItemName 'Default (media)'
+    [void](Wait-StatusBarContains -MainEl $main4m5 -Substring 'Preferred subtitle language reset to media default' -Context 'S4m reset sub lang')
+    $pbToggle = Open-PlaybackMenu4m -Hwnd $hwnd4m5 -PidVal $p4m5.Id -MainEl $main4m5 -RequiredItem 'Remember Track Preferences'
+    $remIdx = $pbToggle.Names.IndexOf('Remember Track Preferences')
+    if ($remIdx -lt 0) { throw "[S4m] 'Remember Track Preferences' menu item not found." }
+    for ($k = 0; $k -lt 40; $k++) {
+        if ($pbToggle.Elements[$remIdx].Current.HasKeyboardFocus) { break }
+        [UiaWin32Helper]::SendKey(0x28)
+        Start-Sleep -Milliseconds 45
+    }
+    Start-Sleep -Milliseconds 60
+    [UiaWin32Helper]::SendKey(0x0D)
+    [void](Wait-StatusBarContains -MainEl $main4m5 -Substring 'Remember track preferences: Off' -Context 'S4m remember off')
+    Select-TrackDirect4m -Hwnd $hwnd4m5 -PidVal $p4m5.Id -MainEl $main4m5 -SubName 'Audio Track' -MatchSub 'French'
+    Select-TrackDirect4m -Hwnd $hwnd4m5 -PidVal $p4m5.Id -MainEl $main4m5 -SubName 'Subtitles' -MatchSub 'Spanish'
+    Close-Cleanly -Proc $p4m5 -Hwnd $hwnd4m5
+
+    $s4mSettingsOff = Get-Content (Join-Path $s4mProfile 'settings.json') -Raw | ConvertFrom-Json
+    if ($s4mSettingsOff.RememberTrackPreferences -ne $false) {
+        throw "[S4m] Expected settings.json RememberTrackPreferences=false, got '$($s4mSettingsOff.RememberTrackPreferences)'."
+    }
+
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4mProfile, 'Process')
+    $p4m6 = Start-Process -FilePath $resolvedExe -ArgumentList "`"$s4mNoRememberClip`"" -PassThru
+    $spawnedProcs.Add($p4m6)
+    $hwnd4m6 = Wait-UntilReady -Proc $p4m6 -ProfileDir $s4mProfile -TimeoutSeconds 60 -MinReadyCount 6
+    $main4m6 = Get-MainAutomationElement -Hwnd $hwnd4m6 -ProcessId $p4m6.Id
+    Start-Sleep -Milliseconds 1200
+    $defAudio = Read-CheckedTrackName4m -Hwnd $hwnd4m6 -PidVal $p4m6.Id -MainEl $main4m6 -SubName 'Audio Track'
+    $defSub = Read-CheckedTrackName4m -Hwnd $hwnd4m6 -PidVal $p4m6.Id -MainEl $main4m6 -SubName 'Subtitles'
+    if ($defAudio -notlike '*English*' -or $defSub -like '*Spanish*') {
+        throw "[S4m] With Remember Track Preferences off, expected default English audio and non-Spanish sub after restart, got audio='$defAudio' sub='$defSub'."
+    }
+    Close-Cleanly -Proc $p4m6 -Hwnd $hwnd4m6
+
+    Write-UiaLog "PREFERRED_LANGUAGES_UIA_OK=True NEW_FILE_AUDIO=French NEW_FILE_SUB=Spanish MANUAL_WIN_AUDIO=English MANUAL_WIN_SUB=English REMEMBER_SWITCH_OFF_DEFAULT_OK=True"
     if ($Session4mOnly) {
         Write-UiaLog "SESSION4M_ONLY_PASS=True"
         return
