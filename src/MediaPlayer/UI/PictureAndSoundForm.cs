@@ -194,6 +194,8 @@ namespace MediaPlayer
 				Text = UiStrings.Get("PicSound_EqGroup"),
 				AccessibleName = UiStrings.Get("PicSound_EqGroup"),
 				Dock = DockStyle.Fill,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
 				Padding = new Padding(10, 6, 10, 10),
 				Margin = new Padding(0, 0, 0, 8)
 			};
@@ -201,6 +203,8 @@ namespace MediaPlayer
 			var eqRoot = new TableLayoutPanel
 			{
 				Dock = DockStyle.Fill,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
 				ColumnCount = 1,
 				RowCount = 2,
 				Margin = Padding.Empty
@@ -298,6 +302,8 @@ namespace MediaPlayer
 			var bandsTable = new TableLayoutPanel
 			{
 				Dock = DockStyle.Fill,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
 				ColumnCount = EqualizerSettings.BandCount,
 				RowCount = 3,
 				MinimumSize = new Size(0, (bandLabelH * 2) + barMinH + 16),
@@ -440,8 +446,16 @@ namespace MediaPlayer
 			ClientSize = new Size(targetWidth, 560);
 			PerformLayout();
 			int preferredHeight = rootLayout.GetPreferredSize(new Size(Math.Max(1, targetWidth - Padding.Horizontal), 0)).Height + Padding.Vertical;
+			if (preferredHeight > maxWorkingHeight)
+			{
+				// Prevent TableLayoutPanel from crushing equalizer sliders into the bottom button row on short screens.
+				rootLayout.Dock = DockStyle.Top;
+				rootLayout.AutoSize = true;
+				rootLayout.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+				rootLayout.RowStyles[1] = new RowStyle(SizeType.AutoSize);
+				AutoScroll = true;
+			}
 			ClientSize = new Size(targetWidth, Math.Clamp(Math.Max(560, preferredHeight), 560, maxWorkingHeight));
-			AutoScroll = preferredHeight > maxWorkingHeight;
 		}
 
 		private int MeasureComboWidth(ComboBox combo, int minWidth)

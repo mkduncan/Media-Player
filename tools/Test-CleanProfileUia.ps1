@@ -45,14 +45,6 @@ if ($PSVersionTable.PSEdition -ne 'Desktop') {
     if (-not [string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
         $fwdArgs += @('-PseudoLocaleExePath', $PseudoLocaleExePath)
     }
-    if ($TextSize150Only) {
-        if ([string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
-            throw "TextSize150Only requires -PseudoLocaleExePath."
-        }
-        Invoke-TextSize150PseudoSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs
-        Write-UiaLog "TEXT_SIZE_150_ONLY_PASS=True"
-        return
-    }
     if ($PseudoLocaleOnly) {
         $fwdArgs += '-PseudoLocaleOnly'
     }
@@ -1782,6 +1774,7 @@ function Invoke-TextSize150PseudoSession {
         $picLeaves.Add($el)
     }
     $picOvl = 0
+    $picOvlPairs = New-Object System.Collections.Generic.List[string]
     for ($i = 0; $i -lt $picLeaves.Count; $i++) {
         $ra = $picLeaves[$i].Current.BoundingRectangle
         if ($ra.IsEmpty) { continue }
@@ -1790,11 +1783,14 @@ function Invoke-TextSize150PseudoSession {
             if ($rb.IsEmpty) { continue }
             $ix = [Math]::Min($ra.Right, $rb.Right) - [Math]::Max($ra.Left, $rb.Left)
             $iy = [Math]::Min($ra.Bottom, $rb.Bottom) - [Math]::Max($ra.Top, $rb.Top)
-            if ($ix -gt 1 -and $iy -gt 1) { $picOvl++ }
+            if ($ix -gt 1 -and $iy -gt 1) {
+                $picOvl++
+                $picOvlPairs.Add("'$($picLeaves[$i].Current.Name)'[$($picLeaves[$i].Current.ControlType.ProgrammaticName) $ra] x '$($picLeaves[$j].Current.Name)'[$($picLeaves[$j].Current.ControlType.ProgrammaticName) $rb]")
+            }
         }
     }
     if ($picClip.Count -gt 0 -or $picOvl -gt 0) {
-        throw "[S5g] Picture & Sound @ 150% clipping/overlap: clipped=$($picClip -join '; ') overlapped=$picOvl"
+        throw "[S5g] Picture & Sound @ 150% clipping/overlap: clipped=$($picClip -join '; ') overlapped=$picOvl pairs=$($picOvlPairs -join ' | ')"
     }
     [void][UiaWin32Helper]::SetForegroundWindow($picWin.Hwnd)
     [UiaWin32Helper]::SendKey(0x1B)
@@ -2687,6 +2683,18 @@ try {
         if ([string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
             throw "TextSize150Only requires -PseudoLocaleExePath."
         }
+        $interactiveTypes = @(
+            [System.Windows.Automation.ControlType]::Button,
+            [System.Windows.Automation.ControlType]::Edit,
+            [System.Windows.Automation.ControlType]::ComboBox,
+            [System.Windows.Automation.ControlType]::Slider,
+            [System.Windows.Automation.ControlType]::List,
+            [System.Windows.Automation.ControlType]::DataGrid,
+            [System.Windows.Automation.ControlType]::Table,
+            [System.Windows.Automation.ControlType]::MenuBar,
+            [System.Windows.Automation.ControlType]::MenuItem
+        )
+        $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
         Invoke-TextSize150PseudoSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs
         Write-UiaLog "TEXT_SIZE_150_ONLY_PASS=True"
         return
