@@ -782,6 +782,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-24 | `67b1068` | CI (PR #136 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51661582854 | 4/4 | Passed; superseded by the fixes of the review |
 | 2026-12-24 | `f904351` | CI (PR #136 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51666756923 | 4/4 | `843/843`, `83.16%` lines, `71.44%` branches; contains PR #135 |
 | 2026-12-24 | `f904351` | CodeQL (PR #136 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51666756924 | 2/2 | `0` open alerts |
+| 2026-12-24 | `9e4e198` | CI + CodeQL (PR #137 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51670118744, https://github.com/mkduncan/Media-Player/actions/runs/51670118690 | 4/4, 2/2 | Release 1.15.0 prepared; `0` open alerts |
+| 2026-12-24 | `561d711` | Mutation testing (`main`) | https://github.com/mkduncan/Media-Player/actions/runs/51673672364 | 8/10 | Two jobs ran into their time limits: bookmarks (40 min, now with `PlaylistDatabase.Relink.cs`) and recovery (60 min); no score. Repaired by an 11th job |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -926,6 +928,14 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `feat/recover-file-list` | `fa84c1a` | #134 | Recovery of the file list from a damaged database; merged to `main` (`35f267a`); remote branch deleted |
 | `feat/preferred-track-languages` | `7197078` | #135 | Preferred audio and subtitle languages; merged with #136; remote branch deleted |
 | `feat/relink-moved-folder` | `f904351` | #136 | Relink a moved folder; merged to `main` (`cfe33cb`); remote branch deleted |
+| `chore/release-1.15.0` | `9e4e198` | #137 | Release 1.15.0 prepared; merged to `main` (`561d711`); remote branch deleted |
+| `ci/mutation-jobs-in-time` | `f634406` | #138 | 11th mutation job, so that the release gate gets a complete run; merged to `main`; remote branch deleted |
+| `feat/play-next-queue-persisted`, `feat/text-size-setting`, `feat/chapters-to-bookmarks` | see merge commits | none | Merged through `fix/fast-removal-screen-reader`; deleted |
+| `feat/chapter-export-progress-cancel` | see `34b3f00` | none | Written anew on the existing FFmpeg runner in `fix/fast-removal-screen-reader`; deleted unmerged |
+| `feat/daily-db-backup` | `67e15a1` | none | Deleted unmerged: copies would keep cleared history and bring removed entries back; 1.15.0 already recovers a damaged database |
+| `feat/watched-folders-live-sync` | `93b9561` | none | Deleted unmerged: entries of an unplugged drive were removed |
+| `feat/exact-frame-goto` | `cdcdfbc` | none | Deleted unmerged: would have to be written again on the frame clock of #133 |
+| `test/raise-branch-coverage-72` | `009d811` | none | Deleted unmerged: tests only, of code that has changed since |
 | `test/prove-recovery-code` | `276e912` | #132 | `SqliteBtreeFallbackReader` Stryker suite (`329/379` `86.81%`), strict 10-job mutation release gate + `-MinReports 10`, Session 4f Part 4 `TRACK_PREFS_RECOVERY_UIA_OK=True`, Codex P1 resolved; merged to `main` (`e65caeb`); remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
