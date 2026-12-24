@@ -238,23 +238,25 @@ namespace MediaPlayer
 
 				if (result.ExitCode != 0)
 				{
-					var detail = string.IsNullOrWhiteSpace(result.StandardError)
-						? $"ffmpeg ({result.ExitCode})"
+					var stderr = string.IsNullOrWhiteSpace(result.StandardError)
+						? "(no stderr)"
 						: result.StandardError.Trim();
+					Logger.Log(Logger.Level.Warning, $"Chapter export failed for {normDest} (ffmpeg exit {result.ExitCode}): {stderr}");
 					return new BookmarkChapterExportResult(
 						false,
 						null,
 						0,
-						UiStrings.Format("Status_ExportChaptersFailed", detail));
+						UiStrings.Get("Status_ExportChaptersFailed"));
 				}
 
 				if (!File.Exists(tempOutPath) || new FileInfo(tempOutPath).Length == 0)
 				{
+					Logger.Log(Logger.Level.Warning, $"Chapter export produced no output file for {normDest}.");
 					return new BookmarkChapterExportResult(
 						false,
 						null,
 						0,
-						UiStrings.Format("Status_ExportChaptersFailed", Path.GetFileName(normDest)));
+						UiStrings.Get("Status_ExportChaptersFailed"));
 				}
 
 				File.Move(tempOutPath, normDest, overwrite: true);
@@ -272,7 +274,7 @@ namespace MediaPlayer
 					false,
 					null,
 					0,
-					UiStrings.Format("Status_ExportChaptersFailed", Path.GetFileName(normDest)));
+					UiStrings.Get("Status_ExportChaptersFailed"));
 			}
 			finally
 			{

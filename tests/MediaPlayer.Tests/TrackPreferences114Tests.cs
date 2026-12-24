@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using MediaPlayer;
 using MediaPlayer.FaceAnalysis;
+using MediaPlayer.Resources;
 using Microsoft.Data.Sqlite;
 using Xunit;
 
@@ -687,6 +688,123 @@ namespace MediaPlayer.Tests
 			{
 				SafeDeleteDir(dir);
 			}
+		}
+
+		[Fact]
+		public async Task CleanCache_ClearPositions_AndWipe_RespectKeepRememberedTracksChoice()
+		{
+			var dir = CreateTempDir("cleancache_keep");
+			var dataDir = Path.Combine(dir, "data");
+			Directory.CreateDirectory(dataDir);
+			var clip = Path.Combine(dir, "movie.mkv");
+			File.WriteAllBytes(clip, Encoding.ASCII.GetBytes("fake-media-bytes"));
+
+			try
+			{
+				using var scope = AppPaths.OverrideDataDirectoryForTests(dataDir);
+				var dbPath = Path.Combine(dataDir, "playlist.db");
+
+				using (var db = new PlaylistDatabase(dbPath))
+				{
+					StaTestHelper.Run(() =>
+					{
+						using var backend = new FakePlaybackBackend();
+						using var form = new MainForm();
+						form.InitializeForTestsWithBackend(backend);
+						form.AttachPlaylistDatabaseForTests(db);
+
+						var pref = new MediaTrackPreference(clip, 2, 1, "Spanish", 3, 0, "English", "", 150, -100, "2026-12-24T00:00:00Z", "v2:1:a");
+						StaTestHelper.WaitPumping(db.SavePlaybackPositionAsync(clip, 12_000, 60_000));
+						StaTestHelper.WaitPumping(db.AddBookmarkAsync(clip, "Mark", 5_000));
+						StaTestHelper.WaitPumping(db.SaveTrackPreferenceAsync(pref));
+
+						// 1. Clear positions keeping remembered tracks.
+						StaTestHelper.WaitPumping(form.ClearStoredPlaybackPositionsForTestsAsync(clearTrackPreferences: false));
+						Assert.Equal(0L, StaTestHelper.WaitPumping(db.GetPlaybackPositionAsync(clip)));
+						Assert.Empty(StaTestHelper.WaitPumping(db.GetBookmarksAsync(clip)));
+						Assert.NotNull(StaTestHelper.WaitPumping(db.GetTrackPreferenceAsync(clip)));
+
+						// 2. Wipe cache keeping remembered tracks.
+						StaTestHelper.WaitPumping(db.SavePlaybackPositionAsync(clip, 20_000, 60_000));
+						StaTestHelper.WaitPumping(db.AddBookmarkAsync(clip, "Mark 2", 8_000));
+						StaTestHelper.WaitPumping(form.WipeCacheDataForTestsAsync(clearTrackPreferences: false));
+						Assert.Equal(0L, StaTestHelper.WaitPumping(db.GetPlaybackPositionAsync(clip)));
+						Assert.Empty(StaTestHelper.WaitPumping(db.GetBookmarksAsync(clip)));
+						Assert.NotNull(StaTestHelper.WaitPumping(db.GetTrackPreferenceAsync(clip)));
+
+						// 3. Clear positions with default (clearTrackPreferences: true) clears tracks too.
+						StaTestHelper.WaitPumping(db.SavePlaybackPositionAsync(clip, 25_000, 60_000));
+						StaTestHelper.WaitPumping(form.ClearStoredPlaybackPositionsForTestsAsync(clearTrackPreferences: true));
+						Assert.Null(StaTestHelper.WaitPumping(db.GetTrackPreferenceAsync(clip)));
+
+						// 4. Wipe cache with default (clearTrackPreferences: true) clears tracks too.
+						StaTestHelper.WaitPumping(db.SaveTrackPreferenceAsync(pref));
+						StaTestHelper.WaitPumping(form.WipeCacheDataForTestsAsync(clearTrackPreferences: true));
+						Assert.Null(StaTestHelper.WaitPumping(db.GetTrackPreferenceAsync(clip)));
+					});
+				}
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public void CleanCache_Dialogs_DescribeRememberedTracks_ExposeKeepCheckbox_AndPseudoLocalize()
+		{
+			var di = new DirectoryInfo(AppContext.BaseDirectory);
+			while (di != null && !File.Exists(Path.Combine(di.FullName, "MediaPlayer.sln"))) di = di.Parent;
+			Assert.NotNull(di);
+			var resxPath = Path.Combine(di!.FullName, "src", "MediaPlayer", "Resources", "Strings.resx");
+			var neutral = System.Xml.Linq.XDocument.Load(resxPath).Root!.Elements("data")
+				.ToDictionary(e => (string)e.Attribute("name")!, e => e.Element("value")!.Value, StringComparer.Ordinal);
+
+			static bool IsPseudo(string? s) => !string.IsNullOrWhiteSpace(s) && s.StartsWith('[') && s.EndsWith(']') && s.Any(c => c >= '\u00C0' && c <= '\u024F');
+
+			StaTestHelper.Run(() =>
+			{
+				using var backend = new FakePlaybackBackend();
+				using var form = new MainForm();
+				form.InitializeForTestsWithBackend(backend);
+
+				var cleanPage = form.BuildCleanCacheDialogPageForTests(1024, 3, 2048);
+				Assert.NotNull(cleanPage.Verification);
+				Assert.False(cleanPage.Verification!.Checked);
+				Assert.Contains("remembered", cleanPage.Verification.Text, StringComparison.OrdinalIgnoreCase);
+				var clearLink = cleanPage.Buttons.OfType<TaskDialogCommandLinkButton>().ElementAt(1);
+				var deleteLink = cleanPage.Buttons.OfType<TaskDialogCommandLinkButton>().ElementAt(2);
+				Assert.Contains("remembered", clearLink.Text, StringComparison.OrdinalIgnoreCase);
+				Assert.Contains("remembered", clearLink.DescriptionText, StringComparison.OrdinalIgnoreCase);
+				Assert.Contains("remembered", deleteLink.DescriptionText, StringComparison.OrdinalIgnoreCase);
+
+				var confirmPage = form.BuildConfirmDeleteAllDialogPageForTests(3072, keepRememberedTracks: true);
+				Assert.NotNull(confirmPage.Verification);
+				Assert.True(confirmPage.Verification!.Checked);
+				Assert.Contains("remembered", confirmPage.Text, StringComparison.OrdinalIgnoreCase);
+				Assert.Contains("remembered", confirmPage.Verification.Text, StringComparison.OrdinalIgnoreCase);
+
+				using var resOverride = UiStrings.OverrideResolverForTests(k =>
+					neutral.TryGetValue(k, out var val) ? PseudoLocalizer.Transform(val) : k);
+
+				var pClean = form.BuildCleanCacheDialogPageForTests(1024, 3, 2048);
+				Assert.True(IsPseudo(pClean.Caption));
+				Assert.True(IsPseudo(pClean.Heading));
+				Assert.True(IsPseudo(pClean.Text));
+				Assert.True(IsPseudo(pClean.Verification!.Text));
+				foreach (var link in pClean.Buttons.OfType<TaskDialogCommandLinkButton>())
+				{
+					Assert.True(IsPseudo(link.Text));
+					Assert.True(IsPseudo(link.DescriptionText));
+				}
+
+				var pConfirm = form.BuildConfirmDeleteAllDialogPageForTests(3072, keepRememberedTracks: false);
+				Assert.True(IsPseudo(pConfirm.Caption));
+				Assert.True(IsPseudo(pConfirm.Heading));
+				Assert.True(IsPseudo(pConfirm.Text));
+				Assert.True(IsPseudo(pConfirm.Verification!.Text));
+				Assert.True(IsPseudo(pConfirm.Buttons.OfType<TaskDialogButton>().First().Text));
+			});
 		}
 	}
 }
