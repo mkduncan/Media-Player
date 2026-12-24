@@ -1230,5 +1230,64 @@ namespace MediaPlayer.Tests
 				SafeDeleteDir(dir);
 			}
 		}
+
+		[Fact]
+		public async Task DamagedMediaFilesInteriorRoot_WithUncheckpointedWalAddition_RecoversWalAndMainRows()
+		{
+			var dir = CreateTempDir("wal_root_dmg");
+			try
+			{
+				var basePaths = BuildPermutedPaths(60, "WROOT");
+				var extraPath = @"C:\media\WAL_AFTER_ROOT_DAMAGE.mp4";
+				var seedPath = Path.Combine(dir, "seed.db");
+				var baseCopy = Path.Combine(dir, "base.db");
+				var walCopy = Path.Combine(dir, "wal.bin");
+
+				using (var seed = new PlaylistDatabase(seedPath))
+				{
+					Assert.Equal(PlaylistDatabase.CurrentSchemaVersion, seed.GetSchemaVersion());
+				}
+				SeedNonAlphabeticalMedia(seedPath, basePaths, metaPadLen: 200, includeBookmarksPosAndTp: true);
+				CheckpointAndClose(seedPath);
+
+				var (pageSize, roots, _) = InspectSchemaPages(seedPath);
+				int mfRootPage = roots["MediaFiles"];
+				var rawSeed = File.ReadAllBytes(seedPath);
+				Assert.Equal(0x05, rawSeed[(mfRootPage - 1) * pageSize]);
+
+				// Hold a read txn so the new MediaFiles row writes only a leaf page (not the interior root) to -wal.
+				using (var reader = new SqliteConnection($"Data Source={seedPath};Mode=ReadOnly;Pooling=False"))
+				{
+					reader.Open();
+					using var rTxn = reader.BeginTransaction();
+					using (var c = new SqliteCommand("SELECT COUNT(*) FROM MediaFiles;", reader, rTxn)) { _ = c.ExecuteScalar(); }
+
+					using (var writer = new SqliteConnection($"Data Source={seedPath};Pooling=False"))
+					{
+						writer.Open();
+						using var insMf = new SqliteCommand(
+							"INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata, InPlaylist) VALUES (@p, 'WAL_AFTER_ROOT_DAMAGE.mp4', 'C:\\media', 77000, '', '', '', '', 1);",
+							writer);
+						insMf.Parameters.AddWithValue("@p", extraPath);
+						insMf.ExecuteNonQuery();
+					}
+
+					CopyFileShared(seedPath, baseCopy);
+					CopyFileShared(seedPath + "-wal", walCopy);
+				}
+
+				OverwritePageWithFF(baseCopy, mfRootPage, pageSize);
+
+				using var target = new PlaylistDatabase(Path.Combine(dir, "recovered.db"));
+				var result = target.RecoverAllFromQuarantinedCopy(baseCopy, walCopy);
+				Assert.Equal((1, 1, 1, 61), result);
+				var recovered = await target.GetAllFilesAsync();
+				Assert.Equal(basePaths.Append(extraPath).ToList(), recovered.Select(f => f.FilePath).ToList());
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
 	}
 }

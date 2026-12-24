@@ -174,7 +174,6 @@ namespace MediaPlayer
 
 				bool anySchemaReadable = false;
 				var failedAfterSql = RecoveryTables.None;
-				bool mediaFilesFailedWithWal = hasWal;
 
 				// Attempt 1: temp copy including companion -wal (if present).
 				CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: hasWal);
@@ -188,10 +187,6 @@ namespace MediaPlayer
 					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: false);
 					anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles, retryTables, out var failed2);
 					failedAfterSql = failed2;
-					if (retryTables.HasFlag(RecoveryTables.MediaFiles))
-					{
-						mediaFilesFailedWithWal = false;
-					}
 				}
 
 				// Attempt 3: if only the 16-byte SQLite magic header on the temp copy is damaged, repair it and retry
@@ -206,7 +201,6 @@ namespace MediaPlayer
 						{
 							anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles, RecoveryTables.All, out failed3w);
 							failedAfterSql = failed3w;
-							mediaFilesFailedWithWal = true;
 						}
 					}
 
@@ -218,10 +212,6 @@ namespace MediaPlayer
 						{
 							anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles, retryTables, out var failed3);
 							failedAfterSql = failed3;
-							if (retryTables.HasFlag(RecoveryTables.MediaFiles))
-							{
-								mediaFilesFailedWithWal = false;
-							}
 						}
 					}
 				}
@@ -230,15 +220,26 @@ namespace MediaPlayer
 				// on an upgraded DB was truncated or damaged), fall back to the page-level B-tree leaf scanner.
 				// Also run the B-tree leaf scan specifically for MediaFiles when a SQL read of MediaFiles failed
 				// so intact leaf pages (including ones stranded between two damaged pages) are recovered in rowid order.
+				// Always scan WAL-backed pages first when a WAL exists, and fall back to the main file only if nothing recovered.
 				if (!anySchemaReadable && !AnyRecovered())
 				{
 					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: hasWal);
 					SqliteBtreeFallbackReader.TryScanRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles);
+					if (hasWal && !AnyRecovered())
+					{
+						CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: false);
+						SqliteBtreeFallbackReader.TryScanRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles);
+					}
 				}
 				else if (failedAfterSql.HasFlag(RecoveryTables.MediaFiles))
 				{
-					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: mediaFilesFailedWithWal);
+					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: hasWal);
 					SqliteBtreeFallbackReader.TryScanMediaFiles(tempDbPath, mediaFiles);
+					if (hasWal && mediaFiles.Count == 0)
+					{
+						CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: false);
+						SqliteBtreeFallbackReader.TryScanMediaFiles(tempDbPath, mediaFiles);
+					}
 				}
 
 				if (!AnyRecovered())
