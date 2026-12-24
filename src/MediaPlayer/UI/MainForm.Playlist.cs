@@ -2282,6 +2282,9 @@ namespace MediaPlayer
 			dialog.ShowDialog(this);
 		}
 
+		// While it is set, a playback position is not saved: the row would get the old path back.
+		private bool _isRelinkingPaths;
+
 		internal async Task<FolderRelinkResult> RelinkMovedFolderAsync(string oldFolderRoot, string newFolderRoot)
 		{
 			var normOld = FolderRelinkPlanner.NormalizeFolderRoot(oldFolderRoot);
@@ -2312,22 +2315,38 @@ namespace MediaPlayer
 				{
 					trackedPaths = _playlist.Select(f => f.FilePath).ToList();
 				}
-				if (_playlistDatabase != null)
-				{
-					trackedPaths.AddRange(await _playlistDatabase.GetAllTrackedFilePathsAsync().ConfigureAwait(true));
-				}
 
-				var mappings = await Task.Run(() =>
-					FolderRelinkPlanner.BuildRelinkMappings(trackedPaths, normOld, normNew)).ConfigureAwait(true);
-				if (mappings.Count == 0)
+				List<(string OldPath, string NewPath)> mappings;
+				var result = default(FolderRelinkResult);
+				var database = _playlistDatabase;
+				_isRelinkingPaths = true;
+				try
 				{
-					SetStatus(UiStrings.Get("Status_RelinkNoChanges"));
-					return default;
+					if (database != null)
+					{
+						trackedPaths.AddRange(await Task.Run(() => database.GetAllTrackedFilePathsAsync()).ConfigureAwait(true));
+					}
+					mappings = await Task.Run(() =>
+						FolderRelinkPlanner.BuildRelinkMappings(trackedPaths, normOld, normNew)).ConfigureAwait(true);
+					if (mappings.Count == 0)
+					{
+						SetStatus(UiStrings.Get("Status_RelinkNoChanges"));
+						return default;
+					}
+					if (database != null)
+					{
+						result = await Task.Run(() => database.RelinkPathsAsync(mappings, normOld, normNew)).ConfigureAwait(true);
+					}
 				}
-
-				var result = _playlistDatabase != null
-					? await _playlistDatabase.RelinkPathsAsync(mappings, normOld, normNew).ConfigureAwait(true)
-					: default;
+				catch (Exception ex)
+				{
+					// The transaction was rolled back, so the playlist in memory keeps the old paths too.
+					Logger.Log(Logger.Level.Error, $"Relinking a moved folder failed: {ex.Message}");
+					var failure = UiStrings.Get("Status_RelinkFailed");
+					SetStatus(failure);
+					AnnouncePlaylistAction(failure);
+					return new FolderRelinkResult { Failed = true };
+				}
 
 				var pathMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 				for (int i = 0; i < mappings.Count; i++)
@@ -2364,12 +2383,17 @@ namespace MediaPlayer
 					_playlistUndoHistory.Clear();
 				}
 
-				if (_lastScannedDirectory != null &&
-					FolderRelinkPlanner.TryRewritePath(System.IO.Path.Combine(_lastScannedDirectory, "_sentinel_"), normOld, normNew, out var newSentinel))
+				if (_lastScannedDirectory != null)
 				{
-					_lastScannedDirectory = System.IO.Path.GetDirectoryName(newSentinel);
-					RequestSaveUserSettings();
+					_lastScannedDirectory = FolderRelinkPlanner.RelinkFolder(_lastScannedDirectory, normOld, normNew);
 				}
+				if (!string.IsNullOrWhiteSpace(_snapshotDirectory))
+				{
+					_snapshotDirectory = FolderRelinkPlanner.RelinkFolder(_snapshotDirectory, normOld, normNew);
+				}
+				_extraSubtitleFolders = UserSettings.SanitizeExtraSubtitleFolders(
+					_extraSubtitleFolders.Select(folder => FolderRelinkPlanner.RelinkFolder(folder, normOld, normNew)));
+				RequestSaveUserSettings();
 
 				string? activeRefreshPath = null;
 				if (!string.IsNullOrWhiteSpace(_activeMediaFilePath) && pathMap.TryGetValue(_activeMediaFilePath, out var newActivePath))
@@ -2404,6 +2428,7 @@ namespace MediaPlayer
 			}
 			finally
 			{
+				_isRelinkingPaths = false;
 				_playlistEditGate.Release();
 			}
 		}

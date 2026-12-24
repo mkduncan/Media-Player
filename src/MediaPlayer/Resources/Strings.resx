@@ -952,5 +952,6 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="RelinkFolder_RelinkAcc" xml:space="preserve"><value>Relink folder</value></data>
   <data name="RelinkFolder_Working" xml:space="preserve"><value>Relinking folder...</value></data>
   <data name="Status_RelinkedFolder" xml:space="preserve"><value>Relinked {0} entries, {1} bookmarks, and {2} resume positions.</value></data>
+  <data name="Status_RelinkFailed" xml:space="preserve"><value>The folder was not relinked because the library could not be updated. Nothing was changed.</value></data>
   <data name="Status_RelinkNoChanges" xml:space="preserve"><value>No library entries matched the selected folder.</value></data>
 </root>

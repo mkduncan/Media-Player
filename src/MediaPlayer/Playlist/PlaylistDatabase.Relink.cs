@@ -8,6 +8,7 @@ namespace MediaPlayer
 {
 	public sealed partial class PlaylistDatabase : IDisposable
 	{
+		/// <summary>Throws when the library cannot be read, so that a failure is not taken for an empty library.</summary>
 		public Task<List<string>> GetAllTrackedFilePathsAsync() =>
 			RunLockedAsync("GetAllTrackedFilePaths", new List<string>(), conn =>
 			{
@@ -34,8 +35,9 @@ namespace MediaPlayer
 					}
 				}
 				return paths;
-			}, CorruptionHandling.Recover);
+			}, CorruptionHandling.RecoverAndRetry, rethrow: true);
 
+		/// <summary>Moves every row in one transaction. Throws when it fails, and then no row was changed.</summary>
 		internal Task<FolderRelinkResult> RelinkPathsAsync(
 			IReadOnlyList<(string OldPath, string NewPath)>? mappings,
 			string? oldFolderRoot = null,
@@ -252,7 +254,7 @@ namespace MediaPlayer
 
 				txn.Commit();
 				return new FolderRelinkResult(relinkedMedia, relinkedBookmarks, relinkedPositions, relinkedTrackPrefs, relinkedFaces);
-			}, CorruptionHandling.Recover);
+			}, CorruptionHandling.RecoverAndRetry, rethrow: true);
 		}
 	}
 }

@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using MediaPlayer;
+using MediaPlayer.Resources;
 using Microsoft.Data.Sqlite;
 using Xunit;
 
@@ -339,6 +340,68 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public async Task RelinkMovedFolder_WhenTheLibraryCannotBeUpdated_ChangesNothing_AndWorksAfterwards()
+		{
+			var root = CreateTempDir("fails");
+			try
+			{
+				var oldRoot = Path.Combine(root, "old");
+				var newRoot = Path.Combine(root, "new");
+				Directory.CreateDirectory(Path.Combine(newRoot, "Subs"));
+				Directory.CreateDirectory(Path.Combine(newRoot, "Stills"));
+				string oldClip = Path.Combine(oldRoot, "a.mp4"), newClip = Path.Combine(newRoot, "a.mp4");
+				File.WriteAllBytes(newClip, new byte[] { 1 });
+
+				using var _ = AppPaths.OverrideDataDirectoryForTests(root);
+				var dbPath = Path.Combine(root, "playlist.db");
+				using var db = new PlaylistDatabase(dbPath);
+				var entry = new VideoFileInfo { FilePath = oldClip, Filename = "a.mp4", Directory = oldRoot, DurationMs = 60_000 };
+				Assert.True(await db.UpsertFileAsync(entry));
+				await db.SavePlaybackPositionAsync(oldClip, 20_000, 60_000);
+				void Execute(string sql)
+				{
+					using var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False;");
+					conn.Open();
+					using var cmd = new SqliteCommand(sql, conn);
+					cmd.ExecuteNonQuery();
+				}
+				// MediaFiles is updated first, so this fails in the middle of the transaction.
+				Execute("CREATE TRIGGER refuse BEFORE UPDATE ON PlaybackPositions BEGIN SELECT RAISE(ABORT, 'refused'); END;");
+
+				StaTestHelper.Run(() =>
+				{
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+					form.AttachPlaylistDatabaseForTests(db);
+					form.SetPlaylistForTests(new List<VideoFileInfo> { entry });
+					form.SetExtraSubtitleFoldersForTests(new[] { Path.Combine(oldRoot, "Subs") });
+					form.SnapshotDirectoryForTests = Path.Combine(oldRoot, "Stills");
+
+					var failed = form.RelinkMovedFolderAsync(oldRoot, newRoot);
+					StaTestHelper.WaitPumping(failed);
+					Assert.True(failed.Result.Failed);
+					Assert.Equal(oldClip, Assert.Single(form.GetPlaylistSnapshotForTests()).FilePath);
+					Assert.Equal(Path.Combine(oldRoot, "Stills"), form.SnapshotDirectoryForTests);
+
+					Execute("DROP TRIGGER refuse;");
+					var relinked = form.RelinkMovedFolderAsync(oldRoot, newRoot);
+					StaTestHelper.WaitPumping(relinked);
+					Assert.False(relinked.Result.Failed);
+					Assert.Equal(1, relinked.Result.RelinkedPlaybackPositions);
+					Assert.Equal(newClip, Assert.Single(form.GetPlaylistSnapshotForTests()).FilePath);
+					Assert.Equal(Path.Combine(newRoot, "Subs"), Assert.Single(form.ExtraSubtitleFoldersForTests));
+					Assert.Equal(Path.Combine(newRoot, "Stills"), form.SnapshotDirectoryForTests);
+				});
+				Assert.Equal(newClip, Assert.Single(await db.GetAllTrackedFilePathsAsync()));
+			}
+			finally
+			{
+				SafeDeleteDir(root);
+			}
+		}
+
+		[Fact]
 		public async Task RelinkMovedFolderForm_AutoDetectsMissingFolder_PreviewsAndExecutesRelink_WithContrast()
 		{
 			var root = CreateTempDir("dlg");
@@ -366,9 +429,15 @@ namespace MediaPlayer.Tests
 				StaTestHelper.Run(() =>
 				{
 					FolderRelinkResult? callbackResult = null;
+					bool failNext = false;
 					var colors = ThemeManager.GetThemeColors(UITheme.ModernDark);
 					using var form = new RelinkMovedFolderForm(db, paths, colors, async (oldR, newR) =>
 					{
+						if (failNext)
+						{
+							failNext = false;
+							return new FolderRelinkResult { Failed = true };
+						}
 						var mappings = FolderRelinkPlanner.BuildRelinkMappings(paths, oldR, newR);
 						var res = await db.RelinkPathsAsync(mappings, oldR, newR);
 						callbackResult = res;
@@ -397,9 +466,24 @@ namespace MediaPlayer.Tests
 					Assert.True(ThemeManager.ContrastRatio(form.RelinkButtonForTests.ForeColor, form.RelinkButtonForTests.BackColor) >= 4.5);
 
 					form.NewFolderTextBoxForTests.Text = newRoot;
-					Application.DoEvents();
-					Assert.True(form.RelinkButtonForTests.Enabled);
+					Assert.True(WaitUntil(() => form.RelinkButtonForTests.Enabled));
 					Assert.Contains("5", form.PreviewLabelForTests.Text);
+
+					// Another path withdraws the offer at once, before anything is looked up.
+					form.NewFolderTextBoxForTests.Text = newRoot + "_missing";
+					Assert.False(form.RelinkButtonForTests.Enabled);
+					Assert.True(WaitUntil(() => form.PreviewLabelForTests.Text == UiStrings.Get("RelinkFolder_NewFolderNotFound")));
+					form.NewFolderTextBoxForTests.Text = newRoot;
+					Assert.True(WaitUntil(() => form.RelinkButtonForTests.Enabled));
+
+					failNext = true;
+					var failedTask = form.ExecuteRelinkAsync();
+					StaTestHelper.WaitPumping(failedTask);
+					Assert.False(failedTask.Result);
+					Assert.True(form.Visible);
+					Assert.Equal(UiStrings.Get("Status_RelinkFailed"), form.PreviewLabelForTests.Text);
+					Assert.True(form.RelinkButtonForTests.Enabled);
+					Assert.True(form.NewFolderTextBoxForTests.Enabled);
 
 					var execTask = form.ExecuteRelinkAsync();
 					StaTestHelper.WaitPumping(execTask);

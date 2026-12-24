@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using MediaPlayer.Resources;
 
@@ -185,21 +186,47 @@ namespace MediaPlayer
 				return null;
 			}
 
-			var targetAliases = AliasesByCode.TryGetValue(clean, out var known)
-				? new HashSet<string>(known, StringComparer.OrdinalIgnoreCase)
-				: new HashSet<string>(new[] { clean }, StringComparer.OrdinalIgnoreCase);
-
+			var targetAliases = GetAliasSet(clean);
+			int? partial = null;
 			foreach (var track in tracks)
 			{
-				if (track.Id < 0) continue;
-				if (TrackNameMatchesAnyAlias(track.Name, targetAliases))
-				{
-					return track.Id;
-				}
+				if (track.Id < 0 || !TrackNameMatchesAnyAlias(track.Name, targetAliases)) continue;
+				if (!IsPartialTrackName(track.Name)) return track.Id;
+				partial ??= track.Id;
 			}
 
-			return null;
+			return partial;
 		}
+
+		/// <summary>Puts the subtitle files in the preferred language first; the first file is the one that is shown.</summary>
+		internal static List<string> OrderSidecarsByLanguage(IReadOnlyList<string> sidecars, string videoFilePath, string? preferredLang)
+		{
+			var clean = SanitizeLanguageCode(preferredLang, allowOff: true);
+			if (sidecars.Count < 2 || clean.Length == 0 || clean == OffCode) return sidecars.ToList();
+
+			var aliases = GetAliasSet(clean);
+			int videoStemLength = Path.GetFileNameWithoutExtension(videoFilePath).Length;
+			int Rank(string sidecar)
+			{
+				var stem = Path.GetFileNameWithoutExtension(sidecar);
+				var suffix = stem.Substring(Math.Min(videoStemLength, stem.Length));
+				if (!suffix.Split('.', '-', '_', ' ', '(', ')', '[', ']').Any(aliases.Contains)) return 2;
+				return IsPartialTrackName(suffix) ? 1 : 0;
+			}
+			return sidecars.OrderBy(Rank).ToList();
+		}
+
+		private static HashSet<string> GetAliasSet(string cleanCode) =>
+			new(AliasesByCode.TryGetValue(cleanCode, out var known) ? known : new[] { cleanCode }, StringComparer.OrdinalIgnoreCase);
+
+		// Tracks in the right language that do not carry the whole dialogue: they are used only when there is no other.
+		private static readonly string[] PartialTrackWords =
+		{
+			"commentary", "commentaire", "comentario", "kommentar", "forced", "signs", "songs", "descriptive", "description"
+		};
+
+		private static bool IsPartialTrackName(string? trackName) =>
+			trackName != null && PartialTrackWords.Any(word => trackName.Contains(word, StringComparison.OrdinalIgnoreCase));
 
 		private static bool TrackNameMatchesAnyAlias(string? trackName, HashSet<string> aliases)
 		{
@@ -214,6 +241,10 @@ namespace MediaPlayer
 				open += languageStart.Length;
 				return aliases.Contains(trackName.Substring(open, trackName.Length - open - 1).Trim());
 			}
+
+			// In a free title only a language's name counts, because its code can be a word: "Make it loud",
+			// "Comentado por el director". A code counts when it is the whole title or stands in brackets.
+			if (aliases.Contains(trackName.Trim())) return true;
 			int len = trackName.Length;
 			int start = -1;
 			for (int i = 0; i <= len; i++)
@@ -226,9 +257,11 @@ namespace MediaPlayer
 				else if (!isWordChar && start >= 0)
 				{
 					var token = trackName.AsSpan(start, i - start);
+					bool inBrackets = start > 0 && i < len && trackName[start - 1] is '[' or '(' && trackName[i] is ']' or ')';
 					foreach (var alias in aliases)
 					{
-						if (token.Equals(alias.AsSpan(), StringComparison.OrdinalIgnoreCase))
+						bool isCode = alias.Length <= 3 && char.IsAscii(alias[0]);
+						if ((!isCode || inBrackets) && token.Equals(alias.AsSpan(), StringComparison.OrdinalIgnoreCase))
 						{
 							return true;
 						}

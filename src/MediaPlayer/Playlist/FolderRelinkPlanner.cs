@@ -12,7 +12,8 @@ namespace MediaPlayer
 		int RelinkedBookmarks,
 		int RelinkedPlaybackPositions,
 		int RelinkedTrackPreferences,
-		int RelinkedFaceLinks);
+		int RelinkedFaceLinks,
+		bool Failed = false);
 
 	/// <summary>
 	/// Pure path-normalization, missing-folder detection, and verified mapping builder for
@@ -95,6 +96,14 @@ namespace MediaPlayer
 			File.Exists(rewritten)
 				? rewritten
 				: subtitlePath;
+
+		/// <summary>The place of a remembered folder after the move, or its old place when it is not there.</summary>
+		public static string RelinkFolder(string folderPath, string? oldRoot, string? newRoot) =>
+			TryRewritePath(Path.Combine(folderPath, "_"), oldRoot, newRoot, out var rewritten) &&
+			Path.GetDirectoryName(rewritten) is { } moved &&
+			Directory.Exists(moved)
+				? moved
+				: folderPath;
 
 		public static List<MissingFolderCandidate> FindMissingFolderCandidates(
 			IEnumerable<string>? filePaths,

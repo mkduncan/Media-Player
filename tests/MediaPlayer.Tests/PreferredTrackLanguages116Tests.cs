@@ -133,6 +133,45 @@ namespace MediaPlayer.Tests
 			Assert.Null(PreferredTrackLanguageHelper.ResolveTrackIdByLanguage(titledTracks, "hi", allowOff: true));
 			Assert.Equal(6, PreferredTrackLanguageHelper.ResolveTrackIdByLanguage(titledTracks, "de", allowOff: true));
 			Assert.Equal(4, PreferredTrackLanguageHelper.ResolveTrackIdByLanguage(titledTracks, "en", allowOff: true));
+
+			// The full track wins over one that has only a commentary or the signs, wherever it stands.
+			var partialFirst = new List<MediaTrackInfo>
+			{
+				new(1, "Director's Commentary - [English]"),
+				new(2, "Signs & Songs (forced) - [English]"),
+				new(3, "Stereo - [English]"),
+				new(4, "Kommentar - [German]")
+			};
+			Assert.Equal(3, PreferredTrackLanguageHelper.ResolveTrackIdByLanguage(partialFirst, "en", allowOff: false));
+			Assert.Equal(4, PreferredTrackLanguageHelper.ResolveTrackIdByLanguage(partialFirst, "de", allowOff: false));
+		}
+
+		[Theory]
+		[InlineData("Make it loud", "it", false)]
+		[InlineData("Comentado por el director", "pt", false)]
+		[InlineData("it", "it", true)]
+		[InlineData("ITA", "it", true)]
+		[InlineData("Track 1 [ita]", "it", true)]
+		[InlineData("Italiano 5.1", "it", true)]
+		[InlineData("日本語 5.1", "ja", true)]
+		public void PreferredLanguage_InATitleWithoutALanguageTag_CodesInsideSentencesDoNotCount(string title, string language, bool matches)
+		{
+			var tracks = new List<MediaTrackInfo> { new(7, title) };
+			Assert.Equal(matches ? 7 : null, PreferredTrackLanguageHelper.ResolveTrackIdByLanguage(tracks, language, allowOff: false));
+		}
+
+		[Fact]
+		public void OrderSidecarsByLanguage_PutsTheFullFileInThePreferredLanguageFirst()
+		{
+			var sidecars = new[]
+			{
+				@"C:\v\it.movie.srt", @"C:\v\it.movie.en.srt", @"C:\v\it.movie.it.forced.srt", @"C:\v\it.movie.ita.srt"
+			};
+			Assert.Equal(
+				new[] { sidecars[3], sidecars[2], sidecars[0], sidecars[1] },
+				PreferredTrackLanguageHelper.OrderSidecarsByLanguage(sidecars, @"C:\v\it.movie.mkv", "it"));
+			Assert.Equal(sidecars, PreferredTrackLanguageHelper.OrderSidecarsByLanguage(sidecars, @"C:\v\it.movie.mkv", ""));
+			Assert.Equal(sidecars, PreferredTrackLanguageHelper.OrderSidecarsByLanguage(sidecars, @"C:\v\it.movie.mkv", "off"));
 		}
 
 		[Fact]

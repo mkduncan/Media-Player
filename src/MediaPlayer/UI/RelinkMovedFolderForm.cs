@@ -32,6 +32,8 @@ namespace MediaPlayer
 		private Button _relinkButton = null!;
 		private Button _cancelButton = null!;
 		private List<string> _trackedPaths = new();
+		private readonly System.Windows.Forms.Timer _previewTimer = new() { Interval = 250 };
+		private int _previewVersion;
 		private bool _isRelinking;
 		private int _matchedCount;
 
@@ -49,10 +51,16 @@ namespace MediaPlayer
 
 			InitializeComponent();
 			ApplyTheme();
+			_previewTimer.Tick += async (_, __) =>
+			{
+				_previewTimer.Stop();
+				await RefreshPreviewAsync();
+			};
 			SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 			_userPreferenceSubscribed = true;
 			Disposed += (_, __) =>
 			{
+				_previewTimer.Dispose();
 				if (_userPreferenceSubscribed)
 				{
 					SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
@@ -135,8 +143,8 @@ namespace MediaPlayer
 				Margin = new Padding(0, 0, 0, 10),
 				TabStop = true
 			};
-			_oldFolderComboBox.TextChanged += (_, __) => RefreshPreview();
-			_oldFolderComboBox.SelectedIndexChanged += (_, __) => RefreshPreview();
+			_oldFolderComboBox.TextChanged += (_, __) => SchedulePreview();
+			_oldFolderComboBox.SelectedIndexChanged += (_, __) => SchedulePreview();
 			layout.SetColumnSpan(_oldFolderComboBox, 3);
 			layout.Controls.Add(_oldFolderComboBox, 0, 1);
 
@@ -158,7 +166,7 @@ namespace MediaPlayer
 				Margin = new Padding(0, 2, 8, 10),
 				TabStop = true
 			};
-			_newFolderTextBox.TextChanged += (_, __) => RefreshPreview();
+			_newFolderTextBox.TextChanged += (_, __) => SchedulePreview();
 			layout.SetColumnSpan(_newFolderTextBox, 2);
 			layout.Controls.Add(_newFolderTextBox, 0, 3);
 
@@ -294,8 +302,15 @@ namespace MediaPlayer
 
 		internal async Task LoadCandidatesAsync()
 		{
-			var dbPaths = await _database.GetAllTrackedFilePathsAsync();
-			var merged = new HashSet<string>(dbPaths, StringComparer.OrdinalIgnoreCase);
+			var merged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			try
+			{
+				merged.UnionWith(await Task.Run(() => _database.GetAllTrackedFilePathsAsync()));
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Warning, $"Relinking looks only at the open playlist, because the library could not be read: {ex.Message}");
+			}
 			for (int i = 0; i < _playlistPaths.Count; i++)
 			{
 				if (!string.IsNullOrWhiteSpace(_playlistPaths[i]))
@@ -316,7 +331,7 @@ namespace MediaPlayer
 				{
 					_oldFolderComboBox.Items.Add(candidate.FolderPath);
 				}
-				if (candidates.Count > 0)
+				if (candidates.Count > 0 && _oldFolderComboBox.Text.Length == 0)
 				{
 					_oldFolderComboBox.SelectedIndex = 0;
 				}
@@ -326,13 +341,13 @@ namespace MediaPlayer
 				_oldFolderComboBox.EndUpdate();
 			}
 
-			if (candidates.Count == 0)
+			if (candidates.Count == 0 && _oldFolderComboBox.Text.Length == 0)
 			{
 				SetPreviewText(UiStrings.Get("RelinkFolder_NoMissingFolders"));
 			}
 			else
 			{
-				RefreshPreview();
+				SchedulePreview();
 			}
 		}
 
@@ -354,11 +369,19 @@ namespace MediaPlayer
 			}
 		}
 
-		internal void RefreshPreview()
+		/// <summary>Looks for the files shortly after the last key press, so that typing a path stays smooth.</summary>
+		private void SchedulePreview()
 		{
+			_previewVersion++;
 			_matchedCount = 0;
 			_relinkButton.Enabled = false;
+			_previewTimer.Stop();
+			_previewTimer.Start();
+		}
 
+		private async Task RefreshPreviewAsync()
+		{
+			if (_isRelinking) return;
 			var oldRaw = _oldFolderComboBox.Text?.Trim() ?? string.Empty;
 			var newRaw = _newFolderTextBox.Text?.Trim() ?? string.Empty;
 			if (oldRaw.Length == 0 || newRaw.Length == 0)
@@ -375,23 +398,27 @@ namespace MediaPlayer
 				return;
 			}
 
-			if (!Directory.Exists(normNew))
+			int version = _previewVersion;
+			var tracked = _trackedPaths;
+			var (folderExists, count) = await Task.Run(() => Directory.Exists(normNew)
+				? (true, FolderRelinkPlanner.BuildRelinkMappings(tracked, normOld, normNew).Count)
+				: (false, 0));
+			if (IsDisposed || _isRelinking || version != _previewVersion) return;
+
+			_matchedCount = count;
+			_relinkButton.Enabled = count > 0;
+			if (!folderExists)
 			{
 				SetPreviewText(UiStrings.Get("RelinkFolder_NewFolderNotFound"));
 				return;
 			}
-
-			var mappings = FolderRelinkPlanner.BuildRelinkMappings(_trackedPaths, normOld, normNew);
-			_matchedCount = mappings.Count;
-			if (_matchedCount == 0)
+			if (count == 0)
 			{
 				SetPreviewText(UiStrings.Get("RelinkFolder_NoMatches"));
 				return;
 			}
-
-			var word = UiStrings.Get(_matchedCount == 1 ? "RelinkFolder_FileSingular" : "RelinkFolder_FilePlural");
-			SetPreviewText(UiStrings.Format("RelinkFolder_PreviewMatches", _matchedCount, word));
-			_relinkButton.Enabled = !_isRelinking;
+			var word = UiStrings.Get(count == 1 ? "RelinkFolder_FileSingular" : "RelinkFolder_FilePlural");
+			SetPreviewText(UiStrings.Format("RelinkFolder_PreviewMatches", count, word));
 		}
 
 		internal async Task<bool> ExecuteRelinkAsync()
@@ -403,7 +430,7 @@ namespace MediaPlayer
 
 			_isRelinking = true;
 			_relinkButton.Enabled = false;
-			_browseButton.Enabled = false;
+			SetInputsEnabled(false);
 			SetPreviewText(UiStrings.Get("RelinkFolder_Working"));
 			try
 			{
@@ -423,19 +450,24 @@ namespace MediaPlayer
 				}
 				if (!IsDisposed)
 				{
-					SetPreviewText(UiStrings.Get("RelinkFolder_NoMatches"));
+					SetInputsEnabled(true);
+					// After a failure nothing has changed, so the same relinking can be tried again.
+					SetPreviewText(UiStrings.Get(result.Failed ? "Status_RelinkFailed" : "RelinkFolder_NoMatches"));
+					_relinkButton.Enabled = result.Failed;
 				}
 				return false;
 			}
 			finally
 			{
 				_isRelinking = false;
-				if (!IsDisposed)
-				{
-					_browseButton.Enabled = true;
-					RefreshPreview();
-				}
 			}
+		}
+
+		private void SetInputsEnabled(bool enabled)
+		{
+			_oldFolderComboBox.Enabled = enabled;
+			_newFolderTextBox.Enabled = enabled;
+			_browseButton.Enabled = enabled;
 		}
 	}
 }

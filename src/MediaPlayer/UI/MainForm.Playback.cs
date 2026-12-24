@@ -1015,7 +1015,10 @@ namespace MediaPlayer
 				BeginPendingTrackPreferences(savedTrackPref, _activeMediaGeneration);
 				_attachedSidecarSubtitlePaths.Clear();
 				_pendingSidecarSubtitlePaths = _autoLoadSidecarSubtitles
-					? SubtitleFileDiscovery.FindMatchingSidecars(file.FilePath, _extraSubtitleFolders).ToList()
+					? PreferredTrackLanguageHelper.OrderSidecarsByLanguage(
+						SubtitleFileDiscovery.FindMatchingSidecars(file.FilePath, _extraSubtitleFolders),
+						file.FilePath,
+						_preferredSubtitleLanguage)
 					: null;
 				backend.SubtitleDelayUs = _subtitleDelayMs * 1000L;
 				backend.AudioDelayUs = _audioDelayMs * 1000L;
@@ -1515,7 +1518,7 @@ namespace MediaPlayer
 
 		private async Task SavePlaybackPositionAsync(string filePath, long positionMs, long durationMs, string? contentFingerprint = null)
 		{
-			if (_playlistDatabase == null || string.IsNullOrWhiteSpace(filePath)) return;
+			if (_playlistDatabase == null || _isRelinkingPaths || string.IsNullOrWhiteSpace(filePath)) return;
 			await _playlistDatabase.SavePlaybackPositionAsync(filePath, positionMs, durationMs, contentFingerprint ?? _activeMediaFingerprint).ConfigureAwait(true);
 		}
 
