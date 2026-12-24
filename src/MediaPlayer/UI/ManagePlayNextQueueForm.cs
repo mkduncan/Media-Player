@@ -84,7 +84,8 @@ namespace MediaPlayer
 			FormBorderStyle = FormBorderStyle.Sizable;
 			StartPosition = FormStartPosition.CenterParent;
 			MinimumSize = new Size(560, 380);
-			Size = new Size(640, 420);
+			UiTextScale.ApplyToDialog(this);
+			Size = UiTextScale.DialogSize(640, 420);
 			MaximizeBox = false;
 			MinimizeBox = false;
 			ShowInTaskbar = false;

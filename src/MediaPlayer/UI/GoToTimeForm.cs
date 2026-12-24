@@ -30,15 +30,23 @@ namespace MediaPlayer
 			ForeColor = theme.Foreground;
 			KeyPreview = true;
 			Padding = new Padding(12);
+			UiTextScale.ApplyToDialog(this);
 			WindowTheming.ApplyTitleBar(this, theme);
+
+			string promptText = durationMs > 0
+				? UiStrings.Format("GoToTime_Prompt", VideoFileInfo.FormatTime(durationMs))
+				: UiStrings.Get("GoToTime_PromptNoDuration");
+			int maxWorkingWidth = Math.Max(420, (Screen.PrimaryScreen?.WorkingArea.Width ?? 1280) - 48);
+			int targetWidth = Math.Min(
+				maxWorkingWidth,
+				Math.Max((int)(420 * UiTextScale.ScaleFactor), TextRenderer.MeasureText(promptText, Font).Width + 48));
 
 			var promptLabel = new Label
 			{
-				Text = durationMs > 0
-					? UiStrings.Format("GoToTime_Prompt", VideoFileInfo.FormatTime(durationMs))
-					: UiStrings.Get("GoToTime_PromptNoDuration"),
+				Text = promptText,
 				Dock = DockStyle.Top,
 				AutoSize = true,
+				MaximumSize = new Size(Math.Max(100, targetWidth - Padding.Horizontal), 0),
 				BackColor = theme.Background,
 				ForeColor = theme.Foreground,
 				Padding = new Padding(0, 0, 0, 4)
@@ -58,7 +66,7 @@ namespace MediaPlayer
 			{
 				Dock = DockStyle.Top,
 				AutoSize = true,
-				MaximumSize = new Size(396, 0),
+				MaximumSize = new Size(Math.Max(100, targetWidth - Padding.Horizontal), 0),
 				Text = string.Empty,
 				AccessibleName = UiStrings.Get("GoToTime_ErrorAcc"),
 				BackColor = theme.Background,
@@ -121,6 +129,13 @@ namespace MediaPlayer
 			Controls.Add(promptLabel);
 			AcceptButton = okButton;
 			CancelButton = cancelButton;
+			ClientSize = new Size(targetWidth, 152);
+			PerformLayout();
+			int targetHeight = Math.Max(
+				152,
+				promptLabel.PreferredHeight + _timeTextBox.PreferredHeight + (Font.Height * 2) +
+				btnRow.GetPreferredSize(Size.Empty).Height + Padding.Vertical + 24);
+			ClientSize = new Size(targetWidth, targetHeight);
 			Shown += (_, __) =>
 			{
 				_timeTextBox.Focus();

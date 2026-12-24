@@ -265,7 +265,8 @@ namespace MediaPlayer
 			AccessibleName = title;
 			Icon = AppIcon.Get();
 			HandleCreated += (_, __) => WindowTheming.ApplyTitleBar(this, _theme);
-			Size = new Size(720, 420);
+			UiTextScale.ApplyToDialog(this);
+			Size = UiTextScale.DialogSize(720, 420);
 			MinimumSize = new Size(560, 320);
 			StartPosition = FormStartPosition.CenterParent;
 			KeyPreview = true;
@@ -642,6 +643,7 @@ namespace MediaPlayer
 				KeyPreview = true,
 				Padding = new Padding(12)
 			};
+			UiTextScale.ApplyToDialog(dlg);
 			WindowTheming.ApplyTitleBar(dlg, theme);
 
 			var label = new Label
@@ -712,6 +714,10 @@ namespace MediaPlayer
 			dlg.Controls.Add(label);
 			dlg.AcceptButton = ok;
 			dlg.CancelButton = cancel;
+			dlg.PerformLayout();
+			int dlgW = Math.Max(400, (int)(400 * UiTextScale.ScaleFactor));
+			int dlgH = Math.Max(120, label.PreferredHeight + box.PreferredHeight + btnRow.GetPreferredSize(Size.Empty).Height + dlg.Padding.Vertical + 18);
+			dlg.ClientSize = new Size(dlgW, dlgH);
 			dlg.Shown += (_, __) => { box.Focus(); box.SelectAll(); };
 
 			return dlg.ShowDialog(owner) == DialogResult.OK ? box.Text : null;

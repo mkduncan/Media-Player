@@ -69,7 +69,8 @@ namespace MediaPlayer
 			AccessibleName = title;
 			Icon = AppIcon.Get();
 			HandleCreated += (_, __) => WindowTheming.ApplyTitleBar(this, _theme);
-			Size = new Size(1200, 700);
+			UiTextScale.ApplyToDialog(this);
+			Size = UiTextScale.DialogSize(1200, 700);
 			StartPosition = FormStartPosition.CenterParent;
 			MinimumSize = new Size(800, 500);
 			KeyPreview = true;
@@ -93,7 +94,7 @@ namespace MediaPlayer
 			var row1 = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty };
 			var row2 = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 4, 0, 0) };
 
-			var bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 36, Padding = new Padding(10, 4, 10, 4) };
+			var bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = Math.Max(36, Font.Height + 14), Padding = new Padding(10, 4, 10, 4) };
 			_driveSelector = new ComboBox { Width = 200, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = UiStrings.Get("DbViewer_DriveAcc"), Margin = new Padding(0, 2, 8, 2) };
 			_driveSelector.SelectedIndexChanged += async (_, __) => await LoadDataAsync();
 			_tableSelector = new ComboBox { Width = 200, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = UiStrings.Get("DbViewer_TableAcc"), Margin = new Padding(0, 2, 8, 2) };
@@ -129,6 +130,8 @@ namespace MediaPlayer
 				AllowUserToAddRows = false,
 				AllowUserToDeleteRows = false,
 				AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.AllCells,
+				ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize,
+				AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells,
 				SelectionMode = DataGridViewSelectionMode.FullRowSelect,
 				MultiSelect = false,
 				AccessibleName = UiStrings.Get("DbViewer_RecordsAcc")

@@ -162,6 +162,14 @@ namespace MediaPlayer.Tests
 			}
 		}
 
+		private static ManagePlayNextQueueForm CreateQueueDialog(ThemeColors theme) => new(
+			() => new[] { (@"C:\v\a.mp4", "alpha.mp4"), (@"C:\v\b.mp4", "beta.mp4"), (@"C:\v\c.mp4", "gamma.mp4") },
+			(_, _) => true,
+			_ => true,
+			() => { },
+			_ => System.Threading.Tasks.Task.CompletedTask,
+			theme);
+
 		[Fact]
 		public void PseudoLocale_AllShortcutsAndDialogs_ArePseudoLocalized_WithoutClippingOrOverlap()
 		{
@@ -235,7 +243,7 @@ namespace MediaPlayer.Tests
 							Assert.True(measured <= lv.Columns[1].Width,
 								$"Shortcut action clipped ({measured}px > {lv.Columns[1].Width}px): '{actionText}'");
 						}
-						Assert.Equal(47, actionRows);
+						Assert.Equal(48, actionRows);
 					}
 
 					using (var db = new PlaylistDatabase(Path.Combine(tempDir, "playlist.db")))
@@ -286,18 +294,80 @@ namespace MediaPlayer.Tests
 						AssertNoClippingOrOverlap(viewerDlg, "DatabaseViewerForm");
 					}
 
-					using (var pnDlg = new ManagePlayNextQueueForm(
-						() => new[] { (@"C:\v\a.mp4", "alpha.mp4"), (@"C:\v\b.mp4", "beta.mp4"), (@"C:\v\c.mp4", "gamma.mp4") },
-						(_, _) => true,
-						_ => true,
-						() => { },
-						_ => System.Threading.Tasks.Task.CompletedTask,
-						theme))
+					using (var pnDlg = CreateQueueDialog(theme))
 					{
 						pnDlg.Show();
 						Application.DoEvents();
 						Assert.True(IsPseudoLocalized(pnDlg.Text));
 						AssertNoClippingOrOverlap(pnDlg, "ManagePlayNextQueueForm");
+					}
+
+					// Full 150% text-size pseudo-locale clipping & overlap pass across all dialogs and playlist font.
+					using (UiTextScale.OverrideForTests(150))
+					{
+						using (var picDlg150 = new PictureAndSoundForm(new(), new(), presets, theme, _ => { }, _ => { }))
+						{
+							picDlg150.Show();
+							Application.DoEvents();
+							AssertNoClippingOrOverlap(picDlg150, "PictureAndSoundForm@150");
+						}
+						using (var scDlg150 = MainForm.CreateKeyboardShortcutsDialog(theme))
+						{
+							scDlg150.Show();
+							Application.DoEvents();
+							AssertNoClippingOrOverlap(scDlg150, "KeyboardShortcutsForm@150");
+						}
+						using (var gtDlg150 = new GoToTimeForm(5_000, 120_000, theme))
+						{
+							gtDlg150.Show();
+							Application.DoEvents();
+							AssertNoClippingOrOverlap(gtDlg150, "GoToTimeForm@150");
+						}
+						using (var db150 = new PlaylistDatabase(Path.Combine(tempDir, "playlist150.db")))
+						{
+							using (var bmDlg150 = new ManageBookmarksForm(db150, Path.Combine(tempDir, "v.mkv"), theme, _ => System.Threading.Tasks.Task.CompletedTask))
+							{
+								bmDlg150.Show();
+								Application.DoEvents();
+								AssertNoClippingOrOverlap(bmDlg150, "ManageBookmarksForm@150");
+							}
+							using (var findBmDlg150 = new FindBookmarksForm(db150, theme, _ => System.Threading.Tasks.Task.FromResult(true)))
+							{
+								findBmDlg150.Show();
+								Application.DoEvents();
+								AssertNoClippingOrOverlap(findBmDlg150, "FindBookmarksForm@150");
+							}
+							using (var relinkDlg150 = new RelinkMovedFolderForm(db150, Array.Empty<string>(), theme, (_, __) => System.Threading.Tasks.Task.FromResult(default(FolderRelinkResult))))
+							{
+								relinkDlg150.Show();
+								Application.DoEvents();
+								AssertNoClippingOrOverlap(relinkDlg150, "RelinkMovedFolderForm@150");
+							}
+							using (var subjDlg150 = new ManageFaceSubjectsForm(db150, theme))
+							{
+								subjDlg150.Show();
+								Application.DoEvents();
+								AssertNoClippingOrOverlap(subjDlg150, "ManageFaceSubjectsForm@150");
+							}
+						}
+						using (var pnDlg150 = CreateQueueDialog(theme))
+						{
+							pnDlg150.Show();
+							Application.DoEvents();
+							AssertNoClippingOrOverlap(pnDlg150, "ManagePlayNextQueueForm@150");
+						}
+						using (var sfDlg150 = new SubtitleFoldersForm(Array.Empty<string>(), theme))
+						{
+							sfDlg150.Show();
+							Application.DoEvents();
+							AssertNoClippingOrOverlap(sfDlg150, "SubtitleFoldersForm@150");
+						}
+						using (var viewerDlg150 = new DatabaseViewerForm(theme))
+						{
+							viewerDlg150.Show();
+							Application.DoEvents();
+							AssertNoClippingOrOverlap(viewerDlg150, "DatabaseViewerForm@150");
+						}
 					}
 
 					using (var backend = new FakePlaybackBackend())
@@ -306,6 +376,16 @@ namespace MediaPlayer.Tests
 						main.InitializeForTestsWithBackend(backend);
 						main.Show();
 						Application.DoEvents();
+						float basePlaylistFont = main.PlaylistViewForTests.Font.Size;
+						try
+						{
+							main.SetTextSizePercentForTests(150);
+							Assert.InRange(main.PlaylistViewForTests.Font.Size, basePlaylistFont * 1.48f, basePlaylistFont * 1.52f);
+						}
+						finally
+						{
+							UiTextScale.SetCurrentPercent(UiTextScale.DefaultPercent);
+						}
 						Assert.True(IsPseudoLocalized(main.Text), $"MainForm title not pseudo-localized: '{main.Text}'");
 						Assert.True(IsPseudoLocalized(main.PlayPauseButtonForTests.AccessibleName));
 						Assert.True(IsPseudoLocalized(main.VolumeTrackBarForTests.AccessibleName));

@@ -203,11 +203,14 @@ namespace MediaPlayer
 				ForeColor = theme.Foreground,
 				KeyPreview = true
 			};
+			UiTextScale.ApplyToDialog(dialog);
+			list.Font = dialog.Font;
 
 			// WinForms does not theme native ListViewGroup headers (leaving dark blue text on dark themes),
 			// so render groups as styled section rows with verified theme contrast.
 			var (groupFore, groupBack) = GetShortcutGroupHeaderColors(theme);
 			var groupFont = new Font(list.Font, FontStyle.Bold);
+			dialog.Disposed += (_, __) => groupFont.Dispose();
 			var shortcuts = KeyboardShortcuts;
 			var colShortcutHeader = UiStrings.Get("Shortcuts_ColShortcut");
 			var colActionHeader = UiStrings.Get("Shortcuts_ColAction");
@@ -251,7 +254,8 @@ namespace MediaPlayer
 
 			int totalWidth = shortcutColWidth + actionColWidth + SystemInformation.VerticalScrollBarWidth + dialog.LogicalToDeviceUnits(12);
 			int maxWorkingWidth = Math.Max(dialog.LogicalToDeviceUnits(540), Screen.PrimaryScreen?.WorkingArea.Width - 64 ?? 1200);
-			dialog.ClientSize = new Size(Math.Min(totalWidth, maxWorkingWidth), dialog.LogicalToDeviceUnits(640));
+			int maxWorkingHeight = Math.Max(dialog.LogicalToDeviceUnits(420), (Screen.PrimaryScreen?.WorkingArea.Height ?? 768) - 48);
+			dialog.ClientSize = new Size(Math.Min(totalWidth, maxWorkingWidth), Math.Min(dialog.LogicalToDeviceUnits(640), maxWorkingHeight));
 
 			list.ItemSelectionChanged += (_, e) =>
 			{
