@@ -30,9 +30,13 @@ namespace MediaPlayer
 			_playOnAddMenuItem.Checked = settings.PlayOnAdd;
 			_resumePlayback = settings.ResumePlayback;
 			_resumePlaybackMenuItem.Checked = settings.ResumePlayback;
+			_rememberTrackPreferences = settings.RememberTrackPreferences;
+			_rememberTrackPreferencesMenuItem.Checked = settings.RememberTrackPreferences;
 			_showSeekBarBookmarkTicks = settings.ShowSeekBarBookmarkTicks;
 			_seekBar.ShowBookmarkTicks = _showSeekBarBookmarkTicks;
 			_autoLoadSidecarSubtitles = settings.AutoLoadSidecarSubtitles;
+			_preferredAudioLanguage = PreferredTrackLanguageHelper.SanitizeLanguageCode(settings.PreferredAudioLanguage, allowOff: false);
+			_preferredSubtitleLanguage = PreferredTrackLanguageHelper.SanitizeLanguageCode(settings.PreferredSubtitleLanguage, allowOff: true);
 			_extraSubtitleFolders = UserSettings.SanitizeExtraSubtitleFolders(settings.ExtraSubtitleFolders);
 			_snapshotDirectory = settings.SnapshotDirectory;
 			_pictureAdjustments = (settings.Picture ?? new PictureAdjustments()).CloneSanitized();
@@ -207,8 +211,11 @@ namespace MediaPlayer
 				PlaybackRate = _playbackRate,
 				PlayOnAdd = _playOnAdd,
 				ResumePlayback = _resumePlayback,
+				RememberTrackPreferences = _rememberTrackPreferences,
 				ShowSeekBarBookmarkTicks = _showSeekBarBookmarkTicks,
 				AutoLoadSidecarSubtitles = _autoLoadSidecarSubtitles,
+				PreferredAudioLanguage = PreferredTrackLanguageHelper.SanitizeLanguageCode(_preferredAudioLanguage, allowOff: false),
+				PreferredSubtitleLanguage = PreferredTrackLanguageHelper.SanitizeLanguageCode(_preferredSubtitleLanguage, allowOff: true),
 				ExtraSubtitleFolders = UserSettings.SanitizeExtraSubtitleFolders(_extraSubtitleFolders),
 				SnapshotDirectory = _snapshotDirectory,
 				Picture = _pictureAdjustments.CloneSanitized(),

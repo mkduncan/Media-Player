@@ -478,7 +478,7 @@ namespace MediaPlayer
 		}
 
 		public bool Play() => !_disposed && _player.Play();
-		public void Pause() { if (!_disposed) _player.Pause(); }
+		public void Pause() { if (!_disposed) _player.SetPause(true); }
 		public void Stop() { if (!_disposed) _player.Stop(); }
 		public void NextFrame() { if (!_disposed) _player.NextFrame(); }
 

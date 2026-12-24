@@ -71,35 +71,29 @@ namespace MediaPlayer
 			{
 				var backend = _playbackBackend;
 				if (backend == null || !backend.HasMedia) return;
+				long currentEffectiveMs = Math.Max(0L, GetPlaybackTimeMs());
 				if (backend.IsPlaying)
 				{
+					Volatile.Write(ref _awaitingFrameStepPause, true);
 					backend.Pause();
 					UpdatePlayerState(PlayerState.Paused);
 				}
-				long rawBefore = Math.Max(0L, backend.Time);
 				backend.NextFrame();
 				// LibVLC 3.0.x advances the displayed video frame on next_frame while keeping
-				// libvlc_media_player_get_time() frozen on the paused input clock; track the
-				// stepped frame offset when raw Time does not move so the UI clock and snapshot
-				// filenames reflect the stepped frame accurately.
+				// libvlc_media_player_get_time() mostly frozen on the paused input clock (with
+				// occasional small ticks such as +17 ms on keyframe boundaries). Track a monotonic
+				// paused frame-step target so neither transient IsPlaying during async pause nor
+				// small raw clock ticks wipe accumulated frame steps and jump the clock backwards.
 				long rawAfter = Math.Max(0L, backend.Time);
-				float fps = backend.Fps;
-				if (rawAfter > rawBefore)
-				{
-					ClearPausedFrameStepOffset();
-				}
-				else if (float.IsFinite(fps) && fps > 0.1f && fps <= 240f)
+				float fps = ResolveEffectiveFrameRate(backend);
+				if (float.IsFinite(fps) && fps > 0.1f && fps <= 240f)
 				{
 					long frameMs = Math.Max(1L, (long)Math.Round(1000.0 / fps));
-					if (_pausedFrameStepAnchorBackendMs != rawBefore)
-					{
-						_pausedFrameStepAnchorBackendMs = rawBefore;
-						_pausedFrameStepOffsetMs = frameMs;
-					}
-					else
-					{
-						_pausedFrameStepOffsetMs += frameMs;
-					}
+					long nextTargetMs = Math.Max(rawAfter, currentEffectiveMs + frameMs);
+					long length = GetPlaybackLengthMs();
+					if (length > 0) nextTargetMs = Math.Min(length, nextTargetMs);
+					Interlocked.Exchange(ref _pausedFrameStepTargetMs, nextTargetMs);
+					Volatile.Write(ref _hasPausedFrameStepTarget, true);
 				}
 				UpdatePlayerState(PlayerState.Paused);
 				UpdatePlaybackUi();
@@ -107,10 +101,40 @@ namespace MediaPlayer
 				await Task.CompletedTask;
 			});
 
+		private float ResolveEffectiveFrameRate(IPlaybackBackend backend)
+		{
+			float fps = backend.Fps;
+			if (float.IsFinite(fps) && fps > 0.1f && fps <= 240f)
+			{
+				Volatile.Write(ref _cachedActiveFps, fps);
+				return fps;
+			}
+			float cached = Volatile.Read(ref _cachedActiveFps);
+			if (float.IsFinite(cached) && cached > 0.1f && cached <= 240f)
+			{
+				return cached;
+			}
+			lock (_stateLock)
+			{
+				if (_currentIndex >= 0 && _currentIndex < _playlist.Count)
+				{
+					double probed = _playlist[_currentIndex].FrameRate;
+					if (double.IsFinite(probed) && probed > 0.1 && probed <= 240.0)
+					{
+						float probedFps = (float)probed;
+						Volatile.Write(ref _cachedActiveFps, probedFps);
+						return probedFps;
+					}
+				}
+			}
+			return 0f;
+		}
+
 		private void ClearPausedFrameStepOffset()
 		{
-			_pausedFrameStepAnchorBackendMs = -1;
-			_pausedFrameStepOffsetMs = 0;
+			Volatile.Write(ref _hasPausedFrameStepTarget, false);
+			Volatile.Write(ref _awaitingFrameStepPause, false);
+			Interlocked.Exchange(ref _pausedFrameStepTargetMs, 0L);
 		}
 
 		private async Task<string?> SaveStillFrameAsync()
@@ -254,6 +278,7 @@ namespace MediaPlayer
 			{
 				var backend = _playbackBackend;
 				if (backend == null || !backend.HasMedia || !_abRepeatLoop.IsActive) return;
+				ClearPausedFrameStepOffset();
 				backend.Time = targetA;
 				UpdatePlaybackUi();
 				await Task.CompletedTask;
@@ -331,6 +356,7 @@ namespace MediaPlayer
 			_pendingSidecarSubtitlePaths?.RemoveAll(p => string.Equals(p, normalized, StringComparison.OrdinalIgnoreCase));
 			_pendingSubtitleTrackRestore = false;
 			_pendingExternalSubtitleRestore = false;
+			_pendingPreferredSubtitleLanguage = null;
 			FinalizePendingTrackPreferencesIfComplete();
 			RecordAndPersistExternalSubtitlePreference(normalized);
 			return true;
@@ -410,6 +436,7 @@ namespace MediaPlayer
 			_attachedSidecarSubtitlePaths.Clear();
 			_lastAbLoopSeekTick = 0;
 			ClearPausedFrameStepOffset();
+			Volatile.Write(ref _cachedActiveFps, 0f);
 			if (_playbackBackend != null)
 			{
 				_playbackBackend.SubtitleDelayUs = 0L;

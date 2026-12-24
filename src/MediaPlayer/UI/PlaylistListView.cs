@@ -233,11 +233,14 @@ namespace MediaPlayer
 			if (VirtualMode)
 			{
 				if (!IsHandleCreated) return null;
-				int idx = SendMessage(Handle, LVM_GETNEXTITEM, new IntPtr(-1), new IntPtr(LVNI_FOCUSED)).ToInt32();
+				int idx = GetFocusedVirtualIndex();
 				return idx >= 0 && idx < _virtualRows.Count ? _virtualRows[idx].File : null;
 			}
 			return FocusedItem?.Tag as VideoFileInfo;
 		}
+
+		private int GetFocusedVirtualIndex() =>
+			SendMessage(Handle, LVM_GETNEXTITEM, new IntPtr(-1), new IntPtr(LVNI_FOCUSED)).ToInt32();
 
 		public void SetThumbnailImageIndexResolver(Func<string, int>? resolver)
 		{
@@ -448,6 +451,7 @@ namespace MediaPlayer
 
 			using (BeginBulkUpdate(announceReorderOnEnd: announceReorderOnEnd))
 			{
+				int focused = IsHandleCreated ? GetFocusedVirtualIndex() : -1;
 				_virtualRows.RemoveAt(idx);
 				_virtualItemCache.Clear();
 				RebuildVirtualPathIndex();
@@ -458,6 +462,14 @@ namespace MediaPlayer
 				VirtualListSize = _virtualRows.Count;
 				if (IsHandleCreated)
 				{
+					// The keyboard focus stays on its row, or goes to the row that takes the place of the removed one.
+					if (focused > idx) focused--;
+					focused = Math.Min(focused, _virtualRows.Count - 1);
+					if (focused >= 0)
+					{
+						SetNativeItemState(focused, LVIS_FOCUSED, LVIS_FOCUSED);
+						EnsureVisible(focused);
+					}
 					Invalidate();
 				}
 			}

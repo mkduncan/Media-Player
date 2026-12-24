@@ -336,5 +336,55 @@ namespace MediaPlayer.Tests
 				}
 			});
 		}
+
+		[Fact]
+		public void PlaylistListView_VirtualMode_RemovingOneEntryKeepsTheKeyboardFocusInPlace()
+		{
+			StaTestHelper.Run(() =>
+			{
+				var tempDir = Path.Combine(Path.GetTempPath(), $"mp_virt_focus_{Guid.NewGuid():N}");
+				Directory.CreateDirectory(tempDir);
+				try
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					using var db = new PlaylistDatabase(Path.Combine(tempDir, "playlist.db"));
+					var items = MakePlaylist(tempDir, 5);
+					StaTestHelper.WaitPumping(db.UpsertFilesAsync(items));
+
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm { SkipFileExistenceCheckForTests = true };
+					form.InitializeForTestsWithBackend(backend);
+					form.AttachPlaylistDatabaseForTests(db);
+					form.Show();
+					Application.DoEvents();
+					form.SetPlaylistForTests(items);
+					StaTestHelper.WaitPumping(form.RefreshPlaylistViewForTestsAsync(items, clearFirst: true));
+					var list = form.PlaylistViewForTests;
+
+					void RemoveRow(int selected, int focused)
+					{
+						list.Items[selected].Selected = true;
+						list.Items[focused].Focused = true;
+						StaTestHelper.WaitPumping(form.RemoveSelectedFromPlaylistForTestsAsync());
+						Assert.Empty(list.SelectedIndices.Cast<int>());
+					}
+
+					RemoveRow(selected: 1, focused: 1); // the next row takes the place of the removed one
+					Assert.Equal(items[2].FilePath, list.GetFocusedFile()?.FilePath);
+					RemoveRow(selected: 0, focused: 2); // a row above the focus is removed: left 2, 3, 4
+					Assert.Equal(items[3].FilePath, list.GetFocusedFile()?.FilePath);
+					RemoveRow(selected: 2, focused: 2); // the last row is removed: left 2, 3
+					Assert.Equal(items[3].FilePath, list.GetFocusedFile()?.FilePath);
+					RemoveRow(selected: 0, focused: 0);
+					RemoveRow(selected: 0, focused: 0);
+					Assert.Null(list.GetFocusedFile());
+					Assert.Empty(list.Items);
+				}
+				finally
+				{
+					try { Directory.Delete(tempDir, recursive: true); } catch { }
+				}
+			});
+		}
 	}
 }

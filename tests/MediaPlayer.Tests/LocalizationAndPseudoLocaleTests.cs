@@ -254,6 +254,13 @@ namespace MediaPlayer.Tests
 							Assert.True(IsPseudoLocalized(findBmDlg.Text));
 							AssertNoClippingOrOverlap(findBmDlg, "FindBookmarksForm");
 						}
+						using (var relinkDlg = new RelinkMovedFolderForm(db, Array.Empty<string>(), theme, (_, __) => System.Threading.Tasks.Task.FromResult(default(FolderRelinkResult))))
+						{
+							relinkDlg.Show();
+							Application.DoEvents();
+							Assert.True(IsPseudoLocalized(relinkDlg.Text));
+							AssertNoClippingOrOverlap(relinkDlg, "RelinkMovedFolderForm");
+						}
 						using (var subjDlg = new ManageFaceSubjectsForm(db, theme))
 						{
 							subjDlg.Show();
@@ -442,7 +449,9 @@ namespace MediaPlayer.Tests
 				("form_multiline_msgbox_ex", "catch (IOException ioFailure)\n{\n\tMessageBox.Show(\n\t\tthis,\n\t\tioFailure.Message);\n}", true),
 				("form_errors_add_ex", "catch (Exception ex) { errors.Add(UiStrings.Format(\"Face_ClearPlaylistDbError\", ex.Message)); }", true),
 				("form_status_format_ex", "catch (Exception ex) { SetStatus(UiStrings.Format(\"Face_ScanFailed\", ex.Message)); }", true),
-				("nonform_export_ex", "catch (IOException ex) { return new BookmarkChapterExportResult(false, null, 0, UiStrings.Format(\"Status_ExportChaptersFailed\", ex.Message)); }", false)
+				("nonform_export_ex", "catch (IOException ex) { return new BookmarkChapterExportResult(false, null, 0, UiStrings.Format(\"Status_ExportChaptersFailed\", ex.Message)); }", false),
+				("direct_stderr_ui", "return new BookmarkChapterExportResult(false, null, 0, UiStrings.Format(\"Status_ExportChaptersFailed\", result.StandardError));", false),
+				("indirect_stderr_ui", "var detail = result.StandardError.Trim();\nreturn new BookmarkChapterExportResult(false, null, 0, UiStrings.Format(\"Status_ExportChaptersFailed\", detail));", false)
 			};
 
 			foreach (var (name, snippet, scanAll) in planted)
@@ -877,8 +886,26 @@ namespace MediaPlayer.Tests
 			var exceptionMsgRegex = new Regex(exVarPattern, RegexOptions.Compiled);
 			var nonUiExceptionSinkRegex = new Regex(s_rawExceptionSinkPrefixRegex + @"[^;]*" + exVarPattern, RegexOptions.Compiled);
 
+			var processOutputVars = new HashSet<string>(StringComparer.Ordinal);
+			var processOutputAssignRegex = new Regex(@"\b(?:var|string)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=[^;]*\.(?:StandardError|StandardOutput)\b", RegexOptions.Compiled);
+			foreach (Match pm in processOutputAssignRegex.Matches(scrubbed))
+			{
+				processOutputVars.Add(pm.Groups[1].Value);
+			}
+			var processOutputPattern = processOutputVars.Count > 0
+				? @"(?:\.(?:StandardError|StandardOutput)\b|\b(?:" + string.Join("|", processOutputVars.OrderByDescending(v => v.Length).Select(Regex.Escape)) + @")\b)"
+				: @"\.(?:StandardError|StandardOutput)\b";
+			var processOutputSinkRegex = new Regex(s_rawExceptionSinkPrefixRegex + @"[^;]*" + processOutputPattern, RegexOptions.Compiled);
+			var normalizedStatements = scrubbed.Replace('\r', ' ');
+
 			var lines = scrubbed.Split('\n');
 			var violations = new List<string>();
+
+			foreach (Match om in processOutputSinkRegex.Matches(normalizedStatements))
+			{
+				int lineNum = 1 + normalizedStatements.Take(om.Index).Count(ch => ch == '\n');
+				violations.Add($"{fileName}:{lineNum}: raw child-process output passed to user-visible sink | {om.Value.Trim()}");
+			}
 
 			var inDisplayMethod = false;
 			var displayMethodDepth = 0;

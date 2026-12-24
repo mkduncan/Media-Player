@@ -102,6 +102,30 @@ namespace MediaPlayer
 			return removed;
 		}
 
+		public int RelinkPaths(IReadOnlyDictionary<string, string>? pathMap)
+		{
+			if (pathMap == null || pathMap.Count == 0 || _entries.Count == 0) return 0;
+			int updated = 0;
+			var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			var rebuilt = new List<string>(_entries.Count);
+			for (int i = 0; i < _entries.Count; i++)
+			{
+				var current = _entries[i];
+				if (pathMap.TryGetValue(current, out var replacement) && !string.IsNullOrWhiteSpace(replacement))
+				{
+					current = replacement.Trim();
+					updated++;
+				}
+				if (seen.Add(current))
+				{
+					rebuilt.Add(current);
+				}
+			}
+			_entries.Clear();
+			_entries.AddRange(rebuilt);
+			return updated;
+		}
+
 		public int Clear()
 		{
 			int previous = _entries.Count;

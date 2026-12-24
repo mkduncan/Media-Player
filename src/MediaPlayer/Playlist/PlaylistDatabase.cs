@@ -32,6 +32,9 @@ namespace MediaPlayer
 		/// <summary>Track preference rows recovered during the most recent quarantine rebuild (for tests).</summary>
 		internal int LastRecoveredTrackPreferencesCountForTests { get; private set; }
 
+		/// <summary>Playlist entry rows recovered during the most recent quarantine rebuild (for tests).</summary>
+		internal int LastRecoveredMediaFilesCountForTests { get; private set; }
+
 		public PlaylistDatabase(string dbPath)
 		{
 			_dbPath = dbPath;
@@ -51,10 +54,11 @@ namespace MediaPlayer
 				CloseConnection();
 				var (quarantinedDb, quarantinedWal) = QuarantineCorruptDatabaseFilesCore(_dbPath);
 				OpenAndInitializeSchema();
-				var (recoveredBookmarks, recoveredPositions, recoveredTrackPrefs) = RecoverAllFromQuarantinedCopy(quarantinedDb, quarantinedWal);
+				var (recoveredBookmarks, recoveredPositions, recoveredTrackPrefs, recoveredMediaFiles) = RecoverAllFromQuarantinedCopy(quarantinedDb, quarantinedWal);
 				LastRecoveryCountsForTests = (recoveredBookmarks, recoveredPositions);
 				LastRecoveredTrackPreferencesCountForTests = recoveredTrackPrefs;
-				StartupQuarantineNotice = BuildQuarantineNotice(_dbPath, recoveredBookmarks, recoveredPositions, recoveredTrackPrefs);
+				LastRecoveredMediaFilesCountForTests = recoveredMediaFiles;
+				StartupQuarantineNotice = BuildQuarantineNotice(_dbPath, recoveredBookmarks, recoveredPositions, recoveredTrackPrefs, recoveredMediaFiles);
 			}
 		}
 

@@ -1515,11 +1515,12 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			var configNames = Regex.Matches(yaml, @"--config-file\s+([^\s]+)")
 				.Select(m => m.Groups[1].Value)
 				.ToList();
-			Assert.Equal(9, configNames.Count);
+			Assert.Equal(10, configNames.Count);
 			Assert.Contains("stryker-db-core.json", configNames);
 			Assert.Contains("stryker-db-recovery.json", configNames);
 			Assert.Contains("stryker-db-bookmarks.json", configNames);
 			Assert.Contains("stryker-db-faces.json", configNames);
+			Assert.Contains("stryker-db-fallback.json", configNames);
 			Assert.False(File.Exists(Path.Combine(testsDir, "stryker-db.json")), "Old monolithic stryker-db.json should be removed.");
 
 			var dbFilesOnDisk = Directory.EnumerateFiles(playlistDir, "PlaylistDatabase*.cs")
@@ -1529,10 +1530,13 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 				.OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
 				.ToList();
 			Assert.Equal(
-				new[] { "PlaylistDatabase.Bookmarks.cs", "PlaylistDatabase.cs", "PlaylistDatabase.FaceSubjects.cs", "PlaylistDatabase.Recovery.cs" },
+				new[] { "PlaylistDatabase.Bookmarks.cs", "PlaylistDatabase.cs", "PlaylistDatabase.FaceSubjects.cs", "PlaylistDatabase.Recovery.cs", "PlaylistDatabase.Relink.cs" },
 				dbFilesOnDisk);
+			Assert.True(File.Exists(Path.Combine(playlistDir, "SqliteBtreeFallbackReader.cs")), "Missing SqliteBtreeFallbackReader.cs.");
 
-			var dbCoverageCounts = dbFilesOnDisk.ToDictionary(n => n, _ => 0, StringComparer.OrdinalIgnoreCase);
+			var dbCoverageCounts = dbFilesOnDisk
+				.Append("SqliteBtreeFallbackReader.cs")
+				.ToDictionary(n => n, _ => 0, StringComparer.OrdinalIgnoreCase);
 			foreach (var configName in configNames)
 			{
 				var cfgPath = Path.Combine(testsDir, configName);
@@ -1657,6 +1661,546 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 				Assert.True(proc.WaitForExit(30_000));
 				Assert.True(proc.ExitCode == 0, $"Format-MutationReleaseSummary failed: {stderr}");
 				Assert.Contains("5 files): 70.00% killed (7/10, 1 timeouts; 80.00% detected, 8/10; `PlaylistDatabase*.cs` 62.50% killed (5/8, 1 timeouts; 75.00% detected, 6/8)) (https://example.invalid/mut/10)", stdout, StringComparison.Ordinal);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void TestDocsParityScript_PassesOnRepository()
+		{
+			var repoRoot = FindRepoRoot();
+			var scriptPath = Path.Combine(repoRoot, "tools", "Test-DocsParity.ps1");
+			var psi = new ProcessStartInfo("pwsh")
+			{
+				UseShellExecute = false,
+				RedirectStandardOutput = true,
+				RedirectStandardError = true,
+				CreateNoWindow = true
+			};
+			psi.ArgumentList.Add("-NonInteractive");
+			psi.ArgumentList.Add("-NoProfile");
+			psi.ArgumentList.Add("-File");
+			psi.ArgumentList.Add(scriptPath);
+			psi.ArgumentList.Add("-RepoRoot");
+			psi.ArgumentList.Add(repoRoot);
+			using var proc = Process.Start(psi)!;
+			var stdout = proc.StandardOutput.ReadToEnd();
+			var stderr = proc.StandardError.ReadToEnd();
+			Assert.True(proc.WaitForExit(30_000), "Test-DocsParity.ps1 timed out.");
+			Assert.True(proc.ExitCode == 0 && stdout.Contains("DOCS_PARITY_OK=True", StringComparison.Ordinal),
+				$"Test-DocsParity.ps1 failed ({proc.ExitCode}): {stdout} {stderr}");
+		}
+
+		[Fact]
+		public void FindSameTreeRunScript_AcceptsMatchingFullRunAndRejectsSkippedWrongTreeOrFailed()
+		{
+			var repoRoot = FindRepoRoot();
+			var scriptPath = Path.Combine(repoRoot, "tools", "Find-SameTreeRun.ps1");
+			var tempDir = Path.Combine(Path.GetTempPath(), $"SameTree_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				const string treeA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+				const string treeB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+				const string shaFull = "1111111111111111111111111111111111111111";
+				const string shaDraft = "2222222222222222222222222222222222222222";
+				const string shaOther = "3333333333333333333333333333333333333333";
+				const string shaFail = "4444444444444444444444444444444444444444";
+
+				var runsPath = Path.Combine(tempDir, "runs.json");
+				var treesPath = Path.Combine(tempDir, "trees.json");
+				var jobsPath = Path.Combine(tempDir, "jobs.json");
+
+				File.WriteAllText(runsPath, $$"""
+				[
+				  { "id": 1004, "path": ".github/workflows/ci.yml", "status": "completed", "conclusion": "success", "head_sha": "{{shaDraft}}", "html_url": "https://example.invalid/runs/1004" },
+				  { "id": 1003, "path": ".github/workflows/ci.yml", "status": "completed", "conclusion": "success", "head_sha": "{{shaFail}}", "html_url": "https://example.invalid/runs/1003" },
+				  { "id": 1002, "path": ".github/workflows/ci.yml", "status": "completed", "conclusion": "success", "head_sha": "{{shaOther}}", "html_url": "https://example.invalid/runs/1002" },
+				  { "id": 1001, "path": ".github/workflows/ci.yml", "status": "completed", "conclusion": "success", "head_sha": "{{shaFull}}", "html_url": "https://example.invalid/runs/1001" }
+				]
+				""");
+				File.WriteAllText(treesPath, $$"""
+				{
+				  "{{shaFull}}": "{{treeA}}",
+				  "{{shaDraft}}": "{{treeA}}",
+				  "{{shaOther}}": "{{treeB}}",
+				  "{{shaFail}}": "{{treeA}}"
+				}
+				""");
+				File.WriteAllText(jobsPath, """
+				{
+				  "1004": [
+				    { "name": "Build and test", "status": "completed", "conclusion": "success" },
+				    { "name": "Face accuracy floor check", "status": "completed", "conclusion": "skipped" },
+				    { "name": "Publish and smoke-test win-x64", "status": "completed", "conclusion": "skipped" }
+				  ],
+				  "1003": [
+				    { "name": "Build and test", "status": "completed", "conclusion": "success" },
+				    { "name": "Face accuracy floor check", "status": "completed", "conclusion": "failure" },
+				    { "name": "Publish and smoke-test win-x64", "status": "completed", "conclusion": "success" }
+				  ],
+				  "1002": [
+				    { "name": "Build and test", "status": "completed", "conclusion": "success" },
+				    { "name": "Face accuracy floor check", "status": "completed", "conclusion": "success" },
+				    { "name": "Publish and smoke-test win-x64", "status": "completed", "conclusion": "success" }
+				  ],
+				  "1001": [
+				    { "name": "Build and test", "status": "completed", "conclusion": "success" },
+				    { "name": "Face accuracy floor check", "status": "completed", "conclusion": "success" },
+				    { "name": "Publish and smoke-test win-x64", "status": "completed", "conclusion": "success" }
+				  ]
+				}
+				""");
+
+				(int Exit, string StdOut, string StdErr) Invoke(string tree)
+				{
+					var psi = new ProcessStartInfo("pwsh")
+					{
+						UseShellExecute = false,
+						RedirectStandardOutput = true,
+						RedirectStandardError = true,
+						CreateNoWindow = true
+					};
+					psi.Environment["NO_COLOR"] = "1";
+					psi.ArgumentList.Add("-NonInteractive");
+					psi.ArgumentList.Add("-NoProfile");
+					psi.ArgumentList.Add("-File");
+					psi.ArgumentList.Add(scriptPath);
+					psi.ArgumentList.Add("-WorkflowPath");
+					psi.ArgumentList.Add(".github/workflows/ci.yml");
+					psi.ArgumentList.Add("-TreeSha");
+					psi.ArgumentList.Add(tree);
+					psi.ArgumentList.Add("-RequiredJobs");
+					psi.ArgumentList.Add("Build and test");
+					psi.ArgumentList.Add("-RunsJsonPath");
+					psi.ArgumentList.Add(runsPath);
+					psi.ArgumentList.Add("-CommitTreesJsonPath");
+					psi.ArgumentList.Add(treesPath);
+					psi.ArgumentList.Add("-JobsJsonMapPath");
+					psi.ArgumentList.Add(jobsPath);
+					// Also test passing all three jobs through a pwsh wrapper command.
+					var wrapperPsi = new ProcessStartInfo("pwsh")
+					{
+						UseShellExecute = false,
+						RedirectStandardOutput = true,
+						RedirectStandardError = true,
+						CreateNoWindow = true
+					};
+					psi.Environment["NO_COLOR"] = "1";
+					wrapperPsi.ArgumentList.Add("-NonInteractive");
+					wrapperPsi.ArgumentList.Add("-NoProfile");
+					wrapperPsi.ArgumentList.Add("-Command");
+					wrapperPsi.ArgumentList.Add(
+						$"& '{scriptPath.Replace("'", "''")}' -WorkflowPath '.github/workflows/ci.yml' -TreeSha '{tree}' " +
+						"-RequiredJobs @('Build and test','Face accuracy floor check','Publish and smoke-test win-x64') " +
+						$"-RunsJsonPath '{runsPath.Replace("'", "''")}' -CommitTreesJsonPath '{treesPath.Replace("'", "''")}' -JobsJsonMapPath '{jobsPath.Replace("'", "''")}'");
+					using var p = Process.Start(wrapperPsi)!;
+					var o = p.StandardOutput.ReadToEnd();
+					var e = p.StandardError.ReadToEnd();
+					Assert.True(p.WaitForExit(30_000));
+					return (p.ExitCode, o, e);
+				}
+
+				var match = Invoke(treeA);
+				Assert.True(match.Exit == 0, match.StdErr);
+				Assert.Contains("SAME_TREE_RUN_FOUND=True", match.StdOut, StringComparison.Ordinal);
+				Assert.Contains("SAME_TREE_RUN_ID=1001", match.StdOut, StringComparison.Ordinal);
+
+				var miss = Invoke("cccccccccccccccccccccccccccccccccccccccc");
+				Assert.True(miss.Exit == 0, miss.StdErr);
+				Assert.Contains("SAME_TREE_RUN_FOUND=False", miss.StdOut, StringComparison.Ordinal);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void FindSameTreeRunWorkflows_InvokeInProcessAndPreserveCommaContainingJobNames()
+		{
+			var repoRoot = FindRepoRoot();
+			var workflowsDir = Path.Combine(repoRoot, ".github", "workflows");
+			var badFileInvocation = new Regex(@"pwsh\b.*-File\b.*Find-SameTreeRun\.ps1", RegexOptions.IgnoreCase);
+			foreach (var wfPath in Directory.EnumerateFiles(workflowsDir, "*.*")
+				.Where(p => p.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase)))
+			{
+				var lines = File.ReadAllLines(wfPath);
+				for (int i = 0; i < lines.Length; i++)
+				{
+					Assert.False(
+						badFileInvocation.IsMatch(lines[i]),
+						$"{Path.GetFileName(wfPath)}:{i + 1} must invoke Find-SameTreeRun.ps1 in-process (& ./tools/Find-SameTreeRun.ps1), not through pwsh -File: {lines[i]}");
+				}
+			}
+
+			var scriptPath = Path.Combine(repoRoot, "tools", "Find-SameTreeRun.ps1");
+			var tempDir = Path.Combine(Path.GetTempPath(), $"SameTreeArray_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				const string treeMatch = "dddddddddddddddddddddddddddddddddddddddd";
+				const string treeMissingCommaJob = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+				const string shaMatch = "5555555555555555555555555555555555555555";
+				const string shaMissing = "6666666666666666666666666666666666666666";
+
+				var runsPath = Path.Combine(tempDir, "runs.json");
+				var treesPath = Path.Combine(tempDir, "trees.json");
+				var jobsPath = Path.Combine(tempDir, "jobs.json");
+
+				File.WriteAllText(runsPath, $$"""
+				[
+				  { "id": 2002, "path": ".github/workflows/mutation.yml", "status": "completed", "conclusion": "success", "head_sha": "{{shaMissing}}", "html_url": "https://example.invalid/runs/2002" },
+				  { "id": 2001, "path": ".github/workflows/mutation.yml", "status": "completed", "conclusion": "success", "head_sha": "{{shaMatch}}", "html_url": "https://example.invalid/runs/2001" }
+				]
+				""");
+				File.WriteAllText(treesPath, $$"""
+				{
+				  "{{shaMatch}}": "{{treeMatch}}",
+				  "{{shaMissing}}": "{{treeMissingCommaJob}}"
+				}
+				""");
+				File.WriteAllText(jobsPath, """
+				{
+				  "2001": [
+				    { "name": "Build and test", "status": "completed", "conclusion": "success" },
+				    { "name": "Mutation (settings, paths & sort/column model)", "status": "completed", "conclusion": "success" },
+				    { "name": "Publish and smoke-test win-x64", "status": "completed", "conclusion": "success" }
+				  ],
+				  "2002": [
+				    { "name": "Build and test", "status": "completed", "conclusion": "success" },
+				    { "name": "Mutation (settings, paths & sort/column model)", "status": "completed", "conclusion": "skipped" },
+				    { "name": "Publish and smoke-test win-x64", "status": "completed", "conclusion": "success" }
+				  ]
+				}
+				""");
+
+				(int Exit, string StdOut, string StdErr) InvokeInProcess(string tree)
+				{
+					var psi = new ProcessStartInfo("pwsh")
+					{
+						UseShellExecute = false,
+						RedirectStandardOutput = true,
+						RedirectStandardError = true,
+						CreateNoWindow = true
+					};
+					psi.Environment["NO_COLOR"] = "1";
+					psi.ArgumentList.Add("-NonInteractive");
+					psi.ArgumentList.Add("-NoProfile");
+					psi.ArgumentList.Add("-Command");
+					psi.ArgumentList.Add(
+						$"& '{scriptPath.Replace("'", "''")}' -WorkflowPath '.github/workflows/mutation.yml' -TreeSha '{tree}' " +
+						"-RequiredJobs @('Build and test', 'Mutation (settings, paths & sort/column model)', 'Publish and smoke-test win-x64') " +
+						$"-RunsJsonPath '{runsPath.Replace("'", "''")}' -CommitTreesJsonPath '{treesPath.Replace("'", "''")}' -JobsJsonMapPath '{jobsPath.Replace("'", "''")}'; " +
+						"exit $LASTEXITCODE");
+					using var p = Process.Start(psi)!;
+					var o = p.StandardOutput.ReadToEnd();
+					var e = p.StandardError.ReadToEnd();
+					Assert.True(p.WaitForExit(30_000));
+					return (p.ExitCode, o, e);
+				}
+
+				var found = InvokeInProcess(treeMatch);
+				Assert.True(found.Exit == 0, found.StdErr);
+				Assert.Contains("SAME_TREE_RUN_FOUND=True", found.StdOut, StringComparison.Ordinal);
+				Assert.Contains("SAME_TREE_RUN_ID=2001", found.StdOut, StringComparison.Ordinal);
+
+				var rejected = InvokeInProcess(treeMissingCommaJob);
+				Assert.True(rejected.Exit == 0, rejected.StdErr);
+				Assert.Contains("SAME_TREE_RUN_FOUND=False", rejected.StdOut, StringComparison.Ordinal);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void TestReleasePushGate_AcceptsSameTreeFullRunAndRejectsSkippedOnly()
+		{
+			var repoRoot = FindRepoRoot();
+			var gateScript = Path.Combine(repoRoot, "tools", "Test-ReleasePushGate.ps1");
+			var tempDir = Path.Combine(Path.GetTempPath(), $"PushGate_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				const string tree = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+				const string shaMain = "5555555555555555555555555555555555555555";
+				const string shaPr = "6666666666666666666666666666666666666666";
+
+				var runsPath = Path.Combine(tempDir, "runs.json");
+				var treesPath = Path.Combine(tempDir, "trees.json");
+				var jobsPassPath = Path.Combine(tempDir, "jobs_pass.json");
+				var jobsSkipPath = Path.Combine(tempDir, "jobs_skip.json");
+
+				File.WriteAllText(runsPath, $$"""
+				[
+				  { "id": 2001, "path": ".github/workflows/ci.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "{{shaMain}}", "html_url": "https://example.invalid/runs/2001" },
+				  { "id": 2002, "path": ".github/workflows/codeql.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "{{shaMain}}", "html_url": "https://example.invalid/runs/2002" },
+				  { "id": 1901, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "{{shaPr}}", "html_url": "https://example.invalid/runs/1901" },
+				  { "id": 1902, "path": ".github/workflows/codeql.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "{{shaPr}}", "html_url": "https://example.invalid/runs/1902" }
+				]
+				""");
+				File.WriteAllText(treesPath, $$"""
+				{
+				  "{{shaMain}}": "{{tree}}",
+				  "{{shaPr}}": "{{tree}}"
+				}
+				""");
+				File.WriteAllText(jobsPassPath, """
+				{
+				  "2001": [
+				    { "name": "Check tree and changes", "status": "completed", "conclusion": "success" },
+				    { "name": "Build and test", "status": "completed", "conclusion": "skipped" }
+				  ],
+				  "2002": [
+				    { "name": "Check tree and changes", "status": "completed", "conclusion": "success" },
+				    { "name": "Analyze (C#)", "status": "completed", "conclusion": "skipped" }
+				  ],
+				  "1901": [
+				    { "name": "Build and test", "status": "completed", "conclusion": "success" },
+				    { "name": "Face accuracy floor check", "status": "completed", "conclusion": "success" },
+				    { "name": "Publish and smoke-test win-x64", "status": "completed", "conclusion": "success" }
+				  ],
+				  "1902": [
+				    { "name": "Analyze (C#)", "status": "completed", "conclusion": "success" }
+				  ]
+				}
+				""");
+				File.WriteAllText(jobsSkipPath, """
+				{
+				  "2001": [
+				    { "name": "Check tree and changes", "status": "completed", "conclusion": "success" },
+				    { "name": "Build and test", "status": "completed", "conclusion": "skipped" }
+				  ],
+				  "2002": [
+				    { "name": "Check tree and changes", "status": "completed", "conclusion": "success" },
+				    { "name": "Analyze (C#)", "status": "completed", "conclusion": "skipped" }
+				  ],
+				  "1901": [
+				    { "name": "Build and test", "status": "completed", "conclusion": "success" },
+				    { "name": "Face accuracy floor check", "status": "completed", "conclusion": "skipped" },
+				    { "name": "Publish and smoke-test win-x64", "status": "completed", "conclusion": "skipped" }
+				  ],
+				  "1902": [
+				    { "name": "Analyze (C#)", "status": "completed", "conclusion": "skipped" }
+				  ]
+				}
+				""");
+
+				(int Exit, string StdOut, string StdErr) RunGate(string jobsFile)
+				{
+					var psi = new ProcessStartInfo("pwsh")
+					{
+						UseShellExecute = false,
+						RedirectStandardOutput = true,
+						RedirectStandardError = true,
+						CreateNoWindow = true
+					};
+					psi.Environment["NO_COLOR"] = "1";
+					psi.ArgumentList.Add("-NonInteractive");
+					psi.ArgumentList.Add("-NoProfile");
+					psi.ArgumentList.Add("-File");
+					psi.ArgumentList.Add(gateScript);
+					psi.ArgumentList.Add("-Repository");
+					psi.ArgumentList.Add("mkduncan/Media-Player");
+					psi.ArgumentList.Add("-CommitSha");
+					psi.ArgumentList.Add(shaMain);
+					psi.ArgumentList.Add("-WorkflowsDirectory");
+					psi.ArgumentList.Add(Path.Combine(repoRoot, ".github", "workflows"));
+					psi.ArgumentList.Add("-RunsJsonPath");
+					psi.ArgumentList.Add(runsPath);
+					psi.ArgumentList.Add("-CommitTreesJsonPath");
+					psi.ArgumentList.Add(treesPath);
+					psi.ArgumentList.Add("-JobsJsonMapPath");
+					psi.ArgumentList.Add(jobsFile);
+					using var p = Process.Start(psi)!;
+					var o = p.StandardOutput.ReadToEnd();
+					var e = p.StandardError.ReadToEnd();
+					Assert.True(p.WaitForExit(30_000));
+					return (p.ExitCode, o, e);
+				}
+
+				var ok = RunGate(jobsPassPath);
+				Assert.True(ok.Exit == 0, $"{ok.StdOut} {ok.StdErr}");
+				Assert.Contains("MAIN_CI_RUN_ID=1901", ok.StdOut, StringComparison.Ordinal);
+				Assert.Contains("RELEASE_PUSH_GATE_PASSED=True", ok.StdOut, StringComparison.Ordinal);
+
+				var bad = RunGate(jobsSkipPath);
+				Assert.True(bad.Exit != 0, "Expected push gate to fail when only skipped runs exist on the tree.");
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void Workflows_EnforceCiBudgetAndTimeoutLimits()
+		{
+			var repoRoot = FindRepoRoot();
+			var wfDir = Path.Combine(repoRoot, ".github", "workflows");
+			foreach (var file in Directory.EnumerateFiles(wfDir, "*.yml"))
+			{
+				var text = File.ReadAllText(file);
+				var matches = Regex.Matches(text, @"(?m)^\s*timeout-minutes:\s*(\d+)\s*$");
+				Assert.True(matches.Count > 0, $"{Path.GetFileName(file)} is missing timeout-minutes.");
+				foreach (Match m in matches)
+				{
+					int mins = int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+					Assert.InRange(mins, 1, 60);
+				}
+			}
+
+			var ciYaml = File.ReadAllText(Path.Combine(wfDir, "ci.yml"));
+			Assert.Contains("types: [opened, synchronize, reopened, ready_for_review]", ciYaml, StringComparison.Ordinal);
+			Assert.Contains("name: Build and test", ciYaml, StringComparison.Ordinal);
+			Assert.Contains("name: Face accuracy floor check", ciYaml, StringComparison.Ordinal);
+			Assert.Contains("name: Publish and smoke-test win-x64", ciYaml, StringComparison.Ordinal);
+			Assert.True(Regex.Matches(ciYaml, @"!github\.event\.pull_request\.draft").Count >= 2);
+
+			var codeqlYaml = File.ReadAllText(Path.Combine(wfDir, "codeql.yml"));
+			Assert.Contains("types: [opened, synchronize, reopened, ready_for_review]", codeqlYaml, StringComparison.Ordinal);
+			Assert.Contains("name: Analyze (C#)", codeqlYaml, StringComparison.Ordinal);
+			Assert.Contains("!github.event.pull_request.draft", codeqlYaml, StringComparison.Ordinal);
+		}
+
+		[Fact]
+		public void ReleaseMutationGate_RejectsPartialMutationRunsAndEnforcesMinReports()
+		{
+			var repoRoot = FindRepoRoot();
+			var findScript = Path.Combine(repoRoot, "tools", "Find-SameTreeRun.ps1");
+			var summaryScript = Path.Combine(repoRoot, "tools", "Format-MutationReleaseSummary.ps1");
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_mutgate_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				const string sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+				const string tree = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+				string[] requiredJobs =
+				{
+					"Mutation (filter parser & CSV)",
+					"Mutation (default columns & sorting)",
+					"Mutation (extended columns)",
+					"Mutation (playlist readers & writers)",
+					"Mutation (settings, paths & sort/column model)",
+					"Mutation (database core & media)",
+					"Mutation (database quarantine & recovery)",
+					"Mutation (database bookmarks & positions)",
+					"Mutation (database face subjects)",
+					"Mutation (database B-tree fallback reader)"
+				};
+
+				var runsPath = Path.Combine(tempDir, "runs.json");
+				File.WriteAllText(runsPath, $$"""
+					{"workflow_runs":[{"id":2001,"path":".github/workflows/mutation.yml","status":"completed","conclusion":"success","head_sha":"{{sha}}","html_url":"https://github.com/mkduncan/Media-Player/actions/runs/2001"}]}
+					""");
+				var treesPath = Path.Combine(tempDir, "trees.json");
+				File.WriteAllText(treesPath, "{\"" + sha + "\":\"" + tree + "\"}");
+
+				string MakeJobsJson(bool allSuccess)
+				{
+					var entries = new System.Collections.Generic.List<string>();
+					foreach (var name in requiredJobs)
+					{
+						var conc = allSuccess || name == "Mutation (database B-tree fallback reader)" ? "success" : "skipped";
+						entries.Add("{\"name\":\"" + name + "\",\"status\":\"completed\",\"conclusion\":\"" + conc + "\"}");
+					}
+					return "{\"2001\":[" + string.Join(",", entries) + "]}";
+				}
+
+				var jobsPartial = Path.Combine(tempDir, "jobs_partial.json");
+				var jobsFull = Path.Combine(tempDir, "jobs_full.json");
+				File.WriteAllText(jobsPartial, MakeJobsJson(false));
+				File.WriteAllText(jobsFull, MakeJobsJson(true));
+
+				string EscapePs(string s) => s.Replace("'", "''");
+				(int Exit, string StdOut, string StdErr) RunFind(string jobsPath)
+				{
+					var reqLiteral = string.Join(",", System.Linq.Enumerable.Select(requiredJobs, j => "'" + EscapePs(j) + "'"));
+					var cmd = $"& '{EscapePs(findScript)}' -WorkflowPath '.github/workflows/mutation.yml' -TreeSha '{tree}' -RequiredJobs @({reqLiteral}) -RunsJsonPath '{EscapePs(runsPath)}' -CommitTreesJsonPath '{EscapePs(treesPath)}' -JobsJsonMapPath '{EscapePs(jobsPath)}'";
+					var psi = new ProcessStartInfo("pwsh")
+					{
+						UseShellExecute = false,
+						RedirectStandardOutput = true,
+						RedirectStandardError = true,
+						CreateNoWindow = true
+					};
+					psi.Environment["NO_COLOR"] = "1";
+					psi.ArgumentList.Add("-NonInteractive");
+					psi.ArgumentList.Add("-NoProfile");
+					psi.ArgumentList.Add("-Command");
+					psi.ArgumentList.Add(cmd);
+					using var p = Process.Start(psi)!;
+					var o = p.StandardOutput.ReadToEnd();
+					var e = p.StandardError.ReadToEnd();
+					Assert.True(p.WaitForExit(30_000));
+					return (p.ExitCode, o, e);
+				}
+
+				var partial = RunFind(jobsPartial);
+				Assert.True(partial.Exit == 0, $"{partial.StdOut} {partial.StdErr}");
+				Assert.Contains("SAME_TREE_RUN_FOUND=False", partial.StdOut, StringComparison.Ordinal);
+
+				var full = RunFind(jobsFull);
+				Assert.True(full.Exit == 0, $"{full.StdOut} {full.StdErr}");
+				Assert.Contains("SAME_TREE_RUN_FOUND=True", full.StdOut, StringComparison.Ordinal);
+
+				// Format-MutationReleaseSummary.ps1 -MinReports 10 must reject 1 report, default succeeds.
+				var repDir = Path.Combine(tempDir, "mut-art", "stryker-database-fallback-report");
+				Directory.CreateDirectory(repDir);
+				File.WriteAllText(Path.Combine(repDir, "mutation-report.json"), """
+					{"files":{"SqliteBtreeFallbackReader.cs":{"mutants":[{"status":"Killed"},{"status":"Survived"}]}}}
+					""");
+				var artRoot = Path.Combine(tempDir, "mut-art");
+
+				(int Exit, string StdOut, string StdErr) RunSummary(int? minReports)
+				{
+					var psi = new ProcessStartInfo("pwsh")
+					{
+						UseShellExecute = false,
+						RedirectStandardOutput = true,
+						RedirectStandardError = true,
+						CreateNoWindow = true
+					};
+					psi.Environment["NO_COLOR"] = "1";
+					psi.ArgumentList.Add("-NonInteractive");
+					psi.ArgumentList.Add("-NoProfile");
+					psi.ArgumentList.Add("-File");
+					psi.ArgumentList.Add(summaryScript);
+					psi.ArgumentList.Add("-ArtifactsRoot");
+					psi.ArgumentList.Add(artRoot);
+					if (minReports.HasValue)
+					{
+						psi.ArgumentList.Add("-MinReports");
+						psi.ArgumentList.Add(minReports.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+					}
+					using var p = Process.Start(psi)!;
+					var o = p.StandardOutput.ReadToEnd();
+					var e = p.StandardError.ReadToEnd();
+					Assert.True(p.WaitForExit(30_000));
+					return (p.ExitCode, o, e);
+				}
+
+				var okSingle = RunSummary(null);
+				Assert.True(okSingle.Exit == 0, $"{okSingle.StdOut} {okSingle.StdErr}");
+				Assert.Contains("50.00% killed (1/2", okSingle.StdOut, StringComparison.Ordinal);
+
+				var badPartial = RunSummary(10);
+				Assert.True(badPartial.Exit != 0, "Expected -MinReports 10 to reject a single mutation report.");
+				var combinedBad = Regex.Replace(
+					Regex.Replace(badPartial.StdOut + badPartial.StdErr, @"\x1B\[[0-9;]*[A-Za-z]", string.Empty),
+					@"(?:\r?\n\s*\|\s*|\s+)",
+					" ");
+				Assert.Contains("partial mutation run rejected", combinedBad, StringComparison.OrdinalIgnoreCase);
+
+				// Verify release.yml enforces exact-commit 10-job validation and passes -MinReports 10.
+				var relYaml = File.ReadAllText(Path.Combine(repoRoot, ".github", "workflows", "release.yml"));
+				Assert.Contains("Skipping partial/incomplete mutation run", relYaml, StringComparison.Ordinal);
+				Assert.Contains("-MinReports 10", relYaml, StringComparison.Ordinal);
 			}
 			finally
 			{

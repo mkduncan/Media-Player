@@ -48,8 +48,11 @@ namespace MediaPlayer
 		public float PlaybackRate { get; set; } = 1.0f;
 		public bool PlayOnAdd { get; set; } = true;
 		public bool ResumePlayback { get; set; } = true;
+		public bool RememberTrackPreferences { get; set; } = true;
 		public bool ShowSeekBarBookmarkTicks { get; set; } = true;
 		public bool AutoLoadSidecarSubtitles { get; set; } = true;
+		public string PreferredAudioLanguage { get; set; } = string.Empty;
+		public string PreferredSubtitleLanguage { get; set; } = string.Empty;
 		public List<string> ExtraSubtitleFolders { get; set; } = new();
 		public string? SnapshotDirectory { get; set; }
 		public PictureAdjustments Picture { get; set; } = new();
@@ -149,6 +152,8 @@ namespace MediaPlayer
 			PlaylistColumnWidths = PlaylistColumnLayout.SanitizeColumnWidths(PlaylistColumnWidths);
 			PlaylistSortStack ??= new();
 			ExtraSubtitleFolders = SanitizeExtraSubtitleFolders(ExtraSubtitleFolders);
+			PreferredAudioLanguage = PreferredTrackLanguageHelper.SanitizeLanguageCode(PreferredAudioLanguage, allowOff: false);
+			PreferredSubtitleLanguage = PreferredTrackLanguageHelper.SanitizeLanguageCode(PreferredSubtitleLanguage, allowOff: true);
 			if (!string.IsNullOrWhiteSpace(SnapshotDirectory))
 			{
 				SnapshotDirectory = PathValidator.TryGetLocalFilePath(SnapshotDirectory, out var validSnapDir)
