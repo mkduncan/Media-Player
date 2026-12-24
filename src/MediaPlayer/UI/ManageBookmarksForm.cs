@@ -390,6 +390,7 @@ namespace MediaPlayer
 
 			_exportChaptersButton = new Button
 			{
+				Name = "ExportChaptersButton",
 				Text = UiStrings.Get("Bookmarks_ExportChaptersMnemonic"),
 				AutoSize = true,
 				AutoSizeMode = AutoSizeMode.GrowAndShrink,

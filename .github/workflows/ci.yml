@@ -5,9 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -21,46 +23,96 @@ env:
   FACE_MODELS_CACHE_KEY: face-models-v3-8f2383e4-0ba9fbfa-5838f7fe-4c06341c-4fde69b1-9c8c47d4
 
 jobs:
-  build-test:
-    name: Build and test
-    runs-on: windows-latest
-    timeout-minutes: 25
+  gate:
+    name: Check tree and changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
-      touches_src_or_tools: ${{ steps.changed_files.outputs.touches_src_or_tools }}
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+      touches_src_or_tools: ${{ steps.classify.outputs.touches_src_or_tools }}
+      same_tree_run_id: ${{ steps.classify.outputs.same_tree_run_id }}
+      same_tree_run_url: ${{ steps.classify.outputs.same_tree_run_url }}
+      skip_code_jobs: ${{ steps.classify.outputs.skip_code_jobs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
-      - name: Detect code, build, tool, or workflow changes (PR)
-        id: changed_files
+      - name: Check documentation parity and workflow timeouts
+        shell: pwsh
+        run: pwsh -NonInteractive -NoProfile -File tools/Test-DocsParity.ps1
+
+      - name: Classify changes and check same-tree full run
+        id: classify
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ('${{ github.event_name }}' -ne 'pull_request') {
-            "touches_src_or_tools=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-            Write-Host "Non-PR event (${{ github.event_name }}); publish and UIA job enabled."
+          if ('${{ github.event_name }}' -eq 'pull_request') {
+            $baseRef = 'HEAD^1'
+            git rev-parse --verify -q HEAD^1 | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+              $baseSha = '${{ github.event.pull_request.base.sha }}'
+              git fetch --no-tags --depth=1 origin $baseSha
+              if ($LASTEXITCODE -ne 0) { throw "Failed to fetch base commit $baseSha." }
+              $baseRef = $baseSha
+            }
+            $changed = @(git diff --name-only $baseRef HEAD | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            if ($LASTEXITCODE -ne 0) { throw "git diff --name-only $baseRef HEAD failed with $LASTEXITCODE." }
+            Write-Host "Changed files ($($changed.Count)): $($changed -join ', ')"
+            $nonDocs = @($changed | Where-Object { $_ -notmatch '^(docs/.*|.*\.md)$' })
+            $docsOnly = ($changed.Count -gt 0 -and $nonDocs.Count -eq 0)
+            $matched = @($changed | Where-Object { $_ -match '^(src|tools|\.github/workflows)/|^(Directory\.Build\.props|Directory\.Packages\.props|global\.json)$|\.(csproj|sln|props|targets)$' })
+            $touches = ($matched.Count -gt 0)
+            "docs_only=$($docsOnly.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            "touches_src_or_tools=$($touches.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            "skip_code_jobs=$($docsOnly.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            "same_tree_run_id=" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            "same_tree_run_url=" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
             exit 0
           }
-          $baseRef = 'HEAD^1'
-          git rev-parse --verify -q HEAD^1 | Out-Null
-          if ($LASTEXITCODE -ne 0) {
-            $baseSha = '${{ github.event.pull_request.base.sha }}'
-            git fetch --no-tags --depth=1 origin $baseSha
-            if ($LASTEXITCODE -ne 0) { throw "Failed to fetch base commit $baseSha." }
-            $baseRef = $baseSha
-          }
-          $changed = @(git diff --name-only $baseRef HEAD)
-          if ($LASTEXITCODE -ne 0) { throw "git diff --name-only $baseRef HEAD failed with $LASTEXITCODE." }
-          $matched = @($changed | Where-Object { $_ -match '^(src|tools|\.github/workflows)/|^(Directory\.Build\.props|Directory\.Packages\.props|global\.json)$|\.(csproj|sln|props|targets)$' })
-          Write-Host "Changed files ($($changed.Count)): $($changed -join ', ')"
-          if ($matched.Count -gt 0) {
-            Write-Host "Matched code/build/tool/workflow paths ($($matched.Count)): $($matched -join ', ')"
+          if ('${{ github.event_name }}' -eq 'push') {
+            $treeSha = (git rev-parse 'HEAD^{tree}').Trim()
+            if ($LASTEXITCODE -ne 0 -or $treeSha -notmatch '^[0-9a-fA-F]{40}$') {
+              throw "Failed to resolve HEAD^{tree}."
+            }
+            $out = & pwsh -NonInteractive -NoProfile -File tools/Find-SameTreeRun.ps1 `
+              -Repository '${{ github.repository }}' `
+              -WorkflowPath '.github/workflows/ci.yml' `
+              -TreeSha $treeSha `
+              -RequiredJobs @('Build and test', 'Face accuracy floor check', 'Publish and smoke-test win-x64') `
+              -ExcludeRunId '${{ github.run_id }}'
+            if ($LASTEXITCODE -ne 0) { throw "Find-SameTreeRun.ps1 failed with exit $LASTEXITCODE." }
+            $out | ForEach-Object { Write-Host $_ }
+            $found = [bool]($out | Where-Object { $_ -eq 'SAME_TREE_RUN_FOUND=True' })
+            $runId = [string]($out | Where-Object { $_ -like 'SAME_TREE_RUN_ID=*' } | Select-Object -Last 1)
+            $runUrl = [string]($out | Where-Object { $_ -like 'SAME_TREE_RUN_URL=*' } | Select-Object -Last 1)
+            $runId = if ($runId) { $runId.Substring('SAME_TREE_RUN_ID='.Length).Trim() } else { '' }
+            $runUrl = if ($runUrl) { $runUrl.Substring('SAME_TREE_RUN_URL='.Length).Trim() } else { '' }
+            "docs_only=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
             "touches_src_or_tools=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          } else {
-            Write-Host "No code, build, tool, or workflow files changed; publish and UIA job will be skipped."
-            "touches_src_or_tools=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            "skip_code_jobs=$($found.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            "same_tree_run_id=$runId" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            "same_tree_run_url=$runUrl" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
           }
+          "docs_only=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "touches_src_or_tools=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "skip_code_jobs=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "same_tree_run_id=" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "same_tree_run_url=" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+  build-test:
+    name: Build and test
+    needs: gate
+    if: needs.gate.outputs.skip_code_jobs != 'true'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -143,7 +195,8 @@ jobs:
 
   face-eval-floor:
     name: Face accuracy floor check
-    needs: build-test
+    needs: [gate, build-test]
+    if: needs.gate.outputs.skip_code_jobs != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -197,8 +250,8 @@ jobs:
 
   publish:
     name: Publish and smoke-test win-x64
-    needs: [build-test, face-eval-floor]
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.build-test.outputs.touches_src_or_tools == 'true')
+    needs: [gate, build-test, face-eval-floor]
+    if: needs.gate.outputs.skip_code_jobs != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.gate.outputs.touches_src_or_tools == 'true')
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
