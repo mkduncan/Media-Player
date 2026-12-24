@@ -759,7 +759,11 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-24 | `276e912` | CodeQL (PR #132 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51570582282 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
 | 2026-12-24 | `276e912` | CI (PR #132 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51574167368 | 4/4 | `796/796`, `82.60%`L/`70.69%`B, `TRACK_PREFS_RECOVERY_UIA_OK=True`, `ALL_UIA_CHECKS_PASSED=True` |
 | 2026-12-24 | `276e912` | CodeQL (PR #132 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51574167032 | 2/2 | `0` open alerts |
-| 2026-12-24 | `276e912` | Mutation (PR #132 manual) | https://github.com/mkduncan/Media-Player/actions/runs/51570572953 | 8/10 running | `database-fallback`: `329/379` killed (`86.81%`, `>= 85%`) |
+| 2026-12-24 | `276e912` | Mutation (PR #132 manual) | https://github.com/mkduncan/Media-Player/actions/runs/51570572953 | 10/10 | `database-fallback`: `329/379` killed (`86.81%`, `>= 85%`) |
+| 2026-12-24 | `e65caeb` | CI (`main`, PR #132 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51579201174 | 1/1 (reused) | Same-tree reuse pointing to PR #132 CI `51574167368` |
+| 2026-12-24 | `e65caeb` | CodeQL (`main`, PR #132 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51579201219 | 1/1 (reused) | Same-tree reuse pointing to PR #132 CodeQL `51574167032` |
+| 2026-12-24 | `877318d` | CI (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51579651850 | 2/2 | Draft quick checks passed; superseded by Codex P2 fix |
+| 2026-12-24 | `877318d` | CodeQL (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51579651917 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 

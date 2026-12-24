@@ -530,7 +530,10 @@ namespace MediaPlayer
 				{
 					var mfCols = GetExistingColumns(conn, "MediaFiles");
 					anySchemaReadable |= mfCols.Count > 0;
-					if (mfCols.Contains("FilePath"))
+					bool hasInPlaylist = mfCols.Contains("InPlaylist");
+					// Match OpenAndInitializeSchema (D-4): pre-v3 databases lacked InPlaylist and never pruned
+					// MediaFiles on Remove/Clear, so missing membership on user_version < 3 must stay inactive.
+					if (mfCols.Contains("FilePath") && (hasInPlaylist || GetSchemaVersion(conn) >= 3))
 					{
 						var mfMap = new Dictionary<string, RecoveredMediaFileRow>(StringComparer.OrdinalIgnoreCase);
 						string fnExpr = mfCols.Contains("Filename") ? "Filename" : "''";
@@ -540,7 +543,7 @@ namespace MediaPlayer
 						string hashExpr = mfCols.Contains("FaceScanHash") ? "FaceScanHash" : "''";
 						string subjExpr = mfCols.Contains("FaceSubjectsSummary") ? "FaceSubjectsSummary" : "''";
 						string metaExpr = mfCols.Contains("Metadata") ? "Metadata" : "''";
-						string inPlExpr = mfCols.Contains("InPlaylist") ? "InPlaylist" : "1";
+						string inPlExpr = hasInPlaylist ? "InPlaylist" : "1";
 						string selectSql =
 							$"SELECT rowid, FilePath, {fnExpr}, {dirExpr}, {durExpr}, {lpExpr}, {hashExpr}, {subjExpr}, {metaExpr}, {inPlExpr} FROM MediaFiles";
 
@@ -658,6 +661,12 @@ namespace MediaPlayer
 			}
 
 			return columns;
+		}
+
+		private static int GetSchemaVersion(SqliteConnection conn)
+		{
+			using var cmd = new SqliteCommand("PRAGMA user_version;", conn);
+			return Convert.ToInt32(cmd.ExecuteScalar());
 		}
 
 		private static bool ReadBookmarkScan(SqliteConnection conn, string sql, Dictionary<long, RecoveredBookmarkRow> target)

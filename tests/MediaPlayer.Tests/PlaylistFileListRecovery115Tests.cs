@@ -645,6 +645,7 @@ namespace MediaPlayer.Tests
 				{
 					conn.Open();
 					using var cmd = new SqliteCommand(@"
+						PRAGMA user_version = 3;
 						CREATE TABLE MediaFiles (FilePath TEXT);
 						INSERT INTO MediaFiles VALUES ('C:\m\second.mp4');
 						INSERT INTO MediaFiles VALUES ('C:\m\first.mp4');
@@ -902,6 +903,166 @@ namespace MediaPlayer.Tests
 					SafeDeleteDir(dir);
 				}
 			});
+		}
+
+		[Fact]
+		public async Task PreV3DatabaseWithoutInPlaylist_WithDamagedHeader_DoesNotAutoRestoreLegacyHistory()
+		{
+			var dir = CreateTempDir("prev3_policy");
+			try
+			{
+				// 1. Exact v1.2 schema (user_version=0, no InPlaylist column) with damaged header:
+				// must NOT auto-restore unpruned legacy history rows.
+				var v12Db = Path.Combine(dir, "v12_damaged.db");
+				using (var conn = new SqliteConnection($"Data Source={v12Db};Pooling=False"))
+				{
+					conn.Open();
+					using var cmd = new SqliteCommand(@"
+						CREATE TABLE MediaFiles (
+							FilePath TEXT PRIMARY KEY,
+							Filename TEXT,
+							Directory TEXT,
+							DurationMs INTEGER,
+							LastPlayed TEXT,
+							FaceScanHash TEXT,
+							FaceSubjectsSummary TEXT,
+							Metadata TEXT
+						);
+						INSERT INTO MediaFiles VALUES ('C:\Videos\old_history_1.mp4', 'old_history_1.mp4', 'C:\Videos', 10000, '2026-12-06T00:00:00Z', 'h1', '1 subject', '{}');
+						INSERT INTO MediaFiles VALUES ('C:\Videos\old_history_2.mp4', 'old_history_2.mp4', 'C:\Videos', 20000, '2026-12-06T01:00:00Z', 'h2', '', '{}');",
+						conn);
+					cmd.ExecuteNonQuery();
+				}
+				CheckpointAndClose(v12Db);
+				CorruptHeaderMagic(v12Db, "CORRUPT_HEADER!!");
+
+				using (var db12 = new PlaylistDatabase(v12Db))
+				{
+					Assert.Equal(0, db12.LastRecoveredMediaFilesCountForTests);
+					Assert.Empty(await db12.GetAllFilesAsync());
+					Assert.NotNull(db12.StartupQuarantineNotice);
+					Assert.DoesNotContain("playlist entr", db12.StartupQuarantineNotice!, StringComparison.OrdinalIgnoreCase);
+				}
+
+				// 2. user_version=2 without InPlaylist, WITH Bookmarks and PlaybackPositions, and damaged header:
+				// MediaFiles must stay inactive while bookmarks and resume positions still recover.
+				var v2NoColDb = Path.Combine(dir, "v2_nocol_damaged.db");
+				using (var conn = new SqliteConnection($"Data Source={v2NoColDb};Pooling=False"))
+				{
+					conn.Open();
+					using var cmd = new SqliteCommand(@"
+						PRAGMA user_version = 2;
+						CREATE TABLE MediaFiles (
+							FilePath TEXT PRIMARY KEY,
+							Filename TEXT,
+							Directory TEXT,
+							DurationMs INTEGER,
+							LastPlayed TEXT,
+							FaceScanHash TEXT,
+							FaceSubjectsSummary TEXT,
+							Metadata TEXT
+						);
+						CREATE TABLE Bookmarks (
+							Id INTEGER PRIMARY KEY AUTOINCREMENT,
+							FilePath TEXT NOT NULL,
+							Name TEXT NOT NULL,
+							PositionMs INTEGER NOT NULL DEFAULT 0,
+							CreatedUtc TEXT NOT NULL
+						);
+						CREATE TABLE PlaybackPositions (
+							FilePath TEXT PRIMARY KEY,
+							PositionMs INTEGER NOT NULL DEFAULT 0,
+							DurationMs INTEGER NOT NULL DEFAULT 0,
+							UpdatedUtc TEXT NOT NULL
+						);
+						INSERT INTO MediaFiles VALUES ('C:\Videos\old_v2.mp4', 'old_v2.mp4', 'C:\Videos', 10000, '', '', '', '{}');
+						INSERT INTO Bookmarks (Id, FilePath, Name, PositionMs, CreatedUtc) VALUES (1, 'C:\Videos\old_v2.mp4', 'Keep Me', 2500, '2026-12-23T01:00:00.0000000Z');
+						INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc) VALUES ('C:\Videos\old_v2.mp4', 4500, 10000, '2026-12-23T01:05:00.0000000Z');",
+						conn);
+					cmd.ExecuteNonQuery();
+				}
+				CheckpointAndClose(v2NoColDb);
+				CorruptHeaderMagic(v2NoColDb, "CORRUPT_HEADER!!");
+
+				using (var db2 = new PlaylistDatabase(v2NoColDb))
+				{
+					Assert.Equal(0, db2.LastRecoveredMediaFilesCountForTests);
+					Assert.Equal((1, 1), db2.LastRecoveryCountsForTests);
+					Assert.Empty(await db2.GetAllFilesAsync());
+					Assert.NotNull(db2.StartupQuarantineNotice);
+					Assert.DoesNotContain("playlist entr", db2.StartupQuarantineNotice!, StringComparison.OrdinalIgnoreCase);
+				}
+
+				// 3. user_version=2 WITH explicit InPlaylist column: recover only active rows (kills || -> &&).
+				var v2WithColDb = Path.Combine(dir, "v2_withcol_damaged.db");
+				using (var conn = new SqliteConnection($"Data Source={v2WithColDb};Pooling=False"))
+				{
+					conn.Open();
+					using var cmd = new SqliteCommand(@"
+						PRAGMA user_version = 2;
+						CREATE TABLE MediaFiles (
+							FilePath TEXT PRIMARY KEY,
+							Filename TEXT,
+							Directory TEXT,
+							DurationMs INTEGER,
+							LastPlayed TEXT,
+							FaceScanHash TEXT,
+							FaceSubjectsSummary TEXT,
+							Metadata TEXT,
+							InPlaylist INTEGER NOT NULL DEFAULT 1
+						);
+						INSERT INTO MediaFiles VALUES ('C:\Videos\active_v2.mp4', 'active_v2.mp4', 'C:\Videos', 10000, '', '', '', '{}', 1);
+						INSERT INTO MediaFiles VALUES ('C:\Videos\inactive_v2.mp4', 'inactive_v2.mp4', 'C:\Videos', 10000, '', '', '', '{}', 0);",
+						conn);
+					cmd.ExecuteNonQuery();
+				}
+				CheckpointAndClose(v2WithColDb);
+				CorruptHeaderMagic(v2WithColDb, "CORRUPT_HEADER!!");
+
+				using (var db2Col = new PlaylistDatabase(v2WithColDb))
+				{
+					Assert.Equal(1, db2Col.LastRecoveredMediaFilesCountForTests);
+					var files = await db2Col.GetAllFilesAsync();
+					Assert.Single(files);
+					Assert.Equal(@"C:\Videos\active_v2.mp4", files[0].FilePath);
+				}
+
+				// 4. user_version=3 WITHOUT InPlaylist column: recovers rows (>= 3 boundary kills > 3).
+				var v3NoColDb = Path.Combine(dir, "v3_nocol_damaged.db");
+				using (var conn = new SqliteConnection($"Data Source={v3NoColDb};Pooling=False"))
+				{
+					conn.Open();
+					using var cmd = new SqliteCommand(@"
+						PRAGMA user_version = 3;
+						CREATE TABLE MediaFiles (
+							FilePath TEXT PRIMARY KEY,
+							Filename TEXT,
+							Directory TEXT,
+							DurationMs INTEGER,
+							LastPlayed TEXT,
+							FaceScanHash TEXT,
+							FaceSubjectsSummary TEXT,
+							Metadata TEXT
+						);
+						INSERT INTO MediaFiles VALUES ('C:\Videos\v3_keep.mp4', 'v3_keep.mp4', 'C:\Videos', 10000, '', '', '', '{}');",
+						conn);
+					cmd.ExecuteNonQuery();
+				}
+				CheckpointAndClose(v3NoColDb);
+				CorruptHeaderMagic(v3NoColDb, "CORRUPT_HEADER!!");
+
+				using (var db3 = new PlaylistDatabase(v3NoColDb))
+				{
+					Assert.Equal(1, db3.LastRecoveredMediaFilesCountForTests);
+					var files = await db3.GetAllFilesAsync();
+					Assert.Single(files);
+					Assert.Equal(@"C:\Videos\v3_keep.mp4", files[0].FilePath);
+				}
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
 		}
 	}
 }
