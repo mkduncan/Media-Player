@@ -2462,7 +2462,7 @@ try {
     if ($Session4fOnly) {
         Write-UiaLog "Skipping Sessions 1-4e for Session4fOnly..."
     }
-    if ($Session4hOnly) {
+    elseif ($Session4hOnly) {
         Write-UiaLog "Skipping Sessions 1-4f for Session4hOnly..."
     }
     elseif ($Session4dOnly) {
@@ -6008,7 +6008,15 @@ print("SEEDED_500_OK")
 
     [void][UiaWin32Helper]::SetForegroundWindow($relinkWin4h.Hwnd)
     $relinkBtnEl4h.SetFocus()
-    Start-Sleep -Milliseconds 80
+    $focusDl4h = [DateTime]::UtcNow.AddSeconds(3)
+    while ([DateTime]::UtcNow -lt $focusDl4h) {
+        if ($relinkBtnEl4h.Current.HasKeyboardFocus) { break }
+        $relinkBtnEl4h.SetFocus()
+        Start-Sleep -Milliseconds 60
+    }
+    if (-not $relinkBtnEl4h.Current.HasKeyboardFocus) {
+        throw "[S4h] Relink button did not acquire keyboard focus before Enter."
+    }
     [UiaWin32Helper]::SendKey(0x0D) # Enter -> Relink!
 
     [void](Wait-StatusBarContains -MainEl $main4h2 -Substring 'Relinked 500 entries, 500 bookmarks, and 500 resume positions.' -Context 'Relink 500 files')
