@@ -772,6 +772,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-24 | `1d9ca70` | Mutation (PR #134 fallback) | https://github.com/mkduncan/Media-Player/actions/runs/51586449202 | 1/1 | `SqliteBtreeFallbackReader`: `398/457` killed (`87.09%`, `1` without coverage) |
 | 2026-12-24 | `1d9ca70` | CI (PR #134 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51592209865 | 4/4 | `811/811`, `PLAYLIST_RECOVERY_UIA_OK=True`, `ALL_UIA_CHECKS_PASSED=True`; superseded by Codex P2 #3 |
 | 2026-12-24 | `1d9ca70` | CodeQL (PR #134 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51592209793 | 2/2 | `0` open alerts |
+| 2026-12-24 | `02e4229` | CI (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51648323941 | 2/2 | Draft quick checks passed; newest state read completely before the older one |
+| 2026-12-24 | `c74e7d6` | CI (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51650168240 | 2/2 | Draft quick checks passed; Codex: no new finding |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
