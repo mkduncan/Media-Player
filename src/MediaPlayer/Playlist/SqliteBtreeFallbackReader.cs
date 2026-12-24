@@ -54,10 +54,7 @@ namespace MediaPlayer
 		{
 			try
 			{
-				if (!TryLoadDatabasePages(dbPath, out int pageSize, out var pages, out var freelistPages))
-				{
-					return;
-				}
+				int pageSize = LoadDatabasePages(dbPath, out var pages, out var freelistPages);
 
 				var bmMap = new Dictionary<long, PlaylistDatabase.RecoveredBookmarkRow>();
 				var posMap = new Dictionary<string, PlaylistDatabase.RecoveredPositionRow>(StringComparer.OrdinalIgnoreCase);
@@ -109,10 +106,7 @@ namespace MediaPlayer
 		{
 			try
 			{
-				if (!TryLoadDatabasePages(dbPath, out int pageSize, out var pages, out var freelistPages))
-				{
-					return;
-				}
+				int pageSize = LoadDatabasePages(dbPath, out var pages, out var freelistPages);
 
 				var mfMap = new Dictionary<string, PlaylistDatabase.RecoveredMediaFileRow>(StringComparer.OrdinalIgnoreCase);
 				foreach (var pageNumber in pages.Keys.OrderBy(k => k))
@@ -158,27 +152,25 @@ namespace MediaPlayer
 			}
 		}
 
-		private static bool TryLoadDatabasePages(
+		private static int LoadDatabasePages(
 			string dbPath,
-			out int pageSize,
 			out Dictionary<uint, byte[]> pages,
 			out HashSet<uint> freelistPages)
 		{
-			pageSize = 0;
 			pages = new Dictionary<uint, byte[]>();
 			freelistPages = new HashSet<uint>();
 
 			var info = new FileInfo(dbPath);
 			if (!info.Exists || info.Length < 512)
 			{
-				return false;
+				return 0;
 			}
 
 			var dbBytes = ReadAllBytesShared(dbPath);
-			pageSize = ReadPageSize(dbBytes);
+			int pageSize = ReadPageSize(dbBytes);
 			if (pageSize <= 0 || dbBytes.Length < pageSize)
 			{
-				return false;
+				return 0;
 			}
 
 			uint completePageCount = (uint)(dbBytes.Length / pageSize);
@@ -192,7 +184,7 @@ namespace MediaPlayer
 
 			OverlayCommittedWalPages(dbPath + "-wal", pageSize, pages);
 			CollectFreelistPages(pages, pageSize, freelistPages);
-			return true;
+			return pageSize;
 		}
 
 		private static void CollectFreelistPages(
@@ -200,23 +192,11 @@ namespace MediaPlayer
 			int pageSize,
 			HashSet<uint> freelistPages)
 		{
-			if (!pages.TryGetValue(1, out var page1) || page1.Length < 40)
-			{
-				return;
-			}
-
-			uint trunkPage = BinaryPrimitives.ReadUInt32BigEndian(page1.AsSpan(32, 4));
+			uint trunkPage = BinaryPrimitives.ReadUInt32BigEndian(pages[1].AsSpan(32, 4));
 			int maxLeafEntries = (pageSize - 8) / 4;
-			int maxHops = pages.Count;
-			int hops = 0;
 
-			while (trunkPage != 0 && ++hops <= maxHops && freelistPages.Add(trunkPage))
+			while (trunkPage != 0 && freelistPages.Add(trunkPage) && pages.TryGetValue(trunkPage, out var trunkBytes))
 			{
-				if (!pages.TryGetValue(trunkPage, out var trunkBytes) || trunkBytes.Length < 8)
-				{
-					break;
-				}
-
 				uint nextTrunk = BinaryPrimitives.ReadUInt32BigEndian(trunkBytes.AsSpan(0, 4));
 				uint leafCountRaw = BinaryPrimitives.ReadUInt32BigEndian(trunkBytes.AsSpan(4, 4));
 				if (leafCountRaw > (uint)maxLeafEntries)
@@ -227,11 +207,7 @@ namespace MediaPlayer
 				int leafCount = (int)leafCountRaw;
 				for (int i = 0; i < leafCount; i++)
 				{
-					uint leafPage = BinaryPrimitives.ReadUInt32BigEndian(trunkBytes.AsSpan(8 + (i * 4), 4));
-					if (leafPage >= 2)
-					{
-						freelistPages.Add(leafPage);
-					}
+					freelistPages.Add(BinaryPrimitives.ReadUInt32BigEndian(trunkBytes.AsSpan(8 + (i * 4), 4)));
 				}
 
 				trunkPage = nextTrunk;

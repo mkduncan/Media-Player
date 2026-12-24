@@ -764,6 +764,9 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-24 | `e65caeb` | CodeQL (`main`, PR #132 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51579201219 | 1/1 (reused) | Same-tree reuse pointing to PR #132 CodeQL `51574167032` |
 | 2026-12-24 | `877318d` | CI (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51579651850 | 2/2 | Draft quick checks passed; superseded by Codex P2 fix |
 | 2026-12-24 | `877318d` | CodeQL (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51579651917 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
+| 2026-12-24 | `b0d3d07` | CI (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51582486259 | 2/2 | Draft quick checks passed; superseded by Codex P2 #2 fix |
+| 2026-12-24 | `b0d3d07` | CodeQL (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51582486240 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
+| 2026-12-24 | `877318d` | Mutation (PR #134 fallback) | https://github.com/mkduncan/Media-Player/actions/runs/51579647767 | 1/1 | `408/482` killed (`84.65%`, `23` timeouts; superseded by fallback cleanup) |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 

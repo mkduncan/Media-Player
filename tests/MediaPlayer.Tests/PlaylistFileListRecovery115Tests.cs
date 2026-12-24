@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -1057,6 +1058,171 @@ namespace MediaPlayer.Tests
 					var files = await db3.GetAllFilesAsync();
 					Assert.Single(files);
 					Assert.Equal(@"C:\Videos\v3_keep.mp4", files[0].FilePath);
+				}
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		private static void CorruptWalFrameForPageAndFixChecksums(string walPath, int pageSize, uint targetPageNumber)
+		{
+			const int walHeaderSize = 32;
+			const int walFrameHeaderSize = 24;
+			const uint walMagicLe = 0x377F0682;
+			const uint walMagicBe = 0x377F0683;
+
+			var walBytes = File.ReadAllBytes(walPath);
+			Assert.True(walBytes.Length >= walHeaderSize + walFrameHeaderSize + pageSize);
+
+			uint magic = BinaryPrimitives.ReadUInt32BigEndian(walBytes.AsSpan(0, 4));
+			Assert.True(magic == walMagicLe || magic == walMagicBe, $"Unexpected WAL magic 0x{magic:X8}");
+			bool bigEndianWords = magic == walMagicBe;
+
+			static (uint S0, uint S1) UpdateWalChecksum(ReadOnlySpan<byte> data, bool beWords, uint s0, uint s1)
+			{
+				unchecked
+				{
+					for (int i = 0; i + 8 <= data.Length; i += 8)
+					{
+						uint x0 = beWords
+							? BinaryPrimitives.ReadUInt32BigEndian(data.Slice(i, 4))
+							: BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(i, 4));
+						uint x1 = beWords
+							? BinaryPrimitives.ReadUInt32BigEndian(data.Slice(i + 4, 4))
+							: BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(i + 4, 4));
+						s0 += x0 + s1;
+						s1 += x1 + s0;
+					}
+				}
+				return (s0, s1);
+			}
+
+			var (s0, s1) = UpdateWalChecksum(walBytes.AsSpan(0, 24), bigEndianWords, 0u, 0u);
+			int stride = walFrameHeaderSize + pageSize;
+			int corruptedCount = 0;
+			for (int offset = walHeaderSize; offset + stride <= walBytes.Length; offset += stride)
+			{
+				uint pageNumber = BinaryPrimitives.ReadUInt32BigEndian(walBytes.AsSpan(offset, 4));
+				if (pageNumber == targetPageNumber)
+				{
+					walBytes.AsSpan(offset + walFrameHeaderSize, pageSize).Fill(0xFF);
+					corruptedCount++;
+				}
+
+				(s0, s1) = UpdateWalChecksum(walBytes.AsSpan(offset, 8), bigEndianWords, s0, s1);
+				(s0, s1) = UpdateWalChecksum(walBytes.AsSpan(offset + walFrameHeaderSize, pageSize), bigEndianWords, s0, s1);
+				BinaryPrimitives.WriteUInt32BigEndian(walBytes.AsSpan(offset + 16, 4), s0);
+				BinaryPrimitives.WriteUInt32BigEndian(walBytes.AsSpan(offset + 20, 4), s1);
+			}
+
+			Assert.True(corruptedCount > 0, $"No WAL frame found for page {targetPageNumber}");
+			File.WriteAllBytes(walPath, walBytes);
+		}
+
+		[Fact]
+		public async Task WalPartialTableCorruption_RetriesFailedTableWithoutWalWhilePreservingIntactWalRows()
+		{
+			var dir = CreateTempDir("wal_partial");
+			try
+			{
+				var basePaths = BuildPermutedPaths(5, "WALP");
+				var extraPath = @"C:\media\WAL_MEDIA_EXTRA.mp4";
+				var seedPath = Path.Combine(dir, "seed.db");
+				var baseCopy = Path.Combine(dir, "base.db");
+				var walCopy = Path.Combine(dir, "wal.bin");
+				var walBadBm = Path.Combine(dir, "wal_bad_bm.bin");
+				var walBadMf = Path.Combine(dir, "wal_bad_mf.bin");
+				var badHdrCopy = Path.Combine(dir, "badhdr.db");
+
+				using (var seed = new PlaylistDatabase(seedPath))
+				{
+					Assert.Equal(PlaylistDatabase.CurrentSchemaVersion, seed.GetSchemaVersion());
+				}
+				SeedNonAlphabeticalMedia(seedPath, basePaths, metaPadLen: 0, includeBookmarksPosAndTp: false);
+				using (var conn = new SqliteConnection($"Data Source={seedPath};Pooling=False"))
+				{
+					conn.Open();
+					using var bm1 = new SqliteCommand(
+						"INSERT INTO Bookmarks (Id, FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (1, @p, 'Mark 1', 1000, '2026-12-23T01:00:00.0000000Z', 'v2:10:a');",
+						conn);
+					bm1.Parameters.AddWithValue("@p", basePaths[0]);
+					bm1.ExecuteNonQuery();
+					using var bm2 = new SqliteCommand(
+						"INSERT INTO Bookmarks (Id, FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (2, @p, 'Mark 2', 2000, '2026-12-23T01:01:00.0000000Z', 'v2:10:a');",
+						conn);
+					bm2.Parameters.AddWithValue("@p", basePaths[0]);
+					bm2.ExecuteNonQuery();
+				}
+				CheckpointAndClose(seedPath);
+
+				var (pageSize, roots, _) = InspectSchemaPages(seedPath);
+				uint mfRoot = (uint)roots["MediaFiles"];
+				uint bmRoot = (uint)roots["Bookmarks"];
+				Assert.NotEqual(mfRoot, bmRoot);
+
+				// Hold a read transaction so both the new MediaFiles row and new Bookmarks row stay in -wal.
+				using (var reader = new SqliteConnection($"Data Source={seedPath};Mode=ReadOnly;Pooling=False"))
+				{
+					reader.Open();
+					using var rTxn = reader.BeginTransaction();
+					using (var c = new SqliteCommand("SELECT COUNT(*) FROM MediaFiles;", reader, rTxn)) { _ = c.ExecuteScalar(); }
+
+					using (var writer = new SqliteConnection($"Data Source={seedPath};Pooling=False"))
+					{
+						writer.Open();
+						using var insMf = new SqliteCommand(
+							"INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata, InPlaylist) VALUES (@p, 'WAL_MEDIA_EXTRA.mp4', 'C:\\media', 55000, '', '', '', '', 1);",
+							writer);
+						insMf.Parameters.AddWithValue("@p", extraPath);
+						insMf.ExecuteNonQuery();
+
+						using var insBm = new SqliteCommand(
+							"INSERT INTO Bookmarks (Id, FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (3, @p, 'Mark 3 WAL', 3000, '2026-12-23T01:02:00.0000000Z', 'v2:10:a');",
+							writer);
+						insBm.Parameters.AddWithValue("@p", basePaths[0]);
+						insBm.ExecuteNonQuery();
+					}
+
+					CopyFileShared(seedPath, baseCopy);
+					CopyFileShared(seedPath + "-wal", walCopy);
+				}
+
+				// Scenario A (Attempt 1 -> Attempt 2): corrupt Bookmarks frame in WAL while MediaFiles is intact.
+				File.Copy(walCopy, walBadBm, overwrite: true);
+				CorruptWalFrameForPageAndFixChecksums(walBadBm, pageSize, bmRoot);
+				using (var tA = new PlaylistDatabase(Path.Combine(dir, "tA.db")))
+				{
+					var result = tA.RecoverAllFromQuarantinedCopy(baseCopy, walBadBm);
+					Assert.Equal((2, 0, 0, 6), result);
+					Assert.Equal(basePaths.Append(extraPath).ToList(), (await tA.GetAllFilesAsync()).Select(f => f.FilePath).ToList());
+					var bms = await tA.GetBookmarksAsync(basePaths[0]);
+					Assert.Equal(new[] { "Mark 1", "Mark 2" }, bms.Select(b => b.Name).ToArray());
+				}
+
+				// Scenario B (Attempt 3a -> 3b): damaged header + corrupt Bookmarks frame in WAL.
+				File.Copy(baseCopy, badHdrCopy, overwrite: true);
+				CorruptHeaderMagic(badHdrCopy, "CORRUPT_HEADER!!");
+				using (var tB = new PlaylistDatabase(Path.Combine(dir, "tB.db")))
+				{
+					var result = tB.RecoverAllFromQuarantinedCopy(badHdrCopy, walBadBm);
+					Assert.Equal((2, 0, 0, 6), result);
+					Assert.Equal(basePaths.Append(extraPath).ToList(), (await tB.GetAllFilesAsync()).Select(f => f.FilePath).ToList());
+					var bms = await tB.GetBookmarksAsync(basePaths[0]);
+					Assert.Equal(new[] { "Mark 1", "Mark 2" }, bms.Select(b => b.Name).ToArray());
+				}
+
+				// Scenario C (Reverse): corrupt MediaFiles frame in WAL while Bookmarks is intact.
+				File.Copy(walCopy, walBadMf, overwrite: true);
+				CorruptWalFrameForPageAndFixChecksums(walBadMf, pageSize, mfRoot);
+				using (var tC = new PlaylistDatabase(Path.Combine(dir, "tC.db")))
+				{
+					var result = tC.RecoverAllFromQuarantinedCopy(baseCopy, walBadMf);
+					Assert.Equal((3, 0, 0, 5), result);
+					Assert.Equal(basePaths, (await tC.GetAllFilesAsync()).Select(f => f.FilePath).ToList());
+					var bms = await tC.GetBookmarksAsync(basePaths[0]);
+					Assert.Equal(new[] { "Mark 1", "Mark 2", "Mark 3 WAL" }, bms.Select(b => b.Name).ToArray());
 				}
 			}
 			finally

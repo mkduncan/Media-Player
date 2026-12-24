@@ -1058,6 +1058,38 @@ namespace MediaPlayer.Tests
 			var missMfs = new List<PlaylistDatabase.RecoveredMediaFileRow>();
 			SqliteBtreeFallbackReader.TryScanMediaFiles(missTrunkDb, missMfs);
 			Assert.Equal(2, missMfs.Count);
+
+			// 4. Valid media rows with durationMs = 0, whitespace filename/directory, and root path (kills L745, L757, L761, L763).
+			var pFallbackRows = BuildLeafPage(ps, 0x0D,
+				BuildRawCell(1, BuildMediaRecord(@"C:\m\zero_ws.mp4", "   ", "   ", 0L, "", "", "", "", 1L)),
+				BuildRawCell(2, BuildMediaRecord(@"C:\", null, null, 12L, "", "", "", "", 1L)));
+			var fbRowsDb = WriteFile("mf_fallbacks.db", ConcatPages(BuildHeaderPage(ps), pFallbackRows));
+			var fbRows = new List<PlaylistDatabase.RecoveredMediaFileRow>();
+			SqliteBtreeFallbackReader.TryScanMediaFiles(fbRowsDb, fbRows);
+			Assert.Equal(2, fbRows.Count);
+			Assert.Equal(0L, fbRows[0].DurationMs);
+			Assert.Equal("zero_ws.mp4", fbRows[0].Filename);
+			Assert.Equal(@"C:\m", fbRows[0].Directory);
+			Assert.Equal(string.Empty, fbRows[1].Directory);
+
+			// 5. Duplicate FilePath across two active leaf pages keeps the earlier page's row (kills OrderBy -> OrderByDescending at L118).
+			var pLaterDup = BuildLeafPage(ps, 0x0D,
+				BuildRawCell(50, BuildMediaRecord(@"C:\m\active.mp4", "later_page.mp4", @"C:\m", 999L, "", "", "", "", 1L)));
+			var dupPageDb = WriteFile("dup_page_order.db", ConcatPages(BuildHeaderPage(ps), p4Active, pLaterDup));
+			var dupPageMfs = new List<PlaylistDatabase.RecoveredMediaFileRow>();
+			SqliteBtreeFallbackReader.TryScanMediaFiles(dupPageDb, dupPageMfs);
+			Assert.Equal("active.mp4", dupPageMfs.Single(m => m.FilePath == @"C:\m\active.mp4").Filename);
+
+			// 6. Exact maxLeafEntries (126 on ps=512) trunk with leafPage 3 at index 125 skips page 3 (kills >= and <= at L222/L228).
+			var hdrExactTrunk = BuildHeaderPage(ps);
+			BinaryPrimitives.WriteUInt32BigEndian(hdrExactTrunk.AsSpan(32, 4), 2u);
+			var exactLeaves = new uint[126];
+			exactLeaves[125] = 3u;
+			var exactTrunk = BuildTrunkPage(ps, 0u, exactLeaves);
+			var exactTrunkDb = WriteFile("exact_max_trunk.db", ConcatPages(hdrExactTrunk, exactTrunk, p3FreeLeaf, p4Active));
+			var exactMfs = new List<PlaylistDatabase.RecoveredMediaFileRow>();
+			SqliteBtreeFallbackReader.TryScanMediaFiles(exactTrunkDb, exactMfs);
+			Assert.Equal(new[] { 10L, 20L }, exactMfs.Select(m => m.RowId).ToArray());
 		}
 	}
 }
