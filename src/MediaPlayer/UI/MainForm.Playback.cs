@@ -616,14 +616,9 @@ namespace MediaPlayer
 
 		internal int QueueSelectedToPlayNext()
 		{
-			var selected = new List<VideoFileInfo>();
-			if (_playlistView != null && !_playlistView.IsDisposed)
-			{
-				foreach (ListViewItem lvi in _playlistView.SelectedItems)
-				{
-					if (lvi.Tag is VideoFileInfo info) selected.Add(info);
-				}
-			}
+			var selected = _playlistView != null && !_playlistView.IsDisposed
+				? _playlistView.GetSelectedFiles()
+				: new List<VideoFileInfo>();
 			if (selected.Count == 0)
 			{
 				var emptyMsg = UiStrings.Get("Status_SelectPlaylistItemToQueue");
@@ -693,7 +688,7 @@ namespace MediaPlayer
 		private void PopulatePlayNextQueueMenu()
 		{
 			_playNextQueueMenu.DropDownItems.Clear();
-			bool hasSelection = _playlistView != null && !_playlistView.IsDisposed && _playlistView.SelectedItems.Count > 0;
+			bool hasSelection = _playlistView != null && !_playlistView.IsDisposed && _playlistView.SelectedIndices.Count > 0;
 			var items = new List<(string Path, string Label)>();
 			lock (_stateLock)
 			{
@@ -1627,7 +1622,6 @@ namespace MediaPlayer
 			}, "UpdatePlaybackUi");
 		}
 
-		private ListViewItem? _nowPlayingItem;
 		private Font? _nowPlayingFont;
 
 		/// <summary>Marks the now-playing row with a bold, accent-tinted style. The selection is left to the
@@ -1649,41 +1643,26 @@ namespace MediaPlayer
 				}
 			}
 
-			ListViewItem? item = null;
-			if (!string.IsNullOrWhiteSpace(currentFilePath))
-			{
-				_filePathToListViewItem.TryGetValue(currentFilePath, out item);
-			}
-
-			if (_nowPlayingItem != null && !ReferenceEquals(_nowPlayingItem, item) && _nowPlayingItem.ListView != null)
-			{
-				_nowPlayingItem.Font = _playlistView.Font;
-				_nowPlayingItem.BackColor = _playlistView.BackColor;
-				_nowPlayingItem.ForeColor = _playlistView.ForeColor;
-			}
-			_nowPlayingItem = item;
-			if (item == null) return;
-
-			if (_nowPlayingFont == null || !_nowPlayingFont.Size.Equals(_playlistView.Font.Size))
+			if (!string.IsNullOrWhiteSpace(currentFilePath) && (_nowPlayingFont == null || !_nowPlayingFont.Size.Equals(_playlistView.Font.Size)))
 			{
 				_nowPlayingFont?.Dispose();
 				_nowPlayingFont = new Font(_playlistView.Font, FontStyle.Bold);
 			}
-			item.Font = _nowPlayingFont;
+
+			Color backColor;
+			Color foreColor;
 			if (_themeColors.IsHighContrast)
 			{
-				item.BackColor = _themeColors.Highlight;
-				item.ForeColor = _themeColors.HighlightText;
+				backColor = _themeColors.Highlight;
+				foreColor = _themeColors.HighlightText;
 			}
 			else
 			{
-				item.BackColor = ThemeManager.Blend(_themeColors.ListBackground, _themeColors.Accent, 0.28f);
-				item.ForeColor = _playlistView.ForeColor;
+				backColor = ThemeManager.Blend(_themeColors.ListBackground, _themeColors.Accent, 0.28f);
+				foreColor = _playlistView.ForeColor;
 			}
-			if (reveal)
-			{
-				item.EnsureVisible();
-			}
+
+			_playlistView.SetNowPlayingStyle(currentFilePath, _nowPlayingFont, backColor, foreColor, reveal);
 		}
 
 

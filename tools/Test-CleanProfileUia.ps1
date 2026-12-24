@@ -24,6 +24,8 @@ param(
 
     [switch]$Session4gOnly,
 
+    [switch]$Session4pOnly,
+
     [string]$LogFile = ''
 )
 
@@ -56,6 +58,9 @@ if ($PSVersionTable.PSEdition -ne 'Desktop') {
     }
     if ($Session4gOnly) {
         $fwdArgs += '-Session4gOnly'
+    }
+    if ($Session4pOnly) {
+        $fwdArgs += '-Session4pOnly'
     }
     if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
         $fwdArgs += @('-LogFile', $LogFile)
@@ -789,7 +794,7 @@ if (-not (Test-Path $resolvedExe)) {
     throw "Executable not found: $ExePath"
 }
 if (-not $PseudoLocaleOnly) {
-    if (-not $Session4dOnly -and -not $Session4fOnly -and -not $Session4gOnly -and -not (Test-Path $PortraitSourcePath)) {
+    if (-not $Session4dOnly -and -not $Session4fOnly -and -not $Session4gOnly -and -not $Session4pOnly -and -not (Test-Path $PortraitSourcePath)) {
         throw "Portrait source image not found: $PortraitSourcePath"
     }
 
@@ -2463,7 +2468,7 @@ try {
         Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
         return
     }
-    if (-not $Session4dOnly -and -not $Session4fOnly -and -not $Session4gOnly) {
+    if (-not $Session4dOnly -and -not $Session4fOnly -and -not $Session4gOnly -and -not $Session4pOnly) {
         Write-UiaLog "Generating 4s H.264 synthetic sample video from $PortraitSourcePath..."
         & $ffmpegCmd.Source -y -hide_banner -loglevel error -loop 1 -i $PortraitSourcePath -vf $CropFilter -t 4 -r 10 -c:v libx264 -pix_fmt yuv420p $sampleVideo
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path $sampleVideo)) {
@@ -2471,7 +2476,7 @@ try {
         }
     }
 
-    if (-not $Session4fOnly -and -not $Session4gOnly) {
+    if (-not $Session4fOnly -and -not $Session4gOnly -and -not $Session4pOnly) {
         Write-UiaLog "Generating 24s three-chapter MKV clip..."
         $metaText = ";FFMETADATA1`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=0`nEND=8000`ntitle=Intro`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=8000`nEND=16000`ntitle=Middle`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=16000`nEND=24000`ntitle=Finale`n"
         [System.IO.File]::WriteAllText($chapterMeta, $metaText, (New-Object System.Text.UTF8Encoding($false)))
@@ -2486,6 +2491,9 @@ try {
     }
     elseif ($Session4gOnly) {
         Write-UiaLog "Skipping Sessions 1-4f for Session4gOnly..."
+    }
+    elseif ($Session4pOnly) {
+        Write-UiaLog "Skipping Sessions 1-4g for Session4pOnly..."
     }
     elseif ($Session4dOnly) {
         Write-UiaLog "Initializing fresh schema playlist.db for Session4dOnly..."
@@ -4633,7 +4641,7 @@ print(json.dumps({
 
     } # end if (-not $Session4dOnly)
 
-    if (-not $Session4fOnly -and -not $Session4gOnly) {
+    if (-not $Session4fOnly -and -not $Session4gOnly -and -not $Session4pOnly) {
     # ================================================================
     # Session 4d: Playlist Undo (Ctrl+Z) — remove 500 of 1,000 entries and restore exact order, selection & bookmarks
     # ================================================================
@@ -5397,7 +5405,7 @@ finally:
     Write-UiaLog "PLAY_NEXT_UIA_OK=True QUEUED=2 ORDER_UNCHANGED=True FILTER_UNCHANGED=True"
     } # end if (-not $Session4fOnly)
 
-    if (-not $Session4gOnly) {
+    if (-not $Session4gOnly -and -not $Session4pOnly) {
     # ================================================================
     # Session 4f: Packaged-exe checks for remembered tracks/delays,
     # 200-char bookmark scrolling (real mouse & keyboard), and chapter export
@@ -5856,6 +5864,7 @@ finally:
     }
     } # end if (-not $Session4gOnly)
 
+    if (-not $Session4pOnly) {
     # --- Session 4g: Find Bookmark anywhere (1,000 bookmarks across 200 files, Ctrl+Shift+F + Enter) ---
     Write-UiaLog "=== Session 4g: Find Bookmark anywhere (1000 bookmarks / 200 files) ==="
     $s4gProfile = Join-Path $workRoot 's4g_find_bookmark_profile'
@@ -6216,6 +6225,157 @@ print(f"SEEDED bm={total_bm} mf={total_mf}")
 
     if ($Session4gOnly) {
         Write-UiaLog "SESSION4G_ONLY_PASS=True"
+        return
+    }
+    } # end if (-not $Session4pOnly)
+
+    # --- Session 4p: Fast bulk removal under an attached UIA client (read all cells first) ---
+    Write-UiaLog "=== Session 4p: Fast removal under screen reader (read all cells, delete 500/1000 <= 2s) ==="
+    $s4pProfile = Join-Path $workRoot 's4p_fast_removal_profile'
+    $s4pMediaDir = Join-Path $workRoot 's4p_media'
+    New-Item -ItemType Directory -Force -Path $s4pProfile, $s4pMediaDir | Out-Null
+    $pythonCmd4p = Get-Command python -ErrorAction Stop
+    [System.IO.File]::WriteAllText((Join-Path $s4pProfile 'settings.json'), '{"SettingsVersion":"11","PlayOnAdd":false,"ResumePlayback":false}', [System.Text.UTF8Encoding]::new($false))
+    for ($i = 0; $i -lt 1000; $i++) {
+        [System.IO.File]::WriteAllBytes((Join-Path $s4pMediaDir ('entry_{0:D4}.mp4' -f $i)), [byte[]]@(0, 0, 0, 1))
+    }
+
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4pProfile, 'Process')
+    $p4pInit = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4pInit)
+    $hwnd4pInit = Wait-UntilReady -Proc $p4pInit -ProfileDir $s4pProfile -TimeoutSeconds 45
+    Close-Cleanly -Proc $p4pInit -Hwnd $hwnd4pInit
+
+    $s4pDbPath = Join-Path $s4pProfile 'playlist.db'
+    $seed4pPy = @"
+import os, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+md = sys.argv[2]
+for i in range(1000):
+    fn = f'entry_{i:04d}.mp4'
+    con.execute('INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, InPlaylist) VALUES (?,?,?,10000,1)', (os.path.join(md, fn), fn, md))
+con.commit()
+con.execute('PRAGMA wal_checkpoint(TRUNCATE);')
+con.close()
+"@
+    $seed4pPy | & $pythonCmd4p.Source - $s4pDbPath $s4pMediaDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "[S4p] Failed to seed 1000 playlist entries."
+    }
+
+    $s4pLogPath = Join-Path $s4pProfile 'Logs\app.log'
+    Remove-Item -Path $s4pLogPath -Force -ErrorAction SilentlyContinue
+    $p4p = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4p)
+    $hwnd4p = Wait-UntilReady -Proc $p4p -ProfileDir $s4pProfile -TimeoutSeconds 45
+    $main4p = Get-MainAutomationElement -Hwnd $hwnd4p -ProcessId $p4p.Id
+    $plCond4p = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Playlist')
+    $itemCond4p = New-Object System.Windows.Automation.OrCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))
+    $plEl4p = $null
+    $items4p = $null
+    $dl4p = [DateTime]::UtcNow.AddSeconds(30)
+    while ([DateTime]::UtcNow -lt $dl4p) {
+        $plEl4p = $main4p.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond4p)
+        if ($plEl4p) {
+            $items4p = $plEl4p.FindAll([System.Windows.Automation.TreeScope]::Children, $itemCond4p)
+            if ($items4p -and $items4p.Count -eq 1000) { break }
+        }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $plEl4p -or -not $items4p -or $items4p.Count -ne 1000) {
+        $got = if ($items4p) { $items4p.Count } else { 0 }
+        throw "[S4p] Expected 1000 playlist items, got $got."
+    }
+
+    # Read every cell of all 1,000 rows like a screen reader / UIA client.
+    $readSw4p = [System.Diagnostics.Stopwatch]::StartNew()
+    $cellsRead4p = 0
+    for ($i = 0; $i -lt 1000; $i++) {
+        $row = $items4p.Item($i)
+        $cells = $row.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+        for ($c = 0; $c -lt $cells.Count; $c++) {
+            [void]$cells.Item($c).Current.Name
+            $cellsRead4p++
+        }
+    }
+    $readSw4p.Stop()
+    if ($cellsRead4p -lt 19000) {
+        throw "[S4p] Expected at least 19000 UIA cells read, got $cellsRead4p."
+    }
+    Write-UiaLog "[S4p] Read all $cellsRead4p UIA cells in $([int]$readSw4p.ElapsedMilliseconds)ms"
+
+    # Select indices 100..599 (500 rows)
+    $items4p.Item(100).GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    for ($i = 101; $i -lt 600; $i++) {
+        $items4p.Item($i).GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).AddToSelection()
+    }
+    $selCount4p = $plEl4p.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection().Length
+    if ($selCount4p -ne 500) {
+        throw "[S4p] Expected 500 selected rows before Delete, got $selCount4p."
+    }
+
+    $sbCond4p = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::StatusBar)
+    $sb4p = $main4p.FindFirst([System.Windows.Automation.TreeScope]::Children, $sbCond4p)
+    if (-not $sb4p) {
+        $sb4p = $main4p.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $sbCond4p)
+    }
+    if (-not $sb4p) {
+        throw "[S4p] Could not locate StatusBar before Delete."
+    }
+    $txtCond4p = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4p)
+    $plEl4p.SetFocus()
+    Start-Sleep -Milliseconds 100
+
+    $delSw4p = [System.Diagnostics.Stopwatch]::StartNew()
+    [UiaWin32Helper]::SendKey(0x2E) # VK_DELETE
+    $delStatusSeen = $false
+    $delDl4p = [DateTime]::UtcNow.AddSeconds(15)
+    while ([DateTime]::UtcNow -lt $delDl4p) {
+        $texts = $sb4p.FindAll([System.Windows.Automation.TreeScope]::Children, $txtCond4p)
+        for ($t = 0; $t -lt $texts.Count; $t++) {
+            if ([string]$texts.Item($t).Current.Name -match 'Removed 500 items from playlist') {
+                $delStatusSeen = $true
+                break
+            }
+        }
+        if ($delStatusSeen) { break }
+        Start-Sleep -Milliseconds 25
+    }
+    $delSw4p.Stop()
+    $deleteMs4p = [int]$delSw4p.ElapsedMilliseconds
+    if (-not $delStatusSeen) {
+        throw "[S4p] StatusBar did not show 'Removed 500 items from playlist' within 15s (elapsed=${deleteMs4p}ms)."
+    }
+
+    $remUia4p = $plEl4p.FindAll([System.Windows.Automation.TreeScope]::Children, $itemCond4p).Count
+    $remDb4p = [int](("import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute('SELECT COUNT(*) FROM MediaFiles WHERE InPlaylist=1').fetchone()[0])" | & $pythonCmd4p.Source - $s4pDbPath).Trim())
+    if ($remUia4p -ne 500 -or $remDb4p -ne 500) {
+        throw "[S4p] Expected UIA=500 and DB=500 after Delete, got UIA=$remUia4p DB=$remDb4p."
+    }
+    if ($deleteMs4p -gt 2000) {
+        throw "[S4p] Removing 500 of 1,000 entries after reading $cellsRead4p cells took ${deleteMs4p}ms (limit 2000ms)."
+    }
+
+    # Undo (Ctrl+Z) must restore all 1,000 entries cleanly.
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4p)
+    $plEl4p.SetFocus()
+    Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendCtrlKey(0x5A)
+    [void](Wait-StatusBarContains -MainEl $main4p -Substring 'Undid removal of 500 playlist items' -TimeoutMs 10000 -Context 'S4p Ctrl+Z')
+    $restoredUia4p = $plEl4p.FindAll([System.Windows.Automation.TreeScope]::Children, $itemCond4p).Count
+    if ($restoredUia4p -ne 1000) {
+        throw "[S4p] Expected 1000 items after Ctrl+Z, got $restoredUia4p."
+    }
+
+    Close-Cleanly -Proc $p4p -Hwnd $hwnd4p
+    Write-UiaLog "FAST_REMOVAL_UIA_OK=True CELLS_READ=$cellsRead4p DELETE_MS=$deleteMs4p REMAINING_UIA=$remUia4p REMAINING_DB=$remDb4p RESTORED_UIA=$restoredUia4p"
+
+    if ($Session4pOnly) {
+        Write-UiaLog "SESSION4P_ONLY_PASS=True"
         return
     }
 

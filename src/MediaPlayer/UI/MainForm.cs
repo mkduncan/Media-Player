@@ -25,7 +25,6 @@ namespace MediaPlayer
 		private readonly List<VideoFileInfo> _playlist = new();
 		private readonly ConcurrentDictionary<string, Image> _loadedThumbnails = new(StringComparer.OrdinalIgnoreCase);
 		private readonly LinkedList<string> _thumbnailLruOrder = new();
-		private readonly Dictionary<string, ListViewItem> _filePathToListViewItem = new(StringComparer.OrdinalIgnoreCase);
 		private readonly Dictionary<string, int> _playlistPathIndex = new(StringComparer.OrdinalIgnoreCase);
 		private readonly HashSet<string> _scanPendingRowPaths = new(StringComparer.OrdinalIgnoreCase);
 		private readonly object _scanPendingRowLock = new();
@@ -1005,7 +1004,7 @@ namespace MediaPlayer
 
 			_progressBar = new ProgressBar { Dock = DockStyle.Fill, Height = 14, Visible = false, Margin = Padding.Empty, AccessibleName = UiStrings.Get("Control_ProgressBar") };
 
-			_playlistView = new PlaylistListView
+			_playlistView = new PlaylistListView(virtualMode: true)
 			{
 				Dock = DockStyle.Fill,
 				Margin = Padding.Empty,
@@ -1039,6 +1038,7 @@ namespace MediaPlayer
 
 			_thumbnailImageList = new ImageList { ImageSize = new Size(Constants.ThumbnailWidth, Constants.ThumbnailHeight), ColorDepth = ColorDepth.Depth32Bit };
 			_playlistView.LargeImageList = _thumbnailImageList;
+			_playlistView.SetThumbnailImageIndexResolver(key => _thumbnailImageList.Images.IndexOfKey(key));
 
 			_playlistLayout.Controls.Add(_playlistView, 0, 0);
 			_playlistLayout.Controls.Add(_progressBar, 0, 1);
@@ -1624,10 +1624,13 @@ namespace MediaPlayer
 			ApplyMenuStripFilterTheme();
 			_controlPanel.BackColor = _themeColors.ControlBackground;
 			_playlistView.ApplyTheme(_themeColors);
-			foreach (ListViewItem listItem in _playlistView.Items)
+			if (!_playlistView.VirtualMode)
 			{
-				listItem.BackColor = _playlistView.BackColor;
-				listItem.ForeColor = _playlistView.ForeColor;
+				foreach (ListViewItem listItem in _playlistView.Items)
+				{
+					listItem.BackColor = _playlistView.BackColor;
+					listItem.ForeColor = _playlistView.ForeColor;
+				}
 			}
 			RefreshDefaultThumbnail();
 			HighlightCurrentPlayingItem();
@@ -1715,6 +1718,7 @@ namespace MediaPlayer
 				{
 					_playlistView.Columns.Add(spec.Header, LogicalToDeviceUnits(_columnLayout.GetColumnWidth(spec)));
 				}
+				_playlistView.InvalidateVirtualCache();
 				UpdateSortIndicator();
 			}
 			finally
