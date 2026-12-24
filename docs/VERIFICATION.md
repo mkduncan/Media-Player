@@ -737,6 +737,13 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-24 | `fe697ad` | CodeQL (PR #130 proof) | https://github.com/mkduncan/Media-Player/actions/runs/51549590988 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
 | 2026-12-24 | `e2cf0d5` | CI (PR #131 proof) | https://github.com/mkduncan/Media-Player/actions/runs/51549775291 | 1/2 (expected fail) | `1/784` failed: `FRAMESTEP_WITHOUT_FIX_FAILURES=1/50` (`iter=1 step=5: 11806->11023ms`) |
 | 2026-12-24 | `e2cf0d5` | CodeQL (PR #131 proof) | https://github.com/mkduncan/Media-Player/actions/runs/51549775518 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
+| 2026-12-24 | `b75bb66` | CI (PR #131 proof) | https://github.com/mkduncan/Media-Player/actions/runs/51551879667 | 1/2 (expected fail) | `5/788` failed: all 5 `FrameStepReliabilityTests` failed without fix |
+| 2026-12-24 | `b75bb66` | CodeQL (PR #131 proof) | https://github.com/mkduncan/Media-Player/actions/runs/51551879680 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
+| 2026-12-24 | `cc5b047` | CI (PR #132 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51552069641 | 2/2 | Draft quick checks passed |
+| 2026-12-24 | `cc5b047` | CodeQL (PR #132 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51552069604 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
+| 2026-12-24 | `cc5b047` | CI (PR #132 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51554052706 | 4/4 | `789/789`, `82.53%`L/`70.65%`B, `TRACK_PREFS_RECOVERY_UIA_OK=True`, `ALL_UIA_CHECKS_PASSED=True` |
+| 2026-12-24 | `cc5b047` | CodeQL (PR #132 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51554052124 | 2/2 | `0` open alerts |
+| 2026-12-24 | `cc5b047` | Mutation (PR #132 manual) | https://github.com/mkduncan/Media-Player/actions/runs/51552071928 | 10/10 | `SqliteBtreeFallbackReader.cs`: `308/426` killed (`72.3%`, below `85%`); hardened in next commit |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -876,6 +883,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `feat/find-bookmark-anywhere` | `e6e5706` | #128 | Library-wide bookmark search (`Ctrl+Shift+F`, `FindBookmarksForm`, `47` shortcuts, Session 4g `FIND_BOOKMARK_UIA_OK=True`, Codex review fixes across 5/5 resolved threads, `allowFallbackToNext: false`, active sort/shuffle reapply, redo clear, `-Session4fOnly` `elseif` fix, Session 4g focus/live-filter stabilization); merged to `main` (`32bcb7a`); remote branch deleted |
 | `fix/small-faults-and-ci-budget` | `a53378f` | #129 | Merged to `main` (`7fe701c`); remote branch deleted |
 | `proof/item2-revert-chapter-stderr` | `fe697ad` | #130 | Closed unmerged (CI `51549590843` failed `2/783` as expected) to keep `refs/pull/130/head`; remote branch deleted |
+| `proof/item8-framestep-without-fix` | `b75bb66` | #131 | Closed unmerged (CI `51549775291` `1/50`, `51551879667` `5/788`) to keep `refs/pull/131/head`; remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 

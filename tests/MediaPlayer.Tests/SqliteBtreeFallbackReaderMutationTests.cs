@@ -662,5 +662,271 @@ namespace MediaPlayer.Tests
 			Assert.Equal(0L, validPos.DurationMs);
 			Assert.Equal("v2:1:p", validPos.ContentFingerprint);
 		}
+
+		[Fact]
+		public void BoundaryGuards_WalEdgeCases_OverflowLimits_AndSharedIo_KillRemainingMutants()
+		{
+			const int ps = 512;
+			int maxLocal = ps - 35; // 477
+			int minLocal = ((ps - 12) * 32 / 255) - 23; // 39
+			int usableOv = ps - 4; // 508
+
+			// 1. ReadPageSize direct boundary (< 20 vs == 20 with valid 512 page size).
+			Assert.Equal(0, SqliteBtreeFallbackReader.ReadPageSize(new byte[19]));
+			var hdr20 = new byte[20];
+			BinaryPrimitives.WriteUInt16BigEndian(hdr20.AsSpan(16, 2), 512);
+			Assert.Equal(512, SqliteBtreeFallbackReader.ReadPageSize(hdr20));
+
+			// 2. Exact 512-byte single-page DB paired with WAL committing page 2.
+			var p1Only = WriteFile("exact512.db", BuildHeaderPage(ps));
+			var p2WalBm = BuildLeafPage(ps, 0x0D, BuildRawCell(77, BuildRecord(null, @"C:\m\w.mp4", "FromWal", 10L, "2026-12-20T00:00:00")));
+			File.WriteAllBytes(p1Only + "-wal", BuildWalFile(ps, false, 1u, 2u, (2u, 2u, p2WalBm)));
+			var wRes = Scan(p1Only);
+			var wBm = Assert.Single(wRes.Bms);
+			Assert.Equal("FromWal", wBm.Name);
+			Assert.Equal(string.Empty, wBm.ContentFingerprint);
+
+			// 3. Invalid page sizes 256 and 700 WITH valid leaf pages at offsets 256 and 700.
+			foreach (int badPs in new[] { 256, 700 })
+			{
+				var badP1 = new byte[badPs];
+				BinaryPrimitives.WriteUInt16BigEndian(badP1.AsSpan(16, 2), (ushort)badPs);
+				var badP2 = BuildLeafPage(badPs, 0x0D, BuildRawCell(1, BuildRecord(null, @"C:\m\b.mp4", "BadPs", 1L, "2026-12-20T00:00:00Z")));
+				Assert.Empty(Scan(WriteFile($"badps_leaf_{badPs}.db", ConcatPages(badP1, badP2))).Bms);
+			}
+
+			// 4. Page scan order (OrderBy ascending): page 2 wins over page 3 for same rowId.
+			var p2Win = BuildLeafPage(ps, 0x0D, BuildRawCell(10, BuildRecord(null, @"C:\m\p2.mp4", "Page2Wins", 1L, "2026-12-20T00:00:00Z")));
+			var p3Lose = BuildLeafPage(ps, 0x0D, BuildRawCell(10, BuildRecord(null, @"C:\m\p3.mp4", "Page3Loses", 2L, "2026-12-20T00:00:00Z")));
+			var orderRes = Scan(WriteFile("order_asc.db", ConcatPages(BuildHeaderPage(ps), p2Win, p3Lose)));
+			Assert.Equal("Page2Wins", Assert.Single(orderRes.Bms).Name);
+
+			// 5. Pre-populated trackPreferences list must stay untouched when DB has a track pref row.
+			var tpDb = WriteFile("tp_prepop.db", ConcatPages(
+				BuildHeaderPage(ps),
+				BuildLeafPage(ps, 0x0D, BuildRawCell(1, BuildRecord(
+					@"C:\m\tp.mp4", int.MinValue, 0L, "Aud", int.MaxValue, 1L, "Sub", "", int.MaxValue, int.MinValue, "2026-12-20T00:00:00Z", "fp")))));
+			var preTp = new List<PlaylistDatabase.RecoveredTrackPreferenceRow>
+			{
+				new(@"C:\keep.mp4", 1, 0, "Keep", 2, 0, "Sub", "", 0, 0, "2026-12-20T00:00:00Z", "")
+			};
+			SqliteBtreeFallbackReader.TryScanRecoverableRows(tpDb, new(), new(), preTp);
+			Assert.Equal(@"C:\keep.mp4", Assert.Single(preTp).FilePath);
+
+			// Verify int.MinValue / int.MaxValue bounds on TrackPreferences.
+			var tpBounds = Assert.Single(Scan(tpDb).Tps);
+			Assert.Equal(int.MinValue, tpBounds.AudioTrackId);
+			Assert.Equal(int.MaxValue, tpBounds.SubtitleTrackId);
+			Assert.Equal(int.MaxValue, tpBounds.AudioDelayMs);
+			Assert.Equal(int.MinValue, tpBounds.SubtitleDelayMs);
+
+			// 6. Shared-read access (FileShare.ReadWrite | FileShare.Delete) + IOException catch coverage on DB and WAL.
+			using (var sharedHandle = new FileStream(tpDb, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
+			{
+				Assert.Single(Scan(tpDb).Tps);
+			}
+			var lockDb = WriteFile("lock_db.db", ConcatPages(BuildHeaderPage(ps), p2Win));
+			using (var exclDb = new FileStream(lockDb, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+			{
+				Assert.Empty(Scan(lockDb).Bms);
+			}
+			var lockWal = lockDb + "-wal";
+			File.WriteAllBytes(lockWal, BuildWalFile(ps, false, 1u, 2u, (2u, 2u, p3Lose)));
+			using (var exclWal = new FileStream(lockWal, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+			{
+				Assert.Equal("Page2Wins", Assert.Single(Scan(lockDb).Bms).Name);
+			}
+
+			// 7. WAL with bad magic + valid checksum; wrong walPageSize + valid checksum; pageNumber==0 before valid frame.
+			var walDb = WriteFile("wal_guards.db", ConcatPages(BuildHeaderPage(ps), p2Win));
+			var walBase = BuildWalFile(ps, false, 1u, 2u, (2u, 2u, p3Lose));
+			var badMagicValidCksum = (byte[])walBase.Clone();
+			BinaryPrimitives.WriteUInt32BigEndian(badMagicValidCksum.AsSpan(0, 4), 0x11223344u);
+			var (ms0, ms1) = WalCksum(badMagicValidCksum.AsSpan(0, 24), false, 0u, 0u);
+			BinaryPrimitives.WriteUInt32BigEndian(badMagicValidCksum.AsSpan(24, 4), ms0);
+			BinaryPrimitives.WriteUInt32BigEndian(badMagicValidCksum.AsSpan(28, 4), ms1);
+			File.WriteAllBytes(walDb + "-wal", badMagicValidCksum);
+			Assert.Equal("Page2Wins", Assert.Single(Scan(walDb).Bms).Name);
+
+			var badPsValidCksum = (byte[])walBase.Clone();
+			BinaryPrimitives.WriteUInt32BigEndian(badPsValidCksum.AsSpan(8, 4), 1024u);
+			var (ps0, ps1) = WalCksum(badPsValidCksum.AsSpan(0, 24), false, 0u, 0u);
+			BinaryPrimitives.WriteUInt32BigEndian(badPsValidCksum.AsSpan(24, 4), ps0);
+			BinaryPrimitives.WriteUInt32BigEndian(badPsValidCksum.AsSpan(28, 4), ps1);
+			File.WriteAllBytes(walDb + "-wal", badPsValidCksum);
+			Assert.Equal("Page2Wins", Assert.Single(Scan(walDb).Bms).Name);
+
+			var zeroThenValidWal = BuildWalFile(ps, false, 1u, 2u, (0u, 0u, p3Lose), (2u, 2u, p3Lose));
+			File.WriteAllBytes(walDb + "-wal", zeroThenValidWal);
+			Assert.Equal("Page2Wins", Assert.Single(Scan(walDb).Bms).Name);
+
+			// 8. Leaf cell offset == pointerArrayEnd (10) AND 4-col position empty ContentFingerprint.
+			var posCell = BuildRawCell(1, BuildRecord(@"C:\m\p4.mp4", 42L, 99L, "2026-12-20T00:00:00Z"));
+			var edgeOffPage = new byte[ps];
+			edgeOffPage[0] = 0x0D;
+			BinaryPrimitives.WriteUInt16BigEndian(edgeOffPage.AsSpan(3, 2), 1);
+			BinaryPrimitives.WriteUInt16BigEndian(edgeOffPage.AsSpan(8, 2), 10); // exact pointerArrayEnd
+			Buffer.BlockCopy(posCell, 0, edgeOffPage, 10, posCell.Length);
+			var edgePos = Assert.Single(Scan(WriteFile("edge_off.db", ConcatPages(BuildHeaderPage(ps), edgeOffPage))).Pos);
+			Assert.Equal(string.Empty, edgePos.ContentFingerprint);
+
+			// 9. Cell pointer inside pointer array (cellCount=3, pointerArrayEnd=14, ptr#0=12) holds a valid bookmark cell -> must be skipped.
+			var insidePtrCell = BuildRawCell(55, BuildRecord(null, @"C:\m\x.mp4", "InsidePtr", 1L, "2026-12-20T00:00:00Z"));
+			var insidePtrPage = new byte[ps];
+			insidePtrPage[0] = 0x0D;
+			BinaryPrimitives.WriteUInt16BigEndian(insidePtrPage.AsSpan(3, 2), 3);
+			BinaryPrimitives.WriteUInt16BigEndian(insidePtrPage.AsSpan(8, 2), 12);
+			Buffer.BlockCopy(insidePtrCell, 0, insidePtrPage, 12, insidePtrCell.Length);
+			Assert.Empty(Scan(WriteFile("inside_ptr.db", ConcatPages(BuildHeaderPage(ps), insidePtrPage))).Bms);
+
+			// 10. Extra pointer at bytes 10..11 when cellCount=1 -> must NOT be read.
+			var extraPtrPage = new byte[ps];
+			extraPtrPage[0] = 0x0D;
+			BinaryPrimitives.WriteUInt16BigEndian(extraPtrPage.AsSpan(3, 2), 1);
+			var cellA = BuildRawCell(1, BuildRecord(null, @"C:\m\a.mp4", "Real", 1L, "2026-12-20T00:00:00Z"));
+			var cellB = BuildRawCell(2, BuildRecord(null, @"C:\m\b.mp4", "Ghost", 2L, "2026-12-20T00:00:00Z"));
+			Buffer.BlockCopy(cellA, 0, extraPtrPage, 300, cellA.Length);
+			Buffer.BlockCopy(cellB, 0, extraPtrPage, 150, cellB.Length);
+			BinaryPrimitives.WriteUInt16BigEndian(extraPtrPage.AsSpan(8, 2), 300);
+			BinaryPrimitives.WriteUInt16BigEndian(extraPtrPage.AsSpan(10, 2), 150);
+			Assert.Equal("Real", Assert.Single(Scan(WriteFile("extra_ptr.db", ConcatPages(BuildHeaderPage(ps), extraPtrPage))).Bms).Name);
+
+			// 11. Page 3 survival marker after corrupt page 2 variants (cellCount>max, negative 9B payloadSize, trunc rowId, trunc local, trunc ovPtr, corrupt record types).
+			var p3Safe = BuildLeafPage(ps, 0x0D, BuildRawCell(99, BuildRecord(null, @"C:\m\s.mp4", "SafeP3", 1L, "2026-12-20T00:00:00Z")));
+			var negPayloadPage = new byte[ps]; negPayloadPage[0] = 0x0D;
+			BinaryPrimitives.WriteUInt16BigEndian(negPayloadPage.AsSpan(3, 2), 1);
+			BinaryPrimitives.WriteUInt16BigEndian(negPayloadPage.AsSpan(8, 2), 100);
+			for (int i = 0; i < 9; i++) negPayloadPage[100 + i] = 0xFF;
+
+			var truncRowIdPage = new byte[ps]; truncRowIdPage[0] = 0x0D;
+			BinaryPrimitives.WriteUInt16BigEndian(truncRowIdPage.AsSpan(3, 2), 1);
+			BinaryPrimitives.WriteUInt16BigEndian(truncRowIdPage.AsSpan(8, 2), 511);
+			truncRowIdPage[511] = 0x0A; // payloadSize=10, EOF before rowId
+
+			var truncLocalPage = new byte[ps]; truncLocalPage[0] = 0x0D;
+			BinaryPrimitives.WriteUInt16BigEndian(truncLocalPage.AsSpan(3, 2), 1);
+			BinaryPrimitives.WriteUInt16BigEndian(truncLocalPage.AsSpan(8, 2), 460);
+			var shortLocal = BuildRawCell(1, new byte[40], payloadSizeOverride: 100);
+			Buffer.BlockCopy(shortLocal, 0, truncLocalPage, 460, Math.Min(shortLocal.Length, ps - 460));
+
+			var truncOvPtrPage = new byte[ps]; truncOvPtrPage[0] = 0x0D;
+			BinaryPrimitives.WriteUInt16BigEndian(truncOvPtrPage.AsSpan(3, 2), 1);
+			BinaryPrimitives.WriteUInt16BigEndian(truncOvPtrPage.AsSpan(8, 2), 500);
+			var ovCellNearEnd = new List<byte>();
+			ovCellNearEnd.AddRange(EncodeVarint(985UL)); // localSize = 477 on ps=512
+			ovCellNearEnd.AddRange(EncodeVarint(1UL));
+			truncOvPtrPage[500] = ovCellNearEnd[0];
+			truncOvPtrPage[501] = ovCellNearEnd[1];
+
+			var tooManyPage = new byte[ps]; tooManyPage[0] = 0x0D;
+			BinaryPrimitives.WriteUInt16BigEndian(tooManyPage.AsSpan(3, 2), 300);
+
+			// Corrupt record pages: negative serial type, truncated header varint, double overrun, double followed by int8, text len overrun.
+			var negSt = new List<byte> { 0x0A };
+			for (int i = 0; i < 9; i++) negSt.Add(0xFF);
+			negSt.Add(0x00);
+
+			var doubleOver = new byte[] { 0x02, 0x07, 1, 2, 3, 4 };
+			var doubleThenInt = new byte[] { 0x03, 0x07, 0x01, 1, 2, 3, 4, 5, 6, 7, 8 };
+			var textOver = new byte[] { 0x02, 0x71, 1, 2, 3, 4 }; // serial type 113 -> 50 bytes text, only 4 bytes left
+
+			foreach (var (tag, p2Bad) in new (string, byte[])[]
+			{
+				("toomany", tooManyPage),
+				("negpayload", negPayloadPage),
+				("truncrowid", truncRowIdPage),
+				("trunclocal", truncLocalPage),
+				("truncovptr", truncOvPtrPage),
+				("negst", BuildLeafPage(ps, 0x0D, BuildRawCell(1, negSt.ToArray()))),
+				("trunchdr", BuildLeafPage(ps, 0x0D, BuildRawCell(1, new byte[] { 0x02, 0x80 }))),
+				("dblover", BuildLeafPage(ps, 0x0D, BuildRawCell(1, doubleOver))),
+				("dblint", BuildLeafPage(ps, 0x0D, BuildRawCell(1, doubleThenInt))),
+				("txtover", BuildLeafPage(ps, 0x0D, BuildRawCell(1, textOver)))
+			})
+			{
+				var r = Scan(WriteFile($"surv_{tag}.db", ConcatPages(BuildHeaderPage(ps), p2Bad, p3Safe)));
+				Assert.Equal("SafeP3", Assert.Single(r.Bms).Name);
+			}
+
+			// 12. Valid overflow cell with surplus == maxLocal (payloadSize = 985 = 477 + 508 on ps = 512) placed before cell end (overflowPtrOffset + 4 < pageSize).
+			int targetSurplusEqMax = maxLocal + usableOv; // 985
+			var probeSurplus = BuildRecord(null, @"C:\m\s.mp4", new string('S', 900), 1L, "2026-12-20T00:00:00Z");
+			int nameLenSurplus = 900 + (targetSurplusEqMax - probeSurplus.Length);
+			var recSurplus = BuildRecord(null, @"C:\m\s.mp4", new string('S', nameLenSurplus), 1L, "2026-12-20T00:00:00Z");
+			Assert.Equal(targetSurplusEqMax, recSurplus.Length);
+			var cellSurplus = BuildRawCell(20, recSurplus, overflowPage: 3, maxLocal: maxLocal, minLocal: minLocal, pageSize: ps);
+			var ovSurplusPage = BuildOverflowPage(ps, 0, recSurplus.AsSpan(maxLocal));
+			var surplusPage = new byte[ps];
+			surplusPage[0] = 0x0D;
+			BinaryPrimitives.WriteUInt16BigEndian(surplusPage.AsSpan(3, 2), 1);
+			BinaryPrimitives.WriteUInt16BigEndian(surplusPage.AsSpan(8, 2), 16); // leaves trailing bytes so overflowPtrOffset + 4 < pageSize
+			Buffer.BlockCopy(cellSurplus, 0, surplusPage, 16, cellSurplus.Length);
+			var resSurplus = Scan(WriteFile("surplus_eq_max.db", ConcatPages(BuildHeaderPage(ps), surplusPage, ovSurplusPage)));
+			var bmSurplus = Assert.Single(resSurplus.Bms);
+			Assert.Equal(20L, bmSurplus.Id);
+			Assert.Equal(nameLenSurplus, bmSurplus.Name.Length);
+
+			// 13. Overflow chain boundary: exactly 1,024 hops succeeds; 1,025 hops rejected.
+			static byte[] BuildChainDb(int pageSize, int minLoc, int maxLoc, int usable, int hops, out int expectedNameLen)
+			{
+				int targetLen = minLoc + hops * usable;
+				var probe = BuildRecord(null, @"C:\m\c.mp4", new string('C', targetLen - 40), 1L, "2026-12-20T00:00:00Z");
+				expectedNameLen = (targetLen - 40) + (targetLen - probe.Length);
+				var rec = BuildRecord(null, @"C:\m\c.mp4", new string('C', expectedNameLen), 1L, "2026-12-20T00:00:00Z");
+				Assert.Equal(targetLen, rec.Length);
+				var pagesList = new List<byte[]>(2 + hops)
+				{
+					BuildHeaderPage(pageSize),
+					BuildLeafPage(pageSize, 0x0D, BuildRawCell(30, rec, overflowPage: 3, maxLocal: maxLoc, minLocal: minLoc, pageSize: pageSize))
+				};
+				for (int h = 0; h < hops; h++)
+				{
+					uint next = h + 1 < hops ? (uint)(4 + h) : 0u;
+					pagesList.Add(BuildOverflowPage(pageSize, next, rec.AsSpan(minLoc + h * usable, usable)));
+				}
+				return ConcatPages(pagesList.ToArray());
+			}
+			var ok1024 = Scan(WriteFile("ov_1024.db", BuildChainDb(ps, minLocal, maxLocal, usableOv, 1024, out int len1024)));
+			Assert.Equal(len1024, Assert.Single(ok1024.Bms).Name.Length);
+			var rej1025 = Scan(WriteFile("ov_1025.db", BuildChainDb(ps, minLocal, maxLocal, usableOv, 1025, out _)));
+			Assert.Empty(rej1025.Bms);
+
+			// 14. Exact payloadSize == 1_048_576 on 65536-byte pages succeeds.
+			const int bigPs = 65536;
+			int bigMax = bigPs - 35;
+			int bigMin = ((bigPs - 12) * 32 / 255) - 23;
+			int bigUsable = bigPs - 4;
+			int target1Mb = 1_048_576;
+			var probe1Mb = BuildRecord(null, @"C:\m\1m.mp4", new string('M', target1Mb - 40), 1L, "2026-12-20T00:00:00Z");
+			int name1MbLen = (target1Mb - 40) + (target1Mb - probe1Mb.Length);
+			var rec1Mb = BuildRecord(null, @"C:\m\1m.mp4", new string('M', name1MbLen), 1L, "2026-12-20T00:00:00Z");
+			Assert.Equal(target1Mb, rec1Mb.Length);
+			var bigPages = new List<byte[]>
+			{
+				BuildHeaderPage(bigPs),
+				BuildLeafPage(bigPs, 0x0D, BuildRawCell(40, rec1Mb, overflowPage: 3, maxLocal: bigMax, minLocal: bigMin, pageSize: bigPs))
+			};
+			int rem = rec1Mb.Length - bigMin;
+			int off = bigMin;
+			int ovIdx = 0;
+			while (rem > 0)
+			{
+				int chunk = Math.Min(bigUsable, rem);
+				uint next = rem > chunk ? (uint)(4 + ovIdx) : 0u;
+				bigPages.Add(BuildOverflowPage(bigPs, next, rec1Mb.AsSpan(off, chunk)));
+				off += chunk;
+				rem -= chunk;
+				ovIdx++;
+			}
+			var res1Mb = Scan(WriteFile("exact_1mb.db", ConcatPages(bigPages.ToArray())));
+			Assert.Equal(name1MbLen, Assert.Single(res1Mb.Bms).Name.Length);
+
+			// 15. Positive 9-byte varint rowId decoded accurately (kills >> 8 and >>> 8).
+			long bigRowId = 0x0102_0304_0506_0708L;
+			var v9Res = Scan(WriteFile("varint9_exact.db", ConcatPages(
+				BuildHeaderPage(ps),
+				BuildLeafPage(ps, 0x0D, BuildRawCell(bigRowId, BuildRecord(null, @"C:\m\v.mp4", "ExactV9", 5L, "2026-12-20T00:00:00Z"))))));
+			Assert.Equal(bigRowId, Assert.Single(v9Res.Bms).Id);
+		}
 	}
 }

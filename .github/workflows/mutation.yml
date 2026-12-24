@@ -2,6 +2,15 @@ name: Mutation testing
 
 on:
   workflow_dispatch:
+    inputs:
+      suite:
+        description: 'Mutation suite to run'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - database-fallback
   schedule:
     - cron: '0 6 * * 1'
 
@@ -20,6 +29,7 @@ env:
 jobs:
   mutation-filter:
     name: Mutation (filter parser & CSV)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == '' || inputs.suite == 'all' }}
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -63,6 +73,7 @@ jobs:
 
   mutation-columns:
     name: Mutation (default columns & sorting)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == '' || inputs.suite == 'all' }}
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -106,6 +117,7 @@ jobs:
 
   mutation-columns-extended:
     name: Mutation (extended columns)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == '' || inputs.suite == 'all' }}
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -149,6 +161,7 @@ jobs:
 
   mutation-playlist-io:
     name: Mutation (playlist readers & writers)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == '' || inputs.suite == 'all' }}
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -192,6 +205,7 @@ jobs:
 
   mutation-settings-model:
     name: Mutation (settings, paths & sort/column model)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == '' || inputs.suite == 'all' }}
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -235,6 +249,7 @@ jobs:
 
   mutation-database-core:
     name: Mutation (database core & media)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == '' || inputs.suite == 'all' }}
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -278,6 +293,7 @@ jobs:
 
   mutation-database-recovery:
     name: Mutation (database quarantine & recovery)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == '' || inputs.suite == 'all' }}
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -321,6 +337,7 @@ jobs:
 
   mutation-database-bookmarks:
     name: Mutation (database bookmarks & positions)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == '' || inputs.suite == 'all' }}
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -364,6 +381,7 @@ jobs:
 
   mutation-database-faces:
     name: Mutation (database face subjects)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == '' || inputs.suite == 'all' }}
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
