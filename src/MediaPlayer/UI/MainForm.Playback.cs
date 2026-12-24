@@ -2674,6 +2674,7 @@ namespace MediaPlayer
 					{
 						targetIndex = _playlist.Count;
 						_playlist.Add(info);
+						_playlistUndoHistory.ClearRedo();
 						RebuildPlaylistPathIndexLocked();
 						addedToPlaylist = true;
 					}
@@ -2681,6 +2682,7 @@ namespace MediaPlayer
 
 				if (addedToPlaylist)
 				{
+					UpdateUndoMenuState();
 					if (_playlistDatabase != null)
 					{
 						await _playlistDatabase.UpsertFileAsync(info).ConfigureAwait(true);

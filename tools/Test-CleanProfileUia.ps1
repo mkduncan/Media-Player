@@ -2484,7 +2484,7 @@ try {
     if ($Session4fOnly) {
         Write-UiaLog "Skipping Sessions 1-4e for Session4fOnly..."
     }
-    if ($Session4gOnly) {
+    elseif ($Session4gOnly) {
         Write-UiaLog "Skipping Sessions 1-4f for Session4gOnly..."
     }
     elseif ($Session4dOnly) {

@@ -285,6 +285,98 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public void MainForm_OpenBookmarkAsync_ExternalFile_ClearsRedoHistoryAndPreventsCtrlYDiscard()
+		{
+			var dir = CreateTempDir("redo");
+			try
+			{
+				using var _ = AppPaths.OverrideDataDirectoryForTests(dir);
+				var clipA = Path.Combine(dir, "clipA.mp4");
+				var clipB = Path.Combine(dir, "clipB.mp4");
+				var clipC = Path.Combine(dir, "clipC.mp4");
+				File.WriteAllBytes(clipA, new byte[] { 1, 2, 3 });
+				File.WriteAllBytes(clipB, new byte[] { 4, 5, 6 });
+				File.WriteAllBytes(clipC, new byte[] { 7, 8, 9 });
+
+				StaTestHelper.Run(() =>
+				{
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+					form.SkipFileExistenceCheckForTests = false;
+					var dbPath = Path.Combine(dir, "playlist.db");
+					using var db = new PlaylistDatabase(dbPath);
+					form.AttachPlaylistDatabaseForTests(db);
+					form.Show();
+					Application.DoEvents();
+					try
+					{
+						var initial = new[]
+						{
+							new VideoFileInfo { FilePath = clipA, Filename = "clipA.mp4", Directory = dir, DurationMs = 60_000 },
+							new VideoFileInfo { FilePath = clipB, Filename = "clipB.mp4", Directory = dir, DurationMs = 60_000 }
+						};
+						var (upserted, failed) = StaTestHelper.WaitPumping(db.UpsertFilesAsync(initial));
+						Assert.Equal(2, upserted);
+						Assert.Equal(0, failed);
+
+						StaTestHelper.WaitPumping(form.RestoreSavedPlaylistForTestsAsync(db));
+						StaTestHelper.WaitPumping(form.RefreshPlaylistViewForTestsAsync(form.GetPlaylistSnapshotForTests(), clearFirst: true));
+						Assert.Equal(2, form.GetPlaylistSnapshotForTests().Count);
+
+						// Clear then Undo so redo holds the ClearPlaylist snapshot.
+						StaTestHelper.WaitPumping(form.ClearPlaylistForTestsAsync());
+						Assert.Empty(form.GetPlaylistSnapshotForTests());
+						Assert.True(form.CanUndoPlaylistEditForTests);
+						Assert.False(form.CanRedoPlaylistEditForTests);
+
+						StaTestHelper.WaitPumping(form.UndoPlaylistEditForTestsAsync());
+						Assert.Equal(2, form.GetPlaylistSnapshotForTests().Count);
+						Assert.True(form.CanRedoPlaylistEditForTests);
+						Assert.True(form.RedoPlaylistEditMenuItemForTests.Enabled);
+						Assert.True(form.RedoPlaylistContextMenuItemForTests.Enabled);
+
+						// Opening a bookmark for a file already in the playlist preserves redo history.
+						backend.Length = 60_000;
+						var bmB = new VideoBookmark(1, clipB, "Existing B", 2_000, "t");
+						Assert.True(StaTestHelper.WaitPumping(form.OpenBookmarkAsync(bmB)));
+						Assert.True(form.CanRedoPlaylistEditForTests);
+
+						// Opening a bookmark for an external file adds it and must clear redo history.
+						var bmC = new VideoBookmark(2, clipC, "External C", 9_000, "t");
+						Assert.True(StaTestHelper.WaitPumping(form.OpenBookmarkAsync(bmC)));
+						Assert.Equal(3, form.GetPlaylistSnapshotForTests().Count);
+						Assert.Contains(form.GetPlaylistSnapshotForTests(), f => string.Equals(f.FilePath, clipC, StringComparison.OrdinalIgnoreCase));
+						Assert.Equal(3, StaTestHelper.WaitPumping(db.GetAllFilesAsync()).Count);
+						Assert.Equal(clipC, form.ActiveMediaFilePathForTests);
+						Assert.True(backend.HasMedia);
+						Assert.Equal(9_000, backend.Time);
+						Assert.False(form.CanRedoPlaylistEditForTests);
+						Assert.False(form.RedoPlaylistEditMenuItemForTests.Enabled);
+						Assert.False(form.RedoPlaylistContextMenuItemForTests.Enabled);
+
+						// Redo must now be a no-op and must not discard clipC or stop playback.
+						StaTestHelper.WaitPumping(form.RedoPlaylistEditForTestsAsync());
+						Assert.Equal(3, form.GetPlaylistSnapshotForTests().Count);
+						Assert.Contains(form.GetPlaylistSnapshotForTests(), f => string.Equals(f.FilePath, clipC, StringComparison.OrdinalIgnoreCase));
+						Assert.Equal(3, StaTestHelper.WaitPumping(db.GetAllFilesAsync()).Count);
+						Assert.Equal(clipC, form.ActiveMediaFilePathForTests);
+						Assert.True(backend.HasMedia);
+					}
+					finally
+					{
+						form.Close();
+						Application.DoEvents();
+					}
+				});
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
 		public void LibVlcPlayback_OpenBookmarkAsync_OpensOtherFileAtSavedTimestamp()
 		{
 			var ffmpeg = FfmpegBinaryResolver.GetFfmpegPath();
