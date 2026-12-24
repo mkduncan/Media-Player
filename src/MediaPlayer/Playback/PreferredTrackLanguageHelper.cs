@@ -207,11 +207,12 @@ namespace MediaPlayer
 
 			// LibVLC writes the language last and in brackets: "English HI - [English]". Then the title does not
 			// count, because short words in it look like language codes ("HI" is not Hindi there).
-			int open = trackName.LastIndexOf('[');
+			const string languageStart = " - [";
+			int open = trackName.LastIndexOf(languageStart, StringComparison.Ordinal);
 			if (open >= 0 && trackName.EndsWith(']'))
 			{
-				var language = trackName.Substring(open + 1, trackName.Length - open - 2).Trim();
-				if (CanonicalByAlias.ContainsKey(language)) return aliases.Contains(language);
+				open += languageStart.Length;
+				return aliases.Contains(trackName.Substring(open, trackName.Length - open - 1).Trim());
 			}
 			int len = trackName.Length;
 			int start = -1;
