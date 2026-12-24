@@ -35,7 +35,7 @@ namespace MediaPlayer
 		private List<VideoBookmark> _bookmarks = new();
 		private bool _isExporting;
 
-		private sealed class BookmarkListBox : ListBox
+		internal sealed class BookmarkListBox : ListBox
 		{
 			private const int SB_HORZ = 0;
 			private const uint SIF_RANGE = 0x1;

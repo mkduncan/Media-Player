@@ -104,6 +104,27 @@ namespace MediaPlayer
 			}
 			return null;
 		}
+
+		/// <summary>Filters bookmarks whose name contains <paramref name="query"/> (case-insensitive substring),
+		/// preserving input order. Null/blank queries return all bookmarks.</summary>
+		public static List<VideoBookmark> FilterByName(
+			IReadOnlyList<VideoBookmark>? bookmarks,
+			string? query)
+		{
+			if (bookmarks == null || bookmarks.Count == 0) return new List<VideoBookmark>();
+			var trimmed = query?.Trim() ?? string.Empty;
+			if (trimmed.Length == 0) return new List<VideoBookmark>(bookmarks);
+			var matches = new List<VideoBookmark>();
+			for (int i = 0; i < bookmarks.Count; i++)
+			{
+				var bm = bookmarks[i];
+				if (bm != null && bm.Name.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
+				{
+					matches.Add(bm);
+				}
+			}
+			return matches;
+		}
 	}
 
 	/// <summary>

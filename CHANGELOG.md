@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Find Bookmark across the library (`Ctrl+Shift+F`) (`UI/FindBookmarksForm.cs`, `Playlist/PlaylistDatabase.Bookmarks.cs`, `Playback/PlaybackEffectsAndResume.cs`, `UI/MainForm.Playback.cs`, `UI/MainForm.Help.cs`, `UI/ManageBookmarksForm.cs`, `Resources/Strings.resx`, `tests/MediaPlayer.Tests/FindBookmark115Tests.cs`, `tools/Test-CleanProfileUia.ps1`):** Added library-wide case-insensitive substring search across all saved bookmark names in `playlist.db`. Typing filters matches live, `Enter` opens the selected file at that bookmark's timestamp, `F1` and documentation list the new shortcut (`47` shortcuts), and Session 4g verifies 1,000 bookmarks across 200 files through UI Automation (`FIND_BOOKMARK_UIA_OK=True`).
+
 ### Changed behaviour
 - **Clean Cache describes remembered track preferences and lets users keep them (`MainForm.Misc.cs`, `Resources/Strings.resx`, `tests/MediaPlayer.Tests/TrackPreferences114Tests.cs`):** **Clear saved playback positions, bookmarks, and remembered tracks** and **Delete all cache data** now state that they clear remembered audio/subtitle tracks and delays, and both dialogs include a **Keep remembered audio and subtitle tracks and delays** checkbox (unchecked by default).
 - **Chapter export failures show localized resource text (`BookmarkChapterExporter.cs`, `Resources/Strings.resx`, `tests/MediaPlayer.Tests/BookmarkChapterExport114Tests.cs`, `tests/MediaPlayer.Tests/LocalizationAndPseudoLocaleTests.cs`):** Failed chapter exports now display `Status_ExportChaptersFailed` (no raw FFmpeg stderr or filename) while writing FFmpeg's exit code and stderr to `app.log`. Extended `UiLiteralStringGuard` to reject `.StandardError`/`.StandardOutput` passed to user-visible sinks directly or via local variables.
