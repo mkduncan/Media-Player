@@ -497,5 +497,56 @@ namespace MediaPlayer.Tests
 				SafeDeleteDir(dir);
 			}
 		}
+
+		[Fact]
+		public void MainForm_OpenBookmarkAsync_WhenTargetFailsToPlay_ReturnsFalseWithoutFallingBackToNextEntry()
+		{
+			var dir = CreateTempDir("fail_no_fallback");
+			try
+			{
+				using var _ = AppPaths.OverrideDataDirectoryForTests(dir);
+				var clipA = Path.Combine(dir, "clipA.mp4");
+				var clipB = Path.Combine(dir, "clipB.mp4");
+				File.WriteAllBytes(clipA, new byte[] { 1, 2, 3 });
+				File.WriteAllBytes(clipB, new byte[] { 4, 5, 6 });
+
+				StaTestHelper.Run(() =>
+				{
+					using var backend = new FakePlaybackBackend
+					{
+						OpenShouldSucceed = path => !string.Equals(path, clipA, StringComparison.OrdinalIgnoreCase)
+					};
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+					form.SkipFileExistenceCheckForTests = false;
+					form.Show();
+					Application.DoEvents();
+					try
+					{
+						form.SetPlaylistForTests(new[]
+						{
+							new VideoFileInfo { FilePath = clipA, Filename = "clipA.mp4", Directory = dir, DurationMs = 60_000 },
+							new VideoFileInfo { FilePath = clipB, Filename = "clipB.mp4", Directory = dir, DurationMs = 60_000 }
+						});
+
+						var bmA = new VideoBookmark(1, clipA, "Broken A", 5_000, "t");
+						bool started = StaTestHelper.WaitPumping(form.OpenBookmarkAsync(bmA));
+						Assert.False(started);
+						Assert.NotEqual(clipB, form.ActiveMediaFilePathForTests);
+						Assert.False(backend.HasMedia);
+						Assert.DoesNotContain(clipB, backend.PlayedFiles, StringComparer.OrdinalIgnoreCase);
+					}
+					finally
+					{
+						form.Close();
+						Application.DoEvents();
+					}
+				});
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
 	}
 }

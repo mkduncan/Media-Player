@@ -500,7 +500,7 @@ namespace MediaPlayer
 			return indices;
 		}
 
-		private async Task<bool> PlayCurrentInternalAsync(int? forcedIndex = null, bool allowResume = true, bool preferPlayNextQueue = false, long? startPositionMs = null)
+		private async Task<bool> PlayCurrentInternalAsync(int? forcedIndex = null, bool allowResume = true, bool preferPlayNextQueue = false, long? startPositionMs = null, bool allowFallbackToNext = true)
 		{
 			if (_playbackBackend == null) return false;
 			int index;
@@ -541,6 +541,10 @@ namespace MediaPlayer
 				if (await TryPlayIndexAsync(index, allowResume, attemptStartMs).ConfigureAwait(true))
 				{
 					return true;
+				}
+				if (!allowFallbackToNext)
+				{
+					return false;
 				}
 				if (preferPlayNextQueue)
 				{
@@ -2714,7 +2718,8 @@ namespace MediaPlayer
 					forcedIndex: targetIndex,
 					allowResume: false,
 					preferPlayNextQueue: false,
-					startPositionMs: targetMs).ConfigureAwait(true);
+					startPositionMs: targetMs,
+					allowFallbackToNext: false).ConfigureAwait(true);
 			}).ConfigureAwait(true);
 
 			if (started)
