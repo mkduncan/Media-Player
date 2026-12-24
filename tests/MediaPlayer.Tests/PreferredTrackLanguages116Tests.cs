@@ -122,6 +122,17 @@ namespace MediaPlayer.Tests
 			Assert.Equal(-1, PreferredTrackLanguageHelper.ResolveTrackIdByLanguage(trickyTracks, "off", allowOff: true));
 			Assert.Null(PreferredTrackLanguageHelper.ResolveTrackIdByLanguage(trickyTracks, "off", allowOff: false));
 			Assert.Null(PreferredTrackLanguageHelper.ResolveTrackIdByLanguage(trickyTracks, "ja", allowOff: false));
+
+			// "HI" (hearing impaired) and "de" in a title are not languages when the track states its language.
+			var titledTracks = new List<MediaTrackInfo>
+			{
+				new(4, "English HI - [English]"),
+				new(5, "Pista de audio - [Spanish]"),
+				new(6, "Untertitel - [German]")
+			};
+			Assert.Null(PreferredTrackLanguageHelper.ResolveTrackIdByLanguage(titledTracks, "hi", allowOff: true));
+			Assert.Equal(6, PreferredTrackLanguageHelper.ResolveTrackIdByLanguage(titledTracks, "de", allowOff: true));
+			Assert.Equal(4, PreferredTrackLanguageHelper.ResolveTrackIdByLanguage(titledTracks, "en", allowOff: true));
 		}
 
 		[Fact]

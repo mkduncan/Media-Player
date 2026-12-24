@@ -97,8 +97,10 @@ namespace MediaPlayer
 		private List<string>? _pendingSidecarSubtitlePaths;
 		private readonly HashSet<string> _attachedSidecarSubtitlePaths = new(StringComparer.OrdinalIgnoreCase);
 		private string? _lastPlayedToolsFilePath;
-		private long _pausedFrameStepAnchorBackendMs = -1;
-		private long _pausedFrameStepOffsetMs;
+		private bool _hasPausedFrameStepTarget;
+		private bool _awaitingFrameStepPause;
+		private long _pausedFrameStepTargetMs;
+		private float _cachedActiveFps;
 		private PictureAdjustments _pictureAdjustments = new();
 		private EqualizerSettings _equalizerSettings = new();
 		private string? _activeMediaFilePath;

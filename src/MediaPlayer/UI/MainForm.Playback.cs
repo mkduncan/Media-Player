@@ -412,6 +412,7 @@ namespace MediaPlayer
 				if (backend == null || !backend.HasMedia || backend.ChapterCount <= 0) return;
 				if (backend.NextChapter())
 				{
+					ClearPausedFrameStepOffset();
 					SyncChaptersMenuVisibility();
 					UpdatePlaybackUi();
 					SetStatus(UiStrings.Format("Status_Chapter", Math.Max(1, backend.Chapter + 1), backend.ChapterCount));
@@ -426,6 +427,7 @@ namespace MediaPlayer
 				if (backend == null || !backend.HasMedia || backend.ChapterCount <= 0) return;
 				if (backend.PreviousChapter())
 				{
+					ClearPausedFrameStepOffset();
 					SyncChaptersMenuVisibility();
 					UpdatePlaybackUi();
 					SetStatus(UiStrings.Format("Status_Chapter", Math.Max(1, backend.Chapter + 1), backend.ChapterCount));
@@ -440,6 +442,7 @@ namespace MediaPlayer
 				if (backend == null || !backend.HasMedia) return;
 				var count = backend.ChapterCount;
 				if (chapterIndex < 0 || chapterIndex >= count) return;
+				ClearPausedFrameStepOffset();
 				backend.Chapter = chapterIndex;
 				SyncChaptersMenuVisibility();
 				UpdatePlaybackUi();
@@ -504,6 +507,7 @@ namespace MediaPlayer
 				var result = _playbackBackend.Play();
 				if (result)
 				{
+					ClearPausedFrameStepOffset();
 					UpdatePlayerState(PlayerState.Playing);
 				}
 				SetStatus(result ? UiStrings.Get("Status_Playing") : UiStrings.Get("Status_PlayFailed"));
@@ -1111,6 +1115,7 @@ namespace MediaPlayer
 			if (!PlaybackResumePolicy.ShouldResume(pending, length)) return;
 			if (Math.Abs(backend.Time - pending) > 1500)
 			{
+				ClearPausedFrameStepOffset();
 				backend.Time = pending;
 			}
 			_lastKnownPositionMs = pending;
@@ -1678,17 +1683,22 @@ namespace MediaPlayer
 			if (backend == null) return 0;
 			var time = backend.Time;
 			var clamped = time > 0 ? time : 0;
-			if (_pausedFrameStepOffsetMs > 0)
+			if (Volatile.Read(ref _hasPausedFrameStepTarget))
 			{
-				if (backend.IsPlaying || clamped != _pausedFrameStepAnchorBackendMs)
+				if (!backend.IsPlaying)
+				{
+					Volatile.Write(ref _awaitingFrameStepPause, false);
+				}
+				else if (!Volatile.Read(ref _awaitingFrameStepPause))
 				{
 					ClearPausedFrameStepOffset();
+					return clamped;
 				}
-				else
-				{
-					var len = GetPlaybackLengthMs();
-					return len > 0 ? Math.Min(len, clamped + _pausedFrameStepOffsetMs) : clamped + _pausedFrameStepOffsetMs;
-				}
+
+				long target = Interlocked.Read(ref _pausedFrameStepTargetMs);
+				var len = GetPlaybackLengthMs();
+				long effective = Math.Max(clamped, target);
+				return len > 0 ? Math.Min(len, effective) : effective;
 			}
 			return clamped;
 		}
@@ -1932,6 +1942,7 @@ namespace MediaPlayer
 			RunPlaybackActionAsync(async () =>
 			{
 				if (_playbackBackend == null) return;
+				ClearPausedFrameStepOffset();
 				_playbackBackend.Position = Math.Clamp(percent, 0f, 1f);
 				UpdatePlaybackUi();
 				await Task.CompletedTask;
@@ -1984,6 +1995,7 @@ namespace MediaPlayer
 			try
 			{
 				_lastSeekApplyTick = now;
+				ClearPausedFrameStepOffset();
 				backend.Position = percent;
 				return true;
 			}
@@ -3390,6 +3402,7 @@ namespace MediaPlayer
 				var newTime = Math.Max(0, _playbackBackend.Time + seconds * 1000L);
 				// An unknown length (0 or -1) must not clamp every seek back to the start.
 				if (length > 0) newTime = Math.Min(length, newTime);
+				ClearPausedFrameStepOffset();
 				_playbackBackend.Time = newTime;
 				UpdatePlaybackUi();
 				await Task.CompletedTask;

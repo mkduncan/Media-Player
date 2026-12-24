@@ -204,6 +204,15 @@ namespace MediaPlayer
 		private static bool TrackNameMatchesAnyAlias(string? trackName, HashSet<string> aliases)
 		{
 			if (string.IsNullOrWhiteSpace(trackName)) return false;
+
+			// LibVLC writes the language last and in brackets: "English HI - [English]". Then the title does not
+			// count, because short words in it look like language codes ("HI" is not Hindi there).
+			int open = trackName.LastIndexOf('[');
+			if (open >= 0 && trackName.EndsWith(']'))
+			{
+				var language = trackName.Substring(open + 1, trackName.Length - open - 2).Trim();
+				if (CanonicalByAlias.ContainsKey(language)) return aliases.Contains(language);
+			}
 			int len = trackName.Length;
 			int start = -1;
 			for (int i = 0; i <= len; i++)

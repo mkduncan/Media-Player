@@ -8,10 +8,16 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$ArtifactsRoot,
 
-    [string]$RunUrl = ''
+    [string]$RunUrl = '',
+
+    [int]$MinReports = 1
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ($MinReports -lt 1) {
+    throw "MinReports must be >= 1 (got $MinReports)."
+}
 
 if (-not (Test-Path $ArtifactsRoot)) {
     throw "Mutation artifacts directory not found: $ArtifactsRoot"
@@ -20,6 +26,9 @@ if (-not (Test-Path $ArtifactsRoot)) {
 $reports = @(Get-ChildItem -Path $ArtifactsRoot -Filter 'mutation-report.json' -Recurse -File)
 if ($reports.Count -eq 0) {
     throw "No mutation-report.json files found under $ArtifactsRoot"
+}
+if ($reports.Count -lt $MinReports) {
+    throw "Expected at least $MinReports mutation-report.json files under $ArtifactsRoot, found $($reports.Count) (partial mutation run rejected)."
 }
 
 $totalDetected = 0

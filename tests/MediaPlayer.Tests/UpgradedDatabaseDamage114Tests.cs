@@ -515,7 +515,7 @@ namespace MediaPlayer.Tests
 
 				var validBms = new List<PlaylistDatabase.RecoveredBookmarkRow>();
 				var validPos = new List<PlaylistDatabase.RecoveredPositionRow>();
-				SqliteBtreeFallbackReader.TryScanBookmarksAndPositions(truncDb, validBms, validPos);
+				SqliteBtreeFallbackReader.AddMissingRows(truncDb, validBms, validPos, null, null);
 				Assert.Contains(validBms, b => b.Name == "WAL Mark" && b.PositionMs == 9_999L);
 				Assert.Contains(validPos, p => p.PositionMs == 22_222L);
 
@@ -537,7 +537,7 @@ namespace MediaPlayer.Tests
 
 				var badFrameBms = new List<PlaylistDatabase.RecoveredBookmarkRow>();
 				var badFramePos = new List<PlaylistDatabase.RecoveredPositionRow>();
-				SqliteBtreeFallbackReader.TryScanBookmarksAndPositions(truncDb, badFrameBms, badFramePos);
+				SqliteBtreeFallbackReader.AddMissingRows(truncDb, badFrameBms, badFramePos, null, null);
 				Assert.DoesNotContain(badFrameBms, b => b.Name == "XAL Mark" || b.Name == "WAL Mark");
 				Assert.Equal(2, badFrameBms.Count);
 				Assert.Single(badFramePos);
@@ -550,7 +550,7 @@ namespace MediaPlayer.Tests
 
 				var badHdrBms = new List<PlaylistDatabase.RecoveredBookmarkRow>();
 				var badHdrPos = new List<PlaylistDatabase.RecoveredPositionRow>();
-				SqliteBtreeFallbackReader.TryScanBookmarksAndPositions(truncDb, badHdrBms, badHdrPos);
+				SqliteBtreeFallbackReader.AddMissingRows(truncDb, badHdrBms, badHdrPos, null, null);
 				Assert.DoesNotContain(badHdrBms, b => b.Name == "WAL Mark");
 				Assert.Equal(2, badHdrBms.Count);
 				Assert.Single(badHdrPos);
@@ -572,7 +572,7 @@ namespace MediaPlayer.Tests
 				File.WriteAllBytes(small, new byte[128]);
 				var bms = new List<PlaylistDatabase.RecoveredBookmarkRow>();
 				var pos = new List<PlaylistDatabase.RecoveredPositionRow>();
-				SqliteBtreeFallbackReader.TryScanBookmarksAndPositions(small, bms, pos);
+				SqliteBtreeFallbackReader.AddMissingRows(small, bms, pos, null, null);
 				Assert.Empty(bms);
 				Assert.Empty(pos);
 
@@ -582,7 +582,7 @@ namespace MediaPlayer.Tests
 				junk[16] = 0x00;
 				junk[17] = 0x03; // non-power-of-two
 				File.WriteAllBytes(badPs, junk);
-				SqliteBtreeFallbackReader.TryScanBookmarksAndPositions(badPs, bms, pos);
+				SqliteBtreeFallbackReader.AddMissingRows(badPs, bms, pos, null, null);
 				Assert.Empty(bms);
 				Assert.Empty(pos);
 
@@ -593,7 +593,7 @@ namespace MediaPlayer.Tests
 				var trunc = Path.Combine(dir, "ov_trunc.db");
 				File.WriteAllBytes(trunc, raw.Take(raw.Length - 8192).ToArray());
 
-				SqliteBtreeFallbackReader.TryScanBookmarksAndPositions(trunc, bms, pos);
+				SqliteBtreeFallbackReader.AddMissingRows(trunc, bms, pos, null, null);
 				Assert.Equal(2, bms.Count);
 				Assert.Equal("Intro Mark", bms[0].Name);
 				Assert.Equal(2_345L, bms[0].PositionMs);

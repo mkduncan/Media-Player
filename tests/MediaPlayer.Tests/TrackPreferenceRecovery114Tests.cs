@@ -458,7 +458,7 @@ namespace MediaPlayer.Tests
 				var bms = new List<PlaylistDatabase.RecoveredBookmarkRow>();
 				var pos = new List<PlaylistDatabase.RecoveredPositionRow>();
 				var tps = new List<PlaylistDatabase.RecoveredTrackPreferenceRow>();
-				SqliteBtreeFallbackReader.TryScanRecoverableRows(truncDb, bms, pos, tps);
+				SqliteBtreeFallbackReader.AddMissingRows(truncDb, bms, pos, tps, null);
 
 				var tp1 = Assert.Single(tps, t => t.FilePath == @"C:\media\clip_0001.mp4");
 				Assert.Equal("Japanese", tp1.AudioTrackName);
@@ -487,11 +487,7 @@ namespace MediaPlayer.Tests
 				File.WriteAllBytes(truncDb + "-wal", badWal);
 
 				var badTps = new List<PlaylistDatabase.RecoveredTrackPreferenceRow>();
-				SqliteBtreeFallbackReader.TryScanRecoverableRows(
-					truncDb,
-					new List<PlaylistDatabase.RecoveredBookmarkRow>(),
-					new List<PlaylistDatabase.RecoveredPositionRow>(),
-					badTps);
+				SqliteBtreeFallbackReader.AddMissingRows(truncDb, null, null, badTps, null);
 
 				var baseTp1 = Assert.Single(badTps, t => t.FilePath == @"C:\media\clip_0001.mp4");
 				Assert.Equal("French", baseTp1.AudioTrackName);
@@ -571,7 +567,7 @@ namespace MediaPlayer.Tests
 				var fbBms = new List<PlaylistDatabase.RecoveredBookmarkRow>();
 				var fbPos = new List<PlaylistDatabase.RecoveredPositionRow>();
 				var fbTps = new List<PlaylistDatabase.RecoveredTrackPreferenceRow>();
-				SqliteBtreeFallbackReader.TryScanRecoverableRows(headerCorruptCopy, fbBms, fbPos, fbTps);
+				SqliteBtreeFallbackReader.AddMissingRows(headerCorruptCopy, fbBms, fbPos, fbTps, null);
 				Assert.Contains(fbTps, t => t.FilePath == bmFile);
 				Assert.Contains(fbTps, t => t.FilePath == @"C:\media\clip_0002.mp4");
 				Assert.DoesNotContain(fbTps, t => t.FilePath == @"C:\media\bad_audio_id_high.mp4");
