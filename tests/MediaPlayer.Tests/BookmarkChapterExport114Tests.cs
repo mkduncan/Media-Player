@@ -185,6 +185,71 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public async Task ExportAsync_FfmpegFailure_ReturnsLocalizedResourceErrorAndLogsRawStderr()
+		{
+			var ffmpeg = FfmpegBinaryResolver.GetFfmpegPath();
+			Assert.False(string.IsNullOrWhiteSpace(ffmpeg), "ffmpeg.exe is required for chapter export failure verification.");
+
+			var tempDir = CreateTempDir("ffmpeg_fail");
+			var logPath = Path.Combine(tempDir, "chapter_fail.log");
+			try
+			{
+				var repoRoot = AppContext.BaseDirectory;
+				var di = new DirectoryInfo(repoRoot);
+				while (di != null && !File.Exists(Path.Combine(di.FullName, "MediaPlayer.sln"))) di = di.Parent;
+				Assert.NotNull(di);
+				var resxPath = Path.Combine(di!.FullName, "src", "MediaPlayer", "Resources", "Strings.resx");
+				var xdoc = System.Xml.Linq.XDocument.Load(resxPath);
+				var expectedNeutral = xdoc.Root!.Elements("data")
+					.Single(e => (string?)e.Attribute("name") == "Status_ExportChaptersFailed")
+					.Element("value")!.Value;
+				var expectedPseudo = PseudoLocalizer.Transform(expectedNeutral);
+
+				using var resOverride = UiStrings.OverrideResolverForTests(key =>
+					string.Equals(key, "Status_ExportChaptersFailed", StringComparison.Ordinal)
+						? expectedPseudo
+						: PseudoLocalizer.Transform(key));
+
+				Logger.Initialize(logPath);
+
+				var srcMkv = Path.Combine(tempDir, "source.mkv");
+				RunFfmpeg(
+					ffmpeg!,
+					"-y", "-hide_banner", "-loglevel", "error",
+					"-f", "lavfi", "-i", "testsrc2=duration=2:size=160x120:rate=10",
+					"-c:v", "libx264", "-pix_fmt", "yuv420p",
+					srcMkv);
+				var destUnsupported = Path.Combine(tempDir, "broken.unsupportedext");
+				var bookmarks = new List<VideoBookmark> { new(1, srcMkv, "Intro", 500, "u") };
+
+				var res = await BookmarkChapterExporter.ExportAsync(srcMkv, destUnsupported, bookmarks, 2_000, CancellationToken.None);
+				Logger.Shutdown();
+
+				Assert.False(res.Succeeded);
+				Assert.Null(res.OutputPath);
+				Assert.Equal(0, res.ChapterCount);
+				Assert.Equal(expectedPseudo, res.Message);
+				Assert.DoesNotContain("ffmpeg", res.Message, StringComparison.OrdinalIgnoreCase);
+				Assert.DoesNotContain("Unable to", res.Message, StringComparison.OrdinalIgnoreCase);
+				Assert.DoesNotContain("output format", res.Message, StringComparison.OrdinalIgnoreCase);
+				Assert.DoesNotContain("broken.unsupportedext", res.Message, StringComparison.OrdinalIgnoreCase);
+				Assert.False(File.Exists(destUnsupported));
+				Assert.DoesNotContain(Directory.GetFiles(tempDir), f => f.Contains(".tmp.", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".ffmeta", StringComparison.OrdinalIgnoreCase));
+
+				Assert.True(File.Exists(logPath));
+				var logText = File.ReadAllText(logPath);
+				Assert.Contains("Chapter export failed", logText, StringComparison.Ordinal);
+				Assert.Contains("ffmpeg exit", logText, StringComparison.Ordinal);
+				Assert.DoesNotContain("(no stderr)", logText, StringComparison.Ordinal);
+			}
+			finally
+			{
+				Logger.Shutdown();
+				SafeDeleteDir(tempDir);
+			}
+		}
+
+		[Fact]
 		public async Task ExportBookmarksAsChapters_Mkv_FfprobeReadsEveryNameAndTimeWithin1Ms_AndOriginalHashUnchanged()
 		{
 			var ffmpeg = FfmpegBinaryResolver.GetFfmpegPath();

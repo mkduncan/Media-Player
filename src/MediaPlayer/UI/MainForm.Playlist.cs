@@ -185,6 +185,8 @@ namespace MediaPlayer
 			}, "UpdateUndoMenuState");
 		}
 		internal List<VideoFileInfo> GetPlaylistSnapshotForTests() => GetPlaylistSnapshot();
+		internal void SetSortForTests(string columnKey, SortOrder order) =>
+			ChangeSortStack(stack => stack.SetLevel(1, columnKey, order));
 		internal Task ProcessPlaylistEntriesForTestsAsync(IEnumerable<PlaylistEntry> entries, bool replace) =>
 			ProcessPlaylistEntriesAsync(entries, replace);
 
