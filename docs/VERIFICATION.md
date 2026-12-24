@@ -721,6 +721,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-24 | `b46baa6` | CodeQL (PR #128, prior head) | https://github.com/mkduncan/Media-Player/actions/runs/51521085719 | 1/1 | `0` open alerts |
 | 2026-12-24 | `e6e5706` | CI (PR #128, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51525085521 | 3/3 | `775/775` passed (`0` skipped); `82.13%` lines (`20,655/25,147`) / `70.12%` branches (`8,994/12,826`); `FIND_BOOKMARK_UIA_OK=True` (`1000` bookmarks / `200` files, `clip_137.mp4` `ACTUAL_S=11.000`); `UNDO_PLAYLIST_UIA_OK=True` (`S4U_DELETE_MS=1160`, `S4U_UNDO_MS=853`, `S4U_REDO_MS=1131`, `S4U_FILTER_MS=1290`); `REMEMBERED_TRACKS_UIA_OK=True`; `LONG_BOOKMARK_200_SCROLL_UIA_OK=True`; `CHAPTER_EXPORT_UIA_OK=True MAX_TIME_DELTA_MS=0.000`; `ALL_UIA_CHECKS_PASSED=True`; `UPGRADED_DB_DAMAGE_OK=True TRACK_PREFS_RECOVERY_OK=True`; `RESCAN_5000_PASS=True` (`851.5 ms` vs `4413.5 ms`, ratio `0.193`) |
 | 2026-12-24 | `e6e5706` | CodeQL (PR #128, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51525085520 | 1/1 | `0` open alerts |
+| 2026-12-24 | `32bcb7a` | CI (`main`, PR #128 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51528517982 | 3/3 | `Build and test`, `Face accuracy floor check`, `Publish and smoke-test win-x64` passed (`06:39:23Z`–`07:01:05Z`) |
 | 2026-12-24 | `32bcb7a` | CodeQL (`main`, PR #128 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51528518030 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)

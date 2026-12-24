@@ -445,7 +445,7 @@ jobs:
           if (-not $mutRun) {
             $targetTree = (git rev-parse 'HEAD^{tree}').Trim()
             if ($LASTEXITCODE -eq 0 -and $targetTree -match '^[0-9a-fA-F]{40}$') {
-              $sameMutOut = & pwsh -NonInteractive -NoProfile -File tools/Find-SameTreeRun.ps1 `
+              $sameMutOut = & ./tools/Find-SameTreeRun.ps1 `
                 -Repository '${{ github.repository }}' `
                 -WorkflowPath '.github/workflows/mutation.yml' `
                 -TreeSha $targetTree `
@@ -527,12 +527,19 @@ jobs:
                   $prevTreeRaw = gh api "repos/${{ github.repository }}/git/commits/$prevCommitSha" --jq '.tree.sha' 2>$null
                   if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($prevTreeRaw)) {
                     $prevTreeSha = ($prevTreeRaw | Out-String).Trim()
-                    $samePrevOut = & pwsh -NonInteractive -NoProfile -File tools/Find-SameTreeRun.ps1 `
-                      -Repository '${{ github.repository }}' `
-                      -WorkflowPath '.github/workflows/ci.yml' `
-                      -TreeSha $prevTreeSha `
-                      -RequiredJobs @('Build and test', 'Face accuracy floor check', 'Publish and smoke-test win-x64') `
-                      -ExcludeRunId $prevCiRunId
+                    $samePrevOut = @()
+                    try {
+                      $samePrevOut = & ./tools/Find-SameTreeRun.ps1 `
+                        -Repository '${{ github.repository }}' `
+                        -WorkflowPath '.github/workflows/ci.yml' `
+                        -TreeSha $prevTreeSha `
+                        -RequiredJobs @('Build and test', 'Face accuracy floor check', 'Publish and smoke-test win-x64') `
+                        -ExcludeRunId $prevCiRunId
+                    }
+                    catch {
+                      Write-Warning "Previous-release same-tree lookup failed: $($_.Exception.Message)"
+                      $samePrevOut = @()
+                    }
                     if ($LASTEXITCODE -eq 0 -and ($samePrevOut | Where-Object { $_ -eq 'SAME_TREE_RUN_FOUND=True' })) {
                       $prevCiRunId = ([string]($samePrevOut | Where-Object { $_ -like 'SAME_TREE_RUN_ID=*' } | Select-Object -Last 1)).Substring('SAME_TREE_RUN_ID='.Length).Trim()
                       $prevEap2 = $ErrorActionPreference

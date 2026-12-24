@@ -1814,6 +1814,104 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 		}
 
 		[Fact]
+		public void FindSameTreeRunWorkflows_InvokeInProcessAndPreserveCommaContainingJobNames()
+		{
+			var repoRoot = FindRepoRoot();
+			var workflowsDir = Path.Combine(repoRoot, ".github", "workflows");
+			var badFileInvocation = new Regex(@"pwsh\b.*-File\b.*Find-SameTreeRun\.ps1", RegexOptions.IgnoreCase);
+			foreach (var wfPath in Directory.EnumerateFiles(workflowsDir, "*.*")
+				.Where(p => p.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase)))
+			{
+				var lines = File.ReadAllLines(wfPath);
+				for (int i = 0; i < lines.Length; i++)
+				{
+					Assert.False(
+						badFileInvocation.IsMatch(lines[i]),
+						$"{Path.GetFileName(wfPath)}:{i + 1} must invoke Find-SameTreeRun.ps1 in-process (& ./tools/Find-SameTreeRun.ps1), not through pwsh -File: {lines[i]}");
+				}
+			}
+
+			var scriptPath = Path.Combine(repoRoot, "tools", "Find-SameTreeRun.ps1");
+			var tempDir = Path.Combine(Path.GetTempPath(), $"SameTreeArray_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				const string treeMatch = "dddddddddddddddddddddddddddddddddddddddd";
+				const string treeMissingCommaJob = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+				const string shaMatch = "5555555555555555555555555555555555555555";
+				const string shaMissing = "6666666666666666666666666666666666666666";
+
+				var runsPath = Path.Combine(tempDir, "runs.json");
+				var treesPath = Path.Combine(tempDir, "trees.json");
+				var jobsPath = Path.Combine(tempDir, "jobs.json");
+
+				File.WriteAllText(runsPath, $$"""
+				[
+				  { "id": 2002, "path": ".github/workflows/mutation.yml", "status": "completed", "conclusion": "success", "head_sha": "{{shaMissing}}", "html_url": "https://example.invalid/runs/2002" },
+				  { "id": 2001, "path": ".github/workflows/mutation.yml", "status": "completed", "conclusion": "success", "head_sha": "{{shaMatch}}", "html_url": "https://example.invalid/runs/2001" }
+				]
+				""");
+				File.WriteAllText(treesPath, $$"""
+				{
+				  "{{shaMatch}}": "{{treeMatch}}",
+				  "{{shaMissing}}": "{{treeMissingCommaJob}}"
+				}
+				""");
+				File.WriteAllText(jobsPath, """
+				{
+				  "2001": [
+				    { "name": "Build and test", "status": "completed", "conclusion": "success" },
+				    { "name": "Mutation (settings, paths & sort/column model)", "status": "completed", "conclusion": "success" },
+				    { "name": "Publish and smoke-test win-x64", "status": "completed", "conclusion": "success" }
+				  ],
+				  "2002": [
+				    { "name": "Build and test", "status": "completed", "conclusion": "success" },
+				    { "name": "Mutation (settings, paths & sort/column model)", "status": "completed", "conclusion": "skipped" },
+				    { "name": "Publish and smoke-test win-x64", "status": "completed", "conclusion": "success" }
+				  ]
+				}
+				""");
+
+				(int Exit, string StdOut, string StdErr) InvokeInProcess(string tree)
+				{
+					var psi = new ProcessStartInfo("pwsh")
+					{
+						UseShellExecute = false,
+						RedirectStandardOutput = true,
+						RedirectStandardError = true,
+						CreateNoWindow = true
+					};
+					psi.ArgumentList.Add("-NonInteractive");
+					psi.ArgumentList.Add("-NoProfile");
+					psi.ArgumentList.Add("-Command");
+					psi.ArgumentList.Add(
+						$"& '{scriptPath.Replace("'", "''")}' -WorkflowPath '.github/workflows/mutation.yml' -TreeSha '{tree}' " +
+						"-RequiredJobs @('Build and test', 'Mutation (settings, paths & sort/column model)', 'Publish and smoke-test win-x64') " +
+						$"-RunsJsonPath '{runsPath.Replace("'", "''")}' -CommitTreesJsonPath '{treesPath.Replace("'", "''")}' -JobsJsonMapPath '{jobsPath.Replace("'", "''")}'; " +
+						"exit $LASTEXITCODE");
+					using var p = Process.Start(psi)!;
+					var o = p.StandardOutput.ReadToEnd();
+					var e = p.StandardError.ReadToEnd();
+					Assert.True(p.WaitForExit(30_000));
+					return (p.ExitCode, o, e);
+				}
+
+				var found = InvokeInProcess(treeMatch);
+				Assert.True(found.Exit == 0, found.StdErr);
+				Assert.Contains("SAME_TREE_RUN_FOUND=True", found.StdOut, StringComparison.Ordinal);
+				Assert.Contains("SAME_TREE_RUN_ID=2001", found.StdOut, StringComparison.Ordinal);
+
+				var rejected = InvokeInProcess(treeMissingCommaJob);
+				Assert.True(rejected.Exit == 0, rejected.StdErr);
+				Assert.Contains("SAME_TREE_RUN_FOUND=False", rejected.StdOut, StringComparison.Ordinal);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
 		public void TestReleasePushGate_AcceptsSameTreeFullRunAndRejectsSkippedOnly()
 		{
 			var repoRoot = FindRepoRoot();
