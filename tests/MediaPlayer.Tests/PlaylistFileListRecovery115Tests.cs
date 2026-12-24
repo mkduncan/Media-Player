@@ -616,7 +616,7 @@ namespace MediaPlayer.Tests
 
 				// Verify B-tree fallback directly skips freelist pages and InPlaylist=0 rows.
 				var fbMf = new List<PlaylistDatabase.RecoveredMediaFileRow>();
-				SqliteBtreeFallbackReader.TryScanMediaFiles(dbPath, fbMf);
+				SqliteBtreeFallbackReader.AddMissingRows(dbPath, null, null, null, fbMf);
 				Assert.Equal(activePaths, fbMf.Select(m => m.FilePath).ToList());
 
 				// Corrupt MediaFiles root page and confirm recovery restores only activePaths in exact order.
@@ -1283,6 +1283,143 @@ namespace MediaPlayer.Tests
 				Assert.Equal((1, 1, 1, 61), result);
 				var recovered = await target.GetAllFilesAsync();
 				Assert.Equal(basePaths.Append(extraPath).ToList(), recovered.Select(f => f.FilePath).ToList());
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public async Task WalOnlyLeafBetweenTwoDamagedLeaves_IsRecovered_AlthoughTheMainFileReadsCleanly()
+		{
+			var dir = CreateTempDir("wal_stranded");
+			try
+			{
+				var paths = BuildPermutedPaths(90, "WSTR");
+				var seedPath = Path.Combine(dir, "seed.db");
+				var baseCopy = Path.Combine(dir, "base.db");
+				var walCopy = Path.Combine(dir, "wal.bin");
+
+				using (var seed = new PlaylistDatabase(seedPath)) { }
+				SeedNonAlphabeticalMedia(seedPath, paths.Take(30).ToList());
+				CheckpointAndClose(seedPath);
+
+				// Hold a read transaction so that the 60 later entries exist only in the -wal file.
+				using (var reader = new SqliteConnection($"Data Source={seedPath};Mode=ReadOnly;Pooling=False"))
+				{
+					reader.Open();
+					using var rTxn = reader.BeginTransaction();
+					using (var c = new SqliteCommand("SELECT COUNT(*) FROM MediaFiles;", reader, rTxn)) { _ = c.ExecuteScalar(); }
+					SeedNonAlphabeticalMedia(seedPath, paths.Skip(30).ToList(), includeBookmarksPosAndTp: false);
+					CopyFileShared(seedPath, baseCopy);
+					CopyFileShared(seedPath + "-wal", walCopy);
+				}
+
+				// A checkpointed copy shows which pages the later entries are on.
+				var merged = Path.Combine(dir, "merged.db");
+				File.Copy(baseCopy, merged);
+				File.Copy(walCopy, merged + "-wal");
+				var (pageSize, _, _) = InspectSchemaPages(merged);
+				var walLeaves = FindMediaLeafPagesInOrder(merged, paths.Skip(45).ToList());
+				Assert.True(walLeaves.Count >= 4, $"Expected at least 4 leaf pages of later entries, found {walLeaves.Count}.");
+				int damagedLeft = walLeaves[0];
+				int stranded = walLeaves[1];
+				int damagedRight = walLeaves[2];
+
+				var mergedBytes = File.ReadAllBytes(merged);
+				bool IsOnPage(string path, int page) =>
+					mergedBytes.AsSpan((page - 1) * pageSize, pageSize).IndexOf(Encoding.ASCII.GetBytes(Path.GetFileName(path))) >= 0;
+				var expected = paths.Where(p => !IsOnPage(p, damagedLeft) && !IsOnPage(p, damagedRight)).ToList();
+				var strandedEntries = expected.Skip(30).Where(p => IsOnPage(p, stranded)).ToList();
+				Assert.NotEmpty(strandedEntries);
+
+				CorruptWalFrameForPageAndFixChecksums(walCopy, pageSize, (uint)damagedLeft);
+				CorruptWalFrameForPageAndFixChecksums(walCopy, pageSize, (uint)damagedRight);
+
+				using var target = new PlaylistDatabase(Path.Combine(dir, "recovered.db"));
+				var (_, _, _, mediaFiles) = target.RecoverAllFromQuarantinedCopy(baseCopy, walCopy);
+				var recovered = (await target.GetAllFilesAsync()).Select(f => f.FilePath).ToList();
+				Assert.Equal(expected, recovered);
+				Assert.Equal(expected.Count, mediaFiles);
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public void BookmarksPositionsAndTracksBetweenTwoDamagedLeaves_AreRecovered()
+		{
+			var dir = CreateTempDir("stranded_other");
+			try
+			{
+				var dbPath = Path.Combine(dir, "playlist.db");
+				var pad = new string('x', 280);
+				using (var seed = new PlaylistDatabase(dbPath)) { }
+				using (var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
+				{
+					conn.Open();
+					using var txn = conn.BeginTransaction();
+					for (int i = 0; i < 80; i++)
+					{
+						using var cmd = new SqliteCommand(@"
+							INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (@bm, @n, @i, '2026-01-01T00:00:00.0000000Z', '');
+							INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint) VALUES (@pos, @i, 90000, '2026-01-01T00:00:00.0000000Z', '');
+							INSERT INTO MediaTrackPreferences (FilePath, AudioTrackId, AudioTrackIndex, AudioTrackName, SubtitleTrackId, SubtitleTrackIndex, SubtitleTrackName, ExternalSubtitlePath, AudioDelayMs, SubtitleDelayMs, UpdatedUtc, ContentFingerprint)
+								VALUES (@tp, 2, 1, 'French', 3, 1, 'English', '', 0, 0, '2026-01-01T00:00:00.0000000Z', '');", conn, txn);
+						cmd.Parameters.AddWithValue("@bm", $@"C:\media\BMROW_{i:D4}_{pad}.mp4");
+						cmd.Parameters.AddWithValue("@n", $"Mark {i:D4}");
+						cmd.Parameters.AddWithValue("@pos", $@"C:\media\POSROW_{i:D4}_{pad}.mp4");
+						cmd.Parameters.AddWithValue("@tp", $@"C:\media\TPROW_{i:D4}_{pad}.mp4");
+						cmd.Parameters.AddWithValue("@i", (i + 1) * 1000L);
+						cmd.ExecuteNonQuery();
+					}
+					txn.Commit();
+				}
+
+				var (pageSize, _, allRoots) = InspectSchemaPages(dbPath);
+				var bytes = File.ReadAllBytes(dbPath);
+				var expected = new Dictionary<string, List<string>>();
+				foreach (var (table, prefix) in new[] { ("Bookmarks", "BMROW"), ("PlaybackPositions", "POSROW"), ("MediaTrackPreferences", "TPROW") })
+				{
+					var pageOfRow = new int[80];
+					for (int i = 0; i < 80; i++)
+					{
+						var marker = Encoding.ASCII.GetBytes($"{prefix}_{i:D4}_");
+						pageOfRow[i] = Enumerable.Range(2, (bytes.Length / pageSize) - 1).Single(page =>
+							!allRoots.Contains(page) && bytes[(page - 1) * pageSize] == 0x0D &&
+							bytes.AsSpan((page - 1) * pageSize, pageSize).IndexOf(marker) >= 0);
+					}
+
+					var leaves = pageOfRow.Distinct().ToList();
+					Assert.True(leaves.Count >= 5, $"Expected at least 5 {table} leaf pages, found {leaves.Count}.");
+					OverwritePageWithFF(dbPath, leaves[1], pageSize);
+					OverwritePageWithFF(dbPath, leaves[3], pageSize);
+					expected[table] = Enumerable.Range(0, 80)
+						.Where(i => pageOfRow[i] != leaves[1] && pageOfRow[i] != leaves[3])
+						.Select(i => $@"C:\media\{prefix}_{i:D4}_{pad}.mp4")
+						.ToList();
+				}
+
+				var recoveredPath = Path.Combine(dir, "recovered.db");
+				using (var target = new PlaylistDatabase(recoveredPath))
+				{
+					var result = target.RecoverAllFromQuarantinedCopy(dbPath, null);
+					Assert.Equal((expected["Bookmarks"].Count, expected["PlaybackPositions"].Count, expected["MediaTrackPreferences"].Count, 0), result);
+				}
+
+				using var verify = new SqliteConnection($"Data Source={recoveredPath};Pooling=False");
+				verify.Open();
+				foreach (var (table, paths) in expected)
+				{
+					var found = new List<string>();
+					using var cmd = new SqliteCommand($"SELECT FilePath FROM {table} ORDER BY FilePath;", verify);
+					using var rows = cmd.ExecuteReader();
+					while (rows.Read()) found.Add(rows.GetString(0));
+					Assert.Equal(paths, found);
+				}
 			}
 			finally
 			{

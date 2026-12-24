@@ -930,7 +930,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void FreelistPages_TryScanMediaFiles_AndMediaFileRowMatcher_KillItem4Mutants()
+		public void FreelistPages_AddMissingRows_AndMediaFileRowMatcher_KillItem4Mutants()
 		{
 			const int ps = 512;
 
@@ -1003,29 +1003,29 @@ namespace MediaPlayer.Tests
 			BinaryPrimitives.WriteUInt32BigEndian(badTrunk.AsSpan(4, 4), 127u); // > (512 - 8) / 4 = 126
 			var badTrunkDb = WriteFile("bad_trunk.db", ConcatPages(hdrBadTrunk, badTrunk, p4Active));
 			var btMfs = new List<PlaylistDatabase.RecoveredMediaFileRow>();
-			SqliteBtreeFallbackReader.TryScanMediaFiles(badTrunkDb, btMfs);
+			SqliteBtreeFallbackReader.AddMissingRows(badTrunkDb, null, null, null, btMfs);
 			Assert.Equal(2, btMfs.Count);
 
-			// 2. TryScanMediaFiles merges new rows with existing (case-insensitive dedup) and sorts by RowId.
+			// 2. AddMissingRows merges new rows with existing (case-insensitive dedup) and sorts by RowId.
 			var merged = new List<PlaylistDatabase.RecoveredMediaFileRow>
 			{
 				new(15, @"C:\M\ACTIVE.MP4", "existing.mp4", @"C:\M", 123L, "", "", "", ""),
 				new(5, @"C:\m\pre.mp4", "pre.mp4", @"C:\m", 50L, "", "", "", "")
 			};
-			SqliteBtreeFallbackReader.TryScanMediaFiles(freeDb, merged);
+			SqliteBtreeFallbackReader.AddMissingRows(freeDb, null, null, null, merged);
 			Assert.Equal(new[] { 5L, 15L, 20L }, merged.Select(m => m.RowId).ToArray());
 			Assert.Equal("existing.mp4", merged[1].Filename);
 
-			// TryScanMediaFiles on missing DB, locked DB (IOException), and DB with zero media rows leaves caller list untouched.
+			// AddMissingRows on missing DB, locked DB (IOException), and DB with zero media rows leaves caller list untouched.
 			var untouched = new List<PlaylistDatabase.RecoveredMediaFileRow> { new(1, @"C:\a.mp4", "a.mp4", @"C:\", 1L, "", "", "", "") };
-			SqliteBtreeFallbackReader.TryScanMediaFiles(Path.Combine(_tempDir, "missing_mf.db"), untouched);
+			SqliteBtreeFallbackReader.AddMissingRows(Path.Combine(_tempDir, "missing_mf.db"), null, null, null, untouched);
 			Assert.Single(untouched);
 			var emptyMfDb = WriteFile("empty_mf.db", ConcatPages(BuildHeaderPage(ps), BuildLeafPage(ps, 0x0D)));
-			SqliteBtreeFallbackReader.TryScanMediaFiles(emptyMfDb, untouched);
+			SqliteBtreeFallbackReader.AddMissingRows(emptyMfDb, null, null, null, untouched);
 			Assert.Single(untouched);
 			using (var excl = new FileStream(freeDb, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
 			{
-				SqliteBtreeFallbackReader.TryScanMediaFiles(freeDb, untouched);
+				SqliteBtreeFallbackReader.AddMissingRows(freeDb, null, null, null, untouched);
 			}
 			Assert.Single(untouched);
 
@@ -1048,7 +1048,7 @@ namespace MediaPlayer.Tests
 			};
 			var badMfDb = WriteFile("bad_mf_shapes.db", ConcatPages(BuildHeaderPage(4096), BuildLeafPage(4096, 0x0D, badCells)));
 			var badMfs = new List<PlaylistDatabase.RecoveredMediaFileRow>();
-			SqliteBtreeFallbackReader.TryScanMediaFiles(badMfDb, badMfs);
+			SqliteBtreeFallbackReader.AddMissingRows(badMfDb, null, null, null, badMfs);
 			Assert.Empty(badMfs);
 
 			// Also verify freelist page 2 with non-zero trunk pointer referencing missing page (page 99) terminates cleanly.
@@ -1056,7 +1056,7 @@ namespace MediaPlayer.Tests
 			BinaryPrimitives.WriteUInt32BigEndian(hdrMissingTrunk.AsSpan(32, 4), 99u);
 			var missTrunkDb = WriteFile("miss_trunk.db", ConcatPages(hdrMissingTrunk, p4Active));
 			var missMfs = new List<PlaylistDatabase.RecoveredMediaFileRow>();
-			SqliteBtreeFallbackReader.TryScanMediaFiles(missTrunkDb, missMfs);
+			SqliteBtreeFallbackReader.AddMissingRows(missTrunkDb, null, null, null, missMfs);
 			Assert.Equal(2, missMfs.Count);
 
 			// 4. Valid media rows with durationMs = 0, whitespace filename/directory, and root path (kills L745, L757, L761, L763).
@@ -1065,7 +1065,7 @@ namespace MediaPlayer.Tests
 				BuildRawCell(2, BuildMediaRecord(@"C:\", null, null, 12L, "", "", "", "", 1L)));
 			var fbRowsDb = WriteFile("mf_fallbacks.db", ConcatPages(BuildHeaderPage(ps), pFallbackRows));
 			var fbRows = new List<PlaylistDatabase.RecoveredMediaFileRow>();
-			SqliteBtreeFallbackReader.TryScanMediaFiles(fbRowsDb, fbRows);
+			SqliteBtreeFallbackReader.AddMissingRows(fbRowsDb, null, null, null, fbRows);
 			Assert.Equal(2, fbRows.Count);
 			Assert.Equal(0L, fbRows[0].DurationMs);
 			Assert.Equal("zero_ws.mp4", fbRows[0].Filename);
@@ -1077,7 +1077,7 @@ namespace MediaPlayer.Tests
 				BuildRawCell(50, BuildMediaRecord(@"C:\m\active.mp4", "later_page.mp4", @"C:\m", 999L, "", "", "", "", 1L)));
 			var dupPageDb = WriteFile("dup_page_order.db", ConcatPages(BuildHeaderPage(ps), p4Active, pLaterDup));
 			var dupPageMfs = new List<PlaylistDatabase.RecoveredMediaFileRow>();
-			SqliteBtreeFallbackReader.TryScanMediaFiles(dupPageDb, dupPageMfs);
+			SqliteBtreeFallbackReader.AddMissingRows(dupPageDb, null, null, null, dupPageMfs);
 			Assert.Equal("active.mp4", dupPageMfs.Single(m => m.FilePath == @"C:\m\active.mp4").Filename);
 
 			// 6. Exact maxLeafEntries (126 on ps=512) trunk with leafPage 3 at index 125 skips page 3 (kills >= and <= at L222/L228).
@@ -1088,7 +1088,7 @@ namespace MediaPlayer.Tests
 			var exactTrunk = BuildTrunkPage(ps, 0u, exactLeaves);
 			var exactTrunkDb = WriteFile("exact_max_trunk.db", ConcatPages(hdrExactTrunk, exactTrunk, p3FreeLeaf, p4Active));
 			var exactMfs = new List<PlaylistDatabase.RecoveredMediaFileRow>();
-			SqliteBtreeFallbackReader.TryScanMediaFiles(exactTrunkDb, exactMfs);
+			SqliteBtreeFallbackReader.AddMissingRows(exactTrunkDb, null, null, null, exactMfs);
 			Assert.Equal(new[] { 10L, 20L }, exactMfs.Select(m => m.RowId).ToArray());
 		}
 	}

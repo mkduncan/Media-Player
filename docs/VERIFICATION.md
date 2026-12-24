@@ -769,7 +769,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-24 | `877318d` | Mutation (PR #134 fallback) | https://github.com/mkduncan/Media-Player/actions/runs/51579647767 | 1/1 | `408/482` killed (`84.65%`, `23` timeouts; superseded by fallback cleanup) |
 | 2026-12-24 | `1d9ca70` | CI (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51586449784 | 2/2 | Draft quick checks passed |
 | 2026-12-24 | `1d9ca70` | CodeQL (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51586449802 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
-| 2026-12-24 | `1d9ca70` | Mutation (PR #134 fallback) | https://github.com/mkduncan/Media-Player/actions/runs/51586449202 | 1/1 | `SqliteBtreeFallbackReader`: `398/456` killed (`87.28%`, `0` NoCoverage, `92.54%` detected) |
+| 2026-12-24 | `1d9ca70` | Mutation (PR #134 fallback) | https://github.com/mkduncan/Media-Player/actions/runs/51586449202 | 1/1 | `SqliteBtreeFallbackReader`: `398/457` killed (`87.09%`, `1` without coverage) |
 | 2026-12-24 | `1d9ca70` | CI (PR #134 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51592209865 | 4/4 | `811/811`, `PLAYLIST_RECOVERY_UIA_OK=True`, `ALL_UIA_CHECKS_PASSED=True`; superseded by Codex P2 #3 |
 | 2026-12-24 | `1d9ca70` | CodeQL (PR #134 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51592209793 | 2/2 | `0` open alerts |
 

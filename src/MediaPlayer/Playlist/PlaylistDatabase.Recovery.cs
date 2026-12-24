@@ -173,12 +173,14 @@ namespace MediaPlayer
 				bool AnyRecovered() => bookmarks.Count > 0 || positions.Count > 0 || trackPreferences.Count > 0 || mediaFiles.Count > 0;
 
 				bool anySchemaReadable = false;
-				var failedAfterSql = RecoveryTables.None;
+				// Every table that any SQL attempt could not read to the end. Rows may survive on pages that neither the
+				// ascending nor the descending scan reached, whatever a later attempt on an older snapshot returned.
+				var failedTables = RecoveryTables.None;
 
 				// Attempt 1: temp copy including companion -wal (if present).
 				CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: hasWal);
 				anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles, RecoveryTables.All, out var failed1);
-				failedAfterSql = failed1;
+				failedTables |= failed1;
 
 				// Attempt 2: retry without -wal if nothing was recovered or any table failed while -wal was attached.
 				if (hasWal && (!AnyRecovered() || failed1 != RecoveryTables.None))
@@ -186,7 +188,7 @@ namespace MediaPlayer
 					var retryTables = !AnyRecovered() ? RecoveryTables.All : failed1;
 					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: false);
 					anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles, retryTables, out var failed2);
-					failedAfterSql = failed2;
+					failedTables |= failed2;
 				}
 
 				// Attempt 3: if only the 16-byte SQLite magic header on the temp copy is damaged, repair it and retry
@@ -200,7 +202,7 @@ namespace MediaPlayer
 						if (TryRepairSqliteHeaderMagic(tempDbPath))
 						{
 							anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles, RecoveryTables.All, out failed3w);
-							failedAfterSql = failed3w;
+							failedTables = failed3w;
 						}
 					}
 
@@ -211,16 +213,16 @@ namespace MediaPlayer
 						if (TryRepairSqliteHeaderMagic(tempDbPath))
 						{
 							anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles, retryTables, out var failed3);
-							failedAfterSql = failed3;
+							failedTables = failed3w | failed3;
 						}
 					}
 				}
 
 				// Attempt 4: when sqlite_master itself is unreadable (e.g. a 2-page sqlite_master leaf page
-				// on an upgraded DB was truncated or damaged), fall back to the page-level B-tree leaf scanner.
-				// Also run the B-tree leaf scan specifically for MediaFiles when a SQL read of MediaFiles failed
-				// so intact leaf pages (including ones stranded between two damaged pages) are recovered in rowid order.
-				// Always scan WAL-backed pages first when a WAL exists, and fall back to the main file only if nothing recovered.
+				// on an upgraded DB was truncated or damaged), read every table from its B-tree leaf pages.
+				// Otherwise add to the SQL result what the leaf pages still hold of each table that failed,
+				// among them pages stranded between two damaged ones. The -wal image comes first, because it is
+				// the newer one; the main file alone is scanned only for tables that are still empty.
 				if (!anySchemaReadable && !AnyRecovered())
 				{
 					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: hasWal);
@@ -231,14 +233,32 @@ namespace MediaPlayer
 						SqliteBtreeFallbackReader.TryScanRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles);
 					}
 				}
-				else if (failedAfterSql.HasFlag(RecoveryTables.MediaFiles))
+				else if (failedTables != RecoveryTables.None)
 				{
-					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: hasWal);
-					SqliteBtreeFallbackReader.TryScanMediaFiles(tempDbPath, mediaFiles);
-					if (hasWal && mediaFiles.Count == 0)
+					void AddRowsFromLeafPages(RecoveryTables tables, bool includeWal)
 					{
-						CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: false);
-						SqliteBtreeFallbackReader.TryScanMediaFiles(tempDbPath, mediaFiles);
+						CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal);
+						SqliteBtreeFallbackReader.AddMissingRows(
+							tempDbPath,
+							tables.HasFlag(RecoveryTables.Bookmarks) ? bookmarks : null,
+							tables.HasFlag(RecoveryTables.Positions) ? positions : null,
+							tables.HasFlag(RecoveryTables.TrackPreferences) ? trackPreferences : null,
+							tables.HasFlag(RecoveryTables.MediaFiles) ? mediaFiles : null);
+					}
+
+					AddRowsFromLeafPages(failedTables, includeWal: hasWal);
+					if (hasWal)
+					{
+						var stillEmpty = RecoveryTables.None;
+						if (bookmarks.Count == 0) stillEmpty |= RecoveryTables.Bookmarks;
+						if (positions.Count == 0) stillEmpty |= RecoveryTables.Positions;
+						if (trackPreferences.Count == 0) stillEmpty |= RecoveryTables.TrackPreferences;
+						if (mediaFiles.Count == 0) stillEmpty |= RecoveryTables.MediaFiles;
+						stillEmpty &= failedTables;
+						if (stillEmpty != RecoveryTables.None)
+						{
+							AddRowsFromLeafPages(stillEmpty, includeWal: false);
+						}
 					}
 				}
 
