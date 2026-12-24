@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- **Reliable paused frame stepping (`IPlaybackBackend.cs`, `MainForm.cs`, `MainForm.Playback.cs`, `MainForm.PlaybackTools.cs`, `tests/MediaPlayer.Tests/FrameStepReliabilityTests.cs`):** Fixed the intermittent frame-step clock stall/regression by making `LibVlcPlaybackBackend.Pause()` call idempotent `_player.SetPause(true)` instead of toggle `_player.Pause()`, tracking a monotonic paused frame-step target across small LibVLC 3.0.x raw clock ticks (such as `+17 ms` on keyframe boundaries) and transient `IsPlaying` lag during async pause, caching/falling back to probed `VideoFileInfo.FrameRate` when `backend.Fps` is unavailable, and clearing the target on explicit resume, seek, chapter jump, or stop.
+
 ## [1.14.0] - 2026-12-23
 
 Feature, safety, and verification release adding **Undo / Redo** (`Ctrl+Z` / `Ctrl+Y`) for multi-select playlist edits, **remembered per-file audio/subtitle tracks and timing delays** (`playlist.db` `user_version = 9`), a FIFO **Play Next queue** (`Q`), and **Export Chapters...** (FFmpeg `-c copy` copy leaving originals untouched). Hardens upgraded-database corruption recovery across all 7 damage modes from `v1.10.0` and `v1.13.0` (including remembered track-preference recovery, verified by revert proof), verifies remembered tracks, 200-character bookmark horizontal scrolling, and chapter export on the packaged executable, keeps 500-of-1,000 removal fast (`<= 2 s` without UIA, `<= 10 s` UIA), localizes remaining error messages under a form `ex.Message` guard (verified by proof PR), restricts release mutation baselines to released commits only, enforces tag-commit UTC dates on `CHANGELOG.md`, updates `README.md`/`docs/architecture.md`/`AGENTS.md` with a documentation parity test, and adds targeted database mutation tests. Adds no dependencies.
