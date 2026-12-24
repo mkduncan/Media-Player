@@ -333,7 +333,7 @@
   <data name="Status_ExportedBookmarksAsChapters" xml:space="preserve"><value>Exported {0} bookmarks as chapters to {1}</value></data>
   <data name="Status_ExportChaptersSameFile" xml:space="preserve"><value>Choose a new file name so the original file is not overwritten</value></data>
   <data name="Status_ExportChaptersMissingFfmpeg" xml:space="preserve"><value>FFmpeg is required to export bookmarks as chapters</value></data>
-  <data name="Status_ExportChaptersFailed" xml:space="preserve"><value>Could not export chapters: {0}</value></data>
+  <data name="Status_ExportChaptersFailed" xml:space="preserve"><value>Could not export chapters. Details were written to the log.</value></data>
   <data name="Status_ExportChaptersCanceled" xml:space="preserve"><value>Chapter export canceled</value></data>
   <data name="Status_ExportChaptersInvalidPath" xml:space="preserve"><value>Choose a valid local destination path for the exported file</value></data>
   <data name="Status_ExportChaptersSourceMissing" xml:space="preserve"><value>Original media file could not be found</value></data>
@@ -408,16 +408,19 @@ Choose No to export standard media metadata only.</value></data>
   <data name="Cache_Heading" xml:space="preserve"><value>How do you want to clean the cache?</value></data>
   <data name="Cache_RemoveInvalidTitle" xml:space="preserve"><value>Remove invalid entries</value></data>
   <data name="Cache_RemoveInvalidDesc" xml:space="preserve"><value>Forget files that no longer exist and trim thumbnails to the size cap. Everything still valid is kept.</value></data>
-  <data name="Cache_ClearPositionsTitle" xml:space="preserve"><value>Clear saved playback positions and bookmarks</value></data>
-  <data name="Cache_ClearPositionsDesc" xml:space="preserve"><value>Forget saved resume positions and bookmarks for all videos.</value></data>
+  <data name="Cache_ClearPositionsTitle" xml:space="preserve"><value>Clear saved playback positions, bookmarks, and remembered tracks</value></data>
+  <data name="Cache_ClearPositionsDesc" xml:space="preserve"><value>Forget saved resume positions, bookmarks, and (unless kept below) remembered audio/subtitle tracks and delays for all videos.</value></data>
   <data name="Cache_DeleteAllTitle" xml:space="preserve"><value>Delete all cache data</value></data>
-  <data name="Cache_DeleteAllDesc" xml:space="preserve"><value>Erase every cached scan result, thumbnail, saved resume position, and bookmark. Your playlist and settings are kept.</value></data>
+  <data name="Cache_DeleteAllDesc" xml:space="preserve"><value>Erase every cached scan result, thumbnail, saved resume position, bookmark, and (unless kept below) remembered audio/subtitle tracks and delays. Your playlist and settings are kept.</value></data>
   <data name="Cache_UsageText" xml:space="preserve"><value>Scan cache: {0}{1}Thumbnails: {2:N0} ({3})</value></data>
-  <data name="Cache_ClearedOne" xml:space="preserve"><value>Cleared 1 saved playback position and all bookmarks.</value></data>
-  <data name="Cache_ClearedMany" xml:space="preserve"><value>Cleared {0:N0} saved playback positions and all bookmarks.</value></data>
+  <data name="Cache_KeepRememberedTracks" xml:space="preserve"><value>Keep remembered audio and subtitle tracks and delays</value></data>
+  <data name="Cache_ClearedOne" xml:space="preserve"><value>Cleared 1 saved playback position, all bookmarks, and all remembered track preferences.</value></data>
+  <data name="Cache_ClearedMany" xml:space="preserve"><value>Cleared {0:N0} saved playback positions, all bookmarks, and all remembered track preferences.</value></data>
+  <data name="Cache_ClearedOneKeepingTracks" xml:space="preserve"><value>Cleared 1 saved playback position and all bookmarks. Remembered track preferences were kept.</value></data>
+  <data name="Cache_ClearedManyKeepingTracks" xml:space="preserve"><value>Cleared {0:N0} saved playback positions and all bookmarks. Remembered track preferences were kept.</value></data>
   <data name="Cache_CleanError" xml:space="preserve"><value>Couldn't clean the cache.{0}{0}Details were written to the log.</value></data>
   <data name="Cache_ConfirmDeleteHeading" xml:space="preserve"><value>Delete all cache data?</value></data>
-  <data name="Cache_ConfirmDeleteText" xml:space="preserve"><value>This permanently deletes {0} of cached scan results and thumbnails for every drive. Folders will be fully rescanned and thumbnails rebuilt the next time they are needed.{1}{1}Saved playback resume positions and bookmarks are also cleared; your playlist, settings and face-analysis models are kept.</value></data>
+  <data name="Cache_ConfirmDeleteText" xml:space="preserve"><value>This permanently deletes {0} of cached scan results and thumbnails for every drive. Folders will be fully rescanned and thumbnails rebuilt the next time they are needed.{1}{1}Saved playback resume positions, bookmarks, and (unless kept below) remembered audio/subtitle tracks and delays are also cleared; your playlist, settings and face-analysis models are kept.</value></data>
   <data name="Cache_DeleteAllButton" xml:space="preserve"><value>Delete all</value></data>
   <data name="Cache_RemovedWithPruned" xml:space="preserve"><value>Removed {0:N0} entries for missing files and {1:N0} thumbnails over the size cap.</value></data>
   <data name="Cache_RemovedOnly" xml:space="preserve"><value>Removed {0:N0} entries for missing files.</value></data>
@@ -880,4 +883,22 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Status_AlreadyInPlayNextQueue" xml:space="preserve"><value>Selected items are already in the Play Next queue</value></data>
   <data name="Status_SelectPlaylistItemToQueue" xml:space="preserve"><value>Select a playlist item to queue</value></data>
   <data name="Status_PlayNextQueueCleared" xml:space="preserve"><value>Play Next queue cleared</value></data>
+  <data name="Menu_Playback_FindBookmark" xml:space="preserve"><value>&amp;Find Bookmark...</value></data>
+  <data name="Shortcut_FindBookmark" xml:space="preserve"><value>Find bookmark in library</value></data>
+  <data name="FindBookmarks_Title" xml:space="preserve"><value>Find Bookmark</value></data>
+  <data name="FindBookmarks_SearchLabel" xml:space="preserve"><value>Search bookmark &amp;names:</value></data>
+  <data name="FindBookmarks_SearchPlaceholder" xml:space="preserve"><value>Type part of a bookmark name...</value></data>
+  <data name="FindBookmarks_SearchAcc" xml:space="preserve"><value>Search bookmark names</value></data>
+  <data name="FindBookmarks_ListAcc" xml:space="preserve"><value>Matching bookmarks</value></data>
+  <data name="FindBookmarks_StatusAcc" xml:space="preserve"><value>Bookmark search status</value></data>
+  <data name="FindBookmarks_Loading" xml:space="preserve"><value>Loading bookmarks...</value></data>
+  <data name="FindBookmarks_NoneSaved" xml:space="preserve"><value>No bookmarks saved in the library.</value></data>
+  <data name="FindBookmarks_NoMatches" xml:space="preserve"><value>No bookmarks match your search.</value></data>
+  <data name="FindBookmarks_FileSingular" xml:space="preserve"><value>file</value></data>
+  <data name="FindBookmarks_FilePlural" xml:space="preserve"><value>files</value></data>
+  <data name="FindBookmarks_CountAll" xml:space="preserve"><value>{0} {1} across {2} {3}.</value></data>
+  <data name="FindBookmarks_CountFiltered" xml:space="preserve"><value>Showing {0} of {1} {2}.</value></data>
+  <data name="FindBookmarks_OpenMnemonic" xml:space="preserve"><value>&amp;Open</value></data>
+  <data name="FindBookmarks_OpenAcc" xml:space="preserve"><value>Open selected bookmark</value></data>
+  <data name="Status_BookmarkFileMissing" xml:space="preserve"><value>The file for this bookmark could not be found.</value></data>
 </root>

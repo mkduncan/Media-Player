@@ -154,22 +154,90 @@ namespace MediaPlayer
 		internal void SetLastScannedDirectoryForTests(string? dir) => _lastScannedDirectory = dir;
 		internal void SetScanningEnabledForTests(bool enabled) => SetScanningEnabled(enabled);
 
-		internal Task<int> ClearStoredPlaybackPositionsForTestsAsync() =>
-			ClearStoredPlaybackPositionsCoreAsync();
+		internal Task<int> ClearStoredPlaybackPositionsForTestsAsync(bool clearTrackPreferences = true) =>
+			ClearStoredPlaybackPositionsCoreAsync(clearTrackPreferences);
 
-		private async Task<int> ClearStoredPlaybackPositionsCoreAsync()
+		private async Task<int> ClearStoredPlaybackPositionsCoreAsync(bool clearTrackPreferences = true)
 		{
 			_lastKnownPositionMs = 0;
 			_activeFileBookmarks.Clear();
-			_activeTrackPreference = null;
-			_hasActiveTrackPreferenceChanges = false;
-			ClearPendingTrackPreferences();
 			_seekBar?.SetBookmarkMarkers(null, 0);
+			if (clearTrackPreferences)
+			{
+				_activeTrackPreference = null;
+				_hasActiveTrackPreferenceChanges = false;
+				ClearPendingTrackPreferences();
+			}
 			if (_playlistDatabase == null) return 0;
 			int cleared = await _playlistDatabase.ClearAllPlaybackPositionsAsync().ConfigureAwait(true);
 			await _playlistDatabase.ClearAllBookmarksAsync().ConfigureAwait(true);
-			await _playlistDatabase.ClearAllTrackPreferencesAsync().ConfigureAwait(true);
+			if (clearTrackPreferences)
+			{
+				await _playlistDatabase.ClearAllTrackPreferencesAsync().ConfigureAwait(true);
+			}
 			return cleared;
+		}
+
+		internal TaskDialogPage BuildCleanCacheDialogPageForTests(long scanBytes, int thumbnails, long thumbnailBytes) =>
+			BuildCleanCacheDialogPage(new CacheUsage(scanBytes, thumbnails, thumbnailBytes)).Page;
+
+		internal TaskDialogPage BuildConfirmDeleteAllDialogPageForTests(long totalBytes, bool keepRememberedTracks) =>
+			BuildConfirmDeleteAllDialogPage(new CacheUsage(totalBytes, 0, 0), keepRememberedTracks).Page;
+
+		private static (
+			TaskDialogPage Page,
+			TaskDialogCommandLinkButton RemoveInvalid,
+			TaskDialogCommandLinkButton ClearPositions,
+			TaskDialogCommandLinkButton DeleteAll,
+			TaskDialogVerificationCheckBox KeepTracks) BuildCleanCacheDialogPage(CacheUsage usage)
+		{
+			var removeInvalid = new TaskDialogCommandLinkButton(
+				UiStrings.Get("Cache_RemoveInvalidTitle"),
+				UiStrings.Get("Cache_RemoveInvalidDesc"));
+			var clearPositions = new TaskDialogCommandLinkButton(
+				UiStrings.Get("Cache_ClearPositionsTitle"),
+				UiStrings.Get("Cache_ClearPositionsDesc"));
+			var deleteAll = new TaskDialogCommandLinkButton(
+				UiStrings.Get("Cache_DeleteAllTitle"),
+				UiStrings.Get("Cache_DeleteAllDesc"));
+			var keepTracks = new TaskDialogVerificationCheckBox(
+				UiStrings.Get("Cache_KeepRememberedTracks"),
+				isChecked: false);
+			var page = new TaskDialogPage
+			{
+				Caption = UiStrings.Get("Cache_Title"),
+				Heading = UiStrings.Get("Cache_Heading"),
+				Text = UiStrings.Format("Cache_UsageText", VideoFileInfo.FormatFileSize(usage.ScanBytes), Environment.NewLine, usage.Thumbnails, VideoFileInfo.FormatFileSize(usage.ThumbnailBytes)),
+				Buttons = { removeInvalid, clearPositions, deleteAll, TaskDialogButton.Cancel },
+				DefaultButton = removeInvalid,
+				Verification = keepTracks,
+				AllowCancel = true
+			};
+			return (page, removeInvalid, clearPositions, deleteAll, keepTracks);
+		}
+
+		private static (
+			TaskDialogPage Page,
+			TaskDialogButton DeleteButton,
+			TaskDialogVerificationCheckBox KeepTracks) BuildConfirmDeleteAllDialogPage(CacheUsage usage, bool keepRememberedTracks)
+		{
+			var delete = new TaskDialogButton(UiStrings.Get("Cache_DeleteAllButton"));
+			var cancel = TaskDialogButton.Cancel;
+			var keepTracks = new TaskDialogVerificationCheckBox(
+				UiStrings.Get("Cache_KeepRememberedTracks"),
+				isChecked: keepRememberedTracks);
+			var page = new TaskDialogPage
+			{
+				Caption = UiStrings.Get("Cache_Title"),
+				Heading = UiStrings.Get("Cache_ConfirmDeleteHeading"),
+				Text = UiStrings.Format("Cache_ConfirmDeleteText", VideoFileInfo.FormatFileSize(usage.TotalBytes), Environment.NewLine),
+				Icon = TaskDialogIcon.Warning,
+				Buttons = { delete, cancel },
+				DefaultButton = cancel,
+				Verification = keepTracks,
+				AllowCancel = true
+			};
+			return (page, delete, keepTracks);
 		}
 
 		/// <summary>Tools > Clean Cache: remove missing entries, clear saved playback positions, or wipe all
@@ -179,24 +247,8 @@ namespace MediaPlayer
 			try
 			{
 				var usage = await GetCacheUsageAsync(_formCts.Token);
-				var removeInvalid = new TaskDialogCommandLinkButton(
-					UiStrings.Get("Cache_RemoveInvalidTitle"),
-					UiStrings.Get("Cache_RemoveInvalidDesc"));
-				var clearPositions = new TaskDialogCommandLinkButton(
-					UiStrings.Get("Cache_ClearPositionsTitle"),
-					UiStrings.Get("Cache_ClearPositionsDesc"));
-				var deleteAll = new TaskDialogCommandLinkButton(
-					UiStrings.Get("Cache_DeleteAllTitle"),
-					UiStrings.Get("Cache_DeleteAllDesc"));
-				var choice = TaskDialog.ShowDialog(this, new TaskDialogPage
-				{
-					Caption = UiStrings.Get("Cache_Title"),
-					Heading = UiStrings.Get("Cache_Heading"),
-					Text = UiStrings.Format("Cache_UsageText", VideoFileInfo.FormatFileSize(usage.ScanBytes), Environment.NewLine, usage.Thumbnails, VideoFileInfo.FormatFileSize(usage.ThumbnailBytes)),
-					Buttons = { removeInvalid, clearPositions, deleteAll, TaskDialogButton.Cancel },
-					DefaultButton = removeInvalid,
-					AllowCancel = true
-				});
+				var (page, removeInvalid, clearPositions, deleteAll, keepTracks) = BuildCleanCacheDialogPage(usage);
+				var choice = TaskDialog.ShowDialog(this, page);
 
 				if (choice == removeInvalid)
 				{
@@ -204,16 +256,17 @@ namespace MediaPlayer
 				}
 				else if (choice == clearPositions)
 				{
-					int cleared = await ClearStoredPlaybackPositionsCoreAsync();
-					var summary = cleared == 1
-						? UiStrings.Get("Cache_ClearedOne")
-						: UiStrings.Format("Cache_ClearedMany", cleared);
+					bool clearTrackPreferences = !keepTracks.Checked;
+					int cleared = await ClearStoredPlaybackPositionsCoreAsync(clearTrackPreferences);
+					var summary = clearTrackPreferences
+						? (cleared == 1 ? UiStrings.Get("Cache_ClearedOne") : UiStrings.Format("Cache_ClearedMany", cleared))
+						: (cleared == 1 ? UiStrings.Get("Cache_ClearedOneKeepingTracks") : UiStrings.Format("Cache_ClearedManyKeepingTracks", cleared));
 					SetStatus(summary);
 					MessageBox.Show(this, summary, UiStrings.Get("Cache_Title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
 				}
-				else if (choice == deleteAll && ConfirmDeleteAllCacheData(usage))
+				else if (choice == deleteAll && ConfirmDeleteAllCacheData(usage, keepTracks.Checked, out bool clearTrackPreferences))
 				{
-					StartCacheWipe(usage);
+					StartCacheWipe(usage, clearTrackPreferences);
 				}
 			}
 			catch (OperationCanceledException)
@@ -228,20 +281,11 @@ namespace MediaPlayer
 			}
 		}
 
-		private bool ConfirmDeleteAllCacheData(CacheUsage usage)
+		private bool ConfirmDeleteAllCacheData(CacheUsage usage, bool initialKeepRememberedTracks, out bool clearTrackPreferences)
 		{
-			var delete = new TaskDialogButton(UiStrings.Get("Cache_DeleteAllButton"));
-			var cancel = TaskDialogButton.Cancel;
-			var result = TaskDialog.ShowDialog(this, new TaskDialogPage
-			{
-				Caption = UiStrings.Get("Cache_Title"),
-				Heading = UiStrings.Get("Cache_ConfirmDeleteHeading"),
-				Text = UiStrings.Format("Cache_ConfirmDeleteText", VideoFileInfo.FormatFileSize(usage.TotalBytes), Environment.NewLine),
-				Icon = TaskDialogIcon.Warning,
-				Buttons = { delete, cancel },
-				DefaultButton = cancel,
-				AllowCancel = true
-			});
+			var (page, delete, keepTracks) = BuildConfirmDeleteAllDialogPage(usage, initialKeepRememberedTracks);
+			var result = TaskDialog.ShowDialog(this, page);
+			clearTrackPreferences = !keepTracks.Checked;
 			return result == delete;
 		}
 
@@ -279,32 +323,56 @@ namespace MediaPlayer
 			});
 		}
 
-		private void StartCacheWipe(CacheUsage before)
+		internal async Task<int> WipeCacheDataForTestsAsync(bool clearTrackPreferences = true)
+		{
+			var failed = await WipeCacheDataCoreAsync(clearTrackPreferences, progress: null, CancellationToken.None).ConfigureAwait(true);
+			if (clearTrackPreferences)
+			{
+				_activeTrackPreference = null;
+				_hasActiveTrackPreferenceChanges = false;
+				ClearPendingTrackPreferences();
+			}
+			return failed;
+		}
+
+		private async Task<int> WipeCacheDataCoreAsync(bool clearTrackPreferences, IProgress<BackgroundWorkProgress>? progress, CancellationToken ct)
+		{
+			progress?.Report(new BackgroundWorkProgress(0, 2, UiStrings.Get("Progress_DeletingScanCache")));
+			var failed = await PersistentDiskDatabase.DeleteAllCachesAsync(ct).ConfigureAwait(false);
+			progress?.Report(new BackgroundWorkProgress(1, 2, UiStrings.Get("Progress_DeletingThumbnails")));
+			if (_thumbnailCache != null)
+			{
+				failed += await _thumbnailCache.DeleteAllAsync(ct).ConfigureAwait(false);
+			}
+			if (_playlistDatabase != null)
+			{
+				await _playlistDatabase.ClearAllPlaybackPositionsAsync().ConfigureAwait(false);
+				await _playlistDatabase.ClearAllBookmarksAsync().ConfigureAwait(false);
+				if (clearTrackPreferences)
+				{
+					await _playlistDatabase.ClearAllTrackPreferencesAsync().ConfigureAwait(false);
+				}
+			}
+			return failed;
+		}
+
+		private void StartCacheWipe(CacheUsage before, bool clearTrackPreferences)
 		{
 			_backgroundWork.Enqueue(BackgroundWorkKind.CacheCleanup, async (progress, ct) =>
 			{
-				progress.Report(new BackgroundWorkProgress(0, 2, UiStrings.Get("Progress_DeletingScanCache")));
-				var failed = await PersistentDiskDatabase.DeleteAllCachesAsync(ct).ConfigureAwait(false);
-				progress.Report(new BackgroundWorkProgress(1, 2, UiStrings.Get("Progress_DeletingThumbnails")));
-				if (_thumbnailCache != null)
-				{
-					failed += await _thumbnailCache.DeleteAllAsync(ct).ConfigureAwait(false);
-				}
-				if (_playlistDatabase != null)
-				{
-					await _playlistDatabase.ClearAllPlaybackPositionsAsync().ConfigureAwait(false);
-					await _playlistDatabase.ClearAllBookmarksAsync().ConfigureAwait(false);
-					await _playlistDatabase.ClearAllTrackPreferencesAsync().ConfigureAwait(false);
-				}
+				var failed = await WipeCacheDataCoreAsync(clearTrackPreferences, progress, ct).ConfigureAwait(false);
 
 				var after = await GetCacheUsageAsync(ct).ConfigureAwait(false);
 				var freedBytes = Math.Max(0L, before.TotalBytes - after.TotalBytes);
 				var summary = UiStrings.Format("Cache_DeletedAll", VideoFileInfo.FormatFileSize(freedBytes));
 				UiHelpers.SafeInvoke(this, () =>
 				{
-					_activeTrackPreference = null;
-					_hasActiveTrackPreferenceChanges = false;
-					ClearPendingTrackPreferences();
+					if (clearTrackPreferences)
+					{
+						_activeTrackPreference = null;
+						_hasActiveTrackPreferenceChanges = false;
+						ClearPendingTrackPreferences();
+					}
 					SetStatus(summary);
 					if (failed == 0)
 					{

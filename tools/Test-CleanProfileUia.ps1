@@ -22,6 +22,8 @@ param(
 
     [switch]$Session4fOnly,
 
+    [switch]$Session4gOnly,
+
     [string]$LogFile = ''
 )
 
@@ -51,6 +53,9 @@ if ($PSVersionTable.PSEdition -ne 'Desktop') {
     }
     if ($Session4fOnly) {
         $fwdArgs += '-Session4fOnly'
+    }
+    if ($Session4gOnly) {
+        $fwdArgs += '-Session4gOnly'
     }
     if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
         $fwdArgs += @('-LogFile', $LogFile)
@@ -320,6 +325,7 @@ public static class UiaWin32Helper
     private const uint INPUT_KEYBOARD = 1;
     private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     private const uint KEYEVENTF_KEYUP = 0x0002;
+    private const uint KEYEVENTF_UNICODE = 0x0004;
     private const ushort VK_SHIFT = 0x10;
     private const ushort VK_CONTROL = 0x11;
     private const ushort VK_MENU = 0x12;
@@ -403,6 +409,27 @@ public static class UiaWin32Helper
         if (sent != inputs.Length)
         {
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "SendInput failed for Ctrl+Shift+" + vk);
+        }
+    }
+
+    public static void SendText(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        var inputs = new List<INPUT>(text.Length * 2);
+        foreach (char ch in text)
+        {
+            var down = new INPUT { type = INPUT_KEYBOARD };
+            down.u.ki = new KEYBDINPUT { wVk = 0, wScan = ch, dwFlags = KEYEVENTF_UNICODE, time = 0, dwExtraInfo = IntPtr.Zero };
+            var up = new INPUT { type = INPUT_KEYBOARD };
+            up.u.ki = new KEYBDINPUT { wVk = 0, wScan = ch, dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, time = 0, dwExtraInfo = IntPtr.Zero };
+            inputs.Add(down);
+            inputs.Add(up);
+        }
+        var arr = inputs.ToArray();
+        uint sent = SendInput((uint)arr.Length, arr, Marshal.SizeOf(typeof(INPUT)));
+        if (sent != arr.Length)
+        {
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "SendInput failed for SendText");
         }
     }
 
@@ -530,6 +557,89 @@ public static class UiaWin32Helper
             text = sb.ToString();
         }
         return text;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WIN_RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr hWnd, out WIN_RECT lpRect);
+
+    public static IntPtr FindSaveDialogFileNameEdit(IntPtr dlgHwnd, string expectedCurrentSubstring)
+    {
+        if (dlgHwnd == IntPtr.Zero) return IntPtr.Zero;
+        IntPtr match = IntPtr.Zero;
+        EnumChildWindows(dlgHwnd, (child, _) =>
+        {
+            var cls = new StringBuilder(64);
+            GetClassName(child, cls, cls.Capacity);
+            if (string.Equals(cls.ToString(), "Edit", StringComparison.OrdinalIgnoreCase) && IsWindowVisible(child))
+            {
+                string text = GetControlTextLong(child);
+                if (!string.IsNullOrEmpty(text) &&
+                    text.IndexOf(expectedCurrentSubstring, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    match = child;
+                    return false;
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+        return match;
+    }
+
+    public static bool ClickControlCenter(IntPtr hWnd)
+    {
+        if (hWnd == IntPtr.Zero) return false;
+        WIN_RECT rc;
+        if (!GetWindowRect(hWnd, out rc)) return false;
+        int cx = (rc.Left + rc.Right) / 2;
+        int cy = (rc.Top + rc.Bottom) / 2;
+        SetCursorPos(cx, cy);
+        var inputs = new INPUT[2];
+        inputs[0].type = INPUT_MOUSE;
+        inputs[0].u.mi.dwFlags = 0x0002; // MOUSEEVENTF_LEFTDOWN
+        inputs[1].type = INPUT_MOUSE;
+        inputs[1].u.mi.dwFlags = 0x0004; // MOUSEEVENTF_LEFTUP
+        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        return sent == 2;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+    public static bool SetSaveDialogFileName(IntPtr dlgHwnd, string fileName)
+    {
+        if (dlgHwnd == IntPtr.Zero) return false;
+        IntPtr editById = IntPtr.Zero;
+        IntPtr firstEdit = IntPtr.Zero;
+        EnumChildWindows(dlgHwnd, (child, _) =>
+        {
+            var cls = new StringBuilder(64);
+            GetClassName(child, cls, cls.Capacity);
+            if (string.Equals(cls.ToString(), "Edit", StringComparison.OrdinalIgnoreCase))
+            {
+                if (firstEdit == IntPtr.Zero && IsWindowVisible(child)) firstEdit = child;
+                if (GetDlgCtrlID(child) == 1001)
+                {
+                    editById = child;
+                    return false;
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+        IntPtr target = editById != IntPtr.Zero ? editById : firstEdit;
+        if (target == IntPtr.Zero) return false;
+        IntPtr res;
+        // WM_SETTEXT = 0x000C, SMTO_ABORTIFHUNG = 0x0002
+        IntPtr ok = SendMessageTimeout(target, 0x000C, IntPtr.Zero, fileName, 0x0002, 3000, out res);
+        return ok != IntPtr.Zero;
     }
 
     public static string[] GetDialogChildTexts(IntPtr dlgHwnd)
@@ -762,18 +872,18 @@ if (-not (Test-Path $resolvedExe)) {
     throw "Executable not found: $ExePath"
 }
 if (-not $PseudoLocaleOnly) {
-    if (-not $Session4dOnly -and -not $Session4fOnly -and -not (Test-Path $PortraitSourcePath)) {
+    if (-not $Session4dOnly -and -not $Session4fOnly -and -not $Session4gOnly -and -not (Test-Path $PortraitSourcePath)) {
         throw "Portrait source image not found: $PortraitSourcePath"
     }
+}
 
-    $ffmpegCmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
-    if (-not $ffmpegCmd) {
-        throw "ffmpeg.exe was not found on PATH; cannot generate synthetic UIA test video."
-    }
-    $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
-    if (-not $pythonCmd) {
-        throw "python.exe was not found on PATH; cannot inspect SQLite playlist.db."
-    }
+$ffmpegCmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
+if (-not $ffmpegCmd) {
+    throw "ffmpeg.exe was not found on PATH; cannot generate synthetic UIA test video."
+}
+$pythonCmd = Get-Command python -ErrorAction SilentlyContinue
+if (-not $pythonCmd) {
+    throw "python.exe was not found on PATH; cannot inspect SQLite playlist.db."
 }
 
 $logLines = New-Object System.Collections.Generic.List[string]
@@ -1884,13 +1994,13 @@ function Invoke-PseudoLocaleSession {
         if ($groupsPseudoOk -ne 5) {
             throw "[S5] Expected 5 pseudo-localized shortcut group headers, found $groupsPseudoOk (rows=$rowCount)."
         }
-        if ($shortcutsPseudoOk -ne 46) {
-            throw "[S5] Expected 46 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
+        if ($shortcutsPseudoOk -ne 47) {
+            throw "[S5] Expected 47 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
         }
         [void][UiaWin32Helper]::SetForegroundWindow($scWin.Hwnd)
         [UiaWin32Helper]::SendKey(0x1B)
         Start-Sleep -Milliseconds 200
-        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/46 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
+        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/47 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
 
         if ($clippedAll.Count -gt 0) {
             throw "[S5] Found $($clippedAll.Count) clipped text control(s): $($clippedAll -join '; ')"
@@ -2393,7 +2503,224 @@ function Invoke-PseudoLocaleSession {
         }
         Write-UiaLog "[S5] Scan error pseudo-localized: '$scanErrCell'"
 
-        Write-UiaLog "S5_PSEUDO_PASS=True EXIT=0 MAIN_UIA=$($s5Audit.Checked) MAIN_PSEUDO=$mainPseudoOk PIC_SOUND_UIA=$($picControls.Count) PIC_SOUND_PSEUDO=$picPseudoOk SHORTCUTS_PSEUDO=$shortcutsPseudoOk SCAN_PROGRESS_PSEUDO_OK=True COULDNT_PLAY_PSEUDO_OK=True PLAYLIST_OPEN_ERR_PSEUDO_OK=True FACE_SUMMARY_PSEUDO_OK=True FACE_LABEL_PSEUDO_OK=True SCAN_ERROR_PSEUDO_OK=True CLIPPED=0 OVERLAPPED=0"
+        # Session 5g: Verify a failed chapter export shows ONLY the pseudo-localized resource text
+        # and writes FFmpeg's raw stderr to Logs\app.log without creating an output file.
+        $s5ExpectedResx = Join-Path $WorkRoot 's5_expected.qps-ploc.resx'
+        $pseudoScript = Join-Path $repoRoot 'tools\New-PseudoLocaleResx.ps1'
+        $neutralResx = Join-Path $repoRoot 'src\MediaPlayer\Resources\Strings.resx'
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $pseudoScript -InputResx $neutralResx -OutputResx $s5ExpectedResx
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $s5ExpectedResx)) {
+            throw "[S5g] Failed to generate expected qps-ploc resx via $pseudoScript."
+        }
+        [xml]$expectedResxXml = Get-Content -LiteralPath $s5ExpectedResx -Encoding UTF8
+        $expectedChapErrNode = $expectedResxXml.root.data | Where-Object { $_.name -eq 'Status_ExportChaptersFailed' } | Select-Object -First 1
+        if (-not $expectedChapErrNode -or [string]::IsNullOrWhiteSpace([string]$expectedChapErrNode.value)) {
+            throw "[S5g] Missing Status_ExportChaptersFailed in generated pseudo-locale resx."
+        }
+        $expectedChapErr = [string]$expectedChapErrNode.value
+
+        $s5ChapErrProfile = Join-Path $WorkRoot 's5_pseudo_chaperr_profile'
+        $s5ChapErrMedia = Join-Path $WorkRoot 's5_pseudo_chaperr_media'
+        New-Item -ItemType Directory -Force -Path $s5ChapErrProfile, $s5ChapErrMedia | Out-Null
+        $chapErrClip = Join-Path $s5ChapErrMedia 'chap_err_clip.mp4'
+        [System.IO.File]::Copy($SampleVideoPath, $chapErrClip, $true)
+        $utf8NoBom5g = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText((Join-Path $s5ChapErrProfile 'settings.json'), '{"SettingsVersion":"11","PlayOnAdd":true,"LoopMode":1}', $utf8NoBom5g)
+        $s5ChapErrDb = Join-Path $s5ChapErrProfile 'playlist.db'
+        $s5ChapErrFailOut = Join-Path $s5ChapErrMedia 'chap_err_fail.unsupported'
+
+        [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s5ChapErrProfile, 'Process')
+        $p5ChapErr = Start-Process -FilePath $resolvedPseudo -ArgumentList "`"$chapErrClip`"" -PassThru
+        $SpawnedProcs.Add($p5ChapErr)
+        $hwndChapErr = Wait-UntilReady -Proc $p5ChapErr -ProfileDir $s5ChapErrProfile -TimeoutSeconds 60
+        $main5ChapErr = [System.Windows.Automation.AutomationElement]::FromHandle($hwndChapErr)
+
+        $mediaReady5g = $false
+        $mrDl5g = [DateTime]::UtcNow.AddSeconds(20)
+        while ([DateTime]::UtcNow -lt $mrDl5g) {
+            try {
+                $mc = [int](Invoke-SqliteQueryJson -DbPath $s5ChapErrDb -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM MediaFiles').fetchone()[0])")
+                if ($mc -ge 1) { $mediaReady5g = $true; break }
+            }
+            catch { }
+            Start-Sleep -Milliseconds 150
+        }
+        if (-not $mediaReady5g) { throw "[S5g] Media file was not loaded into playlist.db within 20s." }
+        Start-Sleep -Milliseconds 1200
+
+        # Add a bookmark using Ctrl+D -> Enter (works under any locale).
+        [void][UiaWin32Helper]::SetForegroundWindow($hwndChapErr)
+        Start-Sleep -Milliseconds 120
+        [UiaWin32Helper]::SendCtrlKey(0x44) # Ctrl+D
+        $addBmWin5g = $null
+        $addBmDl5g = [DateTime]::UtcNow.AddSeconds(8)
+        while ([DateTime]::UtcNow -lt $addBmDl5g) {
+            $addBmWin5g = [UiaWin32Helper]::GetVisibleWindowsForProcess($p5ChapErr.Id) |
+                Where-Object { $_.Hwnd -ne $hwndChapErr -and $_.ClassName -ne '#32770' } |
+                Select-Object -First 1
+            if ($addBmWin5g) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $addBmWin5g) { throw "[S5g] Ctrl+D did not open Add Bookmark dialog within 8s." }
+        [void][UiaWin32Helper]::SetForegroundWindow($addBmWin5g.Hwnd)
+        Start-Sleep -Milliseconds 120
+        [UiaWin32Helper]::SendKey(0x0D) # Enter -> save bookmark
+
+        $bmSeeded5g = 0
+        $bmDl5g = [DateTime]::UtcNow.AddSeconds(8)
+        while ([DateTime]::UtcNow -lt $bmDl5g) {
+            try {
+                $bmSeeded5g = [int](Invoke-SqliteQueryJson -DbPath $s5ChapErrDb -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM Bookmarks').fetchone()[0])")
+                if ($bmSeeded5g -ge 1) { break }
+            }
+            catch { }
+            Start-Sleep -Milliseconds 120
+        }
+        if ($bmSeeded5g -lt 1) { throw "[S5g] Bookmark was not persisted to playlist.db after Ctrl+D + Enter." }
+
+        # Open Manage Bookmarks (Ctrl+Shift+B) and trigger Export Chapters via AutomationId.
+        [void][UiaWin32Helper]::SetForegroundWindow($hwndChapErr)
+        Start-Sleep -Milliseconds 120
+        [UiaWin32Helper]::SendCtrlShiftKey(0x42) # Ctrl+Shift+B
+        $mgrWin5g = $null
+        $mgrDl5g = [DateTime]::UtcNow.AddSeconds(8)
+        while ([DateTime]::UtcNow -lt $mgrDl5g) {
+            $mgrWin5g = [UiaWin32Helper]::GetVisibleWindowsForProcess($p5ChapErr.Id) |
+                Where-Object { $_.Hwnd -ne $hwndChapErr -and $_.ClassName -ne '#32770' } |
+                Select-Object -First 1
+            if ($mgrWin5g) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $mgrWin5g) { throw "[S5g] Ctrl+Shift+B did not open Manage Bookmarks dialog within 8s." }
+        $mgrEl5g = [System.Windows.Automation.AutomationElement]::FromHandle($mgrWin5g.Hwnd)
+        $expBtnCond5g = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::AutomationIdProperty,
+            'ExportChaptersButton')
+        $expBtn5g = $null
+        $expBtnDl5g = [DateTime]::UtcNow.AddSeconds(6)
+        while ([DateTime]::UtcNow -lt $expBtnDl5g) {
+            $cand = $mgrEl5g.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $expBtnCond5g)
+            if ($cand -and $cand.Current.IsEnabled) { $expBtn5g = $cand; break }
+            Start-Sleep -Milliseconds 120
+        }
+        if (-not $expBtn5g) { throw "[S5g] Enabled ExportChaptersButton was not found in Manage Bookmarks within 6s." }
+
+        [void][UiaWin32Helper]::SetForegroundWindow($mgrWin5g.Hwnd)
+        $expBtn5g.SetFocus()
+        Start-Sleep -Milliseconds 120
+        [UiaWin32Helper]::SendKey(0x0D) # Enter -> open SaveFileDialog
+
+        $saveDlg5g = $null
+        $saveDl5g = [DateTime]::UtcNow.AddSeconds(10)
+        while ([DateTime]::UtcNow -lt $saveDl5g) {
+            $saveDlg5g = [UiaWin32Helper]::GetVisibleWindowsForProcess($p5ChapErr.Id) |
+                Where-Object { $_.ClassName -eq '#32770' } |
+                Select-Object -First 1
+            if ($saveDlg5g) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $saveDlg5g) { throw "[S5g] Export SaveFileDialog did not open within 10s." }
+        # Locate the actual 'File name:' Edit by its pre-populated default text rather than dlg ID 1001,
+        # which can match the Address Bar on Vista+/Windows Server 2025 IFileSaveDialog, and type real
+        # keystrokes so the shell dialog commits the new path.
+        $editHwnd5g = [IntPtr]::Zero
+        $editDl5g = [DateTime]::UtcNow.AddSeconds(8)
+        while ([DateTime]::UtcNow -lt $editDl5g) {
+            $editHwnd5g = [UiaWin32Helper]::FindSaveDialogFileNameEdit($saveDlg5g.Hwnd, 'chap_err_clip_chapters')
+            if ($editHwnd5g -ne [IntPtr]::Zero) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($editHwnd5g -eq [IntPtr]::Zero) {
+            $childDump5g = [UiaWin32Helper]::GetDialogChildTexts($saveDlg5g.Hwnd) -join ' | '
+            throw "[S5g] Could not locate SaveFileDialog 'File name:' Edit containing 'chap_err_clip_chapters' within 8s. Dialog texts: [$childDump5g]"
+        }
+        $targetText5g = '"' + $s5ChapErrFailOut + '"'
+        $editCommitted5g = $false
+        $actualEditText5g = ''
+        for ($attempt5g = 1; $attempt5g -le 2; $attempt5g++) {
+            [void][UiaWin32Helper]::SetForegroundWindow($saveDlg5g.Hwnd)
+            Start-Sleep -Milliseconds 80
+            [void][UiaWin32Helper]::ClickControlCenter($editHwnd5g)
+            Start-Sleep -Milliseconds 80
+            [UiaWin32Helper]::SendCtrlKey(0x41) # Ctrl+A
+            Start-Sleep -Milliseconds 50
+            [UiaWin32Helper]::SendKey(0x08)     # BackSpace
+            Start-Sleep -Milliseconds 50
+            [UiaWin32Helper]::SendText($targetText5g)
+            $verifyDl5g = [DateTime]::UtcNow.AddSeconds(2)
+            while ([DateTime]::UtcNow -lt $verifyDl5g) {
+                $actualEditText5g = [UiaWin32Helper]::GetControlTextLong($editHwnd5g)
+                if ($actualEditText5g.IndexOf('chap_err_fail.unsupported', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    $editCommitted5g = $true
+                    break
+                }
+                Start-Sleep -Milliseconds 80
+            }
+            if ($editCommitted5g) { break }
+        }
+        if (-not $editCommitted5g) {
+            throw "[S5g] SaveFileDialog 'File name:' Edit did not contain 'chap_err_fail.unsupported' after typing '$targetText5g'. Actual text: '$actualEditText5g'."
+        }
+        Start-Sleep -Milliseconds 100
+        [void][UiaWin32Helper]::SetForegroundWindow($saveDlg5g.Hwnd)
+        [UiaWin32Helper]::SendKey(0x0D) # Enter -> Save
+        $saveCloseDl5g = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $saveCloseDl5g) {
+            if (-not [UiaWin32Helper]::IsWindowVisible($saveDlg5g.Hwnd)) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ([UiaWin32Helper]::IsWindowVisible($saveDlg5g.Hwnd)) {
+            [void][UiaWin32Helper]::PostMessage($saveDlg5g.Hwnd, [UiaWin32Helper]::WM_COMMAND, [IntPtr][UiaWin32Helper]::IDOK, [UiaWin32Helper]::GetDlgItem($saveDlg5g.Hwnd, [UiaWin32Helper]::IDOK))
+        }
+
+        $chapErrStatus = ''
+        $seenChapErrStatuses = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        $ceDl5g = [DateTime]::UtcNow.AddSeconds(20)
+        while ([DateTime]::UtcNow -lt $ceDl5g) {
+            if ($p5ChapErr.HasExited) { break }
+            foreach ($st in (Get-StatusBarTexts -MainEl $main5ChapErr)) {
+                [void]$seenChapErrStatuses.Add($st)
+                if (-not (Test-IsPseudoLocalized $st)) {
+                    throw "[S5g] Observed NON-pseudo-localized status during failed chapter export: '$st'."
+                }
+                if ($st -ceq $expectedChapErr) {
+                    $chapErrStatus = $st
+                    break
+                }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($chapErrStatus)) { break }
+            Start-Sleep -Milliseconds 100
+        }
+
+        [void][UiaWin32Helper]::SetForegroundWindow($mgrWin5g.Hwnd)
+        [UiaWin32Helper]::SendKey(0x1B) # Esc -> close Manage Bookmarks
+        Start-Sleep -Milliseconds 200
+        Close-Cleanly -Proc $p5ChapErr -Hwnd $hwndChapErr
+
+        if ([string]::IsNullOrWhiteSpace($chapErrStatus)) {
+            throw "[S5g] Did not observe expected pseudo-localized Status_ExportChaptersFailed ('$expectedChapErr'). Seen: [$($seenChapErrStatuses -join ' || ')]"
+        }
+        foreach ($rawTok in @('Could not export', 'ffmpeg', 'Unable to', 'Invalid', 'output format', 'chap_err_fail')) {
+            if ($chapErrStatus.IndexOf($rawTok, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "[S5g] Failed chapter export status contained raw text '$rawTok': '$chapErrStatus'."
+            }
+        }
+        if (Test-Path -LiteralPath $s5ChapErrFailOut) {
+            throw "[S5g] Failed chapter export unexpectedly created output file '$s5ChapErrFailOut'."
+        }
+        $chapErrLog = Join-Path $s5ChapErrProfile 'Logs\app.log'
+        if (-not (Test-Path -LiteralPath $chapErrLog)) {
+            throw "[S5g] Missing app.log at '$chapErrLog'."
+        }
+        $logText5g = [System.IO.File]::ReadAllText($chapErrLog)
+        if ($logText5g.IndexOf('Chapter export failed', [System.StringComparison]::Ordinal) -lt 0 -or
+            $logText5g.IndexOf('ffmpeg exit', [System.StringComparison]::Ordinal) -lt 0 -or
+            $logText5g.IndexOf('(no stderr)', [System.StringComparison]::Ordinal) -ge 0) {
+            throw "[S5g] app.log did not record FFmpeg exit code and non-empty stderr for failed chapter export."
+        }
+        Write-UiaLog "[S5] Chapter-export failure pseudo-localized: '$chapErrStatus' (FFmpeg stderr verified in app.log)"
+
+        Write-UiaLog "S5_PSEUDO_PASS=True EXIT=0 MAIN_UIA=$($s5Audit.Checked) MAIN_PSEUDO=$mainPseudoOk PIC_SOUND_UIA=$($picControls.Count) PIC_SOUND_PSEUDO=$picPseudoOk SHORTCUTS_PSEUDO=$shortcutsPseudoOk SCAN_PROGRESS_PSEUDO_OK=True COULDNT_PLAY_PSEUDO_OK=True PLAYLIST_OPEN_ERR_PSEUDO_OK=True FACE_SUMMARY_PSEUDO_OK=True FACE_LABEL_PSEUDO_OK=True SCAN_ERROR_PSEUDO_OK=True CHAPTER_EXPORT_ERR_PSEUDO_OK=True CLIPPED=0 OVERLAPPED=0"
     }
     finally {
         [Environment]::SetEnvironmentVariable('MEDIAPLAYER_UI_CULTURE', $prevCultureEnv, 'Process')
@@ -2420,6 +2747,11 @@ try {
         if ([string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
             throw "-PseudoLocaleExePath is required when -PseudoLocaleOnly is specified."
         }
+        Write-UiaLog "Generating 4s H.264 synthetic sample video from $PortraitSourcePath..."
+        & $ffmpegCmd.Source -y -hide_banner -loglevel error -loop 1 -i $PortraitSourcePath -vf $CropFilter -t 4 -r 10 -c:v libx264 -pix_fmt yuv420p $sampleVideo
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $sampleVideo)) {
+            throw "ffmpeg failed to generate sample video at $sampleVideo."
+        }
         $interactiveTypes = @(
             [System.Windows.Automation.ControlType]::Button,
             [System.Windows.Automation.ControlType]::Edit,
@@ -2436,7 +2768,7 @@ try {
         Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
         return
     }
-    if (-not $Session4dOnly -and -not $Session4fOnly) {
+    if (-not $Session4dOnly -and -not $Session4fOnly -and -not $Session4gOnly) {
         Write-UiaLog "Generating 4s H.264 synthetic sample video from $PortraitSourcePath..."
         & $ffmpegCmd.Source -y -hide_banner -loglevel error -loop 1 -i $PortraitSourcePath -vf $CropFilter -t 4 -r 10 -c:v libx264 -pix_fmt yuv420p $sampleVideo
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path $sampleVideo)) {
@@ -2444,7 +2776,7 @@ try {
         }
     }
 
-    if (-not $Session4fOnly) {
+    if (-not $Session4fOnly -and -not $Session4gOnly) {
         Write-UiaLog "Generating 24s three-chapter MKV clip..."
         $metaText = ";FFMETADATA1`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=0`nEND=8000`ntitle=Intro`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=8000`nEND=16000`ntitle=Middle`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=16000`nEND=24000`ntitle=Finale`n"
         [System.IO.File]::WriteAllText($chapterMeta, $metaText, (New-Object System.Text.UTF8Encoding($false)))
@@ -2456,6 +2788,9 @@ try {
 
     if ($Session4fOnly) {
         Write-UiaLog "Skipping Sessions 1-4e for Session4fOnly..."
+    }
+    elseif ($Session4gOnly) {
+        Write-UiaLog "Skipping Sessions 1-4f for Session4gOnly..."
     }
     elseif ($Session4dOnly) {
         Write-UiaLog "Initializing fresh schema playlist.db for Session4dOnly..."
@@ -4603,7 +4938,7 @@ print(json.dumps({
 
     } # end if (-not $Session4dOnly)
 
-    if (-not $Session4fOnly) {
+    if (-not $Session4fOnly -and -not $Session4gOnly) {
     # ================================================================
     # Session 4d: Playlist Undo (Ctrl+Z) — remove 500 of 1,000 entries and restore exact order, selection & bookmarks
     # ================================================================
@@ -5367,6 +5702,7 @@ finally:
     Write-UiaLog "PLAY_NEXT_UIA_OK=True QUEUED=2 ORDER_UNCHANGED=True FILTER_UNCHANGED=True"
     } # end if (-not $Session4fOnly)
 
+    if (-not $Session4gOnly) {
     # ================================================================
     # Session 4f: Packaged-exe checks for remembered tracks/delays,
     # 200-char bookmark scrolling (real mouse & keyboard), and chapter export
@@ -5821,6 +6157,370 @@ finally:
 
     if ($Session4fOnly) {
         Write-UiaLog "SESSION4F_ONLY_PASS=True"
+        return
+    }
+    } # end if (-not $Session4gOnly)
+
+    # --- Session 4g: Find Bookmark anywhere (1,000 bookmarks across 200 files, Ctrl+Shift+F + Enter) ---
+    Write-UiaLog "=== Session 4g: Find Bookmark anywhere (1000 bookmarks / 200 files) ==="
+    $s4gProfile = Join-Path $workRoot 's4g_find_bookmark_profile'
+    $s4gMediaDir = Join-Path $workRoot 's4g_media'
+    New-Item -ItemType Directory -Force -Path $s4gProfile, $s4gMediaDir | Out-Null
+    $ffmpegCmd4g = Get-Command ffmpeg -ErrorAction Stop
+    $pythonCmd4g = Get-Command python -ErrorAction Stop
+
+    $s4gTargetClip = Join-Path $s4gMediaDir 'clip_137.mp4'
+    & $ffmpegCmd4g.Source -y -loglevel error -f lavfi -i "testsrc=size=320x240:rate=5:duration=20" -c:v libx264 -g 5 -pix_fmt yuv420p -movflags +faststart $s4gTargetClip
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $s4gTargetClip)) {
+        throw "[S4g] Failed to generate clip_137.mp4 via ffmpeg."
+    }
+    for ($fi = 1; $fi -le 200; $fi++) {
+        if ($fi -eq 137) { continue }
+        $stubPath = Join-Path $s4gMediaDir ('clip_{0:D3}.mp4' -f $fi)
+        [System.IO.File]::WriteAllBytes($stubPath, [byte[]]@(0, 0, 0, 1))
+    }
+
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4gProfile, 'Process')
+    $p4g1 = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4g1)
+    $hwnd4g1 = Wait-UntilReady -Proc $p4g1 -ProfileDir $s4gProfile -TimeoutSeconds 60
+    Start-Sleep -Milliseconds 600
+    Close-Cleanly -Proc $p4g1 -Hwnd $hwnd4g1
+
+    $s4gDb = Join-Path $s4gProfile 'playlist.db'
+    if (-not (Test-Path $s4gDb)) { throw "[S4g] playlist.db not initialized at $s4gDb." }
+
+    $seedPy = @'
+import os, sqlite3, sys
+db_path, media_dir = sys.argv[1], sys.argv[2]
+match_files = {12, 45, 88, 137, 160, 181, 199}
+con = sqlite3.connect(db_path)
+cur = con.cursor()
+for fi in range(1, 201):
+    fname = f"clip_{fi:03d}.mp4"
+    fpath = os.path.join(media_dir, fname)
+    dur = 20000 if fi == 137 else 10000
+    cur.execute(
+        "INSERT OR REPLACE INTO MediaFiles (FilePath, Filename, Directory, DurationMs, InPlaylist) VALUES (?, ?, ?, ?, 1)",
+        (fpath, fname, media_dir, dur),
+    )
+    for bi in range(1, 6):
+        if fi in match_files and bi == 2:
+            bname = "NebulaKey Target" if fi == 137 else f"NebulaKey Clip {fi:03d}"
+            pos = 11000 if fi == 137 else bi * 1000
+        else:
+            bname = f"Scene {fi:03d} Mark {bi}"
+            pos = bi * 1000
+        cur.execute(
+            "INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (?, ?, ?, '2026-12-23T00:00:00Z', '')",
+            (fpath, bname, pos),
+        )
+con.commit()
+total_bm = cur.execute("SELECT COUNT(*) FROM Bookmarks").fetchone()[0]
+total_mf = cur.execute("SELECT COUNT(*) FROM MediaFiles").fetchone()[0]
+con.close()
+assert total_bm == 1000, f"expected 1000 bookmarks, got {total_bm}"
+assert total_mf == 200, f"expected 200 files, got {total_mf}"
+print(f"SEEDED bm={total_bm} mf={total_mf}")
+'@
+    $seedPyPath = Join-Path $workRoot 'seed_s4g.py'
+    [System.IO.File]::WriteAllText($seedPyPath, $seedPy, [System.Text.UTF8Encoding]::new($false))
+    $seedOut = & $pythonCmd4g.Source $seedPyPath $s4gDb $s4gMediaDir
+    if ($LASTEXITCODE -ne 0) { throw "[S4g] Failed to seed 1000 bookmarks: $seedOut" }
+
+    $s4gAppLog = Join-Path $s4gProfile 'Logs\app.log'
+    if (Test-Path $s4gAppLog) { Remove-Item -Path $s4gAppLog -Force -ErrorAction SilentlyContinue }
+
+    $p4g2 = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4g2)
+    $hwnd4g2 = Wait-UntilReady -Proc $p4g2 -ProfileDir $s4gProfile -TimeoutSeconds 60
+    $main4g2 = Get-MainAutomationElement -Hwnd $hwnd4g2 -ProcessId $p4g2.Id
+    Start-Sleep -Milliseconds 600
+
+    $playCond4g = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Play')))
+    $playEl4g = $main4g2.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $playCond4g)
+    if (-not $playEl4g) { throw "[S4g] Could not find 'Play' button in MainForm before sending Ctrl+Shift+F." }
+    $mainFocused4g = $false
+    $mainFocusDl4g = [DateTime]::UtcNow.AddSeconds(2)
+    while ([DateTime]::UtcNow -lt $mainFocusDl4g) {
+        [void][UiaWin32Helper]::SetForegroundWindow($hwnd4g2)
+        try { $playEl4g.SetFocus() } catch { }
+        Start-Sleep -Milliseconds 60
+        $fgMain4g = [UiaWin32Helper]::GetForegroundWindow()
+        $hasPlayFocus4g = $false
+        try { $hasPlayFocus4g = [bool]$playEl4g.Current.HasKeyboardFocus } catch { }
+        if ($fgMain4g -eq $hwnd4g2 -and $hasPlayFocus4g) {
+            $mainFocused4g = $true
+            break
+        }
+    }
+    if (-not $mainFocused4g) {
+        Write-UiaLog "[S4g] Warning: Play focus confirmation timed out (fg=$([UiaWin32Helper]::GetForegroundWindow()), expected=$hwnd4g2); proceeding with Ctrl+Shift+F."
+    }
+    [UiaWin32Helper]::SendCtrlShiftKey(0x46) # Ctrl+Shift+F -> Find Bookmark
+    $findWin4g = $null
+    $findDl4g = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $findDl4g) {
+        $findWin4g = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4g2.Id) |
+            Where-Object { $_.Hwnd -ne $hwnd4g2 -and $_.Title -eq 'Find Bookmark' } |
+            Select-Object -First 1
+        if ($findWin4g) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $findWin4g) { throw "[S4g] Ctrl+Shift+F did not open 'Find Bookmark' dialog within 10s." }
+
+    $findEl4g = [System.Windows.Automation.AutomationElement]::FromHandle($findWin4g.Hwnd)
+    $listCond4g = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::List)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Matching bookmarks')))
+    $textCond4g = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+    $searchCond4g = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Search bookmark names')))
+
+    $searchEl4g = $null
+    $listEl4g = $null
+    $statusText4g = ''
+    $loadDl4g = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $loadDl4g) {
+        $searchEl4g = $findEl4g.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $searchCond4g)
+        $listEl4g = $findEl4g.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $listCond4g)
+        $allTexts4g = @($findEl4g.FindAll([System.Windows.Automation.TreeScope]::Descendants, $textCond4g) | ForEach-Object { [string]$_.Current.Name })
+        $hitStatus = $allTexts4g | Where-Object { $_ -match '1000' -and $_ -match '200' } | Select-Object -First 1
+        if ($hitStatus) {
+            $statusText4g = $hitStatus
+            break
+        }
+        Start-Sleep -Milliseconds 120
+    }
+    if (-not $searchEl4g -or -not $listEl4g -or [string]::IsNullOrEmpty($statusText4g)) {
+        throw "[S4g] Missing Find Bookmark controls or 1000/200 status (search=$($null -ne $searchEl4g), list=$($null -ne $listEl4g), status='$statusText4g')."
+    }
+
+    $searchFocused4g = $false
+    $sfDl4g = [DateTime]::UtcNow.AddSeconds(2)
+    while ([DateTime]::UtcNow -lt $sfDl4g) {
+        [void][UiaWin32Helper]::SetForegroundWindow($findWin4g.Hwnd)
+        try { $searchEl4g.SetFocus() } catch { }
+        Start-Sleep -Milliseconds 60
+        $hasSearchFocus4g = $false
+        try { $hasSearchFocus4g = [bool]$searchEl4g.Current.HasKeyboardFocus } catch { }
+        if ([UiaWin32Helper]::GetForegroundWindow() -eq $findWin4g.Hwnd -and $hasSearchFocus4g) {
+            $searchFocused4g = $true
+            break
+        }
+    }
+    if (-not $searchFocused4g) {
+        throw "[S4g] Could not focus 'Search bookmark names' box before typing (fg=$([UiaWin32Helper]::GetForegroundWindow()), expected=$($findWin4g.Hwnd))."
+    }
+    [UiaWin32Helper]::SendText('NebulaKey')
+
+    $liCond4g = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+    $matchItems4g = @()
+    $matchNames4g = @()
+    $filterDl4g = [DateTime]::UtcNow.AddSeconds(5)
+    $statusFiltered4g = ''
+    while ([DateTime]::UtcNow -lt $filterDl4g) {
+        try {
+            $filteredTexts4g = @($findEl4g.FindAll([System.Windows.Automation.TreeScope]::Descendants, $textCond4g) | ForEach-Object { [string]$_.Current.Name })
+            $hitFiltered = $filteredTexts4g | Where-Object { ($_ -match '\b7\b') -and ($_ -match '1000') } | Select-Object -First 1
+            if ($hitFiltered) {
+                $statusFiltered4g = $hitFiltered
+                break
+            }
+        }
+        catch {
+            $ex4g = $_.Exception
+            $isTransient4g = ($ex4g -is [System.Windows.Automation.ElementNotAvailableException]) -or
+                ($ex4g -is [System.Runtime.InteropServices.COMException]) -or
+                ($ex4g.InnerException -is [System.Windows.Automation.ElementNotAvailableException]) -or
+                ($ex4g.InnerException -is [System.Runtime.InteropServices.COMException])
+            if (-not $isTransient4g) { throw }
+        }
+        Start-Sleep -Milliseconds 80
+    }
+    while ([DateTime]::UtcNow -lt $filterDl4g) {
+        try {
+            if (-not $listEl4g) {
+                $listEl4g = $findEl4g.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $listCond4g)
+                if (-not $listEl4g) {
+                    Start-Sleep -Milliseconds 80
+                    continue
+                }
+            }
+            $candidateItems4g = @($listEl4g.FindAll([System.Windows.Automation.TreeScope]::Children, $liCond4g))
+            if ($candidateItems4g.Count -eq 7) {
+                $candidateNames4g = @($candidateItems4g | ForEach-Object { [string]$_.Current.Name })
+                if ($candidateNames4g.Count -eq 7) {
+                    $matchItems4g = $candidateItems4g
+                    $matchNames4g = $candidateNames4g
+                    break
+                }
+            }
+        }
+        catch {
+            $ex4g = $_.Exception
+            $isTransient4g = ($ex4g -is [System.Windows.Automation.ElementNotAvailableException]) -or
+                ($ex4g -is [System.Runtime.InteropServices.COMException]) -or
+                ($ex4g.InnerException -is [System.Windows.Automation.ElementNotAvailableException]) -or
+                ($ex4g.InnerException -is [System.Runtime.InteropServices.COMException])
+            if (-not $isTransient4g) { throw }
+            $listEl4g = $findEl4g.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $listCond4g)
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($matchItems4g.Count -ne 7) {
+        throw "[S4g] Expected exactly 7 matches for 'NebulaKey', got $($matchItems4g.Count) (filteredStatus='$statusFiltered4g')."
+    }
+    $expectedNames4g = @('NebulaKey Clip 012', 'NebulaKey Clip 045', 'NebulaKey Clip 088', 'NebulaKey Target', 'NebulaKey Clip 160', 'NebulaKey Clip 181', 'NebulaKey Clip 199')
+    foreach ($exp in $expectedNames4g) {
+        if (-not ($matchNames4g | Where-Object { $_.Contains($exp) })) {
+            throw "[S4g] Missing expected match '$exp' in UIA results: $($matchNames4g -join ' || ')"
+        }
+    }
+
+    $targetIdx4g = -1
+    for ($mi = 0; $mi -lt $matchNames4g.Count; $mi++) {
+        if ($matchNames4g[$mi].Contains('NebulaKey Target') -and $matchNames4g[$mi].Contains('clip_137.mp4')) {
+            $targetIdx4g = $mi
+            break
+        }
+    }
+    if ($targetIdx4g -lt 0) {
+        throw "[S4g] Could not locate 'NebulaKey Target' / clip_137.mp4 row in UIA results."
+    }
+
+    # Move selection down with real Down arrow keys and press Enter.
+    $searchFocusedDown4g = $false
+    $sfdDl4g = [DateTime]::UtcNow.AddSeconds(2)
+    while ([DateTime]::UtcNow -lt $sfdDl4g) {
+        [void][UiaWin32Helper]::SetForegroundWindow($findWin4g.Hwnd)
+        try { $searchEl4g.SetFocus() } catch { }
+        Start-Sleep -Milliseconds 60
+        $hasSearchFocusDown4g = $false
+        try { $hasSearchFocusDown4g = [bool]$searchEl4g.Current.HasKeyboardFocus } catch { }
+        if ([UiaWin32Helper]::GetForegroundWindow() -eq $findWin4g.Hwnd -and $hasSearchFocusDown4g) {
+            $searchFocusedDown4g = $true
+            break
+        }
+    }
+    if (-not $searchFocusedDown4g) {
+        throw "[S4g] Could not focus 'Search bookmark names' box before Down arrows (fg=$([UiaWin32Helper]::GetForegroundWindow()), expected=$($findWin4g.Hwnd))."
+    }
+    for ($step = 0; $step -lt $targetIdx4g; $step++) {
+        [UiaWin32Helper]::SendKey(0x28) # VK_DOWN
+        Start-Sleep -Milliseconds 100
+    }
+    $selectedOk4g = $false
+    $lastSelIndices4g = @()
+    $selDl4g = [DateTime]::UtcNow.AddSeconds(2)
+    while ([DateTime]::UtcNow -lt $selDl4g) {
+        try {
+            if (-not $listEl4g) {
+                $listEl4g = $findEl4g.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $listCond4g)
+                if (-not $listEl4g) {
+                    Start-Sleep -Milliseconds 60
+                    continue
+                }
+            }
+            $curItems = @($listEl4g.FindAll([System.Windows.Automation.TreeScope]::Children, $liCond4g))
+            if ($curItems.Count -eq 7) {
+                $curSelIndices = @()
+                for ($si = 0; $si -lt $curItems.Count; $si++) {
+                    $sp = $curItems[$si].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+                    if ($sp.Current.IsSelected) { $curSelIndices += $si }
+                }
+                $lastSelIndices4g = $curSelIndices
+                if ($curSelIndices -contains $targetIdx4g) {
+                    $selectedOk4g = $true
+                    break
+                }
+            }
+        }
+        catch {
+            $ex4g = $_.Exception
+            $isTransient4g = ($ex4g -is [System.Windows.Automation.ElementNotAvailableException]) -or
+                ($ex4g -is [System.Runtime.InteropServices.COMException]) -or
+                ($ex4g.InnerException -is [System.Windows.Automation.ElementNotAvailableException]) -or
+                ($ex4g.InnerException -is [System.Runtime.InteropServices.COMException])
+            if (-not $isTransient4g) { throw }
+            $listEl4g = $findEl4g.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $listCond4g)
+        }
+        Start-Sleep -Milliseconds 60
+    }
+    if (-not $selectedOk4g) {
+        $fgEnd4g = [UiaWin32Helper]::GetForegroundWindow()
+        $searchEndFocus4g = $false
+        try { $searchEndFocus4g = [bool]$searchEl4g.Current.HasKeyboardFocus } catch { }
+        throw "[S4g] Down arrows did not select row $targetIdx4g ('NebulaKey Target'; selected=[$($lastSelIndices4g -join ',')], fg=$fgEnd4g, expected=$($findWin4g.Hwnd), searchHasFocus=$searchEndFocus4g)."
+    }
+
+    [UiaWin32Helper]::SendKey(0x0D) # Enter -> open clip_137.mp4 at 7000 ms
+    $closedDl4g = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $closedDl4g) {
+        $stillOpen = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4g2.Id) |
+            Where-Object { $_.Hwnd -eq $findWin4g.Hwnd } |
+            Select-Object -First 1
+        if (-not $stillOpen) { break }
+        Start-Sleep -Milliseconds 100
+    }
+
+    # Verify clip_137.mp4 opens and reaches ~11.0 s (SeekTrackBar ValuePattern is 0..1000 permille).
+    $titleDl4g = [DateTime]::UtcNow.AddSeconds(15)
+    $openedTitle4g = ''
+    while ([DateTime]::UtcNow -lt $titleDl4g) {
+        $p4g2.Refresh()
+        $openedTitle4g = [string]$p4g2.MainWindowTitle
+        if ($openedTitle4g -like '*clip_137.mp4*') { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if ($openedTitle4g -notlike '*clip_137.mp4*') {
+        throw "[S4g] MainForm title did not switch to clip_137.mp4 after Enter (got '$openedTitle4g')."
+    }
+
+    $seekEl4g = $main4g2.FindFirst(
+        [System.Windows.Automation.TreeScope]::Descendants,
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Seek')))
+    if (-not $seekEl4g) { throw "[S4g] Seek slider not found in MainForm." }
+
+    $elPoll4g = $null
+    $posDl4g = [DateTime]::UtcNow.AddSeconds(12)
+    while ([DateTime]::UtcNow -lt $posDl4g) {
+        $elPoll4g = Get-ElapsedSecondsFromUi -MainEl $main4g2
+        if ($elPoll4g.Duration -eq 20 -and $elPoll4g.Elapsed -ge 10 -and $elPoll4g.Elapsed -le 13) { break }
+        Start-Sleep -Milliseconds 120
+    }
+    # Pause playback immediately via Ctrl+P and verify exact elapsed time / slider reading.
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4g2)
+    [UiaWin32Helper]::SendCtrlKey(0x50)
+    Start-Sleep -Milliseconds 350
+    $rawFinal = ''
+    $vpFinal4g = $null
+    if ($seekEl4g.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vpFinal4g)) {
+        $rawFinal = [string]([System.Windows.Automation.ValuePattern]$vpFinal4g).Current.Value
+    }
+    $elapsedObj4g = Get-ElapsedSecondsFromUi -MainEl $main4g2
+    if ($elapsedObj4g.Duration -ne 20 -or [Math]::Abs($elapsedObj4g.Elapsed - 11) -gt 1) {
+        throw "[S4g] Expected clip_137.mp4 elapsed near 11/20s, got $($elapsedObj4g.Elapsed)/$($elapsedObj4g.Duration) (raw='$($elapsedObj4g.Raw)' seekVp='$rawFinal')."
+    }
+
+    [double]$vpParsed4g = -1.0
+    if (-not [double]::TryParse($rawFinal, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$vpParsed4g)) {
+        throw "[S4g] Seek ValuePattern returned non-numeric value '$rawFinal'."
+    }
+    [double]$actualSec4g = ($vpParsed4g / 100.0) * 20.0
+    if ([Math]::Abs($actualSec4g - 11.0) -gt 1.5) {
+        throw "[S4g] Expected clip_137.mp4 Seek ValuePattern near 55% (11.0s), got raw='$rawFinal' (${actualSec4g}s) elapsed=$($elapsedObj4g.Elapsed)s."
+    }
+
+    Close-Cleanly -Proc $p4g2 -Hwnd $hwnd4g2
+    $finalFmt4g = '{0:F3}' -f $actualSec4g
+    Write-UiaLog "FIND_BOOKMARK_UIA_OK=True TOTAL_BOOKMARKS=1000 TOTAL_FILES=200 QUERY=NebulaKey MATCHES=7 TARGET_FILE=clip_137.mp4 TARGET_MS=11000 ACTUAL_S=$finalFmt4g ELAPSED_S=$($elapsedObj4g.Elapsed) SEEK_VP=$rawFinal"
+
+    if ($Session4gOnly) {
+        Write-UiaLog "SESSION4G_ONLY_PASS=True"
         return
     }
 
