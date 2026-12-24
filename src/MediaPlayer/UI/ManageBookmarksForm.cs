@@ -20,6 +20,7 @@ namespace MediaPlayer
 		private readonly Func<VideoBookmark, Task> _onJump;
 		private readonly Action? _onBookmarksChanged;
 		private readonly Func<IReadOnlyList<VideoBookmark>, Task<BookmarkChapterExportResult?>>? _onExportChapters;
+		private readonly Func<Task<ChapterBookmarkImportResult>>? _onImportChapters;
 		private ThemeColors _theme;
 		private ThemeColors _baseCustomTheme;
 		private bool _userPreferenceSubscribed;
@@ -29,11 +30,13 @@ namespace MediaPlayer
 		private Button _jumpButton = null!;
 		private Button _renameButton = null!;
 		private Button _deleteButton = null!;
+		private Button _importChaptersButton = null!;
 		private Button _exportChaptersButton = null!;
 		private Button _closeButton = null!;
 		private Label _statusLabel = null!;
 		private List<VideoBookmark> _bookmarks = new();
 		private bool _isExporting;
+		private bool _isImporting;
 
 		internal sealed class BookmarkListBox : ListBox
 		{
@@ -203,13 +206,15 @@ namespace MediaPlayer
 			ThemeColors theme,
 			Func<VideoBookmark, Task> onJump,
 			Action? onBookmarksChanged = null,
-			Func<IReadOnlyList<VideoBookmark>, Task<BookmarkChapterExportResult?>>? onExportChapters = null)
+			Func<IReadOnlyList<VideoBookmark>, Task<BookmarkChapterExportResult?>>? onExportChapters = null,
+			Func<Task<ChapterBookmarkImportResult>>? onImportChapters = null)
 		{
 			_database = database ?? throw new ArgumentNullException(nameof(database));
 			_filePath = filePath ?? throw new ArgumentNullException(nameof(filePath));
 			_onJump = onJump ?? throw new ArgumentNullException(nameof(onJump));
 			_onBookmarksChanged = onBookmarksChanged;
 			_onExportChapters = onExportChapters;
+			_onImportChapters = onImportChapters;
 			_baseCustomTheme = !theme.IsHighContrast ? theme : ThemeManager.GetThemeColors(UITheme.ModernDark);
 			_theme = theme;
 
@@ -233,6 +238,7 @@ namespace MediaPlayer
 		internal Button JumpButtonForTests => _jumpButton;
 		internal Button RenameButtonForTests => _renameButton;
 		internal Button DeleteButtonForTests => _deleteButton;
+		internal Button ImportChaptersButtonForTests => _importChaptersButton;
 		internal Button ExportChaptersButtonForTests => _exportChaptersButton;
 		internal Button CloseButtonForTests => _closeButton;
 		internal int GetListHorizontalScrollOffsetForTests() => _bookmarkList.GetHorizontalScrollOffset();
@@ -389,6 +395,20 @@ namespace MediaPlayer
 			};
 			_deleteButton.Click += async (_, __) => await DeleteSelectedAsync();
 
+			_importChaptersButton = new Button
+			{
+				Text = UiStrings.Get("Bookmarks_ImportChaptersMnemonic"),
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				MinimumSize = new Size(110, 26),
+				Padding = new Padding(8, 0, 8, 0),
+				Enabled = false,
+				AccessibleName = UiStrings.Get("Bookmarks_ImportChaptersAcc"),
+				Margin = new Padding(0, 1, 6, 1),
+				TabStop = true
+			};
+			_importChaptersButton.Click += async (_, __) => await ImportChaptersAsync();
+
 			_exportChaptersButton = new Button
 			{
 				Name = "ExportChaptersButton",
@@ -433,6 +453,7 @@ namespace MediaPlayer
 				_jumpButton,
 				_renameButton,
 				_deleteButton,
+				_importChaptersButton,
 				_exportChaptersButton,
 				_closeButton
 			});
@@ -508,7 +529,7 @@ namespace MediaPlayer
 			var border = _theme.IsHighContrast
 				? _theme.Border
 				: ThemeManager.Blend(_theme.ControlBackground, _theme.Foreground, 0.25f);
-			foreach (var btn in new[] { _jumpButton, _renameButton, _deleteButton, _exportChaptersButton, _closeButton })
+			foreach (var btn in new[] { _jumpButton, _renameButton, _deleteButton, _importChaptersButton, _exportChaptersButton, _closeButton })
 			{
 				btn.FlatStyle = FlatStyle.Flat;
 				btn.BackColor = _theme.ControlBackground;
@@ -561,10 +582,39 @@ namespace MediaPlayer
 			_jumpButton.Enabled = hasSelection;
 			_renameButton.Enabled = hasSelection;
 			_deleteButton.Enabled = hasSelection;
-			_exportChaptersButton.Enabled = !_isExporting && _bookmarks.Count > 0 && _onExportChapters != null;
+			_importChaptersButton.Enabled = !_isExporting && !_isImporting && _onImportChapters != null;
+			_exportChaptersButton.Enabled = !_isExporting && !_isImporting && _bookmarks.Count > 0 && _onExportChapters != null;
 			if (selected != null)
 			{
 				_nameTextBox.Text = selected.Name;
+			}
+		}
+
+		internal async Task ImportChaptersAsync()
+		{
+			if (_isImporting || _isExporting || _onImportChapters == null) return;
+			_isImporting = true;
+			_importChaptersButton.Enabled = false;
+			_exportChaptersButton.Enabled = false;
+			_statusLabel.Text = UiStrings.Get("Bookmarks_ImportingChapters");
+			try
+			{
+				var result = await _onImportChapters();
+				if (IsDisposed) return;
+				await ReloadBookmarksAsync();
+				_statusLabel.Text = result.Message;
+				if (IsHandleCreated)
+				{
+					AccessibilityObject.RaiseAutomationNotification(
+						System.Windows.Forms.Automation.AutomationNotificationKind.ActionCompleted,
+						System.Windows.Forms.Automation.AutomationNotificationProcessing.ImportantMostRecent,
+						result.Message);
+				}
+			}
+			finally
+			{
+				_isImporting = false;
+				UpdateActionStates();
 			}
 		}
 

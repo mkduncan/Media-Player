@@ -2684,6 +2684,11 @@ namespace MediaPlayer
 				ShortcutKeyDisplayString = "Shift+F2",
 				AccessibleName = UiStrings.Get("Menu_Playback_PreviousBookmark")
 			});
+			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ImportChaptersAsBookmarks"), null, async (_, __) => await ImportChaptersAsBookmarksAsync())
+			{
+				Enabled = hasMedia,
+				AccessibleName = UiStrings.Get("Menu_Playback_ImportChaptersAsBookmarks")
+			});
 			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ExportBookmarksAsChapters"), null, async (_, __) => await PromptExportBookmarksAsChaptersAsync())
 			{
 				Enabled = hasBookmarks,
@@ -2981,7 +2986,8 @@ namespace MediaPlayer
 				_themeColors,
 				bm => JumpToBookmarkAsync(bm),
 				() => _ = RefreshActiveBookmarksAsync(filePath),
-				bookmarks => PromptExportBookmarksAsChaptersAsync(filePath, bookmarks));
+				bookmarks => PromptExportBookmarksAsChaptersAsync(filePath, bookmarks),
+				() => ImportChaptersAsBookmarksAsync(filePath, _formCts.Token));
 			dialog.Owner = this;
 			dialog.ShowDialog(this);
 			_ = RefreshActiveBookmarksAsync(filePath);
@@ -3071,6 +3077,48 @@ namespace MediaPlayer
 				bookmarks,
 				knownDurationMs,
 				cancellationToken).ConfigureAwait(true);
+			SetStatus(result.Message);
+			AnnouncePlaylistAction(result.Message);
+			return result;
+		}
+
+		internal Task<ChapterBookmarkImportResult> ImportChaptersAsBookmarksForTestsAsync(
+			string? filePathOverride = null,
+			System.Threading.CancellationToken cancellationToken = default) =>
+			ImportChaptersAsBookmarksAsync(filePathOverride, cancellationToken);
+
+		private async Task<ChapterBookmarkImportResult> ImportChaptersAsBookmarksAsync(
+			string? filePathOverride = null,
+			System.Threading.CancellationToken cancellationToken = default)
+		{
+			var sourcePath = filePathOverride ?? _activeMediaFilePath;
+			if (string.IsNullOrWhiteSpace(sourcePath) || _playlistDatabase == null)
+			{
+				var msg = UiStrings.Get("Status_OpenVideoBeforeManageBookmarks");
+				SetStatus(msg);
+				return new ChapterBookmarkImportResult(false, 0, 0, 0, msg);
+			}
+
+			SetStatus(UiStrings.Get("Status_ImportingChaptersAsBookmarks"));
+			// Another file may have started playing since the bookmarks window was opened for this one.
+			bool isPlaying = string.Equals(_activeMediaFilePath, sourcePath, StringComparison.OrdinalIgnoreCase);
+			var fallback = isPlaying && _playbackBackend?.HasMedia == true ? _playbackBackend.GetChapters() : null;
+			var fingerprint = isPlaying
+				? _activeMediaFingerprint
+				: (await ContentFingerprintHelper.ComputeFingerprintsForFileAsync(sourcePath, cancellationToken).ConfigureAwait(true)).Current;
+
+			var result = await ChapterBookmarkImporter.ImportAsync(
+				_playlistDatabase,
+				sourcePath,
+				fallback,
+				fingerprint,
+				cancellationToken).ConfigureAwait(true);
+
+			if (result.ImportedCount > 0)
+			{
+				await RefreshActiveBookmarksAsync(sourcePath).ConfigureAwait(true);
+			}
+
 			SetStatus(result.Message);
 			AnnouncePlaylistAction(result.Message);
 			return result;

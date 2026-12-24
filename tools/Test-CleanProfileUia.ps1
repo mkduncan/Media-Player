@@ -6540,6 +6540,173 @@ print(json.dumps({"page": media_page, "tp_count": len(tp_rows)}))
     Write-UiaLog "TRACK_PREFS_RECOVERY_UIA_OK=True AUDIO=French SUB=Spanish AUDIO_DELAY_MS=100 SUB_DELAY_MS=50 QUARANTINED=$($s4fCorruptBackups.Count)"
     } # session 4f
 
+    if (Test-SessionSelected '4l') {
+    # ================================================================
+    # Session 4l: Import 10 chapters as bookmarks (<= 1 ms, deduped)
+    # ================================================================
+    $ffprobeCmd4l = Get-Command ffprobe -ErrorAction SilentlyContinue
+    if (-not $ffprobeCmd4l) {
+        throw "[S4l] ffprobe.exe was not found on PATH; cannot verify imported chapters."
+    }
+
+    Write-UiaLog "[S4l] Generating 20s 10-chapter MKV clip..."
+    $s4lProfile = Join-Path $workRoot 's_116_chap_import_profile'
+    $s4lMediaDir = Join-Path $workRoot 's_116_chap_import_media'
+    New-Item -ItemType Directory -Force -Path $s4lProfile, $s4lMediaDir | Out-Null
+    $s4lMeta = Join-Path $s4lMediaDir 'ten_chapters.ffmeta'
+    $s4lMkv = Join-Path $s4lMediaDir 'ten_chapters.mkv'
+    $s4lSpec = @(
+        @{ Start = 0;     End = 1250;  Title = 'Overture' },
+        @{ Start = 1250;  End = 3417;  Title = 'Scene 1: Arrival' },
+        @{ Start = 3417;  End = 5803;  Title = 'Cafe Dialogue - Morning' },
+        @{ Start = 5803;  End = 7125;  Title = 'Act II Opening' },
+        @{ Start = 7125;  End = 9640;  Title = 'Chase Sequence' },
+        @{ Start = 9640;  End = 11008; Title = 'Quiet Interlude' },
+        @{ Start = 11008; End = 13555; Title = 'Turning Point' },
+        @{ Start = 13555; End = 16290; Title = 'Epilogue Preview' },
+        @{ Start = 16290; End = 18742; Title = 'Credits Roll' },
+        @{ Start = 18742; End = 20000; Title = 'Post-Credits Tag' }
+    )
+    $metaSb4l = New-Object System.Text.StringBuilder
+    [void]$metaSb4l.Append(";FFMETADATA1`n")
+    foreach ($c4 in $s4lSpec) {
+        [void]$metaSb4l.Append("[CHAPTER]`nTIMEBASE=1/1000`nSTART=$($c4.Start)`nEND=$($c4.End)`ntitle=$($c4.Title)`n")
+    }
+    [System.IO.File]::WriteAllText($s4lMeta, $metaSb4l.ToString(), (New-Object System.Text.UTF8Encoding($false)))
+    & $ffmpegCmd.Source -y -hide_banner -loglevel error -f lavfi -i 'color=c=black:s=160x120:r=5:d=20' -f ffmetadata -i $s4lMeta -map 0:v -map_metadata 1 -c:v libx264 -preset ultrafast -pix_fmt yuv420p $s4lMkv
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $s4lMkv)) {
+        throw "[S4l] ffmpeg failed to generate 10-chapter MKV clip."
+    }
+
+    $probeJson4l = & $ffprobeCmd4l.Source -v error -show_chapters -of json $s4lMkv
+    if ($LASTEXITCODE -ne 0) { throw "[S4l] ffprobe failed on $s4lMkv." }
+    $probeChapters4l = @((($probeJson4l | ConvertFrom-Json).chapters) | Sort-Object { [double]$_.start_time })
+    if ($probeChapters4l.Count -ne 10) {
+        throw "[S4l] Expected 10 chapters from ffprobe, got $($probeChapters4l.Count)."
+    }
+
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4lProfile, 'Process')
+    $p4l = Start-Process -FilePath $resolvedExe -ArgumentList "`"$s4lMkv`"" -PassThru
+    $spawnedProcs.Add($p4l)
+    $hwnd4l = Wait-UntilReady -Proc $p4l -ProfileDir $s4lProfile -TimeoutSeconds 60 -MinReadyCount 1
+    $main4l = Get-MainAutomationElement -Hwnd $hwnd4l -ProcessId $p4l.Id
+    $stopBtn4l = $null
+    $stopDl4l = [DateTime]::UtcNow.AddSeconds(15)
+    $stopCond4l = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Stop')
+    while ([DateTime]::UtcNow -lt $stopDl4l) {
+        $stopBtn4l = $main4l.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $stopCond4l)
+        if ($stopBtn4l) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $stopBtn4l) { throw "[S4l] Could not find 'Stop' button within 15s." }
+    Start-Sleep -Milliseconds 600
+
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4l)
+    $stopBtn4l.SetFocus()
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendCtrlShiftKey(0x42) # Ctrl+Shift+B -> Manage Bookmarks
+    $mgrWin4l = $null
+    $mgrDl4l = [DateTime]::UtcNow.AddSeconds(8)
+    while ([DateTime]::UtcNow -lt $mgrDl4l) {
+        $mgrWin4l = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4l.Id) |
+            Where-Object { $_.Hwnd -ne $hwnd4l -and $_.Title -like '*Bookmarks*' } |
+            Select-Object -First 1
+        if ($mgrWin4l) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $mgrWin4l) { throw "[S4l] Ctrl+Shift+B did not open 'Manage Bookmarks' dialog within 8s." }
+    $mgrEl4l = [System.Windows.Automation.AutomationElement]::FromHandle($mgrWin4l.Hwnd)
+
+    $importBtnCond4l = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Import chapters as bookmarks'))
+    )
+    $importBtn4l = $mgrEl4l.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $importBtnCond4l)
+    if (-not $importBtn4l) { throw "[S4l] Could not find 'Import chapters as bookmarks' button." }
+
+    $importInvoke4l = $importBtn4l.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+    $statusCond4l = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Bookmarks status')
+    $listItemCond4l = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+
+    # First import: must add 10 bookmarks.
+    $importInvoke4l.Invoke()
+    $stDl4l = [DateTime]::UtcNow.AddSeconds(10)
+    $stText1 = ''
+    $ok1 = $false
+    while ([DateTime]::UtcNow -lt $stDl4l) {
+        try {
+            $sn = $mgrEl4l.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $statusCond4l)
+            if ($sn) {
+                $sh = [IntPtr]$sn.Current.NativeWindowHandle
+                if ($sh -ne [IntPtr]::Zero) { $stText1 = [UiaWin32Helper]::GetControlText($sh).Trim() }
+            }
+            $items1 = $mgrEl4l.FindAll([System.Windows.Automation.TreeScope]::Descendants, $listItemCond4l)
+            if ($stText1 -like '*Imported 10 chapters as bookmarks*' -and $items1.Count -eq 10) {
+                $ok1 = $true
+                break
+            }
+        }
+        catch { }
+        Start-Sleep -Milliseconds 120
+    }
+    if (-not $ok1) { throw "[S4l] First chapter import did not add 10 bookmarks (status='$stText1')." }
+
+    # Second import: must add 0 duplicates.
+    $importBtn4l = $mgrEl4l.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $importBtnCond4l)
+    $importBtn4l.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $stDl4l2 = [DateTime]::UtcNow.AddSeconds(10)
+    $stText2 = ''
+    $ok2 = $false
+    while ([DateTime]::UtcNow -lt $stDl4l2) {
+        try {
+            $sn = $mgrEl4l.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $statusCond4l)
+            if ($sn) {
+                $sh = [IntPtr]$sn.Current.NativeWindowHandle
+                if ($sh -ne [IntPtr]::Zero) { $stText2 = [UiaWin32Helper]::GetControlText($sh).Trim() }
+            }
+            $items2 = $mgrEl4l.FindAll([System.Windows.Automation.TreeScope]::Descendants, $listItemCond4l)
+            if ($stText2 -like '*All 10 chapters are already saved as bookmarks*' -and $items2.Count -eq 10) {
+                $ok2 = $true
+                break
+            }
+        }
+        catch { }
+        Start-Sleep -Milliseconds 120
+    }
+    if (-not $ok2) { throw "[S4l] Second chapter import did not skip all 10 duplicates (status='$stText2')." }
+
+    [void][UiaWin32Helper]::SetForegroundWindow($mgrWin4l.Hwnd)
+    [UiaWin32Helper]::SendKey(0x1B) # Esc
+    Start-Sleep -Milliseconds 200
+    Close-Cleanly -Proc $p4l -Hwnd $hwnd4l
+
+    $s4lDb = Join-Path $s4lProfile 'playlist.db'
+    $bmJson4l = & $pythonCmd.Source -c "import json, sqlite3, sys; con = sqlite3.connect(sys.argv[1]); rows = con.execute('SELECT Name, PositionMs FROM Bookmarks ORDER BY PositionMs ASC, Id ASC').fetchall(); con.close(); print(json.dumps([{'name': r[0], 'pos_ms': r[1]} for r in rows]))" $s4lDb
+    if ($LASTEXITCODE -ne 0) { throw "[S4l] Failed to query Bookmarks table." }
+    $savedBms4l = @($bmJson4l | ConvertFrom-Json | ForEach-Object { $_ })
+    if ($savedBms4l.Count -ne 10) {
+        throw "[S4l] Expected 10 bookmarks in DB after two imports, got $($savedBms4l.Count)."
+    }
+
+    [double]$maxDelta4l = 0.0
+    for ($ci = 0; $ci -lt 10; $ci++) {
+        $expTitle = [string]$probeChapters4l[$ci].tags.title
+        $actTitle = [string]$savedBms4l[$ci].name
+        if ($actTitle -cne $expTitle) {
+            throw "[S4l] Chapter[$ci] title mismatch: expected '$expTitle', got '$actTitle'."
+        }
+        $expMs = [double]$probeChapters4l[$ci].start_time * 1000.0
+        $actMs = [double]$savedBms4l[$ci].pos_ms
+        $delta = [Math]::Abs($actMs - $expMs)
+        if ($delta -gt $maxDelta4l) { $maxDelta4l = $delta }
+        if ($delta -gt 1.0) {
+            throw "[S4l] Chapter[$ci] start delta ${delta}ms exceeds 1ms (bm=$actMs, ffprobe=$expMs)."
+        }
+    }
+    $maxDelta4lFmt = '{0:F3}' -f $maxDelta4l
+    Write-UiaLog "CHAPTER_IMPORT_UIA_OK=True CHAPTERS=10 SECOND_IMPORT_ADDED=0 MAX_TIME_DELTA_MS=$maxDelta4lFmt"
+    } # session 4l
+
     if (Test-SessionSelected '4m') {
     # ================================================================
     # Session 4m: Preferred audio & subtitle languages (unopened vs manual)
