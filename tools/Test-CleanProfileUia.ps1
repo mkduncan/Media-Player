@@ -559,6 +559,58 @@ public static class UiaWin32Helper
         return text;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WIN_RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr hWnd, out WIN_RECT lpRect);
+
+    public static IntPtr FindSaveDialogFileNameEdit(IntPtr dlgHwnd, string expectedCurrentSubstring)
+    {
+        if (dlgHwnd == IntPtr.Zero) return IntPtr.Zero;
+        IntPtr match = IntPtr.Zero;
+        EnumChildWindows(dlgHwnd, (child, _) =>
+        {
+            var cls = new StringBuilder(64);
+            GetClassName(child, cls, cls.Capacity);
+            if (string.Equals(cls.ToString(), "Edit", StringComparison.OrdinalIgnoreCase) && IsWindowVisible(child))
+            {
+                string text = GetControlTextLong(child);
+                if (!string.IsNullOrEmpty(text) &&
+                    text.IndexOf(expectedCurrentSubstring, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    match = child;
+                    return false;
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+        return match;
+    }
+
+    public static bool ClickControlCenter(IntPtr hWnd)
+    {
+        if (hWnd == IntPtr.Zero) return false;
+        WIN_RECT rc;
+        if (!GetWindowRect(hWnd, out rc)) return false;
+        int cx = (rc.Left + rc.Right) / 2;
+        int cy = (rc.Top + rc.Bottom) / 2;
+        SetCursorPos(cx, cy);
+        var inputs = new INPUT[2];
+        inputs[0].type = INPUT_MOUSE;
+        inputs[0].u.mi.dwFlags = 0x0002; // MOUSEEVENTF_LEFTDOWN
+        inputs[1].type = INPUT_MOUSE;
+        inputs[1].u.mi.dwFlags = 0x0004; // MOUSEEVENTF_LEFTUP
+        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        return sent == 2;
+    }
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
 
@@ -2568,12 +2620,48 @@ function Invoke-PseudoLocaleSession {
             Start-Sleep -Milliseconds 100
         }
         if (-not $saveDlg5g) { throw "[S5g] Export SaveFileDialog did not open within 10s." }
-        Start-Sleep -Milliseconds 350
-        # Use pure Win32 WM_SETTEXT (never call UIA ValuePattern.SetValue on modal #32770).
-        if (-not [UiaWin32Helper]::SetSaveDialogFileName($saveDlg5g.Hwnd, ('"' + $s5ChapErrFailOut + '"'))) {
-            throw "[S5g] Failed to set SaveFileDialog filename via Win32 WM_SETTEXT."
+        # Locate the actual 'File name:' Edit by its pre-populated default text rather than dlg ID 1001,
+        # which can match the Address Bar on Vista+/Windows Server 2025 IFileSaveDialog, and type real
+        # keystrokes so the shell dialog commits the new path.
+        $editHwnd5g = [IntPtr]::Zero
+        $editDl5g = [DateTime]::UtcNow.AddSeconds(8)
+        while ([DateTime]::UtcNow -lt $editDl5g) {
+            $editHwnd5g = [UiaWin32Helper]::FindSaveDialogFileNameEdit($saveDlg5g.Hwnd, 'chap_err_clip_chapters')
+            if ($editHwnd5g -ne [IntPtr]::Zero) { break }
+            Start-Sleep -Milliseconds 100
         }
-        Start-Sleep -Milliseconds 150
+        if ($editHwnd5g -eq [IntPtr]::Zero) {
+            $childDump5g = [UiaWin32Helper]::GetDialogChildTexts($saveDlg5g.Hwnd) -join ' | '
+            throw "[S5g] Could not locate SaveFileDialog 'File name:' Edit containing 'chap_err_clip_chapters' within 8s. Dialog texts: [$childDump5g]"
+        }
+        $targetText5g = '"' + $s5ChapErrFailOut + '"'
+        $editCommitted5g = $false
+        $actualEditText5g = ''
+        for ($attempt5g = 1; $attempt5g -le 2; $attempt5g++) {
+            [void][UiaWin32Helper]::SetForegroundWindow($saveDlg5g.Hwnd)
+            Start-Sleep -Milliseconds 80
+            [void][UiaWin32Helper]::ClickControlCenter($editHwnd5g)
+            Start-Sleep -Milliseconds 80
+            [UiaWin32Helper]::SendCtrlKey(0x41) # Ctrl+A
+            Start-Sleep -Milliseconds 50
+            [UiaWin32Helper]::SendKey(0x08)     # BackSpace
+            Start-Sleep -Milliseconds 50
+            [UiaWin32Helper]::SendText($targetText5g)
+            $verifyDl5g = [DateTime]::UtcNow.AddSeconds(2)
+            while ([DateTime]::UtcNow -lt $verifyDl5g) {
+                $actualEditText5g = [UiaWin32Helper]::GetControlTextLong($editHwnd5g)
+                if ($actualEditText5g.IndexOf('chap_err_fail.unsupported', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    $editCommitted5g = $true
+                    break
+                }
+                Start-Sleep -Milliseconds 80
+            }
+            if ($editCommitted5g) { break }
+        }
+        if (-not $editCommitted5g) {
+            throw "[S5g] SaveFileDialog 'File name:' Edit did not contain 'chap_err_fail.unsupported' after typing '$targetText5g'. Actual text: '$actualEditText5g'."
+        }
+        Start-Sleep -Milliseconds 100
         [void][UiaWin32Helper]::SetForegroundWindow($saveDlg5g.Hwnd)
         [UiaWin32Helper]::SendKey(0x0D) # Enter -> Save
         $saveCloseDl5g = [DateTime]::UtcNow.AddSeconds(5)
