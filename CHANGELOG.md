@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **The Play Next queue is kept, and can be put in order (`Ctrl+Shift+Q`):** the queue is saved with the settings and is there again after a restart, with the entries whose files are not there now, such as those on an unplugged drive. **Playback > Manage Play Next Queue...** moves entries (`Alt+Up` / `Alt+Down`), removes them, or plays one now.
+
 ### Fixed
 - **Removing many entries no longer hangs while a screen reader is attached:** after a screen reader had read a list of 1,000 entries, removing 500 of them took more than 30 seconds. The list now creates its rows only when they are shown, and the removal takes less than 2 seconds. Removing a single entry leaves the keyboard focus on the row that takes its place.
 

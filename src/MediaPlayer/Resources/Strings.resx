@@ -903,9 +903,31 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Menu_Playback_ClearPlayNextQueue" xml:space="preserve"><value>&amp;Clear Play Next Queue</value></data>
   <data name="Menu_Playback_ClearPlayNextQueueAcc" xml:space="preserve"><value>Clear Play Next Queue</value></data>
   <data name="Menu_Playback_PlayNextEmpty" xml:space="preserve"><value>(Queue is empty)</value></data>
+  <data name="Menu_Playback_ManagePlayNextQueue" xml:space="preserve"><value>Manage Play Next &amp;Queue...</value></data>
+  <data name="Menu_Playback_ManagePlayNextQueueAcc" xml:space="preserve"><value>Manage Play Next Queue</value></data>
   <data name="Context_PlayNext" xml:space="preserve"><value>Play &amp;Next</value></data>
   <data name="Context_PlayNextAcc" xml:space="preserve"><value>Play Next</value></data>
   <data name="Shortcut_PlayNextQueue" xml:space="preserve"><value>Queue selected file to play next</value></data>
+  <data name="Shortcut_ManagePlayNextQueue" xml:space="preserve"><value>Manage Play Next queue (reorder or remove)</value></data>
+  <data name="PlayNextDialog_Title" xml:space="preserve"><value>Manage Play Next Queue</value></data>
+  <data name="PlayNextDialog_Hint" xml:space="preserve"><value>Use Alt+Up / Alt+Down or the Move buttons to reorder upcoming files.</value></data>
+  <data name="PlayNextDialog_ListAcc" xml:space="preserve"><value>Play Next queue entries</value></data>
+  <data name="PlayNextDialog_MoveUp" xml:space="preserve"><value>Move &amp;Up</value></data>
+  <data name="PlayNextDialog_MoveUpAcc" xml:space="preserve"><value>Move selected entry up</value></data>
+  <data name="PlayNextDialog_MoveDown" xml:space="preserve"><value>Move &amp;Down</value></data>
+  <data name="PlayNextDialog_MoveDownAcc" xml:space="preserve"><value>Move selected entry down</value></data>
+  <data name="PlayNextDialog_PlayNow" xml:space="preserve"><value>&amp;Play Now</value></data>
+  <data name="PlayNextDialog_PlayNowAcc" xml:space="preserve"><value>Play selected queued entry now</value></data>
+  <data name="PlayNextDialog_Remove" xml:space="preserve"><value>&amp;Remove</value></data>
+  <data name="PlayNextDialog_RemoveAcc" xml:space="preserve"><value>Remove selected entry from Play Next queue</value></data>
+  <data name="PlayNextDialog_ClearAll" xml:space="preserve"><value>Clea&amp;r All</value></data>
+  <data name="PlayNextDialog_ClearAllAcc" xml:space="preserve"><value>Clear Play Next queue</value></data>
+  <data name="PlayNextDialog_Close" xml:space="preserve"><value>&amp;Close</value></data>
+  <data name="PlayNextDialog_Empty" xml:space="preserve"><value>Play Next queue is empty.</value></data>
+  <data name="PlayNextDialog_CountSingular" xml:space="preserve"><value>{0} queued file</value></data>
+  <data name="PlayNextDialog_CountPlural" xml:space="preserve"><value>{0} queued files</value></data>
+  <data name="PlayNextDialog_Moved" xml:space="preserve"><value>Moved {0} to position {1}.</value></data>
+  <data name="PlayNextDialog_Removed" xml:space="preserve"><value>Removed {0} from Play Next queue.</value></data>
   <data name="Status_QueuedPlayNextOne" xml:space="preserve"><value>Queued {0} to play next ({1} in queue)</value></data>
   <data name="Status_QueuedPlayNextMany" xml:space="preserve"><value>Queued {0} items to play next ({1} in queue)</value></data>
   <data name="Status_AlreadyInPlayNextQueue" xml:space="preserve"><value>Selected items are already in the Play Next queue</value></data>

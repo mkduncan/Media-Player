@@ -594,6 +594,11 @@ namespace MediaPlayer
 			_playNextQueueMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_PlayNextEmpty")) { Enabled = false });
 			_playNextQueueMenu.DropDownOpening += (_, __) => PopulatePlayNextQueueMenu();
 			playbackMenu.DropDownItems.Add(_playNextQueueMenu);
+			playbackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ManagePlayNextQueue"), null, (_, __) => ShowManagePlayNextQueueDialog())
+			{
+				ShortcutKeys = Keys.Control | Keys.Shift | Keys.Q,
+				AccessibleName = UiStrings.Get("Menu_Playback_ManagePlayNextQueueAcc")
+			});
 			_frameStepMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_FrameStep"), null, async (_, __) => await StepFrameAsync())
 			{
 				ShortcutKeyDisplayString = "E",

@@ -11,18 +11,13 @@ namespace MediaPlayer
 
 		public IReadOnlyList<string> Snapshot() => _entries.ToArray();
 
-		public bool Contains(string? filePath)
+		public bool Contains(string? filePath) => IndexOf(filePath) >= 0;
+
+		private int IndexOf(string? filePath)
 		{
-			if (string.IsNullOrWhiteSpace(filePath)) return false;
+			if (string.IsNullOrWhiteSpace(filePath)) return -1;
 			string trimmed = filePath.Trim();
-			for (int i = 0; i < _entries.Count; i++)
-			{
-				if (string.Equals(_entries[i], trimmed, StringComparison.OrdinalIgnoreCase))
-				{
-					return true;
-				}
-			}
-			return false;
+			return _entries.FindIndex(entry => string.Equals(entry, trimmed, StringComparison.OrdinalIgnoreCase));
 		}
 
 		public bool Enqueue(string? filePath)
@@ -75,32 +70,18 @@ namespace MediaPlayer
 
 		public bool Remove(string? filePath)
 		{
-			if (string.IsNullOrWhiteSpace(filePath)) return false;
-			string trimmed = filePath.Trim();
-			for (int i = 0; i < _entries.Count; i++)
-			{
-				if (string.Equals(_entries[i], trimmed, StringComparison.OrdinalIgnoreCase))
-				{
-					_entries.RemoveAt(i);
-					return true;
-				}
-			}
-			return false;
+			int index = IndexOf(filePath);
+			if (index < 0) return false;
+			_entries.RemoveAt(index);
+			return true;
 		}
 
-		public int PruneMissing(IReadOnlyDictionary<string, int> pathIndex)
-		{
-			int removed = 0;
-			for (int i = _entries.Count - 1; i >= 0; i--)
-			{
-				if (!pathIndex.ContainsKey(_entries[i]))
-				{
-					_entries.RemoveAt(i);
-					removed++;
-				}
-			}
-			return removed;
-		}
+		public int PruneMissing(IReadOnlyDictionary<string, int> pathIndex) =>
+			_entries.RemoveAll(entry => !pathIndex.ContainsKey(entry));
+
+		public int RemoveAll(ISet<string> filePaths) => _entries.RemoveAll(filePaths.Contains);
+
+		public int RemoveAllExcept(ISet<string> filePaths) => _entries.RemoveAll(entry => !filePaths.Contains(entry));
 
 		public int RelinkPaths(IReadOnlyDictionary<string, string>? pathMap)
 		{
@@ -131,6 +112,41 @@ namespace MediaPlayer
 			int previous = _entries.Count;
 			_entries.Clear();
 			return previous;
+		}
+
+		public static List<string> SanitizeEntries(IEnumerable<string>? entries)
+		{
+			var result = new List<string>();
+			if (entries == null) return result;
+			var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			foreach (var raw in entries)
+			{
+				if (string.IsNullOrWhiteSpace(raw)) continue;
+				string trimmed = raw.Trim();
+				if (seen.Add(trimmed))
+				{
+					result.Add(trimmed);
+				}
+			}
+			return result;
+		}
+
+		public void Load(IEnumerable<string>? filePaths)
+		{
+			_entries.Clear();
+			EnqueueRange(filePaths);
+		}
+
+		/// <summary>Moves an entry by <paramref name="delta"/> places; false when it is gone or already at that end.</summary>
+		public bool TryMove(string? filePath, int delta)
+		{
+			int from = IndexOf(filePath);
+			int to = from + delta;
+			if (from < 0 || delta == 0 || to < 0 || to >= _entries.Count) return false;
+			var item = _entries[from];
+			_entries.RemoveAt(from);
+			_entries.Insert(to, item);
+			return true;
 		}
 	}
 }

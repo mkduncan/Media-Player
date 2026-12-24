@@ -803,7 +803,16 @@ namespace MediaPlayer
 			try
 			{
 				var saved = await _playlistDatabase.GetAllFilesAsync().ConfigureAwait(true);
-				if (saved.Count == 0) return;
+				if (saved.Count == 0)
+				{
+					bool clearedQueue = false;
+					lock (_stateLock)
+					{
+						if (_playlist.Count == 0) clearedQueue = _playNextQueue.Clear() > 0;
+					}
+					if (clearedQueue) RequestSaveUserSettings();
+					return;
+				}
 
 				var valid = await Task.Run(() =>
 				{
@@ -869,6 +878,15 @@ namespace MediaPlayer
 					return list;
 				}, _formCts.Token).ConfigureAwait(true);
 
+				// A queued file that is saved but not there now, such as one on an unplugged drive, stays in the queue.
+				var queueable = new HashSet<string>(saved.Select(f => f.FilePath), StringComparer.OrdinalIgnoreCase);
+				queueable.UnionWith(valid.Select(f => f.FilePath));
+				bool prunedQueue;
+				lock (_stateLock)
+				{
+					prunedQueue = _playNextQueue.RemoveAllExcept(queueable) > 0;
+				}
+				if (prunedQueue) RequestSaveUserSettings();
 				if (valid.Count == 0) return;
 				lock (_stateLock)
 				{
@@ -939,15 +957,17 @@ namespace MediaPlayer
 				{
 					await _playlistDatabase.ClearAllMediaFilesAsync().ConfigureAwait(true);
 				}
+				bool clearedQueue;
 				lock (_stateLock)
 				{
 					_playlist.Clear();
 					_playlistPathIndex.Clear();
-					_playNextQueue.Clear();
+					clearedQueue = _playNextQueue.Clear() > 0;
 					_currentIndex = -1;
 					_shuffledIndices.Clear();
 					_shuffledPosition = -1;
 				}
+				if (clearedQueue) RequestSaveUserSettings();
 				UiHelpers.SafeInvoke(this, () =>
 				{
 					ClearThumbnailCache();
@@ -965,6 +985,7 @@ namespace MediaPlayer
 		private void AddOrUpdatePlaylistEntries(List<VideoFileInfo> files, bool replace, bool refreshView)
 		{
 			bool addedNewFile = false;
+			bool clearedQueue = false;
 			lock (_stateLock)
 			{
 				if (replace)
@@ -974,7 +995,7 @@ namespace MediaPlayer
 					_currentIndex = -1;
 					_shuffledIndices.Clear();
 					_shuffledPosition = -1;
-					_playNextQueue.Clear();
+					clearedQueue = _playNextQueue.Clear() > 0;
 					RebuildPlaylistPathIndexLocked();
 				}
 				else
@@ -1001,6 +1022,10 @@ namespace MediaPlayer
 				RebuildPlaylistPathIndexLocked();
 				if (!SortPlaylistLocked() && _shuffleMode == ShuffleMode.All)
 					BuildShuffledPlaylistLocked();
+			}
+			if (clearedQueue)
+			{
+				RequestSaveUserSettings();
 			}
 			if (addedNewFile)
 			{
@@ -1748,6 +1773,7 @@ namespace MediaPlayer
 
 				var removeSet = new HashSet<string>(selectedPaths, StringComparer.OrdinalIgnoreCase);
 				int removedCount;
+				bool queueChanged = false;
 				Interlocked.Increment(ref _playlistGeneration);
 				lock (_stateLock)
 				{
@@ -1761,7 +1787,7 @@ namespace MediaPlayer
 					if (removedCount == 0) return;
 
 					RebuildPlaylistPathIndexLocked();
-					_playNextQueue.PruneMissing(_playlistPathIndex);
+					if (_playNextQueue.RemoveAll(removeSet) > 0) queueChanged = true;
 					if (currentPlayingPath != null && TryGetPlaylistIndexLocked(currentPlayingPath, out var newCurIdx))
 						_currentIndex = newCurIdx;
 					else
@@ -1778,6 +1804,7 @@ namespace MediaPlayer
 						currentPlayingPath,
 						removedCount));
 				}
+				if (queueChanged) RequestSaveUserSettings();
 
 				if (_playlistDatabase != null)
 				{
@@ -1839,6 +1866,7 @@ namespace MediaPlayer
 
 				PlaylistUndoEntry? entry;
 				List<VideoFileInfo>? restoredPlaylist = null;
+				bool queueChanged = false;
 				lock (_stateLock)
 				{
 					if (!_playlistUndoHistory.TryPop(out entry) || entry == null)
@@ -1883,7 +1911,7 @@ namespace MediaPlayer
 						_playlist.Clear();
 						_playlist.AddRange(restoredPlaylist);
 						RebuildPlaylistPathIndexLocked();
-						_playNextQueue.PruneMissing(_playlistPathIndex);
+						if (_playNextQueue.PruneMissing(_playlistPathIndex) > 0) queueChanged = true;
 						if (!string.IsNullOrWhiteSpace(_activeMediaFilePath) &&
 							TryGetPlaylistIndexLocked(_activeMediaFilePath, out var activeIdx))
 						{
@@ -1904,6 +1932,7 @@ namespace MediaPlayer
 							BuildShuffledPlaylistLocked();
 					}
 				}
+				if (queueChanged) RequestSaveUserSettings();
 
 				if (entry == null || restoredPlaylist == null)
 				{
@@ -1982,6 +2011,7 @@ namespace MediaPlayer
 
 				PlaylistUndoEntry? entry;
 				List<VideoFileInfo>? restoredPlaylist = null;
+				bool queueChanged = false;
 				lock (_stateLock)
 				{
 					if (!_playlistUndoHistory.TryPopRedo(out entry) || entry == null)
@@ -2017,7 +2047,7 @@ namespace MediaPlayer
 						_playlist.Clear();
 						_playlist.AddRange(restoredPlaylist);
 						RebuildPlaylistPathIndexLocked();
-						_playNextQueue.PruneMissing(_playlistPathIndex);
+						if (_playNextQueue.PruneMissing(_playlistPathIndex) > 0) queueChanged = true;
 						if (!string.IsNullOrWhiteSpace(_activeMediaFilePath) &&
 							TryGetPlaylistIndexLocked(_activeMediaFilePath, out var activeIdx))
 						{
@@ -2038,6 +2068,7 @@ namespace MediaPlayer
 							BuildShuffledPlaylistLocked();
 					}
 				}
+				if (queueChanged) RequestSaveUserSettings();
 
 				if (entry == null || restoredPlaylist == null)
 				{

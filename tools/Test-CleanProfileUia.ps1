@@ -7471,6 +7471,197 @@ con.close()
     Write-UiaLog "FAST_REMOVAL_UIA_OK=True CELLS_READ=$cellsRead4p DELETE_MS=$deleteMs4p REMAINING_UIA=$remUia4p REMAINING_DB=$remDb4p RESTORED_UIA=$restoredUia4p"
     } # session 4p
 
+    # Session 4q: the Play Next queue, reordered from the keyboard, plays in that order after a restart
+    if (Test-SessionSelected '4q') {
+    Write-UiaLog "Starting Session 4q (Persistent Play Next queue)..."
+    $s4qMediaDir = Join-Path $workRoot 's_115_pn_media'
+    $s4qProfile = Join-Path $workRoot 's_115_pn_profile'
+    New-Item -ItemType Directory -Force -Path $s4qMediaDir, $s4qProfile | Out-Null
+
+    $s4qBase = Join-Path $s4qMediaDir '_tmpl.mp4'
+    & $ffmpegCmd.Source -y -hide_banner -loglevel error -f lavfi -i 'testsrc=size=128x96:rate=5:duration=2' -c:v libx264 -preset ultrafast -pix_fmt yuv420p $s4qBase
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $s4qBase)) {
+        throw "[S4q] Failed to generate template clip."
+    }
+    $s4qNames = @('alpha.mp4', 'beta.mp4', 'gamma.mp4', 'delta.mp4')
+    $s4qPaths = @()
+    foreach ($nm in $s4qNames) {
+        $dst = Join-Path $s4qMediaDir $nm
+        Copy-Item -LiteralPath $s4qBase -Destination $dst -Force
+        $s4qPaths += $dst
+    }
+    Remove-Item -LiteralPath $s4qBase -Force -ErrorAction SilentlyContinue
+
+    $s4qSettingsPath = Join-Path $s4qProfile 'settings.json'
+    [System.IO.File]::WriteAllText($s4qSettingsPath, '{"SettingsVersion":"11","PlayOnAdd":false,"ResumePlayback":false}', (New-Object System.Text.UTF8Encoding($false)))
+
+    # Seed launch #1 to initialize genuine schema playlist.db.
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4qProfile, 'Process')
+    $p4qSeed = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4qSeed)
+    $hwnd4qSeed = Wait-UntilReady -Proc $p4qSeed -ProfileDir $s4qProfile -TimeoutSeconds 60
+    Close-Cleanly -Proc $p4qSeed -Hwnd $hwnd4qSeed
+
+    $s4qDb = Join-Path $s4qProfile 'playlist.db'
+    $s4qSeedPy = @'
+import os, sqlite3, sys
+db_path = sys.argv[1]
+paths = sys.argv[2:]
+con = sqlite3.connect(db_path)
+try:
+    for fp in paths:
+        con.execute(
+            'INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata, InPlaylist) VALUES (?,?,?,?,?,?,?,?,1);',
+            (fp, os.path.basename(fp), os.path.dirname(fp), 2000, '', '', '', ''))
+    con.commit()
+finally:
+    con.close()
+'@
+    $null = ($s4qSeedPy | & $pythonCmd.Source - $s4qDb @s4qPaths)
+    if ($LASTEXITCODE -ne 0) { throw "[S4q] Failed to seed playlist.db." }
+
+    # Delete stale app.log before relaunching on the same profile.
+    $s4qLog = Join-Path (Join-Path $s4qProfile 'Logs') 'app.log'
+    if (Test-Path -LiteralPath $s4qLog) { Remove-Item -LiteralPath $s4qLog -Force }
+
+    # Launch #1b: queue beta, gamma, delta; open Ctrl+Shift+Q; reorder via keyboard to delta, gamma, beta.
+    $p4q1 = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4q1)
+    $hwnd4q1 = Wait-UntilReady -Proc $p4q1 -ProfileDir $s4qProfile -TimeoutSeconds 60
+    $main4q1 = Get-MainAutomationElement -Hwnd $hwnd4q1 -ProcessId $p4q1.Id
+
+    $plCond4q = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Playlist')
+    $plEl4q = $main4q1.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond4q)
+    if (-not $plEl4q) { throw "[S4q] Missing Playlist control." }
+
+    $rowCond4q = New-Object System.Windows.Automation.OrCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))
+    $dl4qRows = [DateTime]::UtcNow.AddSeconds(15)
+    $rows4q = $null
+    while ([DateTime]::UtcNow -lt $dl4qRows) {
+        $rows4q = $plEl4q.FindAll([System.Windows.Automation.TreeScope]::Children, $rowCond4q)
+        if ($rows4q.Count -eq 4) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $rows4q -or $rows4q.Count -ne 4) {
+        throw "[S4q] Expected 4 playlist rows, got $(if ($rows4q) { $rows4q.Count } else { 0 })."
+    }
+
+    foreach ($idx in @(1, 2, 3)) {
+        [void][UiaWin32Helper]::SetForegroundWindow($hwnd4q1)
+        $plEl4q.SetFocus()
+        Start-Sleep -Milliseconds 60
+        $selPat = $rows4q.Item($idx).GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+        $selPat.Select()
+        Start-Sleep -Milliseconds 80
+        [UiaWin32Helper]::SendKey(0x51) # Q
+        Start-Sleep -Milliseconds 120
+    }
+
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4q1)
+    [UiaWin32Helper]::SendCtrlShiftKey(0x51) # Ctrl+Shift+Q -> Manage Play Next Queue
+    $dlgWin4q = $null
+    $dl4qDlg = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $dl4qDlg) {
+        $dlgWin4q = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4q1.Id) |
+            Where-Object { $_.Hwnd -ne $hwnd4q1 -and $_.Title -eq 'Manage Play Next Queue' } |
+            Select-Object -First 1
+        if ($dlgWin4q) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $dlgWin4q) { throw "[S4q] Ctrl+Shift+Q did not open Manage Play Next Queue dialog." }
+
+    $dlgEl4q = [System.Windows.Automation.AutomationElement]::FromHandle($dlgWin4q.Hwnd)
+    $listCond4q = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Play Next queue entries')
+    $listEl4q = $dlgEl4q.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $listCond4q)
+    if (-not $listEl4q) { throw "[S4q] Missing 'Play Next queue entries' ListBox." }
+
+    $getQueueTexts = {
+        param($El)
+        $ic = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+        $items = $El.FindAll([System.Windows.Automation.TreeScope]::Children, $ic)
+        $out = @()
+        for ($qi = 0; $qi -lt $items.Count; $qi++) { $out += [string]$items.Item($qi).Current.Name }
+        return ,$out
+    }
+
+    $initQ = & $getQueueTexts $listEl4q
+    if (($initQ -join '|') -ne '1. beta.mp4|2. gamma.mp4|3. delta.mp4') {
+        throw "[S4q] Unexpected initial queue order: $($initQ -join '|')"
+    }
+
+    [void][UiaWin32Helper]::SetForegroundWindow($dlgWin4q.Hwnd)
+    $listEl4q.SetFocus()
+    Start-Sleep -Milliseconds 80
+    # Move delta (index 2) to index 0: Down, Down, Alt+Up, Alt+Up.
+    [UiaWin32Helper]::SendKey(0x28); Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendKey(0x28); Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendAltKey(0x26); Start-Sleep -Milliseconds 120
+    [UiaWin32Helper]::SendAltKey(0x26); Start-Sleep -Milliseconds 120
+    # Now [delta, beta, gamma] with delta (0) selected; move gamma (2) to index 1: Down, Down, Alt+Up.
+    [UiaWin32Helper]::SendKey(0x28); Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendKey(0x28); Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendAltKey(0x26); Start-Sleep -Milliseconds 120
+
+    $reorderedQ = & $getQueueTexts $listEl4q
+    if (($reorderedQ -join '|') -ne '1. delta.mp4|2. gamma.mp4|3. beta.mp4') {
+        throw "[S4q] Unexpected reordered queue: $($reorderedQ -join '|')"
+    }
+
+    [UiaWin32Helper]::SendKey(0x1B) # Esc closes dialog
+    Start-Sleep -Milliseconds 200
+    Close-Cleanly -Proc $p4q1 -Hwnd $hwnd4q1
+
+    $savedSettings1 = Get-Content -LiteralPath $s4qSettingsPath -Raw | ConvertFrom-Json
+    $savedNames1 = @($savedSettings1.PlayNextQueue | ForEach-Object { [System.IO.Path]::GetFileName($_) })
+    if (($savedNames1 -join ',') -ne 'delta.mp4,gamma.mp4,beta.mp4') {
+        throw "[S4q] settings.json PlayNextQueue mismatch after close: $($savedNames1 -join ',')"
+    }
+
+    # Restart (Launch #2) after deleting stale app.log.
+    if (Test-Path -LiteralPath $s4qLog) { Remove-Item -LiteralPath $s4qLog -Force }
+    $p4q2 = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4q2)
+    $hwnd4q2 = Wait-UntilReady -Proc $p4q2 -ProfileDir $s4qProfile -TimeoutSeconds 60
+    $main4q2 = Get-MainAutomationElement -Hwnd $hwnd4q2 -ProcessId $p4q2.Id
+    $plEl4q2 = $main4q2.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond4q)
+    if (-not $plEl4q2) { throw "[S4q] Missing Playlist control after restart." }
+
+    $waitTitleContains4q = {
+        param([string]$Needle, [string]$Label)
+        $dl = [DateTime]::UtcNow.AddSeconds(12)
+        $last = ''
+        while ([DateTime]::UtcNow -lt $dl) {
+            $sb = New-Object System.Text.StringBuilder 512
+            [void][UiaWin32Helper]::GetWindowText($hwnd4q2, $sb, $sb.Capacity)
+            $last = $sb.ToString()
+            if ($last.IndexOf($Needle, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return }
+            Start-Sleep -Milliseconds 120
+        }
+        throw "[S4q][$Label] Window title did not contain '$Needle'. Last: '$last'"
+    }
+
+    $playedAfterRestart = @()
+    foreach ($expectedFile in @('delta.mp4', 'gamma.mp4', 'beta.mp4')) {
+        [void][UiaWin32Helper]::SetForegroundWindow($hwnd4q2)
+        $plEl4q2.SetFocus()
+        Start-Sleep -Milliseconds 80
+        [UiaWin32Helper]::SendKey(0x4E) # N
+        & $waitTitleContains4q $expectedFile "PlayNext_$expectedFile"
+        $playedAfterRestart += $expectedFile
+        Start-Sleep -Milliseconds 150
+    }
+
+    Close-Cleanly -Proc $p4q2 -Hwnd $hwnd4q2
+    $savedSettings2 = Get-Content -LiteralPath $s4qSettingsPath -Raw | ConvertFrom-Json
+    if (@($savedSettings2.PlayNextQueue).Count -ne 0) {
+        throw "[S4q] Expected empty PlayNextQueue after draining, found $(@($savedSettings2.PlayNextQueue).Count)."
+    }
+
+    Write-UiaLog "PLAY_NEXT_PERSIST_UIA_OK=True QUEUED=3 REORDERED=delta.mp4,gamma.mp4,beta.mp4 PLAYED_AFTER_RESTART=$($playedAfterRestart -join ',') QUEUE_EMPTY_AFTER_DRAIN=True"
+    } # session 4q
+
     if ($OnlySession) {
         if (-not $script:selectedSessionRan) { throw "There is no session '$OnlySession'." }
         Write-UiaLog "SESSION$($OnlySession.ToUpperInvariant())_ONLY_PASS=True"

@@ -96,6 +96,8 @@ namespace MediaPlayer
 		internal void PopulatePlayNextQueueMenuForTests() => PopulatePlayNextQueueMenu();
 		internal int QueueSelectedToPlayNextForTests() => QueueSelectedToPlayNext();
 		internal void ClearPlayNextQueueForTests() => ClearPlayNextQueue();
+		internal bool RemovePlayNextQueueEntryForTests(string filePath) => RemovePlayNextQueueEntry(filePath);
+		internal ManagePlayNextQueueForm CreateManagePlayNextQueueFormForTests() => CreateManagePlayNextQueueForm();
 		internal Task PlayQueuedEntryForTestsAsync(int queueIndex)
 		{
 			string? path = null;
@@ -649,13 +651,17 @@ namespace MediaPlayer
 				if (preferPlayNextQueue)
 				{
 					int nextQueued = -1;
+					bool queueChanged = false;
 					lock (_stateLock)
 					{
+						int prevQueueCount = _playNextQueue.Count;
 						if (_playNextQueue.TryDequeueNextIndex(_playlistPathIndex, out var dequeuedIdx))
 						{
 							nextQueued = dequeuedIdx;
 						}
+						queueChanged = _playNextQueue.Count != prevQueueCount;
 					}
+					if (queueChanged) RequestSaveUserSettings();
 					if (nextQueued >= 0 && nextQueued < count)
 					{
 						index = nextQueued;
@@ -678,16 +684,20 @@ namespace MediaPlayer
 			int visibleCount;
 			int currentIndex;
 			int queuedIndex = -1;
+			bool queueChanged = false;
 			lock (_stateLock)
 			{
 				count = _playlist.Count;
 				visibleCount = GetVisiblePlaylistIndicesLocked().Count;
 				currentIndex = _currentIndex;
+				int prevQueueCount = _playNextQueue.Count;
 				if (count > 0 && _playNextQueue.TryDequeueNextIndex(_playlistPathIndex, out var dequeuedIdx))
 				{
 					queuedIndex = dequeuedIdx;
 				}
+				queueChanged = _playNextQueue.Count != prevQueueCount;
 			}
+			if (queueChanged) RequestSaveUserSettings();
 			if (count == 0)
 			{
 				SetStatus(UiStrings.Get("Status_PlaylistEmpty"));
@@ -744,6 +754,10 @@ namespace MediaPlayer
 				queueCount = _playNextQueue.Count;
 			}
 
+			if (added > 0)
+			{
+				RequestSaveUserSettings();
+			}
 			string message = added == 0
 				? UiStrings.Get("Status_AlreadyInPlayNextQueue")
 				: added == 1
@@ -760,29 +774,77 @@ namespace MediaPlayer
 			lock (_stateLock) cleared = _playNextQueue.Clear();
 			if (cleared > 0)
 			{
+				RequestSaveUserSettings();
 				var msg = UiStrings.Get("Status_PlayNextQueueCleared");
 				SetStatus(msg);
 				AnnouncePlaylistAction(msg);
 			}
 		}
 
+		private bool MovePlayNextQueueEntry(string filePath, int delta)
+		{
+			bool moved;
+			lock (_stateLock) moved = _playNextQueue.TryMove(filePath, delta);
+			if (moved) RequestSaveUserSettings();
+			return moved;
+		}
+
+		private bool RemovePlayNextQueueEntry(string filePath)
+		{
+			bool removed;
+			lock (_stateLock) removed = _playNextQueue.Remove(filePath);
+			if (removed) RequestSaveUserSettings();
+			return removed;
+		}
+
+		private List<(string FilePath, string DisplayName)> GetPlayNextQueueDisplayEntries()
+		{
+			var items = new List<(string FilePath, string DisplayName)>();
+			lock (_stateLock)
+			{
+				foreach (var path in _playNextQueue.Snapshot())
+				{
+					string name = _playlistPathIndex.TryGetValue(path, out var idx) && idx >= 0 && idx < _playlist.Count
+						? _playlist[idx].Filename
+						: System.IO.Path.GetFileName(path);
+					items.Add((path, name));
+				}
+			}
+			return items;
+		}
+
+		private ManagePlayNextQueueForm CreateManagePlayNextQueueForm() =>
+			new(
+				GetPlayNextQueueDisplayEntries,
+				MovePlayNextQueueEntry,
+				RemovePlayNextQueueEntry,
+				ClearPlayNextQueue,
+				PlayQueuedEntryAsync,
+				_themeColors);
+
+		private void ShowManagePlayNextQueueDialog()
+		{
+			using var dlg = CreateManagePlayNextQueueForm();
+			dlg.ShowDialog(this);
+		}
+
 		private Task PlayQueuedEntryAsync(string filePath) =>
 			RunPlaybackActionAsync(async () =>
 			{
-				int targetIndex = -1;
+				int targetIndex;
 				lock (_stateLock)
 				{
-					if (_playNextQueue.Remove(filePath) &&
-						_playlistPathIndex.TryGetValue(filePath, out var idx) &&
-						idx >= 0 && idx < _playlist.Count)
-					{
-						targetIndex = idx;
-					}
+					if (!_playNextQueue.Contains(filePath)) return;
+					targetIndex = _playlistPathIndex.TryGetValue(filePath, out var idx) && idx >= 0 && idx < _playlist.Count ? idx : -1;
+					if (targetIndex >= 0) _playNextQueue.Remove(filePath);
 				}
-				if (targetIndex >= 0)
+				if (targetIndex < 0)
 				{
-					await PlayCurrentInternalAsync(targetIndex, preferPlayNextQueue: true).ConfigureAwait(true);
+					SetStatus(UiStrings.Get("Status_FileMissing"));
+					return;
 				}
+				RequestSaveUserSettings();
+				await PlayCurrentInternalAsync(targetIndex, preferPlayNextQueue: true).ConfigureAwait(true);
 			});
 
 		private void PopulatePlayNextQueueMenu()
