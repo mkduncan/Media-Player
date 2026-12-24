@@ -238,15 +238,14 @@ namespace MediaPlayer
 
 				if (result.ExitCode != 0)
 				{
-					var stderr = string.IsNullOrWhiteSpace(result.StandardError)
-						? "(no stderr)"
+					var detail = string.IsNullOrWhiteSpace(result.StandardError)
+						? $"ffmpeg ({result.ExitCode})"
 						: result.StandardError.Trim();
-					Logger.Log(Logger.Level.Warning, $"Chapter export failed for {normDest} (ffmpeg exit {result.ExitCode}): {stderr}");
 					return new BookmarkChapterExportResult(
 						false,
 						null,
 						0,
-						UiStrings.Get("Status_ExportChaptersFailed"));
+						$"Could not export chapters: {detail}");
 				}
 
 				if (!File.Exists(tempOutPath) || new FileInfo(tempOutPath).Length == 0)
