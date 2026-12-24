@@ -127,7 +127,7 @@ namespace MediaPlayer.Tests
 			var titledTracks = new List<MediaTrackInfo>
 			{
 				new(4, "English HI - [English]"),
-				new(5, "Pista de audio - [Spanish]"),
+				new(5, "Pista de audio - [Catalan]"), // a language that the menu does not list counts too
 				new(6, "Untertitel - [German]")
 			};
 			Assert.Null(PreferredTrackLanguageHelper.ResolveTrackIdByLanguage(titledTracks, "hi", allowOff: true));
