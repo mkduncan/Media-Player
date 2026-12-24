@@ -35,7 +35,7 @@ namespace MediaPlayer
 		private List<VideoBookmark> _bookmarks = new();
 		private bool _isExporting;
 
-		private sealed class BookmarkListBox : ListBox
+		internal sealed class BookmarkListBox : ListBox
 		{
 			private const int SB_HORZ = 0;
 			private const uint SIF_RANGE = 0x1;
@@ -390,6 +390,7 @@ namespace MediaPlayer
 
 			_exportChaptersButton = new Button
 			{
+				Name = "ExportChaptersButton",
 				Text = UiStrings.Get("Bookmarks_ExportChaptersMnemonic"),
 				AutoSize = true,
 				AutoSizeMode = AutoSizeMode.GrowAndShrink,
