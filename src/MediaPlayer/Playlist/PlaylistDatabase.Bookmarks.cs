@@ -129,6 +129,26 @@ namespace MediaPlayer
 			}, CorruptionHandling.Recover);
 		}
 
+		public Task<List<VideoBookmark>> GetAllBookmarksAsync() =>
+			RunLockedAsync("GetAllBookmarks", new List<VideoBookmark>(), conn =>
+			{
+				var list = new List<VideoBookmark>();
+				using var cmd = new SqliteCommand(
+					"SELECT Id, FilePath, Name, PositionMs, CreatedUtc FROM Bookmarks WHERE FilePath <> '' AND FilePath NOT LIKE 'fingerprint:%' ORDER BY FilePath COLLATE NOCASE ASC, PositionMs ASC, Id ASC;",
+					conn);
+				using var reader = cmd.ExecuteReader();
+				while (reader.Read())
+				{
+					list.Add(new VideoBookmark(
+						reader.GetInt64(0),
+						reader.GetString(1),
+						reader.GetString(2),
+						reader.GetInt64(3),
+						reader.GetString(4)));
+				}
+				return list;
+			}, CorruptionHandling.Recover);
+
 		public Task<VideoBookmark?> AddBookmarkAsync(string filePath, string? name, long positionMs, string? contentFingerprint = null)
 		{
 			if (string.IsNullOrWhiteSpace(filePath)) return Task.FromResult<VideoBookmark?>(null);
