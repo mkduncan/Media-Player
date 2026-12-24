@@ -102,6 +102,27 @@
   <data name="Menu_Playback_NoSubtitleTracks" xml:space="preserve"><value>(No subtitle tracks)</value></data>
   <data name="Menu_Playback_LoadSubtitleFile" xml:space="preserve"><value>Load Subtitle File...</value></data>
   <data name="Menu_Playback_AutoLoadSidecar" xml:space="preserve"><value>Auto-Load Sidecar Subtitles</value></data>
+  <data name="Menu_Playback_PreferredAudioLanguage" xml:space="preserve"><value>Preferred Audio Language</value></data>
+  <data name="Menu_Playback_PreferredSubtitleLanguage" xml:space="preserve"><value>Preferred Subtitle Language</value></data>
+  <data name="Lang_Default" xml:space="preserve"><value>Default (media)</value></data>
+  <data name="Lang_Off" xml:space="preserve"><value>Off (none)</value></data>
+  <data name="Lang_English" xml:space="preserve"><value>English</value></data>
+  <data name="Lang_Spanish" xml:space="preserve"><value>Spanish</value></data>
+  <data name="Lang_French" xml:space="preserve"><value>French</value></data>
+  <data name="Lang_German" xml:space="preserve"><value>German</value></data>
+  <data name="Lang_Italian" xml:space="preserve"><value>Italian</value></data>
+  <data name="Lang_Portuguese" xml:space="preserve"><value>Portuguese</value></data>
+  <data name="Lang_Japanese" xml:space="preserve"><value>Japanese</value></data>
+  <data name="Lang_Korean" xml:space="preserve"><value>Korean</value></data>
+  <data name="Lang_Chinese" xml:space="preserve"><value>Chinese</value></data>
+  <data name="Lang_Russian" xml:space="preserve"><value>Russian</value></data>
+  <data name="Lang_Arabic" xml:space="preserve"><value>Arabic</value></data>
+  <data name="Lang_Hindi" xml:space="preserve"><value>Hindi</value></data>
+  <data name="Status_PreferredAudioLanguageSet" xml:space="preserve"><value>Preferred audio language: {0}</value></data>
+  <data name="Status_PreferredAudioLanguageDefault" xml:space="preserve"><value>Preferred audio language reset to media default</value></data>
+  <data name="Status_PreferredSubtitleLanguageSet" xml:space="preserve"><value>Preferred subtitle language: {0}</value></data>
+  <data name="Status_PreferredSubtitleLanguageDefault" xml:space="preserve"><value>Preferred subtitle language reset to media default</value></data>
+  <data name="Status_PreferredSubtitleLanguageOff" xml:space="preserve"><value>Preferred subtitles set to off for unopened files</value></data>
   <data name="Menu_Playback_ExtraSubtitleFolders" xml:space="preserve"><value>Extra Subtitle Folders...</value></data>
   <data name="Menu_Playback_AudioTrack" xml:space="preserve"><value>Audio Track</value></data>
   <data name="Menu_Playback_NoAudioTracks" xml:space="preserve"><value>(No audio tracks)</value></data>
@@ -115,6 +136,9 @@
   <data name="Menu_Playback_PictureAndSound" xml:space="preserve"><value>Picture &amp;&amp; Sound...</value></data>
   <data name="Menu_Playback_PictureAndSoundAcc" xml:space="preserve"><value>Picture &amp; Sound...</value></data>
   <data name="Menu_Playback_ResumePlayback" xml:space="preserve"><value>Resume Playback</value></data>
+  <data name="Menu_Playback_RememberTrackPreferences" xml:space="preserve"><value>Remember Track Preferences</value></data>
+  <data name="Status_RememberTrackPreferencesOn" xml:space="preserve"><value>Remember track preferences: On</value></data>
+  <data name="Status_RememberTrackPreferencesOff" xml:space="preserve"><value>Remember track preferences: Off</value></data>
   <data name="Menu_Playback_PlayWhenAdding" xml:space="preserve"><value>Play When Adding Files</value></data>
 
   <data name="Menu_View" xml:space="preserve"><value>&amp;View</value></data>
@@ -905,4 +929,29 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="FindBookmarks_OpenMnemonic" xml:space="preserve"><value>&amp;Open</value></data>
   <data name="FindBookmarks_OpenAcc" xml:space="preserve"><value>Open selected bookmark</value></data>
   <data name="Status_BookmarkFileMissing" xml:space="preserve"><value>The file for this bookmark could not be found.</value></data>
+  <data name="Menu_File_RelinkMovedFolder" xml:space="preserve"><value>Relink &amp;Moved Folder...</value></data>
+  <data name="Menu_File_RelinkMovedFolderAcc" xml:space="preserve"><value>Relink Moved Folder</value></data>
+  <data name="RelinkFolder_Title" xml:space="preserve"><value>Relink Moved Folder</value></data>
+  <data name="RelinkFolder_OldLabel" xml:space="preserve"><value>&amp;Missing or original folder:</value></data>
+  <data name="RelinkFolder_OldAcc" xml:space="preserve"><value>Original folder path</value></data>
+  <data name="RelinkFolder_NewLabel" xml:space="preserve"><value>&amp;New folder location:</value></data>
+  <data name="RelinkFolder_NewAcc" xml:space="preserve"><value>New folder location</value></data>
+  <data name="RelinkFolder_BrowseMnemonic" xml:space="preserve"><value>&amp;Browse...</value></data>
+  <data name="RelinkFolder_BrowseAcc" xml:space="preserve"><value>Browse for new folder</value></data>
+  <data name="RelinkFolder_BrowseDescription" xml:space="preserve"><value>Select the new location for the moved folder</value></data>
+  <data name="RelinkFolder_Loading" xml:space="preserve"><value>Scanning library for missing folders...</value></data>
+  <data name="RelinkFolder_NoMissingFolders" xml:space="preserve"><value>No missing folders were found in the library. You can still enter an original folder path above.</value></data>
+  <data name="RelinkFolder_SelectNewFolder" xml:space="preserve"><value>Choose the folder's new location to preview matches.</value></data>
+  <data name="RelinkFolder_InvalidPath" xml:space="preserve"><value>Enter valid local drive-letter folder paths (different original and new folders).</value></data>
+  <data name="RelinkFolder_NewFolderNotFound" xml:space="preserve"><value>The selected new folder does not exist.</value></data>
+  <data name="RelinkFolder_NoMatches" xml:space="preserve"><value>No matching files were found at the new folder location.</value></data>
+  <data name="RelinkFolder_PreviewMatches" xml:space="preserve"><value>Ready to relink {0} matching {1}. Earlier playlist edits can then no longer be undone.</value></data>
+  <data name="RelinkFolder_FileSingular" xml:space="preserve"><value>file</value></data>
+  <data name="RelinkFolder_FilePlural" xml:space="preserve"><value>files</value></data>
+  <data name="RelinkFolder_RelinkMnemonic" xml:space="preserve"><value>&amp;Relink</value></data>
+  <data name="RelinkFolder_RelinkAcc" xml:space="preserve"><value>Relink folder</value></data>
+  <data name="RelinkFolder_Working" xml:space="preserve"><value>Relinking folder...</value></data>
+  <data name="Status_RelinkedFolder" xml:space="preserve"><value>Relinked {0} entries, {1} bookmarks, and {2} resume positions.</value></data>
+  <data name="Status_RelinkFailed" xml:space="preserve"><value>The folder was not relinked because the library could not be updated. Nothing was changed.</value></data>
+  <data name="Status_RelinkNoChanges" xml:space="preserve"><value>No library entries matched the selected folder.</value></data>
 </root>

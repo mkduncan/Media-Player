@@ -1530,7 +1530,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 				.OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
 				.ToList();
 			Assert.Equal(
-				new[] { "PlaylistDatabase.Bookmarks.cs", "PlaylistDatabase.cs", "PlaylistDatabase.FaceSubjects.cs", "PlaylistDatabase.Recovery.cs" },
+				new[] { "PlaylistDatabase.Bookmarks.cs", "PlaylistDatabase.cs", "PlaylistDatabase.FaceSubjects.cs", "PlaylistDatabase.Recovery.cs", "PlaylistDatabase.Relink.cs" },
 				dbFilesOnDisk);
 			Assert.True(File.Exists(Path.Combine(playlistDir, "SqliteBtreeFallbackReader.cs")), "Missing SqliteBtreeFallbackReader.cs.");
 

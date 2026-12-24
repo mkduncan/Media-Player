@@ -774,6 +774,10 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-24 | `1d9ca70` | CodeQL (PR #134 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51592209793 | 2/2 | `0` open alerts |
 | 2026-12-24 | `02e4229` | CI (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51648323941 | 2/2 | Draft quick checks passed; newest state read completely before the older one |
 | 2026-12-24 | `c74e7d6` | CI (PR #134 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51650168240 | 2/2 | Draft quick checks passed; Codex: no new finding |
+| 2026-12-24 | `fa84c1a` | CI (PR #134 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51651207337 | 4/4 | `815/815`, `PLAYLIST_RECOVERY_UIA_OK=True`, `ALL_UIA_CHECKS_PASSED=True`; packaged zip recovered the file list |
+| 2026-12-24 | `fa84c1a` | CodeQL (PR #134 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51651207409 | 2/2 | `0` open alerts |
+| 2026-12-24 | `35f267a` | CI (`main`, PR #134 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51654781874 | 1/1 (reused) | Same-tree reuse pointing to PR #134 CI `51651207337` |
+| 2026-12-24 | `4964cdb` | CI (PR #135 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51653429450 | 1/2 FAIL | `820/821`: the subtitle menu test still expected 6 entries, and the new language menu makes 7; corrected |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 

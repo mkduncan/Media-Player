@@ -1066,7 +1066,7 @@ namespace MediaPlayer.Tests
 			}
 		}
 
-		private static void CorruptWalFrameForPageAndFixChecksums(string walPath, int pageSize, uint targetPageNumber)
+		private static void CorruptWalFrameForPageAndFixChecksums(string walPath, int pageSize, uint targetPageNumber, int start = 0, int? length = null)
 		{
 			const int walHeaderSize = 32;
 			const int walFrameHeaderSize = 24;
@@ -1107,7 +1107,7 @@ namespace MediaPlayer.Tests
 				uint pageNumber = BinaryPrimitives.ReadUInt32BigEndian(walBytes.AsSpan(offset, 4));
 				if (pageNumber == targetPageNumber)
 				{
-					walBytes.AsSpan(offset + walFrameHeaderSize, pageSize).Fill(0xFF);
+					walBytes.AsSpan(offset + walFrameHeaderSize + start, length ?? pageSize).Fill(0xFF);
 					corruptedCount++;
 				}
 
@@ -1353,6 +1353,54 @@ namespace MediaPlayer.Tests
 				var recovered = (await target.GetAllFilesAsync()).Select(f => f.FilePath).ToList();
 				Assert.Equal(expected, recovered);
 				Assert.Equal(expected.Count, mediaFiles);
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Theory]
+		[InlineData(0, null)] // the whole page is damaged
+		[InlineData(8, 6)] // only the places of its first three rows are damaged
+		public async Task EntryRemovedInTheWal_StaysRemoved_WhenAnotherPageIsRestoredFromTheMainFile(int damageStart, int? damageLength)
+		{
+			var dir = CreateTempDir("wal_removed");
+			try
+			{
+				var paths = BuildPermutedPaths(90, "WREM");
+				var seedPath = Path.Combine(dir, "seed.db");
+				var baseCopy = Path.Combine(dir, "base.db");
+				var walCopy = Path.Combine(dir, "wal.bin");
+				using (var seed = new PlaylistDatabase(seedPath)) { }
+				SeedNonAlphabeticalMedia(seedPath, paths, includeBookmarksPosAndTp: false);
+				CheckpointAndClose(seedPath);
+
+				var (pageSize, _, _) = InspectSchemaPages(seedPath);
+				var leaves = FindMediaLeafPagesInOrder(seedPath, paths);
+				Assert.True(leaves.Count >= 3);
+				var bytes = File.ReadAllBytes(seedPath);
+				string FirstOnPage(int page) => paths.First(p =>
+					bytes.AsSpan((page - 1) * pageSize, pageSize).IndexOf(Encoding.ASCII.GetBytes(Path.GetFileName(p))) >= 0);
+				var removed = FirstOnPage(leaves[0]);
+				var touched = FirstOnPage(leaves[1]);
+
+				using (var writer = new SqliteConnection($"Data Source={seedPath};Pooling=False"))
+				{
+					writer.Open();
+					using var change = new SqliteCommand("DELETE FROM MediaFiles WHERE FilePath = @removed; UPDATE MediaFiles SET DurationMs = DurationMs + 1 WHERE FilePath = @touched;", writer);
+					change.Parameters.AddWithValue("@removed", removed);
+					change.Parameters.AddWithValue("@touched", touched);
+					Assert.Equal(2, change.ExecuteNonQuery());
+					CopyFileShared(seedPath, baseCopy);
+					CopyFileShared(seedPath + "-wal", walCopy);
+				}
+				CorruptWalFrameForPageAndFixChecksums(walCopy, pageSize, (uint)leaves[1], damageStart, damageLength);
+
+				using var target = new PlaylistDatabase(Path.Combine(dir, "recovered.db"));
+				var (_, _, _, mediaFiles) = target.RecoverAllFromQuarantinedCopy(baseCopy, walCopy);
+				Assert.Equal(paths.Where(p => p != removed), (await target.GetAllFilesAsync()).Select(f => f.FilePath));
+				Assert.Equal(paths.Count - 1, mediaFiles);
 			}
 			finally
 			{

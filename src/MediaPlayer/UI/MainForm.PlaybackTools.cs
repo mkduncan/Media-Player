@@ -356,6 +356,7 @@ namespace MediaPlayer
 			_pendingSidecarSubtitlePaths?.RemoveAll(p => string.Equals(p, normalized, StringComparison.OrdinalIgnoreCase));
 			_pendingSubtitleTrackRestore = false;
 			_pendingExternalSubtitleRestore = false;
+			_pendingPreferredSubtitleLanguage = null;
 			FinalizePendingTrackPreferencesIfComplete();
 			RecordAndPersistExternalSubtitlePreference(normalized);
 			return true;
