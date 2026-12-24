@@ -172,93 +172,40 @@ namespace MediaPlayer
 
 				bool AnyRecovered() => bookmarks.Count > 0 || positions.Count > 0 || trackPreferences.Count > 0 || mediaFiles.Count > 0;
 
-				bool anySchemaReadable = false;
-				// Every table that any SQL attempt could not read to the end. Rows may survive on pages that neither the
-				// ascending nor the descending scan reached, whatever a later attempt on an older snapshot returned.
-				var failedTables = RecoveryTables.None;
-
-				// Attempt 1: temp copy including companion -wal (if present).
-				CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: hasWal);
-				anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles, RecoveryTables.All, out var failed1);
-				failedTables |= failed1;
-
-				// Attempt 2: retry without -wal if nothing was recovered or any table failed while -wal was attached.
-				if (hasWal && (!AnyRecovered() || failed1 != RecoveryTables.None))
+				// Read the newest state first: the database with its -wal, then the main file alone. In each, SQL reads what
+				// it can, and the undamaged pages add the rest of every table that SQL could not read to the end (rows
+				// between two damaged pages, or all rows when sqlite_master is unreadable). A row that was found earlier
+				// wins, so the older state only fills gaps.
+				void CopyToTemp(bool includeWal)
 				{
-					var retryTables = !AnyRecovered() ? RecoveryTables.All : failed1;
-					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: false);
-					anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles, retryTables, out var failed2);
-					failedTables |= failed2;
+					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal);
+					TryRepairSqliteHeaderMagic(tempDbPath);
 				}
 
-				// Attempt 3: if only the 16-byte SQLite magic header on the temp copy is damaged, repair it and retry
-				// (with companion -wal first so uncheckpointed rows survive, then without -wal as fallback).
-				if (!AnyRecovered())
+				var missing = RecoveryTables.All;
+				foreach (bool includeWal in hasWal ? new[] { true, false } : new[] { false })
 				{
-					var failed3w = RecoveryTables.None;
-					if (hasWal)
+					CopyToTemp(includeWal);
+					if (!TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles, missing, out var failed))
 					{
-						CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: true);
-						if (TryRepairSqliteHeaderMagic(tempDbPath))
-						{
-							anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles, RecoveryTables.All, out failed3w);
-							failedTables = failed3w;
-						}
+						failed = missing;
 					}
 
-					if (!AnyRecovered() || (hasWal && failed3w != RecoveryTables.None))
+					if (failed != RecoveryTables.None)
 					{
-						var retryTables = !AnyRecovered() ? RecoveryTables.All : failed3w;
-						CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: false);
-						if (TryRepairSqliteHeaderMagic(tempDbPath))
-						{
-							anySchemaReadable |= TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles, retryTables, out var failed3);
-							failedTables = failed3w | failed3;
-						}
-					}
-				}
-
-				// Attempt 4: when sqlite_master itself is unreadable (e.g. a 2-page sqlite_master leaf page
-				// on an upgraded DB was truncated or damaged), read every table from its B-tree leaf pages.
-				// Otherwise add to the SQL result what the leaf pages still hold of each table that failed,
-				// among them pages stranded between two damaged ones. The -wal image comes first, because it is
-				// the newer one; the main file alone is scanned only for tables that are still empty.
-				if (!anySchemaReadable && !AnyRecovered())
-				{
-					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: hasWal);
-					SqliteBtreeFallbackReader.TryScanRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles);
-					if (hasWal && !AnyRecovered())
-					{
-						CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal: false);
-						SqliteBtreeFallbackReader.TryScanRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles);
-					}
-				}
-				else if (failedTables != RecoveryTables.None)
-				{
-					void AddRowsFromLeafPages(RecoveryTables tables, bool includeWal)
-					{
-						CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal);
+						CopyToTemp(includeWal);
 						SqliteBtreeFallbackReader.AddMissingRows(
 							tempDbPath,
-							tables.HasFlag(RecoveryTables.Bookmarks) ? bookmarks : null,
-							tables.HasFlag(RecoveryTables.Positions) ? positions : null,
-							tables.HasFlag(RecoveryTables.TrackPreferences) ? trackPreferences : null,
-							tables.HasFlag(RecoveryTables.MediaFiles) ? mediaFiles : null);
+							failed.HasFlag(RecoveryTables.Bookmarks) ? bookmarks : null,
+							failed.HasFlag(RecoveryTables.Positions) ? positions : null,
+							failed.HasFlag(RecoveryTables.TrackPreferences) ? trackPreferences : null,
+							failed.HasFlag(RecoveryTables.MediaFiles) ? mediaFiles : null);
 					}
 
-					AddRowsFromLeafPages(failedTables, includeWal: hasWal);
-					if (hasWal)
+					missing = AnyRecovered() ? failed : RecoveryTables.All;
+					if (missing == RecoveryTables.None)
 					{
-						var stillEmpty = RecoveryTables.None;
-						if (bookmarks.Count == 0) stillEmpty |= RecoveryTables.Bookmarks;
-						if (positions.Count == 0) stillEmpty |= RecoveryTables.Positions;
-						if (trackPreferences.Count == 0) stillEmpty |= RecoveryTables.TrackPreferences;
-						if (mediaFiles.Count == 0) stillEmpty |= RecoveryTables.MediaFiles;
-						stillEmpty &= failedTables;
-						if (stillEmpty != RecoveryTables.None)
-						{
-							AddRowsFromLeafPages(stillEmpty, includeWal: false);
-						}
+						break;
 					}
 				}
 

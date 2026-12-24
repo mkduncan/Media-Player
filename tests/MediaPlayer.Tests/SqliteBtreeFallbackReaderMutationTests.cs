@@ -320,7 +320,7 @@ namespace MediaPlayer.Tests
 			var bms = new List<PlaylistDatabase.RecoveredBookmarkRow>();
 			var pos = new List<PlaylistDatabase.RecoveredPositionRow>();
 			var tps = new List<PlaylistDatabase.RecoveredTrackPreferenceRow>();
-			SqliteBtreeFallbackReader.TryScanRecoverableRows(dbPath, bms, pos, tps);
+			SqliteBtreeFallbackReader.AddMissingRows(dbPath, bms, pos, tps, null);
 			return (bms, pos, tps);
 		}
 
@@ -366,7 +366,7 @@ namespace MediaPlayer.Tests
 			var skipRes = Scan(WriteFile("skip_pages.db", ConcatPages(p1Leaf, p2NonLeaf, p3Index)));
 			Assert.Empty(skipRes.Bms);
 
-			// Wrapper TryScanBookmarksAndPositions and non-empty caller list preservation.
+			// Rows come back sorted, and the first of two rows with the same key wins.
 			var bmPath = WriteFile("wrap.db", ConcatPages(
 				BuildHeaderPage(512),
 				BuildLeafPage(512, 0x0D,
@@ -377,19 +377,21 @@ namespace MediaPlayer.Tests
 					BuildRawCell(2, BuildRecord(@"C:\m\pos.mp4", 777L, 2000L, "2026-12-20T00:00:00Z")))));
 			var bms = new List<PlaylistDatabase.RecoveredBookmarkRow>();
 			var pos = new List<PlaylistDatabase.RecoveredPositionRow>();
-			SqliteBtreeFallbackReader.TryScanBookmarksAndPositions(bmPath, bms, pos);
+			SqliteBtreeFallbackReader.AddMissingRows(bmPath, bms, pos, null, null);
 			Assert.Equal(new[] { 5L, 20L }, bms.Select(b => b.Id).ToArray());
 			Assert.Equal("Second", bms[1].Name);
 			Assert.Equal(500L, Assert.Single(pos).PositionMs);
 
-			// Pre-populated lists must not be appended to.
-			var preBm = new List<PlaylistDatabase.RecoveredBookmarkRow> { new(99, @"C:\x.mp4", "Keep", 1, "2026-12-20T00:00:00Z", "") };
-			var prePos = new List<PlaylistDatabase.RecoveredPositionRow> { new(@"C:\x.mp4", 1, 2, "2026-12-20T00:00:00Z", "") };
-			var preTp = new List<PlaylistDatabase.RecoveredTrackPreferenceRow> { new(@"C:\x.mp4", 1, 0, "A", 2, 0, "S", "", 0, 0, "2026-12-20T00:00:00Z", "") };
-			SqliteBtreeFallbackReader.TryScanRecoverableRows(bmPath, preBm, prePos, preTp);
-			Assert.Single(preBm);
-			Assert.Single(prePos);
-			Assert.Single(preTp);
+			// A row the caller already has wins, and missing rows are added in order.
+			var preBm = new List<PlaylistDatabase.RecoveredBookmarkRow>
+			{
+				new(99, @"C:\x.mp4", "Later", 1, "2026-12-20T00:00:00Z", ""),
+				new(20, @"C:\m\b.mp4", "Keep", 1, "2026-12-20T00:00:00Z", "")
+			};
+			var prePos = new List<PlaylistDatabase.RecoveredPositionRow> { new(@"C:\M\POS.mp4", 1, 2, "2026-12-20T00:00:00Z", "") };
+			SqliteBtreeFallbackReader.AddMissingRows(bmPath, preBm, prePos, null, null);
+			Assert.Equal(new[] { "First", "Keep", "Later" }, preBm.Select(b => b.Name).ToArray());
+			Assert.Equal(1L, Assert.Single(prePos).PositionMs);
 		}
 
 		[Theory]
@@ -701,17 +703,20 @@ namespace MediaPlayer.Tests
 			var orderRes = Scan(WriteFile("order_asc.db", ConcatPages(BuildHeaderPage(ps), p2Win, p3Lose)));
 			Assert.Equal("Page2Wins", Assert.Single(orderRes.Bms).Name);
 
-			// 5. Pre-populated trackPreferences list must stay untouched when DB has a track pref row.
+			// 5. A track preference the caller already has wins; other rows are added.
 			var tpDb = WriteFile("tp_prepop.db", ConcatPages(
 				BuildHeaderPage(ps),
 				BuildLeafPage(ps, 0x0D, BuildRawCell(1, BuildRecord(
 					@"C:\m\tp.mp4", int.MinValue, 0L, "Aud", int.MaxValue, 1L, "Sub", "", int.MaxValue, int.MinValue, "2026-12-20T00:00:00Z", "fp")))));
 			var preTp = new List<PlaylistDatabase.RecoveredTrackPreferenceRow>
 			{
-				new(@"C:\keep.mp4", 1, 0, "Keep", 2, 0, "Sub", "", 0, 0, "2026-12-20T00:00:00Z", "")
+				new(@"C:\M\TP.mp4", 1, 0, "Keep", 2, 0, "Sub", "", 0, 0, "2026-12-20T00:00:00Z", "")
 			};
-			SqliteBtreeFallbackReader.TryScanRecoverableRows(tpDb, new(), new(), preTp);
-			Assert.Equal(@"C:\keep.mp4", Assert.Single(preTp).FilePath);
+			SqliteBtreeFallbackReader.AddMissingRows(tpDb, null, null, preTp, null);
+			Assert.Equal("Keep", Assert.Single(preTp).AudioTrackName);
+			var otherTp = new List<PlaylistDatabase.RecoveredTrackPreferenceRow> { preTp[0] with { FilePath = @"C:\keep.mp4" } };
+			SqliteBtreeFallbackReader.AddMissingRows(tpDb, null, null, otherTp, null);
+			Assert.Equal(new[] { @"C:\keep.mp4", @"C:\m\tp.mp4" }, otherTp.Select(t => t.FilePath).ToArray());
 
 			// Verify int.MinValue / int.MaxValue bounds on TrackPreferences.
 			var tpBounds = Assert.Single(Scan(tpDb).Tps);
@@ -972,7 +977,7 @@ namespace MediaPlayer.Tests
 			var pos = new List<PlaylistDatabase.RecoveredPositionRow>();
 			var tps = new List<PlaylistDatabase.RecoveredTrackPreferenceRow>();
 			var mfs = new List<PlaylistDatabase.RecoveredMediaFileRow>();
-			SqliteBtreeFallbackReader.TryScanRecoverableRows(freeDb, bms, pos, tps, mfs);
+			SqliteBtreeFallbackReader.AddMissingRows(freeDb, bms, pos, tps, mfs);
 			Assert.Empty(bms);
 			Assert.Equal(2, mfs.Count);
 			Assert.Equal(10L, mfs[0].RowId);
@@ -988,15 +993,7 @@ namespace MediaPlayer.Tests
 			Assert.Equal(string.Empty, mfs[1].LastPlayed);
 			Assert.Equal(string.Empty, mfs[1].Metadata);
 
-			// Pre-populated mediaFiles in TryScanRecoverableRows must stay untouched.
-			var keepMf = new List<PlaylistDatabase.RecoveredMediaFileRow>
-			{
-				new(99, @"C:\keep.mp4", "keep.mp4", @"C:\", 100L, "", "", "", "")
-			};
-			SqliteBtreeFallbackReader.TryScanRecoverableRows(freeDb, new(), new(), new(), keepMf);
-			Assert.Equal(@"C:\keep.mp4", Assert.Single(keepMf).FilePath);
-
-			// TryScanRecoverableRows ignores corrupt freelist trunk with leafCountRaw > maxLeafEntries (126 on ps=512).
+			// A corrupt freelist trunk is ignored: with leafCountRaw > maxLeafEntries (126 on ps=512).
 			var hdrBadTrunk = BuildHeaderPage(ps);
 			BinaryPrimitives.WriteUInt32BigEndian(hdrBadTrunk.AsSpan(32, 4), 2u);
 			var badTrunk = new byte[ps];

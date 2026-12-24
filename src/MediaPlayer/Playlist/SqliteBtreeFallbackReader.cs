@@ -9,9 +9,8 @@ using System.Text;
 namespace MediaPlayer
 {
 	/// <summary>
-	/// Read-only page-level SQLite table B-tree leaf (<c>0x0D</c>) fallback scanner used when
-	/// <c>sqlite_master</c> itself cannot be read (for example when a multi-page <c>sqlite_master</c>
-	/// leaf page on an upgraded database is damaged or truncated).
+	/// Read-only page-level SQLite table B-tree leaf (<c>0x0D</c>) scanner for tables that SQL cannot read to the end,
+	/// or not at all because <c>sqlite_master</c> is damaged or truncated.
 	/// </summary>
 	internal static class SqliteBtreeFallbackReader
 	{
@@ -21,63 +20,6 @@ namespace MediaPlayer
 		private const uint WalMagicBigEndian = 0x377F0683;
 		private const byte TableLeafPageType = 0x0D;
 		private const int MaxOverflowChainPages = 1024;
-
-		internal static void TryScanBookmarksAndPositions(
-			string dbPath,
-			List<PlaylistDatabase.RecoveredBookmarkRow> bookmarks,
-			List<PlaylistDatabase.RecoveredPositionRow> positions) =>
-			TryScanRecoverableRows(
-				dbPath,
-				bookmarks,
-				positions,
-				new List<PlaylistDatabase.RecoveredTrackPreferenceRow>(),
-				new List<PlaylistDatabase.RecoveredMediaFileRow>());
-
-		internal static void TryScanRecoverableRows(
-			string dbPath,
-			List<PlaylistDatabase.RecoveredBookmarkRow> bookmarks,
-			List<PlaylistDatabase.RecoveredPositionRow> positions,
-			List<PlaylistDatabase.RecoveredTrackPreferenceRow> trackPreferences) =>
-			TryScanRecoverableRows(
-				dbPath,
-				bookmarks,
-				positions,
-				trackPreferences,
-				new List<PlaylistDatabase.RecoveredMediaFileRow>());
-
-		internal static void TryScanRecoverableRows(
-			string dbPath,
-			List<PlaylistDatabase.RecoveredBookmarkRow> bookmarks,
-			List<PlaylistDatabase.RecoveredPositionRow> positions,
-			List<PlaylistDatabase.RecoveredTrackPreferenceRow> trackPreferences,
-			List<PlaylistDatabase.RecoveredMediaFileRow> mediaFiles)
-		{
-			try
-			{
-				var (bmMap, posMap, tpMap, mfMap) = ScanAllLeafPages(dbPath);
-
-				if (bookmarks.Count == 0)
-				{
-					bookmarks.AddRange(bmMap.Values.OrderBy(b => b.Id));
-				}
-				if (positions.Count == 0)
-				{
-					positions.AddRange(posMap.Values);
-				}
-				if (trackPreferences.Count == 0)
-				{
-					trackPreferences.AddRange(tpMap.Values);
-				}
-				if (mediaFiles.Count == 0)
-				{
-					mediaFiles.AddRange(mfMap.Values.OrderBy(m => m.RowId));
-				}
-			}
-			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OverflowException or ArgumentException)
-			{
-				Logger.Log(Logger.Level.Debug, $"SQLite B-tree fallback scan skipped: {ex.Message}");
-			}
-		}
 
 		/// <summary>
 		/// Adds the rows that intact leaf pages still hold and the given lists lack. A row already in a list wins.

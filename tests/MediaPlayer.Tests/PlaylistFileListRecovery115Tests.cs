@@ -1291,7 +1291,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public async Task WalOnlyLeafBetweenTwoDamagedLeaves_IsRecovered_AlthoughTheMainFileReadsCleanly()
+		public async Task WalLeafBetweenTwoDamagedLeaves_IsRecovered_AndWinsOverTheOlderMainFile()
 		{
 			var dir = CreateTempDir("wal_stranded");
 			try
@@ -1305,34 +1305,45 @@ namespace MediaPlayer.Tests
 				SeedNonAlphabeticalMedia(seedPath, paths.Take(30).ToList());
 				CheckpointAndClose(seedPath);
 
-				// Hold a read transaction so that the 60 later entries exist only in the -wal file.
+				// 60 later entries exist only in the -wal file, because a read transaction holds back the checkpoint.
+				// Between them, an entry of the main file is removed and added again, which moves it down the list.
+				var moved = paths[5];
+				var later = paths.Skip(30).ToList();
+				var finalOrder = paths.Take(30).Where(p => p != moved).Concat(later.Take(30)).Append(moved).Concat(later.Skip(30)).ToList();
 				using (var reader = new SqliteConnection($"Data Source={seedPath};Mode=ReadOnly;Pooling=False"))
 				{
 					reader.Open();
 					using var rTxn = reader.BeginTransaction();
 					using (var c = new SqliteCommand("SELECT COUNT(*) FROM MediaFiles;", reader, rTxn)) { _ = c.ExecuteScalar(); }
-					SeedNonAlphabeticalMedia(seedPath, paths.Skip(30).ToList(), includeBookmarksPosAndTp: false);
+					SeedNonAlphabeticalMedia(seedPath, later.Take(30).ToList(), includeBookmarksPosAndTp: false);
+					using (var writer = new SqliteConnection($"Data Source={seedPath};Pooling=False"))
+					{
+						writer.Open();
+						using var del = new SqliteCommand("DELETE FROM MediaFiles WHERE FilePath = @p;", writer);
+						del.Parameters.AddWithValue("@p", moved);
+						Assert.Equal(1, del.ExecuteNonQuery());
+					}
+					SeedNonAlphabeticalMedia(seedPath, later.Skip(30).Prepend(moved).ToList(), includeBookmarksPosAndTp: false);
 					CopyFileShared(seedPath, baseCopy);
 					CopyFileShared(seedPath + "-wal", walCopy);
 				}
 
-				// A checkpointed copy shows which pages the later entries are on.
+				// A merged copy shows which pages the later entries are on.
 				var merged = Path.Combine(dir, "merged.db");
 				File.Copy(baseCopy, merged);
 				File.Copy(walCopy, merged + "-wal");
+				CheckpointAndClose(merged);
 				var (pageSize, _, _) = InspectSchemaPages(merged);
-				var walLeaves = FindMediaLeafPagesInOrder(merged, paths.Skip(45).ToList());
-				Assert.True(walLeaves.Count >= 4, $"Expected at least 4 leaf pages of later entries, found {walLeaves.Count}.");
-				int damagedLeft = walLeaves[0];
-				int stranded = walLeaves[1];
-				int damagedRight = walLeaves[2];
-
 				var mergedBytes = File.ReadAllBytes(merged);
 				bool IsOnPage(string path, int page) =>
 					mergedBytes.AsSpan((page - 1) * pageSize, pageSize).IndexOf(Encoding.ASCII.GetBytes(Path.GetFileName(path))) >= 0;
-				var expected = paths.Where(p => !IsOnPage(p, damagedLeft) && !IsOnPage(p, damagedRight)).ToList();
-				var strandedEntries = expected.Skip(30).Where(p => IsOnPage(p, stranded)).ToList();
-				Assert.NotEmpty(strandedEntries);
+				var laterLeaves = FindMediaLeafPagesInOrder(merged, later);
+				int stranded = laterLeaves.FindIndex(page => IsOnPage(moved, page));
+				Assert.InRange(stranded, 1, laterLeaves.Count - 2);
+				int damagedLeft = laterLeaves[stranded - 1];
+				int damagedRight = laterLeaves[stranded + 1];
+				Assert.True(Math.Min(damagedLeft, damagedRight) > new FileInfo(baseCopy).Length / pageSize, "The damaged pages must be absent from the main file.");
+				var expected = finalOrder.Where(p => !IsOnPage(p, damagedLeft) && !IsOnPage(p, damagedRight)).ToList();
 
 				CorruptWalFrameForPageAndFixChecksums(walCopy, pageSize, (uint)damagedLeft);
 				CorruptWalFrameForPageAndFixChecksums(walCopy, pageSize, (uint)damagedRight);
