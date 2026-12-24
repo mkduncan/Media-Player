@@ -444,8 +444,9 @@ jobs:
             'Mutation (settings, paths & sort/column model)',
             'Mutation (database core & media)',
             'Mutation (database quarantine & recovery)',
+            'Mutation (database recovery reads)',
             'Mutation (database bookmarks & positions)',
-            'Mutation (database face subjects)',
+            'Mutation (database face subjects & relinking)',
             'Mutation (database B-tree fallback reader)'
           )
           $allRuns = gh api "repos/${{ github.repository }}/actions/runs?head_sha=$targetSha&per_page=100" | ConvertFrom-Json
@@ -491,13 +492,13 @@ jobs:
             }
           }
           if (-not $mutRun) {
-            throw "No completed successful full (10-job) Mutation testing run found on commit $targetSha or an equal tree; dispatch mutation.yml with suite=all before running release/dry-run."
+            throw "No completed successful full (11-job) Mutation testing run found on commit $targetSha or an equal tree; dispatch mutation.yml with suite=all before running release/dry-run."
           }
           $mutDir = 'artifacts/mutation-release'
           if (Test-Path $mutDir) { Remove-Item $mutDir -Recurse -Force }
           gh run download $mutRun.id --dir $mutDir
           if ($LASTEXITCODE -ne 0) { throw "gh run download exited with $LASTEXITCODE." }
-          $mutationSummary = (pwsh tools/Format-MutationReleaseSummary.ps1 -ArtifactsRoot $mutDir -RunUrl ([string]$mutRun.html_url) -MinReports 10 | Select-Object -Last 1).Trim()
+          $mutationSummary = (pwsh tools/Format-MutationReleaseSummary.ps1 -ArtifactsRoot $mutDir -RunUrl ([string]$mutRun.html_url) -MinReports 11 | Select-Object -Last 1).Trim()
           if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($mutationSummary)) {
             throw "Format-MutationReleaseSummary.ps1 failed or returned empty summary (exit $LASTEXITCODE)."
           }

@@ -335,11 +335,55 @@ jobs:
           path: artifacts/stryker/database-recovery
           retention-days: 14
 
+  mutation-database-recovery-reads:
+    name: Mutation (database recovery reads)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == '' || inputs.suite == 'all' }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Restore solution
+        run: dotnet restore MediaPlayer.sln
+
+      - name: Install dotnet-stryker (5.2.0)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --global dotnet-stryker --version 5.2.0
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Run Stryker.NET on PlaylistDatabase recovery reads
+        working-directory: tests/MediaPlayer.Tests
+        run: dotnet stryker --config-file stryker-db-recovery-reads.json --output ../../artifacts/stryker/database-recovery-reads
+
+      - name: Summarize mutation score
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path 'artifacts/stryker/database-recovery-reads') {
+            pwsh tools/Write-MutationSummary.ps1 -ReportDirectory artifacts/stryker/database-recovery-reads -SuiteName 'Mutation (PlaylistDatabase Recovery Reads)'
+          }
+
+      - name: Upload mutation report (database-recovery-reads)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stryker-database-recovery-reads-report
+          path: artifacts/stryker/database-recovery-reads
+          retention-days: 14
+
   mutation-database-bookmarks:
     name: Mutation (database bookmarks & positions)
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == '' || inputs.suite == 'all' }}
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -380,10 +424,10 @@ jobs:
           retention-days: 14
 
   mutation-database-faces:
-    name: Mutation (database face subjects)
+    name: Mutation (database face subjects & relinking)
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == '' || inputs.suite == 'all' }}
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -403,7 +447,7 @@ jobs:
           dotnet tool install --global dotnet-stryker --version 5.2.0
           "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Run Stryker.NET on PlaylistDatabase face subjects
+      - name: Run Stryker.NET on PlaylistDatabase face subjects & relinking
         working-directory: tests/MediaPlayer.Tests
         run: dotnet stryker --config-file stryker-db-faces.json --output ../../artifacts/stryker/database-faces
 
@@ -412,7 +456,7 @@ jobs:
         shell: pwsh
         run: |
           if (Test-Path 'artifacts/stryker/database-faces') {
-            pwsh tools/Write-MutationSummary.ps1 -ReportDirectory artifacts/stryker/database-faces -SuiteName 'Mutation (PlaylistDatabase Face Subjects)'
+            pwsh tools/Write-MutationSummary.ps1 -ReportDirectory artifacts/stryker/database-faces -SuiteName 'Mutation (PlaylistDatabase Face Subjects & Relinking)'
           }
 
       - name: Upload mutation report (database-faces)
