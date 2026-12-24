@@ -172,39 +172,74 @@ namespace MediaPlayer
 
 				bool AnyRecovered() => bookmarks.Count > 0 || positions.Count > 0 || trackPreferences.Count > 0 || mediaFiles.Count > 0;
 
-				// The newest state is the database with its -wal. SQL reads what it can, and the undamaged pages add the rest
-				// of every table that SQL could not read to the end (rows between two damaged pages, or all rows when
-				// sqlite_master is unreadable). The main file alone is an older state. It only fills the gaps that damaged
-				// pages leave: rows that are missing from an undamaged newer page were removed, and stay removed.
 				void CopyToTemp(bool includeWal)
 				{
 					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal);
 					TryRepairSqliteHeaderMagic(tempDbPath);
 				}
 
-				CopyToTemp(includeWal: hasWal);
-				if (!TryReadRecoverableRows(tempDbPath, bookmarks, positions, trackPreferences, mediaFiles, out var failed))
+				// SQL reads what it can, and the undamaged pages add the rest of every table that SQL could not read to the
+				// end: rows between two damaged pages, or all rows when sqlite_master is unreadable.
+				RecoveryTables ReadState(
+					bool includeWal,
+					List<RecoveredBookmarkRow> bm,
+					List<RecoveredPositionRow> pos,
+					List<RecoveredTrackPreferenceRow> tp,
+					List<RecoveredMediaFileRow> mf)
 				{
-					failed = RecoveryTables.All;
+					CopyToTemp(includeWal);
+					if (!TryReadRecoverableRows(tempDbPath, bm, pos, tp, mf, out var failedTables))
+					{
+						failedTables = RecoveryTables.All;
+					}
+					if (failedTables != RecoveryTables.None)
+					{
+						CopyToTemp(includeWal);
+						SqliteBtreeFallbackReader.AddMissingRows(
+							tempDbPath,
+							failedTables.HasFlag(RecoveryTables.Bookmarks) ? bm : null,
+							failedTables.HasFlag(RecoveryTables.Positions) ? pos : null,
+							failedTables.HasFlag(RecoveryTables.TrackPreferences) ? tp : null,
+							failedTables.HasFlag(RecoveryTables.MediaFiles) ? mf : null);
+					}
+					return failedTables;
 				}
 
-				void AddFromUndamagedPages(string? newerWalPath) =>
-					SqliteBtreeFallbackReader.AddMissingRows(
-						tempDbPath,
-						failed.HasFlag(RecoveryTables.Bookmarks) ? bookmarks : null,
-						failed.HasFlag(RecoveryTables.Positions) ? positions : null,
-						failed.HasFlag(RecoveryTables.TrackPreferences) ? trackPreferences : null,
-						failed.HasFlag(RecoveryTables.MediaFiles) ? mediaFiles : null,
-						newerWalPath);
-
-				if (failed != RecoveryTables.None)
+				// The newest state is the database with its -wal. The main file alone is older, and only fills the gaps that
+				// damage leaves in the newest state.
+				var failed = ReadState(hasWal, bookmarks, positions, trackPreferences, mediaFiles);
+				if (hasWal && failed != RecoveryTables.None)
 				{
-					CopyToTemp(includeWal: hasWal);
-					AddFromUndamagedPages(newerWalPath: null);
-					if (hasWal)
+					var olderBookmarks = new List<RecoveredBookmarkRow>();
+					var olderPositions = new List<RecoveredPositionRow>();
+					var olderTrackPreferences = new List<RecoveredTrackPreferenceRow>();
+					var olderMediaFiles = new List<RecoveredMediaFileRow>();
+					ReadState(false, olderBookmarks, olderPositions, olderTrackPreferences, olderMediaFiles);
+
+					CopyToTemp(includeWal: true);
+					using var newest = new SqliteConnection($"Data Source={tempDbPath};Pooling=False");
+					newest.Open();
+					using (var checkCells = new SqliteCommand(CellSizeCheckSql, newest))
 					{
-						CopyToTemp(includeWal: false);
-						AddFromUndamagedPages(newerWalPath: quarantinedWalPath);
+						checkCells.ExecuteNonQuery();
+					}
+					if (failed.HasFlag(RecoveryTables.Bookmarks))
+					{
+						AddOlderRows(newest, "SELECT 1 FROM Bookmarks WHERE rowid = @key;", bookmarks, olderBookmarks, b => b.Id, null);
+						bookmarks.Sort((a, b) => a.Id.CompareTo(b.Id));
+					}
+					if (failed.HasFlag(RecoveryTables.Positions))
+					{
+						AddOlderRows(newest, "SELECT 1 FROM PlaybackPositions WHERE FilePath = @key;", positions, olderPositions, p => p.FilePath, StringComparer.OrdinalIgnoreCase);
+					}
+					if (failed.HasFlag(RecoveryTables.TrackPreferences))
+					{
+						AddOlderRows(newest, "SELECT 1 FROM MediaTrackPreferences WHERE FilePath = @key;", trackPreferences, olderTrackPreferences, t => t.FilePath, StringComparer.OrdinalIgnoreCase);
+					}
+					if (failed.HasFlag(RecoveryTables.MediaFiles))
+					{
+						AddOlderRows(newest, "SELECT 1 FROM MediaFiles WHERE FilePath = @key AND InPlaylist <> 0;", mediaFiles, olderMediaFiles, m => m.FilePath, StringComparer.OrdinalIgnoreCase);
+						mediaFiles.Sort((a, b) => a.RowId.CompareTo(b.RowId));
 					}
 				}
 
@@ -427,6 +462,46 @@ namespace MediaPlayer
 			}
 		}
 
+		// Without this check, SQLite can read past a damaged cell without an error, and the row would seem to be missing.
+		private const string CellSizeCheckSql = "PRAGMA cell_size_check = ON;";
+
+		/// <summary>
+		/// Adds the older rows that the newest state lacks because of damage. When it can look a row up and does not have it,
+		/// the row was removed and is not added; when the lookup meets damage, the row is added.
+		/// </summary>
+		private static void AddOlderRows<TRow, TKey>(
+			SqliteConnection newest,
+			string lookupSql,
+			List<TRow> rows,
+			List<TRow> olderRows,
+			Func<TRow, TKey> keyOf,
+			IEqualityComparer<TKey>? comparer)
+		{
+			var known = rows.Select(keyOf).ToHashSet(comparer);
+			foreach (var row in olderRows)
+			{
+				if (!known.Add(keyOf(row)))
+				{
+					continue;
+				}
+
+				bool removed = false;
+				try
+				{
+					using var lookup = new SqliteCommand(lookupSql, newest);
+					lookup.Parameters.AddWithValue("@key", keyOf(row));
+					removed = lookup.ExecuteScalar() == null;
+				}
+				catch (SqliteException)
+				{
+				}
+				if (!removed)
+				{
+					rows.Add(row);
+				}
+			}
+		}
+
 		internal static void CopyDatabaseToTemp(string srcDbPath, string? srcWalPath, string tempDbPath, bool includeWal)
 		{
 			foreach (var suffix in new[] { "-wal", "-shm", "-journal" })
@@ -509,7 +584,7 @@ namespace MediaPlayer
 			{
 				using var conn = new SqliteConnection(csb.ConnectionString);
 				conn.Open();
-				using (var busyCmd = new SqliteCommand("PRAGMA busy_timeout = 1000;", conn))
+				using (var busyCmd = new SqliteCommand("PRAGMA busy_timeout = 1000; " + CellSizeCheckSql, conn))
 				{
 					busyCmd.ExecuteNonQuery();
 				}

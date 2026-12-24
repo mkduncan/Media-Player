@@ -1066,7 +1066,7 @@ namespace MediaPlayer.Tests
 			}
 		}
 
-		private static void CorruptWalFrameForPageAndFixChecksums(string walPath, int pageSize, uint targetPageNumber)
+		private static void CorruptWalFrameForPageAndFixChecksums(string walPath, int pageSize, uint targetPageNumber, int start = 0, int? length = null)
 		{
 			const int walHeaderSize = 32;
 			const int walFrameHeaderSize = 24;
@@ -1107,7 +1107,7 @@ namespace MediaPlayer.Tests
 				uint pageNumber = BinaryPrimitives.ReadUInt32BigEndian(walBytes.AsSpan(offset, 4));
 				if (pageNumber == targetPageNumber)
 				{
-					walBytes.AsSpan(offset + walFrameHeaderSize, pageSize).Fill(0xFF);
+					walBytes.AsSpan(offset + walFrameHeaderSize + start, length ?? pageSize).Fill(0xFF);
 					corruptedCount++;
 				}
 
@@ -1360,8 +1360,10 @@ namespace MediaPlayer.Tests
 			}
 		}
 
-		[Fact]
-		public async Task EntryRemovedInTheWal_StaysRemoved_WhenAnotherPageIsRestoredFromTheMainFile()
+		[Theory]
+		[InlineData(0, null)] // the whole page is damaged
+		[InlineData(8, 6)] // only the places of its first three rows are damaged
+		public async Task EntryRemovedInTheWal_StaysRemoved_WhenAnotherPageIsRestoredFromTheMainFile(int damageStart, int? damageLength)
 		{
 			var dir = CreateTempDir("wal_removed");
 			try
@@ -1393,7 +1395,7 @@ namespace MediaPlayer.Tests
 					CopyFileShared(seedPath, baseCopy);
 					CopyFileShared(seedPath + "-wal", walCopy);
 				}
-				CorruptWalFrameForPageAndFixChecksums(walCopy, pageSize, (uint)leaves[1]);
+				CorruptWalFrameForPageAndFixChecksums(walCopy, pageSize, (uint)leaves[1], damageStart, damageLength);
 
 				using var target = new PlaylistDatabase(Path.Combine(dir, "recovered.db"));
 				var (_, _, _, mediaFiles) = target.RecoverAllFromQuarantinedCopy(baseCopy, walCopy);
