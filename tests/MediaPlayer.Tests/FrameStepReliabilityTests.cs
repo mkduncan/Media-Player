@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using LibVLCSharp.Shared;
 using Xunit;
@@ -315,7 +316,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void LibVlcPlayback_FrameStep_50ConsecutiveRuns_AdvanceAtLeastOneSecond()
+		public async Task LibVlcPlayback_FrameStep_50ConsecutiveRuns_AdvanceAtLeastOneSecond()
 		{
 			var ffmpeg = FfmpegBinaryResolver.GetFfmpegPath();
 			Assert.False(string.IsNullOrEmpty(ffmpeg), "ffmpeg.exe must be available on PATH.");
@@ -332,21 +333,19 @@ namespace MediaPlayer.Tests
 
 			try
 			{
-				var psi = new System.Diagnostics.ProcessStartInfo(ffmpeg!)
-				{
-					UseShellExecute = false,
-					RedirectStandardError = true,
-					CreateNoWindow = true
-				};
-				foreach (var a in new[] { "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=5:duration=24", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-f", "ffmetadata", "-i", metaPath, "-map", "0:v", "-map", "1:a", "-map_metadata", "2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "5", "-keyint_min", "5", "-c:a", "aac", "-shortest", clipPath })
-				{
-					psi.ArgumentList.Add(a);
-				}
-				using (var p = System.Diagnostics.Process.Start(psi)!)
-				{
-					p.WaitForExit();
-					Assert.Equal(0, p.ExitCode);
-				}
+				await FfmpegProcessRunner.RunFfmpegAsync(
+					new[]
+					{
+						"-y", "-hide_banner", "-loglevel", "error",
+						"-f", "lavfi", "-i", "testsrc=size=160x120:rate=5:duration=24",
+						"-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+						"-f", "ffmetadata", "-i", metaPath,
+						"-map", "0:v", "-map", "1:a", "-map_metadata", "2",
+						"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "5", "-keyint_min", "5",
+						"-c:a", "aac", "-shortest", clipPath
+					},
+					TimeSpan.FromSeconds(60),
+					CancellationToken.None);
 
 				using var scope = AppPaths.OverrideDataDirectoryForTests(dataDir);
 				StaTestHelper.Run(() =>
