@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-25
+
+**A library you cannot lose.** When the playlist database is damaged, the file list now comes back with its bookmarks, resume positions and remembered tracks. A folder that was moved can be relinked, **Find Bookmark** (`Ctrl+Shift+F`) searches the bookmarks of the whole library, and new files start on the audio and subtitle language you prefer. No new dependencies. The database format is the one of `1.14.0`.
+
 ### Added
 - **The file list survives a damaged playlist database (`PlaylistDatabase.Recovery.cs`, `SqliteBtreeFallbackReader.cs`, `Resources/Strings.resx`):** When `playlist.db` is damaged, the entries that can still be read return in their old order, together with bookmarks, resume positions, and remembered tracks, and the notice says how many. For each table that SQLite cannot read to the end, the program also reads the undamaged pages directly, so entries between two damaged places are found too; until now they were lost for bookmarks, positions, and tracks. The newest state is read first, and an older row is only added when damage hides it in the newest state, so entries that were removed and a history that was cleared stay away. **Known limit:** when the page that recorded a removal is itself damaged, the removed entry can come back.
 - **Find Bookmark across the library (`Ctrl+Shift+F`) (`UI/FindBookmarksForm.cs`, `Playlist/PlaylistDatabase.Bookmarks.cs`, `Playback/PlaybackEffectsAndResume.cs`, `UI/MainForm.Playback.cs`, `UI/MainForm.Help.cs`, `UI/ManageBookmarksForm.cs`, `Resources/Strings.resx`, `tests/MediaPlayer.Tests/FindBookmark115Tests.cs`, `tools/Test-CleanProfileUia.ps1`):** Added library-wide case-insensitive substring search across all saved bookmark names in `playlist.db`. Typing filters matches live, `Enter` opens the selected file at that bookmark's timestamp, `F1` and documentation list the new shortcut (`47` shortcuts), and Session 4g verifies 1,000 bookmarks across 200 files through UI Automation (`FIND_BOOKMARK_UIA_OK=True`).

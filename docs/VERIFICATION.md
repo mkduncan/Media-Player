@@ -778,6 +778,10 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-24 | `fa84c1a` | CodeQL (PR #134 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51651207409 | 2/2 | `0` open alerts |
 | 2026-12-24 | `35f267a` | CI (`main`, PR #134 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51654781874 | 1/1 (reused) | Same-tree reuse pointing to PR #134 CI `51651207337` |
 | 2026-12-24 | `4964cdb` | CI (PR #135 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51653429450 | 1/2 FAIL | `820/821`: the subtitle menu test still expected 6 entries, and the new language menu makes 7; corrected |
+| 2026-12-24 | `37fc132`, `029c952` | CI (PR #136 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51658065987, https://github.com/mkduncan/Media-Player/actions/runs/51659058783 | 1/2 FAIL | A test requires every part of `PlaylistDatabase` in one mutation configuration; the new relink part was missing in it |
+| 2026-12-24 | `67b1068` | CI (PR #136 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51661582854 | 4/4 | Passed; superseded by the fixes of the review |
+| 2026-12-24 | `f904351` | CI (PR #136 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51666756923 | 4/4 | `843/843`, `83.16%` lines, `71.44%` branches; contains PR #135 |
+| 2026-12-24 | `f904351` | CodeQL (PR #136 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51666756924 | 2/2 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -919,6 +923,9 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `proof/item2-revert-chapter-stderr` | `fe697ad` | #130 | Closed unmerged (CI `51549590843` failed `2/783` as expected) to keep `refs/pull/130/head`; remote branch deleted |
 | `proof/item8-framestep-without-fix` | `b75bb66` | #131 | Closed unmerged (CI `51549775291` `1/50`, `51551879667` `5/788`) to keep `refs/pull/131/head`; remote branch deleted |
 | `fix/frame-step-reliability` | `370f986` | #133 | Monotonic paused frame-step target + `SetPause(true)` (50/50 LibVLC, proved by PR #131, Codex P1 resolved); merged to `main` (`6299679`); remote branch deleted |
+| `feat/recover-file-list` | `fa84c1a` | #134 | Recovery of the file list from a damaged database; merged to `main` (`35f267a`); remote branch deleted |
+| `feat/preferred-track-languages` | `7197078` | #135 | Preferred audio and subtitle languages; merged with #136; remote branch deleted |
+| `feat/relink-moved-folder` | `f904351` | #136 | Relink a moved folder; merged to `main` (`cfe33cb`); remote branch deleted |
 | `test/prove-recovery-code` | `276e912` | #132 | `SqliteBtreeFallbackReader` Stryker suite (`329/379` `86.81%`), strict 10-job mutation release gate + `-MinReports 10`, Session 4f Part 4 `TRACK_PREFS_RECOVERY_UIA_OK=True`, Codex P1 resolved; merged to `main` (`e65caeb`); remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
