@@ -275,6 +275,69 @@ namespace MediaPlayer.Tests
 			}
 		}
 
+		[Theory]
+		[InlineData(false)] // a delay was changed before relinking, and is saved again when playback stops
+		[InlineData(true)] // a delay is changed after relinking
+		public async Task RelinkMovedFolder_WhileTheFilePlays_MovesItsTrackChoicesAndKeptFaceLinks(bool changeAfterRelink)
+		{
+			var root = CreateTempDir("playing");
+			try
+			{
+				var oldRoot = Path.Combine(root, "old");
+				var newRoot = Path.Combine(root, "new");
+				Directory.CreateDirectory(oldRoot);
+				Directory.CreateDirectory(newRoot);
+				string oldClip = Path.Combine(oldRoot, "a.mp4"), newClip = Path.Combine(newRoot, "a.mp4");
+				string oldSubtitle = Path.Combine(oldRoot, "chosen.srt"), newSubtitle = Path.Combine(newRoot, "chosen.srt");
+				string oldFaces = Path.Combine(oldRoot, "removed.mp4"), newFaces = Path.Combine(newRoot, "removed.mp4");
+				foreach (var path in new[] { oldClip, newClip, newFaces }) File.WriteAllBytes(path, new byte[] { 1 });
+				foreach (var path in new[] { oldSubtitle, newSubtitle }) File.WriteAllText(path, "1\n00:00:00,000 --> 00:00:05,000\nHello\n");
+
+				using var _ = AppPaths.OverrideDataDirectoryForTests(root);
+				var dbPath = Path.Combine(root, "playlist.db");
+				using var db = new PlaylistDatabase(dbPath);
+				var entry = new VideoFileInfo { FilePath = oldClip, Filename = "a.mp4", Directory = oldRoot, DurationMs = 60_000 };
+				Assert.True(await db.UpsertFileAsync(entry));
+				await db.SaveTrackPreferenceAsync(new MediaTrackPreference(
+					oldClip, null, null, string.Empty, null, null, string.Empty, oldSubtitle, 0, 0, DateTime.UtcNow.ToString("O")));
+				// The links between a video and its faces stay when the video leaves the playlist.
+				using (var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False;"))
+				{
+					conn.Open();
+					using var cmd = new SqliteCommand("INSERT INTO VideoFaceSubjects (FilePath, LocalSubjectId, SubjectKey) VALUES (@P, 0, 'k0');", conn);
+					cmd.Parameters.AddWithValue("@P", oldFaces);
+					Assert.Equal(1, cmd.ExecuteNonQuery());
+				}
+
+				StaTestHelper.Run(() =>
+				{
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+					form.AttachPlaylistDatabaseForTests(db);
+					form.SetPlaylistForTests(new List<VideoFileInfo> { entry });
+					StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0, allowResume: false));
+
+					if (!changeAfterRelink) form.AdjustAudioDelayForTests(1);
+					StaTestHelper.WaitPumping(form.RelinkMovedFolderAsync(oldRoot, newRoot));
+					if (changeAfterRelink) form.AdjustAudioDelayForTests(1);
+					StaTestHelper.WaitPumping(form.StopPlaybackForTestsAsync());
+				});
+
+				Assert.Null(await db.GetTrackPreferenceAsync(oldClip));
+				var preference = await db.GetTrackPreferenceAsync(newClip);
+				Assert.NotNull(preference);
+				Assert.NotEqual(0, preference!.AudioDelayMs);
+				Assert.Equal(newSubtitle, preference.ExternalSubtitlePath);
+				Assert.Empty(await db.GetVideoFaceSubjectsAsync(oldFaces));
+				Assert.Equal("k0", Assert.Single(await db.GetVideoFaceSubjectsAsync(newFaces)).SubjectKey);
+			}
+			finally
+			{
+				SafeDeleteDir(root);
+			}
+		}
+
 		[Fact]
 		public async Task RelinkMovedFolderForm_AutoDetectsMissingFolder_PreviewsAndExecutesRelink_WithContrast()
 		{

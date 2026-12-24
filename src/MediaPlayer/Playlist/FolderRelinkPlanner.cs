@@ -86,6 +86,16 @@ namespace MediaPlayer
 			return PathValidator.TryGetLocalFilePath(combined, out rewrittenPath);
 		}
 
+		/// <summary>The place of a remembered subtitle file after the move, or its old place when it is not there.</summary>
+		public static string RelinkExternalSubtitle(string subtitlePath, string? oldRoot, string? newRoot) =>
+			!string.IsNullOrWhiteSpace(subtitlePath) &&
+			!string.IsNullOrWhiteSpace(oldRoot) &&
+			!string.IsNullOrWhiteSpace(newRoot) &&
+			TryRewritePath(subtitlePath, oldRoot, newRoot, out var rewritten) &&
+			File.Exists(rewritten)
+				? rewritten
+				: subtitlePath;
+
 		public static List<MissingFolderCandidate> FindMissingFolderCandidates(
 			IEnumerable<string>? filePaths,
 			Func<string, bool>? fileExists = null,

@@ -2376,6 +2376,13 @@ namespace MediaPlayer
 				{
 					_activeMediaFilePath = newActivePath;
 					activeRefreshPath = newActivePath;
+					MediaTrackPreference? Relink(MediaTrackPreference? pref) => pref == null ? null : pref with
+					{
+						FilePath = newActivePath,
+						ExternalSubtitlePath = FolderRelinkPlanner.RelinkExternalSubtitle(pref.ExternalSubtitlePath, normOld, normNew)
+					};
+					_activeTrackPreference = Relink(_activeTrackPreference);
+					_pendingTrackPref = Relink(_pendingTrackPref);
 				}
 
 				await RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true).ConfigureAwait(true);

@@ -20,7 +20,9 @@ namespace MediaPlayer
 					UNION
 					SELECT FilePath FROM PlaybackPositions WHERE FilePath <> ''
 					UNION
-					SELECT FilePath FROM MediaTrackPreferences WHERE FilePath <> '';";
+					SELECT FilePath FROM MediaTrackPreferences WHERE FilePath <> ''
+					UNION
+					SELECT FilePath FROM VideoFaceSubjects WHERE FilePath <> '';";
 				using var cmd = new SqliteCommand(sql, conn);
 				using var reader = cmd.ExecuteReader();
 				while (reader.Read())
@@ -198,15 +200,7 @@ namespace MediaPlayer
 					}
 					if (oldTpUpdated != null)
 					{
-						string newExtSub = oldExtSub;
-						if (!string.IsNullOrWhiteSpace(oldExtSub) &&
-							!string.IsNullOrWhiteSpace(oldFolderRoot) &&
-							!string.IsNullOrWhiteSpace(newFolderRoot) &&
-							FolderRelinkPlanner.TryRewritePath(oldExtSub, oldFolderRoot, newFolderRoot, out var rewrittenSub) &&
-							File.Exists(rewrittenSub))
-						{
-							newExtSub = rewrittenSub;
-						}
+						string newExtSub = FolderRelinkPlanner.RelinkExternalSubtitle(oldExtSub, oldFolderRoot, newFolderRoot);
 
 						tgPath.Value = newPath;
 						string? newTpUpdated = null;
