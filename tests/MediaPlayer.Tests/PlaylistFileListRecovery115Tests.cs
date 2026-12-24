@@ -1361,6 +1361,40 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public void HistoryClearedInTheWal_DoesNotComeBackFromTheMainFile()
+		{
+			var dir = CreateTempDir("cleared_wal");
+			try
+			{
+				var seedPath = Path.Combine(dir, "seed.db");
+				var baseCopy = Path.Combine(dir, "quarantined.db");
+				var walCopy = Path.Combine(dir, "quarantined.db-wal");
+				var paths = Enumerable.Range(0, 3).Select(i => $@"C:\media\cleared_{i}.mp4").ToList();
+				using (var seed = new PlaylistDatabase(seedPath)) { }
+				SeedNonAlphabeticalMedia(seedPath, paths);
+				CheckpointAndClose(seedPath);
+
+				using (var writer = new SqliteConnection($"Data Source={seedPath};Pooling=False"))
+				{
+					writer.Open();
+					using var clear = new SqliteCommand("DELETE FROM MediaFiles; DELETE FROM Bookmarks; DELETE FROM PlaybackPositions; DELETE FROM MediaTrackPreferences;", writer);
+					Assert.True(clear.ExecuteNonQuery() >= 6);
+					CopyFileShared(seedPath, baseCopy);
+					CopyFileShared(seedPath + "-wal", walCopy);
+				}
+
+				using var target = new PlaylistDatabase(Path.Combine(dir, "recovered.db"));
+				Assert.Equal((3, true), (target.RecoverAllFromQuarantinedCopy(baseCopy, null).MediaFiles, new FileInfo(walCopy).Length > 0));
+				using var cleared = new PlaylistDatabase(Path.Combine(dir, "recovered_with_wal.db"));
+				Assert.Equal((0, 0, 0, 0), cleared.RecoverAllFromQuarantinedCopy(baseCopy, walCopy));
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
 		public void BookmarksPositionsAndTracksBetweenTwoDamagedLeaves_AreRecovered()
 		{
 			var dir = CreateTempDir("stranded_other");

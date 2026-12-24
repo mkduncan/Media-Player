@@ -175,7 +175,8 @@ namespace MediaPlayer
 				// Read the newest state first: the database with its -wal, then the main file alone. In each, SQL reads what
 				// it can, and the undamaged pages add the rest of every table that SQL could not read to the end (rows
 				// between two damaged pages, or all rows when sqlite_master is unreadable). A row that was found earlier
-				// wins, so the older state only fills gaps.
+				// wins, so the older state only fills gaps, and a table that was read to the end is never filled from it: rows
+				// it lacks were removed.
 				void CopyToTemp(bool includeWal)
 				{
 					CopyDatabaseToTemp(quarantinedDbPath, quarantinedWalPath, tempDbPath, includeWal);
@@ -202,7 +203,7 @@ namespace MediaPlayer
 							failed.HasFlag(RecoveryTables.MediaFiles) ? mediaFiles : null);
 					}
 
-					missing = AnyRecovered() ? failed : RecoveryTables.All;
+					missing = failed;
 					if (missing == RecoveryTables.None)
 					{
 						break;
@@ -522,7 +523,7 @@ namespace MediaPlayer
 				{
 					remainingTables &= ~RecoveryTables.MediaFiles;
 					var mfCols = GetExistingColumns(conn, "MediaFiles", out bool mfMetaFailed);
-					if (mfMetaFailed)
+					if (mfMetaFailed || mfCols.Count == 0)
 					{
 						failedTables |= RecoveryTables.MediaFiles;
 					}
@@ -564,7 +565,7 @@ namespace MediaPlayer
 				{
 					remainingTables &= ~RecoveryTables.Bookmarks;
 					var bmCols = GetExistingColumns(conn, "Bookmarks", out bool bmMetaFailed);
-					if (bmMetaFailed)
+					if (bmMetaFailed || bmCols.Count == 0)
 					{
 						failedTables |= RecoveryTables.Bookmarks;
 					}
@@ -596,7 +597,7 @@ namespace MediaPlayer
 				{
 					remainingTables &= ~RecoveryTables.Positions;
 					var posCols = GetExistingColumns(conn, "PlaybackPositions", out bool posMetaFailed);
-					if (posMetaFailed)
+					if (posMetaFailed || posCols.Count == 0)
 					{
 						failedTables |= RecoveryTables.Positions;
 					}
@@ -628,7 +629,7 @@ namespace MediaPlayer
 				{
 					remainingTables &= ~RecoveryTables.TrackPreferences;
 					var tpCols = GetExistingColumns(conn, "MediaTrackPreferences", out bool tpMetaFailed);
-					if (tpMetaFailed)
+					if (tpMetaFailed || tpCols.Count == 0)
 					{
 						failedTables |= RecoveryTables.TrackPreferences;
 					}
