@@ -181,6 +181,8 @@ namespace MediaPlayer
 		private ProgressBar _progressBar = null!;
 		private System.Windows.Forms.Timer _uiTimer = null!;
 		private CancellationTokenSource? _searchDebounceCts;
+		private CancellationTokenSource? _chapterExportCts;
+		private Task? _chapterExportTask;
 		private readonly PlaylistColumnLayout _columnLayout = new();
 		private bool _isConfiguringPlaylistColumns;
 		private readonly PlaylistSortStack _sortStack = new();
@@ -1969,6 +1971,11 @@ namespace MediaPlayer
 			SaveUserSettings();
 			_formCts.Cancel();
 			_backgroundWork?.CancelAll();
+			if (_chapterExportTask != null)
+			{
+				// Lets the canceled export delete its unfinished file before the process ends.
+				Task.WaitAny(new[] { _chapterExportTask }, TimeSpan.FromSeconds(3));
+			}
 			// The face-analysis worker snapshots the player, so it has to stop before the player is disposed.
 			DisposeFaceAnalysisResources();
 			_backgroundWork?.WaitForIdle(TimeSpan.FromSeconds(2));

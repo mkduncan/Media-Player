@@ -10,8 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **The Play Next queue is kept, and can be put in order (`Ctrl+Shift+Q`):** the queue is saved with the settings and is there again after a restart, with the entries whose files are not there now, such as those on an unplugged drive. **Playback > Manage Play Next Queue...** moves entries (`Alt+Up` / `Alt+Down`), removes them, or plays one now.
 - **Larger text (`View > Text Size`):** the playlist and every dialog can be shown at 100%, 115%, 125%, 135% or 150%. The playlist columns grow with the text, and the choice is saved.
 - **Chapters as bookmarks:** **Playback > Bookmarks > Import Chapters as Bookmarks**, and a button in **Manage Bookmarks**, save the chapters of a file as named bookmarks. Running it again adds nothing twice.
+- **Exporting bookmarks as chapters shows its progress and can be canceled:** in **Manage Bookmarks**, or from the **Bookmarks** menu when that window is closed. A canceled export leaves the old file as it was and no partial file behind, also when the program is closed.
 
 ### Fixed
+- **Long chapter exports are no longer cut off after two minutes:** an export now runs as long as it makes progress, and stops after one minute without any.
 - **Removing many entries no longer hangs while a screen reader is attached:** after a screen reader had read a list of 1,000 entries, removing 500 of them took more than 30 seconds. The list now creates its rows only when they are shown, and the removal takes less than 2 seconds. Removing a single entry leaves the keyboard focus on the row that takes its place.
 
 ## [1.15.0] - 2026-12-25

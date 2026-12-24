@@ -2689,11 +2689,21 @@ namespace MediaPlayer
 				Enabled = hasMedia,
 				AccessibleName = UiStrings.Get("Menu_Playback_ImportChaptersAsBookmarks")
 			});
-			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ExportBookmarksAsChapters"), null, async (_, __) => await PromptExportBookmarksAsChaptersAsync())
+			if (_chapterExportCts != null)
 			{
-				Enabled = hasBookmarks,
-				AccessibleName = UiStrings.Get("Menu_Playback_ExportBookmarksAsChapters")
-			});
+				_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_CancelChapterExport"), null, (_, __) => _chapterExportCts?.Cancel())
+				{
+					AccessibleName = UiStrings.Get("Menu_Playback_CancelChapterExport")
+				});
+			}
+			else
+			{
+				_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ExportBookmarksAsChapters"), null, async (_, __) => await PromptExportBookmarksAsChaptersAsync())
+				{
+					Enabled = hasBookmarks,
+					AccessibleName = UiStrings.Get("Menu_Playback_ExportBookmarksAsChapters")
+				});
+			}
 			_bookmarksMenu.DropDownItems.Add(new ToolStripSeparator());
 			var showTicksItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ShowSeekBarBookmarkTicks"))
 			{
@@ -2986,8 +2996,9 @@ namespace MediaPlayer
 				_themeColors,
 				bm => JumpToBookmarkAsync(bm),
 				() => _ = RefreshActiveBookmarksAsync(filePath),
-				bookmarks => PromptExportBookmarksAsChaptersAsync(filePath, bookmarks),
-				() => ImportChaptersAsBookmarksAsync(filePath, _formCts.Token));
+				(bookmarks, progress) => PromptExportBookmarksAsChaptersAsync(filePath, bookmarks, progress),
+				() => ImportChaptersAsBookmarksAsync(filePath, _formCts.Token),
+				() => _chapterExportCts?.Cancel());
 			dialog.Owner = this;
 			dialog.ShowDialog(this);
 			_ = RefreshActiveBookmarksAsync(filePath);
@@ -2995,8 +3006,10 @@ namespace MediaPlayer
 
 		private async Task<BookmarkChapterExportResult?> PromptExportBookmarksAsChaptersAsync(
 			string? filePathOverride = null,
-			IReadOnlyList<VideoBookmark>? bookmarksOverride = null)
+			IReadOnlyList<VideoBookmark>? bookmarksOverride = null,
+			IProgress<int>? percentProgress = null)
 		{
+			if (RefuseSecondChapterExport() is { } refused) return refused;
 			var sourcePath = filePathOverride ?? _activeMediaFilePath;
 			if (string.IsNullOrWhiteSpace(sourcePath))
 			{
@@ -3035,7 +3048,15 @@ namespace MediaPlayer
 				return null;
 			}
 
-			return await ExportBookmarksAsChaptersCoreAsync(sourcePath, dlg.FileName, bookmarks, _formCts.Token).ConfigureAwait(true);
+			return await ExportBookmarksAsChaptersCoreAsync(sourcePath, dlg.FileName, bookmarks, CancellationToken.None, percentProgress).ConfigureAwait(true);
+		}
+
+		private BookmarkChapterExportResult? RefuseSecondChapterExport()
+		{
+			if (_chapterExportCts == null) return null;
+			var msg = UiStrings.Get("Status_ExportChaptersAlreadyRunning");
+			SetStatus(msg);
+			return new BookmarkChapterExportResult(false, null, 0, msg);
 		}
 
 		internal Task<BookmarkChapterExportResult> ExportBookmarksAsChaptersForTestsAsync(
@@ -3059,27 +3080,49 @@ namespace MediaPlayer
 			string sourcePath,
 			string destinationPath,
 			IReadOnlyList<VideoBookmark> bookmarks,
-			System.Threading.CancellationToken cancellationToken)
+			System.Threading.CancellationToken cancellationToken,
+			IProgress<int>? percentProgress = null)
 		{
-			SetStatus(UiStrings.Get("Status_ExportingBookmarksAsChapters"));
-			long knownDurationMs = 0L;
-			if (string.Equals(_activeMediaFilePath, sourcePath, StringComparison.OrdinalIgnoreCase))
+			if (RefuseSecondChapterExport() is { } refused) return refused;
+			using var exportCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _formCts.Token);
+			_chapterExportCts = exportCts;
+			try
 			{
-				knownDurationMs = GetPlaybackLengthMs();
-				if (knownDurationMs <= 0)
+				SetStatus(UiStrings.Get("Status_ExportingBookmarksAsChapters"));
+				long knownDurationMs = 0L;
+				if (string.Equals(_activeMediaFilePath, sourcePath, StringComparison.OrdinalIgnoreCase))
 				{
-					knownDurationMs = _lastKnownDurationMs;
+					knownDurationMs = GetPlaybackLengthMs();
+					if (knownDurationMs <= 0)
+					{
+						knownDurationMs = _lastKnownDurationMs;
+					}
 				}
+				var statusProgress = new Progress<int>(percent =>
+				{
+					// Reports are posted, so the last one can arrive after the result.
+					if (_chapterExportCts != exportCts) return;
+					SetStatus(UiStrings.Format("Status_ExportChaptersProgress", percent));
+					percentProgress?.Report(percent);
+				});
+				var export = BookmarkChapterExporter.ExportAsync(
+					sourcePath,
+					destinationPath,
+					bookmarks,
+					knownDurationMs,
+					exportCts.Token,
+					statusProgress);
+				_chapterExportTask = export;
+				var result = await export.ConfigureAwait(true);
+				SetStatus(result.Message);
+				AnnouncePlaylistAction(result.Message);
+				return result;
 			}
-			var result = await BookmarkChapterExporter.ExportAsync(
-				sourcePath,
-				destinationPath,
-				bookmarks,
-				knownDurationMs,
-				cancellationToken).ConfigureAwait(true);
-			SetStatus(result.Message);
-			AnnouncePlaylistAction(result.Message);
-			return result;
+			finally
+			{
+				_chapterExportCts = null;
+				_chapterExportTask = null;
+			}
 		}
 
 		internal Task<ChapterBookmarkImportResult> ImportChaptersAsBookmarksForTestsAsync(

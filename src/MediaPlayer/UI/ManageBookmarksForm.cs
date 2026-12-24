@@ -19,7 +19,8 @@ namespace MediaPlayer
 		private readonly string _filePath;
 		private readonly Func<VideoBookmark, Task> _onJump;
 		private readonly Action? _onBookmarksChanged;
-		private readonly Func<IReadOnlyList<VideoBookmark>, Task<BookmarkChapterExportResult?>>? _onExportChapters;
+		private readonly Func<IReadOnlyList<VideoBookmark>, IProgress<int>, Task<BookmarkChapterExportResult?>>? _onExportChapters;
+		private readonly Action? _onCancelExport;
 		private readonly Func<Task<ChapterBookmarkImportResult>>? _onImportChapters;
 		private ThemeColors _theme;
 		private ThemeColors _baseCustomTheme;
@@ -32,6 +33,7 @@ namespace MediaPlayer
 		private Button _deleteButton = null!;
 		private Button _importChaptersButton = null!;
 		private Button _exportChaptersButton = null!;
+		private Button _cancelExportButton = null!;
 		private Button _closeButton = null!;
 		private Label _statusLabel = null!;
 		private List<VideoBookmark> _bookmarks = new();
@@ -206,14 +208,16 @@ namespace MediaPlayer
 			ThemeColors theme,
 			Func<VideoBookmark, Task> onJump,
 			Action? onBookmarksChanged = null,
-			Func<IReadOnlyList<VideoBookmark>, Task<BookmarkChapterExportResult?>>? onExportChapters = null,
-			Func<Task<ChapterBookmarkImportResult>>? onImportChapters = null)
+			Func<IReadOnlyList<VideoBookmark>, IProgress<int>, Task<BookmarkChapterExportResult?>>? onExportChapters = null,
+			Func<Task<ChapterBookmarkImportResult>>? onImportChapters = null,
+			Action? onCancelExport = null)
 		{
 			_database = database ?? throw new ArgumentNullException(nameof(database));
 			_filePath = filePath ?? throw new ArgumentNullException(nameof(filePath));
 			_onJump = onJump ?? throw new ArgumentNullException(nameof(onJump));
 			_onBookmarksChanged = onBookmarksChanged;
 			_onExportChapters = onExportChapters;
+			_onCancelExport = onCancelExport;
 			_onImportChapters = onImportChapters;
 			_baseCustomTheme = !theme.IsHighContrast ? theme : ThemeManager.GetThemeColors(UITheme.ModernDark);
 			_theme = theme;
@@ -240,6 +244,8 @@ namespace MediaPlayer
 		internal Button DeleteButtonForTests => _deleteButton;
 		internal Button ImportChaptersButtonForTests => _importChaptersButton;
 		internal Button ExportChaptersButtonForTests => _exportChaptersButton;
+		internal Button CancelExportButtonForTests => _cancelExportButton;
+		internal string StatusTextForTests => _statusLabel.Text;
 		internal Button CloseButtonForTests => _closeButton;
 		internal int GetListHorizontalScrollOffsetForTests() => _bookmarkList.GetHorizontalScrollOffset();
 		internal int GetListMaxHorizontalScrollOffsetForTests() => _bookmarkList.GetMaxHorizontalScrollOffset();
@@ -424,6 +430,21 @@ namespace MediaPlayer
 			};
 			_exportChaptersButton.Click += async (_, __) => await ExportChaptersAsync();
 
+			_cancelExportButton = new Button
+			{
+				Name = "CancelExportButton",
+				Text = UiStrings.Get("Bookmarks_CancelExportMnemonic"),
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
+				MinimumSize = new Size(110, 26),
+				Padding = new Padding(8, 0, 8, 0),
+				Visible = false,
+				AccessibleName = UiStrings.Get("Bookmarks_CancelExportAcc"),
+				Margin = new Padding(0, 1, 6, 1),
+				TabStop = true
+			};
+			_cancelExportButton.Click += (_, __) => _onCancelExport?.Invoke();
+
 			_closeButton = new Button
 			{
 				Text = UiStrings.Get("Common_CloseMnemonic"),
@@ -455,6 +476,7 @@ namespace MediaPlayer
 				_deleteButton,
 				_importChaptersButton,
 				_exportChaptersButton,
+				_cancelExportButton,
 				_closeButton
 			});
 			bottomPanel.Controls.Add(actionRow, 0, 0);
@@ -529,7 +551,7 @@ namespace MediaPlayer
 			var border = _theme.IsHighContrast
 				? _theme.Border
 				: ThemeManager.Blend(_theme.ControlBackground, _theme.Foreground, 0.25f);
-			foreach (var btn in new[] { _jumpButton, _renameButton, _deleteButton, _importChaptersButton, _exportChaptersButton, _closeButton })
+			foreach (var btn in new[] { _jumpButton, _renameButton, _deleteButton, _importChaptersButton, _exportChaptersButton, _cancelExportButton, _closeButton })
 			{
 				btn.FlatStyle = FlatStyle.Flat;
 				btn.BackColor = _theme.ControlBackground;
@@ -622,11 +644,18 @@ namespace MediaPlayer
 		{
 			if (_isExporting || _onExportChapters == null || _bookmarks.Count == 0) return;
 			_isExporting = true;
-			_exportChaptersButton.Enabled = false;
+			SwapButtons(show: _cancelExportButton, hide: _exportChaptersButton);
+			UpdateActionStates();
 			_statusLabel.Text = UiStrings.Get("Bookmarks_ExportingChapters");
+			var progress = new Progress<int>(percent =>
+			{
+				if (_isExporting && !IsDisposed) _statusLabel.Text = UiStrings.Format("Status_ExportChaptersProgress", percent);
+			});
 			try
 			{
-				var result = await _onExportChapters(_bookmarks.ToList());
+				var result = await _onExportChapters(_bookmarks.ToList(), progress);
+				// The export goes on when this window is closed.
+				if (IsDisposed) return;
 				if (result != null)
 				{
 					_statusLabel.Text = result.Message;
@@ -639,8 +668,20 @@ namespace MediaPlayer
 			finally
 			{
 				_isExporting = false;
-				UpdateActionStates();
+				if (!IsDisposed)
+				{
+					UpdateActionStates();
+					SwapButtons(show: _exportChaptersButton, hide: _cancelExportButton);
+				}
 			}
+		}
+
+		/// <summary>Moves the focus along with the button, so that it does not jump to another control.</summary>
+		private static void SwapButtons(Button show, Button hide)
+		{
+			show.Visible = true;
+			if (hide.Focused) show.Focus();
+			hide.Visible = false;
 		}
 
 		internal async Task JumpSelectedAsync()
