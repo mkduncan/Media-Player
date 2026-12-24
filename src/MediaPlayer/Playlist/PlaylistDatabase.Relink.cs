@@ -12,7 +12,7 @@ namespace MediaPlayer
 			RunLockedAsync("GetAllTrackedFilePaths", new List<string>(), conn =>
 			{
 				var paths = new List<string>();
-				var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+				// SQLite compares paths exactly, so every spelling of a path is returned (and relinked).
 				const string sql = @"
 					SELECT FilePath FROM MediaFiles WHERE FilePath <> ''
 					UNION
@@ -26,7 +26,7 @@ namespace MediaPlayer
 				while (reader.Read())
 				{
 					var p = reader.GetString(0);
-					if (!string.IsNullOrWhiteSpace(p) && seen.Add(p))
+					if (!string.IsNullOrWhiteSpace(p))
 					{
 						paths.Add(p);
 					}
@@ -57,16 +57,20 @@ namespace MediaPlayer
 				using var mediaExistsCmd = new SqliteCommand("SELECT 1 FROM MediaFiles WHERE FilePath = @NewPath LIMIT 1;", conn, txn);
 				var meNew = mediaExistsCmd.Parameters.Add("@NewPath", SqliteType.Text);
 
+				// The playlist is read in rowid order. When both rows are entries, the first one keeps its place.
+				using var oldRowWinsCmd = new SqliteCommand(@"
+					SELECT 1 FROM MediaFiles o JOIN MediaFiles n ON n.FilePath = @NewPath
+					WHERE o.FilePath = @OldPath AND o.InPlaylist = 1 AND (n.InPlaylist = 0 OR o.rowid < n.rowid);", conn, txn);
+				var owNew = oldRowWinsCmd.Parameters.Add("@NewPath", SqliteType.Text);
+				var owOld = oldRowWinsCmd.Parameters.Add("@OldPath", SqliteType.Text);
+
 				using var mediaUpdateCmd = new SqliteCommand("UPDATE MediaFiles SET FilePath = @NewPath, Directory = @NewDir WHERE FilePath = @OldPath;", conn, txn);
 				var muNew = mediaUpdateCmd.Parameters.Add("@NewPath", SqliteType.Text);
 				var muDir = mediaUpdateCmd.Parameters.Add("@NewDir", SqliteType.Text);
 				var muOld = mediaUpdateCmd.Parameters.Add("@OldPath", SqliteType.Text);
 
-				using var mediaMergeCmd = new SqliteCommand("UPDATE MediaFiles SET InPlaylist = 1 WHERE FilePath = @NewPath;", conn, txn);
-				var mmNew = mediaMergeCmd.Parameters.Add("@NewPath", SqliteType.Text);
-
-				using var mediaDelCmd = new SqliteCommand("DELETE FROM MediaFiles WHERE FilePath = @OldPath;", conn, txn);
-				var mdOld = mediaDelCmd.Parameters.Add("@OldPath", SqliteType.Text);
+				using var mediaDelCmd = new SqliteCommand("DELETE FROM MediaFiles WHERE FilePath = @Path;", conn, txn);
+				var mdPath = mediaDelCmd.Parameters.Add("@Path", SqliteType.Text);
 
 				using var bmDedupCmd = new SqliteCommand(@"
 					DELETE FROM Bookmarks
@@ -123,15 +127,21 @@ namespace MediaPlayer
 
 					// MediaFiles
 					meNew.Value = newPath;
-					if (mediaExistsCmd.ExecuteScalar() != null)
+					owNew.Value = newPath;
+					owOld.Value = oldPath;
+					bool newRowExists = mediaExistsCmd.ExecuteScalar() != null;
+					if (newRowExists && oldRowWinsCmd.ExecuteScalar() == null)
 					{
-						mmNew.Value = newPath;
-						mediaMergeCmd.ExecuteNonQuery();
-						mdOld.Value = oldPath;
+						mdPath.Value = oldPath;
 						if (mediaDelCmd.ExecuteNonQuery() > 0) relinkedMedia++;
 					}
 					else
 					{
+						if (newRowExists)
+						{
+							mdPath.Value = newPath;
+							mediaDelCmd.ExecuteNonQuery();
+						}
 						muNew.Value = newPath;
 						muDir.Value = Path.GetDirectoryName(newPath) ?? string.Empty;
 						muOld.Value = oldPath;

@@ -2306,24 +2306,15 @@ namespace MediaPlayer
 				await _backgroundWork.WaitForKindIdleAsync(BackgroundWorkKind.MediaScan, TimeSpan.FromSeconds(10)).ConfigureAwait(true);
 				await _backgroundWork.WaitForKindIdleAsync(BackgroundWorkKind.FaceScan, TimeSpan.FromSeconds(10)).ConfigureAwait(true);
 
-				var trackedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-				if (_playlistDatabase != null)
-				{
-					var dbPaths = await _playlistDatabase.GetAllTrackedFilePathsAsync().ConfigureAwait(true);
-					for (int i = 0; i < dbPaths.Count; i++)
-					{
-						trackedPaths.Add(dbPaths[i]);
-					}
-				}
+				// The playlist comes first, so that its spelling of a path is the one that is kept.
+				List<string> trackedPaths;
 				lock (_stateLock)
 				{
-					for (int i = 0; i < _playlist.Count; i++)
-					{
-						if (!string.IsNullOrWhiteSpace(_playlist[i].FilePath))
-						{
-							trackedPaths.Add(_playlist[i].FilePath);
-						}
-					}
+					trackedPaths = _playlist.Select(f => f.FilePath).ToList();
+				}
+				if (_playlistDatabase != null)
+				{
+					trackedPaths.AddRange(await _playlistDatabase.GetAllTrackedFilePathsAsync().ConfigureAwait(true));
 				}
 
 				var mappings = await Task.Run(() =>
@@ -2347,6 +2338,9 @@ namespace MediaPlayer
 				int inMemoryUpdated = 0;
 				lock (_stateLock)
 				{
+					var currentPath = _currentIndex >= 0 && _currentIndex < _playlist.Count
+						? _playlist[_currentIndex].FilePath
+						: null;
 					for (int i = 0; i < _playlist.Count; i++)
 					{
 						if (pathMap.TryGetValue(_playlist[i].FilePath, out var newPath))
@@ -2355,7 +2349,17 @@ namespace MediaPlayer
 							inMemoryUpdated++;
 						}
 					}
+					// The file may already have been in the playlist at its new place: keep the first of the two.
+					var kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+					_playlist.RemoveAll(f => !string.IsNullOrWhiteSpace(f.FilePath) && !kept.Add(f.FilePath));
 					RebuildPlaylistPathIndexLocked();
+					if (currentPath != null)
+					{
+						if (pathMap.TryGetValue(currentPath, out var newCurrentPath)) currentPath = newCurrentPath;
+						_currentIndex = TryGetPlaylistIndexLocked(currentPath, out var newCurrentIndex) ? newCurrentIndex : -1;
+					}
+					if (_shuffleMode == ShuffleMode.All)
+						BuildShuffledPlaylistLocked();
 					_playNextQueue.RelinkPaths(pathMap);
 					_playlistUndoHistory.Clear();
 				}

@@ -436,12 +436,44 @@ jobs:
           }
           $ciCoverageSummary = $ciCoverageSummary.Trim()
 
+          $requiredMutJobs = @(
+            'Mutation (filter parser & CSV)',
+            'Mutation (default columns & sorting)',
+            'Mutation (extended columns)',
+            'Mutation (playlist readers & writers)',
+            'Mutation (settings, paths & sort/column model)',
+            'Mutation (database core & media)',
+            'Mutation (database quarantine & recovery)',
+            'Mutation (database bookmarks & positions)',
+            'Mutation (database face subjects)',
+            'Mutation (database B-tree fallback reader)'
+          )
           $allRuns = gh api "repos/${{ github.repository }}/actions/runs?head_sha=$targetSha&per_page=100" | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { throw "gh api actions/runs exited with $LASTEXITCODE." }
-          $mutRun = $allRuns.workflow_runs |
-            Where-Object { $_.path -eq '.github/workflows/mutation.yml' -and $_.status -eq 'completed' -and $_.conclusion -eq 'success' } |
-            Sort-Object -Property @{ Expression = { [int64]$_.id }; Descending = $true } |
-            Select-Object -First 1
+          $mutCandidates = @(
+            $allRuns.workflow_runs |
+              Where-Object { $_.path -eq '.github/workflows/mutation.yml' -and $_.status -eq 'completed' -and $_.conclusion -eq 'success' } |
+              Sort-Object -Property @{ Expression = { [int64]$_.id }; Descending = $true }
+          )
+          $mutRun = $null
+          foreach ($cand in $mutCandidates) {
+            $rawJobs = gh api "repos/${{ github.repository }}/actions/runs/$($cand.id)/jobs?per_page=100" 2>$null
+            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($rawJobs)) { continue }
+            $candJobs = @((($rawJobs | Out-String) | ConvertFrom-Json).jobs)
+            $allPassed = $true
+            foreach ($reqJob in $requiredMutJobs) {
+              $matched = $candJobs | Where-Object { [string]$_.name -eq $reqJob -and [string]$_.status -eq 'completed' -and [string]$_.conclusion -eq 'success' } | Select-Object -First 1
+              if (-not $matched) {
+                Write-Host "Skipping partial/incomplete mutation run $($cand.id) on ${targetSha}: missing passing job '$reqJob'."
+                $allPassed = $false
+                break
+              }
+            }
+            if ($allPassed) {
+              $mutRun = $cand
+              break
+            }
+          }
           if (-not $mutRun) {
             $targetTree = (git rev-parse 'HEAD^{tree}').Trim()
             if ($LASTEXITCODE -eq 0 -and $targetTree -match '^[0-9a-fA-F]{40}$') {
@@ -449,17 +481,7 @@ jobs:
                 -Repository '${{ github.repository }}' `
                 -WorkflowPath '.github/workflows/mutation.yml' `
                 -TreeSha $targetTree `
-                -RequiredJobs @(
-                  'Mutation (filter parser & CSV)',
-                  'Mutation (default columns & sorting)',
-                  'Mutation (extended columns)',
-                  'Mutation (playlist readers & writers)',
-                  'Mutation (settings, paths & sort/column model)',
-                  'Mutation (database core & media)',
-                  'Mutation (database quarantine & recovery)',
-                  'Mutation (database bookmarks & positions)',
-                  'Mutation (database face subjects)'
-                )
+                -RequiredJobs $requiredMutJobs
               if ($LASTEXITCODE -eq 0 -and ($sameMutOut | Where-Object { $_ -eq 'SAME_TREE_RUN_FOUND=True' })) {
                 $sameMutOut | ForEach-Object { Write-Host $_ }
                 $sameMutId = ([string]($sameMutOut | Where-Object { $_ -like 'SAME_TREE_RUN_ID=*' } | Select-Object -Last 1)).Substring('SAME_TREE_RUN_ID='.Length).Trim()
@@ -469,13 +491,13 @@ jobs:
             }
           }
           if (-not $mutRun) {
-            throw "No completed successful Mutation testing run found on commit $targetSha or an equal tree; dispatch mutation.yml before running release/dry-run."
+            throw "No completed successful full (10-job) Mutation testing run found on commit $targetSha or an equal tree; dispatch mutation.yml with suite=all before running release/dry-run."
           }
           $mutDir = 'artifacts/mutation-release'
           if (Test-Path $mutDir) { Remove-Item $mutDir -Recurse -Force }
           gh run download $mutRun.id --dir $mutDir
           if ($LASTEXITCODE -ne 0) { throw "gh run download exited with $LASTEXITCODE." }
-          $mutationSummary = (pwsh tools/Format-MutationReleaseSummary.ps1 -ArtifactsRoot $mutDir -RunUrl ([string]$mutRun.html_url) | Select-Object -Last 1).Trim()
+          $mutationSummary = (pwsh tools/Format-MutationReleaseSummary.ps1 -ArtifactsRoot $mutDir -RunUrl ([string]$mutRun.html_url) -MinReports 10 | Select-Object -Last 1).Trim()
           if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($mutationSummary)) {
             throw "Format-MutationReleaseSummary.ps1 failed or returned empty summary (exit $LASTEXITCODE)."
           }

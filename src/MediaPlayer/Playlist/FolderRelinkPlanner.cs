@@ -197,16 +197,36 @@ namespace MediaPlayer
 			if (string.Equals(normOld, normNew, StringComparison.OrdinalIgnoreCase)) return mappings;
 
 			fileExists ??= File.Exists;
-			var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			var seen = new HashSet<string>(StringComparer.Ordinal);
+			// One file keeps one spelling: that of an entry which is already in the new folder, else the first one found.
+			var spelling = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+			var candidates = new List<(string OldPath, string NewPath)>();
 
 			foreach (var raw in trackedPaths)
 			{
 				if (string.IsNullOrWhiteSpace(raw) || !seen.Add(raw)) continue;
-				if (!TryRewritePath(raw, normOld, normNew, out var newPath)) continue;
-				if (fileExists(newPath))
+				if (TryRewritePath(raw, normOld, normNew, out var newPath))
 				{
-					mappings.Add((raw, newPath));
+					candidates.Add((raw, newPath));
 				}
+				else
+				{
+					spelling.TryAdd(raw, raw);
+				}
+			}
+
+			foreach (var (oldPath, newPath) in candidates)
+			{
+				if (!spelling.TryGetValue(newPath, out var target))
+				{
+					if (!fileExists(newPath)) continue;
+					spelling[newPath] = target = newPath;
+				}
+				else if (!fileExists(target))
+				{
+					continue;
+				}
+				mappings.Add((oldPath, target));
 			}
 
 			return mappings;

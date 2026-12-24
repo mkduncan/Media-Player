@@ -208,6 +208,74 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public async Task RelinkMovedFolder_FileAlreadyListedAtItsNewPlace_KeepsOneEntryAndTheCurrentFile()
+		{
+			var root = CreateTempDir("dup");
+			try
+			{
+				var oldRoot = Path.Combine(root, "old");
+				var newRoot = Path.Combine(root, "new");
+				Directory.CreateDirectory(newRoot);
+				foreach (var name in new[] { "a.mp4", "b.mp4", "c.mp4", "d.mp4", "history.mp4" })
+				{
+					File.WriteAllBytes(Path.Combine(newRoot, name), new byte[] { 1 });
+				}
+
+				using var _ = AppPaths.OverrideDataDirectoryForTests(root);
+				using var db = new PlaylistDatabase(Path.Combine(root, "playlist.db"));
+				VideoFileInfo Entry(string dir, string name) =>
+					new() { FilePath = Path.Combine(dir, name), Filename = name, Directory = dir, DurationMs = 60_000 };
+				// "a" is listed at both places. "d" plays, and moves up by one when the second "a" goes.
+				var entries = new List<VideoFileInfo>
+				{
+					Entry(oldRoot, "a.mp4"), Entry(oldRoot, "b.mp4"), Entry(newRoot, "a.mp4"), Entry(oldRoot, "c.mp4"),
+					Entry(newRoot, "d.mp4")
+				};
+				foreach (var entry in entries) Assert.True(await db.UpsertFileAsync(entry));
+				// Removed from the playlist at both places: relinking must not bring it back.
+				var removed = new[] { Entry(oldRoot, "history.mp4"), Entry(newRoot, "history.mp4") };
+				foreach (var entry in removed) Assert.True(await db.UpsertFileAsync(entry));
+				using (var conn = new SqliteConnection($"Data Source={Path.Combine(root, "playlist.db")};Pooling=False;"))
+				{
+					conn.Open();
+					using var cmd = new SqliteCommand("UPDATE MediaFiles SET InPlaylist = 0 WHERE Filename = 'history.mp4';", conn);
+					Assert.Equal(2, cmd.ExecuteNonQuery());
+				}
+				// The same old path in other letters, as another program may have written it.
+				Assert.NotNull(await db.AddBookmarkAsync(Path.Combine(oldRoot, "B.MP4"), "other spelling", 1_000L));
+
+				StaTestHelper.Run(() =>
+				{
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+					form.AttachPlaylistDatabaseForTests(db);
+					form.SetPlaylistForTests(entries);
+					form.SetShuffleModeForTests(ShuffleMode.All);
+					StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(4, allowResume: false));
+					Assert.Equal(4, form.CurrentIndexForTests);
+
+					StaTestHelper.WaitPumping(form.RelinkMovedFolderAsync(oldRoot, newRoot));
+
+					var expected = new[] { "a.mp4", "b.mp4", "c.mp4", "d.mp4" }.Select(n => Path.Combine(newRoot, n));
+					Assert.Equal(expected, form.GetPlaylistSnapshotForTests().Select(f => f.FilePath));
+					Assert.Equal(3, form.CurrentIndexForTests);
+					Assert.Equal(new[] { 0, 1, 2, 3 }, form.ShuffledIndicesForTests.OrderBy(i => i));
+				});
+
+				var stored = await db.GetAllFilesAsync();
+				Assert.Equal(new[] { "a.mp4", "b.mp4", "c.mp4", "d.mp4" }, stored.Select(f => Path.GetFileName(f.FilePath)));
+				Assert.All(stored, f => Assert.StartsWith(newRoot, f.FilePath, StringComparison.Ordinal));
+				Assert.Contains(await db.GetBookmarksAsync(Path.Combine(newRoot, "b.mp4")), b => b.Name == "other spelling");
+				Assert.DoesNotContain(await db.GetAllTrackedFilePathsAsync(), p => p.StartsWith(oldRoot, StringComparison.OrdinalIgnoreCase));
+			}
+			finally
+			{
+				SafeDeleteDir(root);
+			}
+		}
+
+		[Fact]
 		public async Task RelinkMovedFolderForm_AutoDetectsMissingFolder_PreviewsAndExecutesRelink_WithContrast()
 		{
 			var root = CreateTempDir("dlg");

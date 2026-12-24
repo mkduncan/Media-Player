@@ -110,6 +110,8 @@ namespace MediaPlayer
 
 		internal void SetLoopModeForTests(LoopMode mode) => SetLoopMode(mode);
 		internal void SetShuffleModeForTests(ShuffleMode mode) => SetShuffleMode(mode);
+		internal int CurrentIndexForTests => _currentIndex;
+		internal IReadOnlyList<int> ShuffledIndicesForTests => _shuffledIndices.ToList();
 		internal Task TogglePlayPauseForTestsAsync() => TogglePlayPauseAsync();
 		internal Task StopPlaybackForTestsAsync() => StopPlaybackAsync();
 		internal Task PlayNextForTestsAsync() => PlayNextAsync();
@@ -123,6 +125,13 @@ namespace MediaPlayer
 		internal Task SeekRelativeForTestsAsync(int seconds) => SeekRelativeCoreAsync(seconds);
 		internal void PopulateSubtitleTrackMenuForTests() => PopulateSubtitleTrackMenu();
 		internal void PopulateAudioTrackMenuForTests() => PopulateAudioTrackMenu();
+		internal string PreferredAudioLanguageForTests => _preferredAudioLanguage;
+		internal string PreferredSubtitleLanguageForTests => _preferredSubtitleLanguage;
+		internal bool RememberTrackPreferencesForTests => _rememberTrackPreferences;
+		internal ToolStripMenuItem RememberTrackPreferencesMenuItemForTests => _rememberTrackPreferencesMenuItem;
+		internal void SetPreferredAudioLanguageForTests(string code) => SetPreferredAudioLanguage(code);
+		internal void SetPreferredSubtitleLanguageForTests(string code) => SetPreferredSubtitleLanguage(code);
+		internal void SetRememberTrackPreferencesForTests(bool enabled) => SetRememberTrackPreferences(enabled);
 		internal void CycleShuffleModeForTests() => CycleShuffleMode();
 		internal void CycleLoopModeForTests() => CycleLoopMode();
 		internal void SetDisplayModeForTests(VideoDisplayMode mode) => SetDisplayMode(mode);
@@ -207,6 +216,86 @@ namespace MediaPlayer
 			{
 				AccessibleName = UiStrings.Get("Menu_Playback_ExtraSubtitleFolders")
 			});
+			_subtitleTrackMenu.DropDownItems.Add(BuildPreferredLanguageSubmenu(allowOff: true));
+		}
+
+		private ToolStripMenuItem BuildPreferredLanguageSubmenu(bool allowOff)
+		{
+			string titleKey = allowOff ? "Menu_Playback_PreferredSubtitleLanguage" : "Menu_Playback_PreferredAudioLanguage";
+			string current = allowOff ? _preferredSubtitleLanguage : _preferredAudioLanguage;
+			var presets = allowOff ? PreferredTrackLanguageHelper.SubtitlePresets : PreferredTrackLanguageHelper.AudioPresets;
+			var submenu = new ToolStripMenuItem(UiStrings.Get(titleKey))
+			{
+				AccessibleName = UiStrings.Get(titleKey)
+			};
+			foreach (var opt in presets)
+			{
+				string code = opt.Code;
+				string label = UiStrings.Get(opt.ResourceKey);
+				var item = new ToolStripMenuItem(label, null, (_, __) =>
+				{
+					if (allowOff) SetPreferredSubtitleLanguage(code);
+					else SetPreferredAudioLanguage(code);
+				})
+				{
+					Checked = string.Equals(current, code, StringComparison.OrdinalIgnoreCase),
+					AccessibleName = label
+				};
+				submenu.DropDownItems.Add(item);
+			}
+			return submenu;
+		}
+
+		private void SetPreferredAudioLanguage(string? code)
+		{
+			_preferredAudioLanguage = PreferredTrackLanguageHelper.SanitizeLanguageCode(code, allowOff: false);
+			var message = string.IsNullOrEmpty(_preferredAudioLanguage)
+				? UiStrings.Get("Status_PreferredAudioLanguageDefault")
+				: UiStrings.Format("Status_PreferredAudioLanguageSet", PreferredTrackLanguageHelper.GetDisplayName(_preferredAudioLanguage, allowOff: false));
+			SetStatus(message);
+			AnnouncePlaylistAction(message);
+			RequestSaveUserSettings();
+		}
+
+		private void SetPreferredSubtitleLanguage(string? code)
+		{
+			_preferredSubtitleLanguage = PreferredTrackLanguageHelper.SanitizeLanguageCode(code, allowOff: true);
+			string message;
+			if (string.IsNullOrEmpty(_preferredSubtitleLanguage))
+			{
+				message = UiStrings.Get("Status_PreferredSubtitleLanguageDefault");
+			}
+			else if (string.Equals(_preferredSubtitleLanguage, PreferredTrackLanguageHelper.OffCode, StringComparison.Ordinal))
+			{
+				message = UiStrings.Get("Status_PreferredSubtitleLanguageOff");
+			}
+			else
+			{
+				message = UiStrings.Format("Status_PreferredSubtitleLanguageSet", PreferredTrackLanguageHelper.GetDisplayName(_preferredSubtitleLanguage, allowOff: true));
+			}
+			SetStatus(message);
+			AnnouncePlaylistAction(message);
+			RequestSaveUserSettings();
+		}
+
+		private void ToggleRememberTrackPreferences() =>
+			SetRememberTrackPreferences(!_rememberTrackPreferences);
+
+		private void SetRememberTrackPreferences(bool enabled)
+		{
+			_rememberTrackPreferences = enabled;
+			if (!enabled)
+			{
+				_hasActiveTrackPreferenceChanges = false;
+			}
+			if (_rememberTrackPreferencesMenuItem != null)
+			{
+				_rememberTrackPreferencesMenuItem.Checked = enabled;
+			}
+			var message = UiStrings.Get(enabled ? "Status_RememberTrackPreferencesOn" : "Status_RememberTrackPreferencesOff");
+			SetStatus(message);
+			AnnouncePlaylistAction(message);
+			RequestSaveUserSettings();
 		}
 
 		internal void SelectSubtitleTrack(int trackId)
@@ -219,6 +308,7 @@ namespace MediaPlayer
 			}
 			_pendingSubtitleTrackRestore = false;
 			_pendingExternalSubtitleRestore = false;
+			_pendingPreferredSubtitleLanguage = null;
 			FinalizePendingTrackPreferencesIfComplete();
 			RecordAndPersistSubtitleTrackPreference(trackId);
 			SetStatus(trackId < 0 ? UiStrings.Get("Status_SubtitlesOff") : UiStrings.Format("Status_SubtitleTrackSelected", trackId));
@@ -231,26 +321,31 @@ namespace MediaPlayer
 			if (backend == null || !backend.HasMedia)
 			{
 				_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoActiveMedia")) { Enabled = false });
-				return;
 			}
-
-			var tracks = backend.GetAudioTracks();
-			var currentId = backend.AudioTrackId;
-			if (tracks.Count == 0)
+			else
 			{
-				_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoAudioTracks")) { Enabled = false });
-				return;
-			}
-
-			foreach (var track in tracks)
-			{
-				int id = track.Id;
-				string name = track.Name;
-				_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, __) => SelectAudioTrack(id))
+				var tracks = backend.GetAudioTracks();
+				var currentId = backend.AudioTrackId;
+				if (tracks.Count == 0)
 				{
-					Checked = id == currentId
-				});
+					_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoAudioTracks")) { Enabled = false });
+				}
+				else
+				{
+					foreach (var track in tracks)
+					{
+						int id = track.Id;
+						string name = track.Name;
+						_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, __) => SelectAudioTrack(id))
+						{
+							Checked = id == currentId
+						});
+					}
+				}
 			}
+
+			_audioTrackMenu.DropDownItems.Add(new ToolStripSeparator());
+			_audioTrackMenu.DropDownItems.Add(BuildPreferredLanguageSubmenu(allowOff: false));
 		}
 
 		internal void SelectAudioTrack(int trackId)
@@ -262,6 +357,7 @@ namespace MediaPlayer
 				_playbackBackend.AudioDelayUs = _audioDelayMs * 1000L;
 			}
 			_pendingAudioTrackRestore = false;
+			_pendingPreferredAudioLanguage = null;
 			FinalizePendingTrackPreferencesIfComplete();
 			RecordAndPersistAudioTrackPreference(trackId);
 			SetStatus(trackId < 0 ? UiStrings.Get("Status_AudioTrackDisabled") : UiStrings.Format("Status_AudioTrackSelected", trackId));
@@ -318,6 +414,7 @@ namespace MediaPlayer
 				if (backend == null || !backend.HasMedia || backend.ChapterCount <= 0) return;
 				if (backend.NextChapter())
 				{
+					ClearPausedFrameStepOffset();
 					SyncChaptersMenuVisibility();
 					UpdatePlaybackUi();
 					SetStatus(UiStrings.Format("Status_Chapter", Math.Max(1, backend.Chapter + 1), backend.ChapterCount));
@@ -332,6 +429,7 @@ namespace MediaPlayer
 				if (backend == null || !backend.HasMedia || backend.ChapterCount <= 0) return;
 				if (backend.PreviousChapter())
 				{
+					ClearPausedFrameStepOffset();
 					SyncChaptersMenuVisibility();
 					UpdatePlaybackUi();
 					SetStatus(UiStrings.Format("Status_Chapter", Math.Max(1, backend.Chapter + 1), backend.ChapterCount));
@@ -346,6 +444,7 @@ namespace MediaPlayer
 				if (backend == null || !backend.HasMedia) return;
 				var count = backend.ChapterCount;
 				if (chapterIndex < 0 || chapterIndex >= count) return;
+				ClearPausedFrameStepOffset();
 				backend.Chapter = chapterIndex;
 				SyncChaptersMenuVisibility();
 				UpdatePlaybackUi();
@@ -410,6 +509,7 @@ namespace MediaPlayer
 				var result = _playbackBackend.Play();
 				if (result)
 				{
+					ClearPausedFrameStepOffset();
 					UpdatePlayerState(PlayerState.Playing);
 				}
 				SetStatus(result ? UiStrings.Get("Status_Playing") : UiStrings.Get("Status_PlayFailed"));
@@ -855,7 +955,7 @@ namespace MediaPlayer
 						: (stored >= PlaybackResumePolicy.MinResumeMs ? stored : 0);
 				}
 
-				MediaTrackPreference? savedTrackPref = _playlistDatabase != null
+				MediaTrackPreference? savedTrackPref = _rememberTrackPreferences && _playlistDatabase != null
 					? await _playlistDatabase.GetTrackPreferenceAsync(file.FilePath).ConfigureAwait(true)
 					: null;
 
@@ -876,6 +976,11 @@ namespace MediaPlayer
 				// sidecars (including language suffixes, Subs/Subtitles subfolders, and supported formats)
 				// are loaded once via SubtitleFileDiscovery when AutoLoadSidecarSubtitles is enabled.
 				options.Add(":no-sub-autodetect-file");
+				options.AddRange(PreferredTrackLanguageHelper.BuildLibVlcMediaOptions(
+					_preferredAudioLanguage,
+					savedTrackPref?.HasAudioTrackPreference == true,
+					_preferredSubtitleLanguage,
+					savedTrackPref?.HasSubtitleTrackPreference == true || savedTrackPref?.HasExternalSubtitlePreference == true));
 				if (resumeMs > 0)
 				{
 					options.Add($":start-time={(resumeMs / 1000.0).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}");
@@ -1012,6 +1117,7 @@ namespace MediaPlayer
 			if (!PlaybackResumePolicy.ShouldResume(pending, length)) return;
 			if (Math.Abs(backend.Time - pending) > 1500)
 			{
+				ClearPausedFrameStepOffset();
 				backend.Time = pending;
 			}
 			_lastKnownPositionMs = pending;
@@ -1033,7 +1139,7 @@ namespace MediaPlayer
 
 		private void PersistActiveTrackPreferenceSync()
 		{
-			if (!_hasActiveTrackPreferenceChanges || _activeTrackPreference == null || _playlistDatabase == null || string.IsNullOrWhiteSpace(_activeMediaFilePath))
+			if (!_rememberTrackPreferences || !_hasActiveTrackPreferenceChanges || _activeTrackPreference == null || _playlistDatabase == null || string.IsNullOrWhiteSpace(_activeMediaFilePath))
 			{
 				return;
 			}
@@ -1043,16 +1149,19 @@ namespace MediaPlayer
 		private void BeginPendingTrackPreferences(MediaTrackPreference? savedPref, long generation)
 		{
 			ClearPendingTrackPreferences();
-			if (savedPref == null) return;
-			bool hasExt = savedPref.HasExternalSubtitlePreference;
-			bool hasSub = savedPref.HasSubtitleTrackPreference;
-			bool hasAudio = savedPref.HasAudioTrackPreference;
-			if (!hasAudio && !hasSub && !hasExt) return;
+			bool hasExt = savedPref?.HasExternalSubtitlePreference == true;
+			bool hasSub = savedPref?.HasSubtitleTrackPreference == true;
+			bool hasAudio = savedPref?.HasAudioTrackPreference == true;
+			string? prefAudio = !hasAudio && !string.IsNullOrWhiteSpace(_preferredAudioLanguage) ? _preferredAudioLanguage : null;
+			string? prefSub = !hasSub && !hasExt && !string.IsNullOrWhiteSpace(_preferredSubtitleLanguage) ? _preferredSubtitleLanguage : null;
+			if (!hasAudio && !hasSub && !hasExt && prefAudio == null && prefSub == null) return;
 			_pendingTrackPrefGeneration = generation;
-			_pendingTrackPref = savedPref;
+			_pendingTrackPref = (hasAudio || hasSub || hasExt) ? savedPref : null;
 			_pendingAudioTrackRestore = hasAudio;
 			_pendingExternalSubtitleRestore = hasExt;
 			_pendingSubtitleTrackRestore = hasSub && !hasExt;
+			_pendingPreferredAudioLanguage = prefAudio;
+			_pendingPreferredSubtitleLanguage = prefSub;
 			_pendingAudioApplyAttempts = 0;
 			_pendingSubtitleApplyAttempts = 0;
 		}
@@ -1064,6 +1173,8 @@ namespace MediaPlayer
 			_pendingAudioTrackRestore = false;
 			_pendingSubtitleTrackRestore = false;
 			_pendingExternalSubtitleRestore = false;
+			_pendingPreferredAudioLanguage = null;
+			_pendingPreferredSubtitleLanguage = null;
 			_pendingAudioApplyAttempts = 0;
 			_pendingSubtitleApplyAttempts = 0;
 		}
@@ -1080,18 +1191,22 @@ namespace MediaPlayer
 			(_pendingTrackPref != null &&
 			 _pendingTrackPrefGeneration == _activeMediaGeneration &&
 			 (_pendingSubtitleTrackRestore || _pendingExternalSubtitleRestore)) ||
+			(_pendingTrackPrefGeneration == _activeMediaGeneration &&
+			 !string.IsNullOrWhiteSpace(_pendingPreferredSubtitleLanguage)) ||
 			(_activeTrackPreference != null &&
 			 (_activeTrackPreference.HasSubtitleTrackPreference || _activeTrackPreference.HasExternalSubtitlePreference));
 
 		private void TryApplyPendingTrackPreferences()
 		{
 			if (_isStoppingMedia) return;
+			if (_pendingTrackPrefGeneration != _activeMediaGeneration) return;
 			var pref = _pendingTrackPref;
-			if (pref == null || _pendingTrackPrefGeneration != _activeMediaGeneration) return;
+			bool hasAnyPending = pref != null || _pendingPreferredAudioLanguage != null || _pendingPreferredSubtitleLanguage != null;
+			if (!hasAnyPending) return;
 			var backend = _playbackBackend;
 			if (backend == null || !backend.HasMedia) return;
 
-			if (_pendingAudioTrackRestore)
+			if (_pendingAudioTrackRestore && pref != null)
 			{
 				var audioTracks = backend.GetAudioTracks();
 				int? targetAudioId = MediaTrackSelectionHelper.ResolveTrackId(
@@ -1134,7 +1249,7 @@ namespace MediaPlayer
 				}
 			}
 
-			if (_pendingExternalSubtitleRestore)
+			if (_pendingExternalSubtitleRestore && pref != null)
 			{
 				if (!SubtitleFileDiscovery.TryValidateLocalSubtitlePath(pref.ExternalSubtitlePath, out var validExt) ||
 					!System.IO.File.Exists(validExt))
@@ -1178,7 +1293,7 @@ namespace MediaPlayer
 				}
 			}
 
-			if (_pendingSubtitleTrackRestore && !_pendingExternalSubtitleRestore)
+			if (_pendingSubtitleTrackRestore && !_pendingExternalSubtitleRestore && pref != null)
 			{
 				var subTracks = backend.GetSubtitleTracks();
 				int? targetSubId = MediaTrackSelectionHelper.ResolveTrackId(
@@ -1222,11 +1337,72 @@ namespace MediaPlayer
 				}
 			}
 
+			if (!_pendingAudioTrackRestore && !string.IsNullOrWhiteSpace(_pendingPreferredAudioLanguage))
+			{
+				var audioTracks = backend.GetAudioTracks();
+				int? targetAudioId = PreferredTrackLanguageHelper.ResolveTrackIdByLanguage(audioTracks, _pendingPreferredAudioLanguage, allowOff: false);
+				bool hasPositiveAudioTracks = audioTracks.Any(t => t.Id >= 0);
+				if (targetAudioId.HasValue)
+				{
+					if (backend.AudioTrackId != targetAudioId.Value)
+					{
+						backend.AudioTrackId = targetAudioId.Value;
+					}
+					if (backend.AudioTrackId == targetAudioId.Value || ++_pendingAudioApplyAttempts >= 40)
+					{
+						_pendingPreferredAudioLanguage = null;
+					}
+				}
+				else if (backend.IsPlaying && hasPositiveAudioTracks && ++_pendingAudioApplyAttempts >= 40)
+				{
+					_pendingPreferredAudioLanguage = null;
+				}
+			}
+
+			if (!_pendingSubtitleTrackRestore && !_pendingExternalSubtitleRestore && !string.IsNullOrWhiteSpace(_pendingPreferredSubtitleLanguage))
+			{
+				var subTracks = backend.GetSubtitleTracks();
+				int? targetSubId = PreferredTrackLanguageHelper.ResolveTrackIdByLanguage(subTracks, _pendingPreferredSubtitleLanguage, allowOff: true);
+				bool hasPositiveSubTracks = subTracks.Any(t => t.Id >= 0);
+				if (targetSubId.HasValue && targetSubId.Value < 0)
+				{
+					if (hasPositiveSubTracks)
+					{
+						backend.SubtitleTrackId = -1;
+						if (backend.SubtitleTrackId < 0 || ++_pendingSubtitleApplyAttempts >= 40)
+						{
+							_pendingPreferredSubtitleLanguage = null;
+						}
+					}
+					else if (backend.IsPlaying && ++_pendingSubtitleApplyAttempts >= 8)
+					{
+						backend.SubtitleTrackId = -1;
+						_pendingPreferredSubtitleLanguage = null;
+					}
+				}
+				else if (targetSubId.HasValue)
+				{
+					if (backend.SubtitleTrackId != targetSubId.Value)
+					{
+						backend.SubtitleTrackId = targetSubId.Value;
+					}
+					if (backend.SubtitleTrackId == targetSubId.Value || ++_pendingSubtitleApplyAttempts >= 40)
+					{
+						_pendingPreferredSubtitleLanguage = null;
+					}
+				}
+				else if (backend.IsPlaying && hasPositiveSubTracks && ++_pendingSubtitleApplyAttempts >= 40)
+				{
+					_pendingPreferredSubtitleLanguage = null;
+				}
+			}
+
 			FinalizePendingTrackPreferencesIfComplete();
 		}
 
 		private void RecordAndPersistAudioTrackPreference(int trackId)
 		{
+			if (!_rememberTrackPreferences) return;
 			var backend = _playbackBackend;
 			if (backend == null || string.IsNullOrWhiteSpace(_activeMediaFilePath)) return;
 			var (id, index, name) = MediaTrackSelectionHelper.CaptureTrackSelection(backend.GetAudioTracks(), trackId);
@@ -1241,6 +1417,7 @@ namespace MediaPlayer
 
 		private void RecordAndPersistSubtitleTrackPreference(int trackId)
 		{
+			if (!_rememberTrackPreferences) return;
 			var backend = _playbackBackend;
 			if (backend == null || string.IsNullOrWhiteSpace(_activeMediaFilePath)) return;
 			var (id, index, name) = MediaTrackSelectionHelper.CaptureTrackSelection(backend.GetSubtitleTracks(), trackId);
@@ -1265,6 +1442,7 @@ namespace MediaPlayer
 
 		private void RecordAndPersistExternalSubtitlePreference(string normalizedPath)
 		{
+			if (!_rememberTrackPreferences) return;
 			if (string.IsNullOrWhiteSpace(_activeMediaFilePath)) return;
 			UpdateAndPersistTrackPreference(p => p with
 			{
@@ -1278,6 +1456,7 @@ namespace MediaPlayer
 
 		private void RecordAndPersistDelayPreferences()
 		{
+			if (!_rememberTrackPreferences) return;
 			if (string.IsNullOrWhiteSpace(_activeMediaFilePath)) return;
 			UpdateAndPersistTrackPreference(p => p with
 			{
@@ -1288,6 +1467,7 @@ namespace MediaPlayer
 
 		private void UpdateAndPersistTrackPreference(Func<MediaTrackPreference, MediaTrackPreference> mutator)
 		{
+			if (!_rememberTrackPreferences) return;
 			var path = _activeMediaFilePath;
 			if (string.IsNullOrWhiteSpace(path)) return;
 			var fp = _activeMediaFingerprint ?? string.Empty;
@@ -1505,17 +1685,22 @@ namespace MediaPlayer
 			if (backend == null) return 0;
 			var time = backend.Time;
 			var clamped = time > 0 ? time : 0;
-			if (_pausedFrameStepOffsetMs > 0)
+			if (Volatile.Read(ref _hasPausedFrameStepTarget))
 			{
-				if (backend.IsPlaying || clamped != _pausedFrameStepAnchorBackendMs)
+				if (!backend.IsPlaying)
+				{
+					Volatile.Write(ref _awaitingFrameStepPause, false);
+				}
+				else if (!Volatile.Read(ref _awaitingFrameStepPause))
 				{
 					ClearPausedFrameStepOffset();
+					return clamped;
 				}
-				else
-				{
-					var len = GetPlaybackLengthMs();
-					return len > 0 ? Math.Min(len, clamped + _pausedFrameStepOffsetMs) : clamped + _pausedFrameStepOffsetMs;
-				}
+
+				long target = Interlocked.Read(ref _pausedFrameStepTargetMs);
+				var len = GetPlaybackLengthMs();
+				long effective = Math.Max(clamped, target);
+				return len > 0 ? Math.Min(len, effective) : effective;
 			}
 			return clamped;
 		}
@@ -1759,6 +1944,7 @@ namespace MediaPlayer
 			RunPlaybackActionAsync(async () =>
 			{
 				if (_playbackBackend == null) return;
+				ClearPausedFrameStepOffset();
 				_playbackBackend.Position = Math.Clamp(percent, 0f, 1f);
 				UpdatePlaybackUi();
 				await Task.CompletedTask;
@@ -1811,6 +1997,7 @@ namespace MediaPlayer
 			try
 			{
 				_lastSeekApplyTick = now;
+				ClearPausedFrameStepOffset();
 				backend.Position = percent;
 				return true;
 			}
@@ -3217,6 +3404,7 @@ namespace MediaPlayer
 				var newTime = Math.Max(0, _playbackBackend.Time + seconds * 1000L);
 				// An unknown length (0 or -1) must not clamp every seek back to the start.
 				if (length > 0) newTime = Math.Min(length, newTime);
+				ClearPausedFrameStepOffset();
 				_playbackBackend.Time = newTime;
 				UpdatePlaybackUi();
 				await Task.CompletedTask;
