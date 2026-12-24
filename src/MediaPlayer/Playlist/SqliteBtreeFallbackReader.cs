@@ -81,15 +81,15 @@ namespace MediaPlayer
 					ScanLeafPage(page, pageSize, pages, bmMap, posMap, tpMap);
 				}
 
-				if (bookmarks.Count == 0 && bmMap.Count > 0)
+				if (bookmarks.Count == 0)
 				{
 					bookmarks.AddRange(bmMap.Values.OrderBy(b => b.Id));
 				}
-				if (positions.Count == 0 && posMap.Count > 0)
+				if (positions.Count == 0)
 				{
 					positions.AddRange(posMap.Values);
 				}
-				if (trackPreferences.Count == 0 && tpMap.Count > 0)
+				if (trackPreferences.Count == 0)
 				{
 					trackPreferences.AddRange(tpMap.Values);
 				}
@@ -108,7 +108,7 @@ namespace MediaPlayer
 			return ms.ToArray();
 		}
 
-		private static int ReadPageSize(ReadOnlySpan<byte> dbBytes)
+		internal static int ReadPageSize(ReadOnlySpan<byte> dbBytes)
 		{
 			if (dbBytes.Length < 20)
 			{
@@ -291,17 +291,17 @@ namespace MediaPlayer
 					continue;
 				}
 
-				if (TryMatchBookmarkRow(rowId, columns, out var bm) && bm != null && !bmMap.ContainsKey(bm.Id))
+				if (TryMatchBookmarkRow(rowId, columns) is { } bm)
 				{
-					bmMap[bm.Id] = bm;
+					if (!bmMap.ContainsKey(bm.Id)) bmMap[bm.Id] = bm;
 				}
-				else if (TryMatchPositionRow(columns, out var posRow) && posRow != null && !posMap.ContainsKey(posRow.FilePath))
+				else if (TryMatchPositionRow(columns) is { } posRow)
 				{
-					posMap[posRow.FilePath] = posRow;
+					if (!posMap.ContainsKey(posRow.FilePath)) posMap[posRow.FilePath] = posRow;
 				}
-				else if (TryMatchTrackPreferenceRow(columns, out var tpRow) && tpRow != null && !tpMap.ContainsKey(tpRow.FilePath))
+				else if (TryMatchTrackPreferenceRow(columns) is { } tpRow)
 				{
-					tpMap[tpRow.FilePath] = tpRow;
+					if (!tpMap.ContainsKey(tpRow.FilePath)) tpMap[tpRow.FilePath] = tpRow;
 				}
 			}
 		}
@@ -448,128 +448,118 @@ namespace MediaPlayer
 			return values;
 		}
 
-		private static bool TryMatchBookmarkRow(
+		private static PlaylistDatabase.RecoveredBookmarkRow? TryMatchBookmarkRow(
 			long rowId,
-			List<object?> cols,
-			out PlaylistDatabase.RecoveredBookmarkRow? row)
+			List<object?> cols)
 		{
-			row = null;
 			if (rowId <= 0 || (cols.Count != 5 && cols.Count != 6))
 			{
-				return false;
+				return null;
 			}
 			// In Bookmarks, Id is INTEGER PRIMARY KEY so column 0 is stored as NULL on disk and its value is rowId.
 			if (cols[0] != null)
 			{
-				return false;
+				return null;
 			}
 			if (cols[1] is not string filePath || string.IsNullOrWhiteSpace(filePath))
 			{
-				return false;
+				return null;
 			}
 			if (cols[2] is not string name || string.IsNullOrWhiteSpace(name))
 			{
-				return false;
+				return null;
 			}
 			if (cols[3] is not long posMs || posMs < 0)
 			{
-				return false;
+				return null;
 			}
 			if (cols[4] is not string createdUtc || !LooksLikeIsoUtcTimestamp(createdUtc))
 			{
-				return false;
+				return null;
 			}
 			string fp = string.Empty;
 			if (cols.Count == 6)
 			{
 				if (cols[5] is not string fpStr)
 				{
-					return false;
+					return null;
 				}
 				fp = fpStr;
 			}
 
-			row = new PlaylistDatabase.RecoveredBookmarkRow(rowId, filePath, name, posMs, createdUtc, fp);
-			return true;
+			return new PlaylistDatabase.RecoveredBookmarkRow(rowId, filePath, name, posMs, createdUtc, fp);
 		}
 
-		private static bool TryMatchPositionRow(
-			List<object?> cols,
-			out PlaylistDatabase.RecoveredPositionRow? row)
+		private static PlaylistDatabase.RecoveredPositionRow? TryMatchPositionRow(List<object?> cols)
 		{
-			row = null;
 			if (cols.Count != 4 && cols.Count != 5)
 			{
-				return false;
+				return null;
 			}
 			if (cols[0] is not string filePath || string.IsNullOrWhiteSpace(filePath))
 			{
-				return false;
+				return null;
 			}
 			if (cols[1] is not long posMs || posMs < 0)
 			{
-				return false;
+				return null;
 			}
 			if (cols[2] is not long durMs || durMs < 0)
 			{
-				return false;
+				return null;
 			}
 			if (cols[3] is not string updatedUtc || !LooksLikeIsoUtcTimestamp(updatedUtc))
 			{
-				return false;
+				return null;
 			}
 			string fp = string.Empty;
 			if (cols.Count == 5)
 			{
 				if (cols[4] is not string fpStr)
 				{
-					return false;
+					return null;
 				}
 				fp = fpStr;
 			}
 
-			row = new PlaylistDatabase.RecoveredPositionRow(filePath, posMs, durMs, updatedUtc, fp);
-			return true;
+			return new PlaylistDatabase.RecoveredPositionRow(filePath, posMs, durMs, updatedUtc, fp);
 		}
 
-		private static bool TryMatchTrackPreferenceRow(
-			List<object?> cols,
-			out PlaylistDatabase.RecoveredTrackPreferenceRow? row)
+		private static PlaylistDatabase.RecoveredTrackPreferenceRow? TryMatchTrackPreferenceRow(List<object?> cols)
 		{
-			row = null;
 			if (cols.Count != 12)
 			{
-				return false;
+				return null;
 			}
 			if (cols[0] is not string filePath || string.IsNullOrWhiteSpace(filePath))
 			{
-				return false;
+				return null;
 			}
 			if (!TryReadNullableInt(cols[1], out int? audioTrackId) ||
 				!TryReadNullableInt(cols[2], out int? audioTrackIndex) ||
 				!TryReadNullableInt(cols[4], out int? subtitleTrackId) ||
 				!TryReadNullableInt(cols[5], out int? subtitleTrackIndex))
 			{
-				return false;
+				return null;
 			}
 			if (cols[3] is not string audioTrackName ||
 				cols[6] is not string subtitleTrackName ||
 				cols[7] is not string externalSubtitlePath ||
 				cols[11] is not string fp)
 			{
-				return false;
+				return null;
 			}
 			if (cols[8] is not long audioDelayLong || audioDelayLong < int.MinValue || audioDelayLong > int.MaxValue ||
 				cols[9] is not long subtitleDelayLong || subtitleDelayLong < int.MinValue || subtitleDelayLong > int.MaxValue)
 			{
-				return false;
+				return null;
 			}
 			if (cols[10] is not string updatedUtc || !LooksLikeIsoUtcTimestamp(updatedUtc))
 			{
-				return false;
+				return null;
 			}
 
-			row = new PlaylistDatabase.RecoveredTrackPreferenceRow(
+			return new PlaylistDatabase.RecoveredTrackPreferenceRow(
 				filePath,
 				audioTrackId,
 				audioTrackIndex,
@@ -582,7 +572,6 @@ namespace MediaPlayer
 				(int)subtitleDelayLong,
 				updatedUtc,
 				fp);
-			return true;
 		}
 
 		private static bool TryReadNullableInt(object? value, out int? result)
@@ -627,25 +616,25 @@ namespace MediaPlayer
 		private static bool TryReadVarint(ReadOnlySpan<byte> data, ref int offset, out long result)
 		{
 			result = 0;
-			for (int i = 0; i < 9; i++)
+			for (int i = 0; i < 8; i++)
 			{
 				if (offset >= data.Length)
 				{
 					return false;
 				}
 				byte b = data[offset++];
-				if (i == 8)
-				{
-					result = (result << 8) | b;
-					return true;
-				}
 				result = (result << 7) | (uint)(b & 0x7F);
 				if ((b & 0x80) == 0)
 				{
 					return true;
 				}
 			}
-			return false;
+			if (offset >= data.Length)
+			{
+				return false;
+			}
+			result = (result << 8) | data[offset++];
+			return true;
 		}
 	}
 }

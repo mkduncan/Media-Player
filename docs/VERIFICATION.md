@@ -723,6 +723,36 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-24 | `e6e5706` | CodeQL (PR #128, final head) | https://github.com/mkduncan/Media-Player/actions/runs/51525085520 | 1/1 | `0` open alerts |
 | 2026-12-24 | `32bcb7a` | CI (`main`, PR #128 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51528517982 | 3/3 | `Build and test`, `Face accuracy floor check`, `Publish and smoke-test win-x64` passed (`06:39:23Z`–`07:01:05Z`) |
 | 2026-12-24 | `32bcb7a` | CodeQL (`main`, PR #128 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51528518030 | 1/1 | `0` open alerts |
+| 2026-12-24 | `bbd7938` | CI (PR #129 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51531262347 | 2/2 | Draft checks passed; Codex P1 `5043351329` fixed in `953e734` |
+| 2026-12-24 | `bbd7938` | CodeQL (PR #129 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51531262308 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
+| 2026-12-24 | `953e734` | CI (PR #129 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51535004946 | 2/2 | Draft checks passed; `@codex review` hit quota (`#issuecomment-8024992158`) |
+| 2026-12-24 | `953e734` | CodeQL (PR #129 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51535004897 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
+| 2026-12-24 | `953e734` | CI (PR #129 prior) | https://github.com/mkduncan/Media-Player/actions/runs/51536696788 | 3/4 | `[S5g]` failed (`WM_SETTEXT` on `windows-2025` ID `1001`); fixed in `a53378f` |
+| 2026-12-24 | `953e734` | CodeQL (PR #129 prior) | https://github.com/mkduncan/Media-Player/actions/runs/51536696716 | 2/2 | `0` open alerts |
+| 2026-12-24 | `a53378f` | CI (PR #129 final) | https://github.com/mkduncan/Media-Player/actions/runs/51545331629 | 4/4 | `DOCS_PARITY_OK=True`, `783/783`, `CHAPTER_EXPORT_ERR_PSEUDO_OK=True`, `ALL_UIA_CHECKS_PASSED=True` |
+| 2026-12-24 | `a53378f` | CodeQL (PR #129 final) | https://github.com/mkduncan/Media-Player/actions/runs/51545331683 | 2/2 | `0` open alerts |
+| 2026-12-24 | `7fe701c` | CI (`main`, PR #129 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51549328024 | 1/1 (reused) | Same-tree reuse pointing to PR #129 CI `51545331629` |
+| 2026-12-24 | `7fe701c` | CodeQL (`main`, PR #129 merge) | https://github.com/mkduncan/Media-Player/actions/runs/51549328030 | 1/1 (reused) | Same-tree reuse pointing to PR #129 CodeQL `51545331683` |
+| 2026-12-24 | `fe697ad` | CI (PR #130 proof) | https://github.com/mkduncan/Media-Player/actions/runs/51549590843 | 1/2 (expected fail) | `2/783` failed as expected: raw FFmpeg stderr flagged (`BookmarkChapterExporter.cs:244`) |
+| 2026-12-24 | `fe697ad` | CodeQL (PR #130 proof) | https://github.com/mkduncan/Media-Player/actions/runs/51549590988 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
+| 2026-12-24 | `e2cf0d5` | CI (PR #131 proof) | https://github.com/mkduncan/Media-Player/actions/runs/51549775291 | 1/2 (expected fail) | `1/784` failed: `FRAMESTEP_WITHOUT_FIX_FAILURES=1/50` (`iter=1 step=5: 11806->11023ms`) |
+| 2026-12-24 | `e2cf0d5` | CodeQL (PR #131 proof) | https://github.com/mkduncan/Media-Player/actions/runs/51549775518 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
+| 2026-12-24 | `b75bb66` | CI (PR #131 proof) | https://github.com/mkduncan/Media-Player/actions/runs/51551879667 | 1/2 (expected fail) | `5/788` failed: all 5 `FrameStepReliabilityTests` failed without fix |
+| 2026-12-24 | `b75bb66` | CodeQL (PR #131 proof) | https://github.com/mkduncan/Media-Player/actions/runs/51551879680 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
+| 2026-12-24 | `cc5b047` | CI (PR #132 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51552069641 | 2/2 | Draft quick checks passed |
+| 2026-12-24 | `cc5b047` | CodeQL (PR #132 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51552069604 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
+| 2026-12-24 | `cc5b047` | CI (PR #132 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51554052706 | 4/4 | `789/789`, `82.53%`L/`70.65%`B, `TRACK_PREFS_RECOVERY_UIA_OK=True`, `ALL_UIA_CHECKS_PASSED=True` |
+| 2026-12-24 | `cc5b047` | CodeQL (PR #132 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51554052124 | 2/2 | `0` open alerts |
+| 2026-12-24 | `cc5b047` | Mutation (PR #132 manual) | https://github.com/mkduncan/Media-Player/actions/runs/51552071928 | 10/10 | `SqliteBtreeFallbackReader.cs`: `308/426` killed (`72.3%`, below `85%`); hardened in next commit |
+| 2026-12-24 | `88834b7` | Mutation (PR #132 manual) | https://github.com/mkduncan/Media-Player/actions/runs/51560296848 | 10/10 | `SqliteBtreeFallbackReader.cs`: `329/379` killed (`86.81%`, `>= 85%`) |
+| 2026-12-24 | `a234395` | CI (PR #132 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51566147616 | 2/2 | Draft quick checks passed |
+| 2026-12-24 | `a234395` | CodeQL (PR #132 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51566147569 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
+| 2026-12-24 | `42e605b` | CI (PR #133 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51553803803 | 2/2 | Draft quick checks passed; Codex P1 `5044765300` fixed in `370f986` |
+| 2026-12-24 | `42e605b` | CodeQL (PR #133 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51553803795 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
+| 2026-12-24 | `370f986` | CI (PR #133 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51560980453 | 2/2 | Draft quick checks passed; Codex approved `370f986` |
+| 2026-12-24 | `370f986` | CodeQL (PR #133 draft) | https://github.com/mkduncan/Media-Player/actions/runs/51560980425 | 1/1 | Draft gate passed (`Analyze (C#)` skipped) |
+| 2026-12-24 | `370f986` | CI (PR #133 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51565011371 | 4/4 | `788/788`, `82.42%`L/`70.23%`B, `ALL_UIA_CHECKS_PASSED=True`, `RESCAN_5000_PASS=True` |
+| 2026-12-24 | `370f986` | CodeQL (PR #133 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51565011261 | 2/2 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -860,6 +890,10 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `chore/release-1.14.0` | `1866656` | #126 | `v1.14.0` version bump, dated `CHANGELOG.md`, README counts, and `docs/VERIFICATION.md`; merged to `main` (`d920528`); remote branch deleted |
 | `ci/mutation-db-timeout` | `12b6e2f` | #127 | Raised `timeout-minutes: 40 -> 90` on `mutation-database-core` and `mutation-database-recovery` and recorded PR #126 / `d920528` runs; merged to `main` (`5f8dcea`); remote branch deleted; tagged `v1.14.0` (release run `51342884644`) |
 | `feat/find-bookmark-anywhere` | `e6e5706` | #128 | Library-wide bookmark search (`Ctrl+Shift+F`, `FindBookmarksForm`, `47` shortcuts, Session 4g `FIND_BOOKMARK_UIA_OK=True`, Codex review fixes across 5/5 resolved threads, `allowFallbackToNext: false`, active sort/shuffle reapply, redo clear, `-Session4fOnly` `elseif` fix, Session 4g focus/live-filter stabilization); merged to `main` (`32bcb7a`); remote branch deleted |
+| `fix/small-faults-and-ci-budget` | `a53378f` | #129 | Merged to `main` (`7fe701c`); remote branch deleted |
+| `proof/item2-revert-chapter-stderr` | `fe697ad` | #130 | Closed unmerged (CI `51549590843` failed `2/783` as expected) to keep `refs/pull/130/head`; remote branch deleted |
+| `proof/item8-framestep-without-fix` | `b75bb66` | #131 | Closed unmerged (CI `51549775291` `1/50`, `51551879667` `5/788`) to keep `refs/pull/131/head`; remote branch deleted |
+| `fix/frame-step-reliability` | `370f986` | #133 | Monotonic paused frame-step target + `SetPause(true)` (50/50 LibVLC, proved by PR #131, Codex P1 resolved); merged to `main` (`6299679`); remote branch deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 

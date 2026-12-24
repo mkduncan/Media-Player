@@ -217,8 +217,12 @@ function Get-UiaReleaseCheckLine([string]$LogPath) {
         $parts.Add($s5Text)
     }
 
+    $trackRecoveryNote = if ($logLines | Where-Object { $_ -match '\bTRACK_PREFS_RECOVERY_UIA_OK=True\b' }) {
+        '; track-preference recovery verified on extracted release zip'
+    } else { '' }
+
     $sessionWord = if ($sessionLines.Count -eq 1) { 'session' } else { 'sessions' }
-    return "Clean-profile Windows UI Automation check ($($sessionLines.Count) ${sessionWord}: $($parts -join '; ')) against the extracted release zip on ``windows-2025``"
+    return "Clean-profile Windows UI Automation check ($($sessionLines.Count) ${sessionWord}: $($parts -join '; ')$trackRecoveryNote) against the extracted release zip on ``windows-2025``"
 }
 
 $zipName = "MediaPlayer-$Version-win-x64.zip"
