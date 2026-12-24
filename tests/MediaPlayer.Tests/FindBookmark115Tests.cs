@@ -200,7 +200,7 @@ namespace MediaPlayer.Tests
 
 					// Select index 3 (clip_137.mp4 "NebulaKey Target" at 7000 ms).
 					form.ResultsListBoxForTests.SelectedIndex = 3;
-					bool ok = form.OpenSelectedAsync().GetAwaiter().GetResult();
+					bool ok = StaTestHelper.WaitPumping(form.OpenSelectedAsync());
 					Assert.True(ok);
 					Assert.NotNull(opened);
 					Assert.Equal("NebulaKey Target", opened!.Name);
@@ -256,26 +256,26 @@ namespace MediaPlayer.Tests
 					// Start playing clipA, then jump to bookmark on active clipA.
 					StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0, allowResume: false));
 					var bmA = new VideoBookmark(1, clipA, "Intro A", 12_000, "t");
-					Assert.True(form.OpenBookmarkAsync(bmA).GetAwaiter().GetResult());
+					Assert.True(StaTestHelper.WaitPumping(form.OpenBookmarkAsync(bmA)));
 					Assert.Equal(12_000, backend.Time);
 
 					// Jump to clipB at 1500 ms (< 5s, where ShouldResume would skip).
 					backend.Length = 60_000;
 					var bmB = new VideoBookmark(2, clipB, "Early B", 1_500, "t");
-					Assert.True(form.OpenBookmarkAsync(bmB).GetAwaiter().GetResult());
+					Assert.True(StaTestHelper.WaitPumping(form.OpenBookmarkAsync(bmB)));
 					Assert.Equal(clipB, form.ActiveMediaFilePathForTests);
 					Assert.Equal(1_500, backend.Time);
 
 					// Jump to clipC not yet in playlist -> added and opened at 9000 ms.
 					var bmC = new VideoBookmark(3, clipC, "Library C", 9_000, "t");
-					Assert.True(form.OpenBookmarkAsync(bmC).GetAwaiter().GetResult());
+					Assert.True(StaTestHelper.WaitPumping(form.OpenBookmarkAsync(bmC)));
 					Assert.Equal(clipC, form.ActiveMediaFilePathForTests);
 					Assert.Equal(9_000, backend.Time);
 					Assert.Equal(3, form.GetPlaylistSnapshotForTests().Count);
 
 					// Missing file returns false without crashing.
 					var bmMissing = new VideoBookmark(4, missing, "Gone", 3_000, "t");
-					Assert.False(form.OpenBookmarkAsync(bmMissing).GetAwaiter().GetResult());
+					Assert.False(StaTestHelper.WaitPumping(form.OpenBookmarkAsync(bmMissing)));
 				});
 			}
 			finally
@@ -410,13 +410,80 @@ namespace MediaPlayer.Tests
 						Assert.True(WaitUntil(() => backend.HasMedia && backend.IsPlaying, 10_000));
 
 						var targetBm = new VideoBookmark(10, clipB, "Target At 7s", 7_000, "t");
-						Assert.True(form.OpenBookmarkAsync(targetBm).GetAwaiter().GetResult());
+						Assert.True(StaTestHelper.WaitPumping(form.OpenBookmarkAsync(targetBm)));
 						Assert.True(WaitUntil(() =>
 							string.Equals(form.ActiveMediaFilePathForTests, clipB, StringComparison.OrdinalIgnoreCase) &&
 							backend.HasMedia &&
 							Math.Abs(backend.Time - 7_000) <= 1_000,
 							12_000),
 							$"Expected clipB near 7000 ms, got path='{form.ActiveMediaFilePathForTests}', time={backend.Time} ms.");
+					}
+					finally
+					{
+						form.Close();
+						Application.DoEvents();
+					}
+				});
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
+		public void MainForm_OpenBookmarkAsync_ExternalFile_ReappliesActiveSortAndOpensSortedIndex()
+		{
+			var dir = CreateTempDir("sort");
+			try
+			{
+				using var _ = AppPaths.OverrideDataDirectoryForTests(dir);
+				var alpha = Path.Combine(dir, "alpha.mp4");
+				var beta = Path.Combine(dir, "beta.mp4");
+				var delta = Path.Combine(dir, "delta.mp4");
+				File.WriteAllBytes(alpha, new byte[] { 1, 2, 3 });
+				File.WriteAllBytes(beta, new byte[] { 4, 5, 6 });
+				File.WriteAllBytes(delta, new byte[] { 7, 8, 9 });
+
+				StaTestHelper.Run(() =>
+				{
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+					form.SkipFileExistenceCheckForTests = false;
+					var dbPath = Path.Combine(dir, "playlist.db");
+					using var db = new PlaylistDatabase(dbPath);
+					form.AttachPlaylistDatabaseForTests(db);
+					form.Show();
+					Application.DoEvents();
+					try
+					{
+						var initial = new[]
+						{
+							new VideoFileInfo { FilePath = delta, Filename = "delta.mp4", Directory = dir, DurationMs = 60_000 },
+							new VideoFileInfo { FilePath = beta, Filename = "beta.mp4", Directory = dir, DurationMs = 60_000 }
+						};
+						var (upserted, failed) = StaTestHelper.WaitPumping(db.UpsertFilesAsync(initial));
+						Assert.Equal(2, upserted);
+						Assert.Equal(0, failed);
+
+						StaTestHelper.WaitPumping(form.RestoreSavedPlaylistForTestsAsync(db));
+						form.SetSortForTests("filename", SortOrder.Ascending);
+						Assert.Equal(
+							new[] { "beta.mp4", "delta.mp4" },
+							form.GetPlaylistSnapshotForTests().Select(f => f.Filename).ToList());
+
+						backend.Length = 60_000;
+						var bmAlpha = new VideoBookmark(1, alpha, "Early Alpha", 6_000, "t");
+						Assert.True(StaTestHelper.WaitPumping(form.OpenBookmarkAsync(bmAlpha)));
+
+						Assert.Equal(
+							new[] { "alpha.mp4", "beta.mp4", "delta.mp4" },
+							form.GetPlaylistSnapshotForTests().Select(f => f.Filename).ToList());
+						Assert.Equal(3, form.PlaylistViewForTests.Items.Count);
+						Assert.Equal("alpha.mp4", ((VideoFileInfo)form.PlaylistViewForTests.Items[0].Tag!).Filename);
+						Assert.Equal(alpha, form.ActiveMediaFilePathForTests);
+						Assert.Equal(6_000, backend.Time);
 					}
 					finally
 					{

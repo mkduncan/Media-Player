@@ -2650,7 +2650,7 @@ namespace MediaPlayer
 			bool addedToPlaylist = false;
 			lock (_stateLock)
 			{
-				if (!_playlistPathIndex.TryGetValue(localPath, out targetIndex))
+				if (!TryGetPlaylistIndexLocked(localPath, out targetIndex))
 				{
 					targetIndex = -1;
 				}
@@ -2670,12 +2670,19 @@ namespace MediaPlayer
 
 				lock (_stateLock)
 				{
-					if (!_playlistPathIndex.TryGetValue(localPath, out targetIndex))
+					if (!TryGetPlaylistIndexLocked(localPath, out targetIndex))
 					{
-						targetIndex = _playlist.Count;
 						_playlist.Add(info);
 						_playlistUndoHistory.ClearRedo();
 						RebuildPlaylistPathIndexLocked();
+						if (!SortPlaylistLocked() && _shuffleMode == ShuffleMode.All)
+						{
+							BuildShuffledPlaylistLocked();
+						}
+						if (!TryGetPlaylistIndexLocked(localPath, out targetIndex))
+						{
+							targetIndex = _playlist.Count - 1;
+						}
 						addedToPlaylist = true;
 					}
 				}
@@ -2688,6 +2695,14 @@ namespace MediaPlayer
 						await _playlistDatabase.UpsertFileAsync(info).ConfigureAwait(true);
 					}
 					await RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true).ConfigureAwait(true);
+				}
+			}
+
+			lock (_stateLock)
+			{
+				if (TryGetPlaylistIndexLocked(localPath, out var latestIndex))
+				{
+					targetIndex = latestIndex;
 				}
 			}
 
