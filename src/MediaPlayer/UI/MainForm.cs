@@ -91,6 +91,7 @@ namespace MediaPlayer
 		private string _preferredSubtitleLanguage = string.Empty;
 		private string? _pendingPreferredAudioLanguage;
 		private string? _pendingPreferredSubtitleLanguage;
+		private long _preferredSubtitleAppliedGeneration = -1;
 		private int _pendingAudioApplyAttempts;
 		private int _pendingSubtitleApplyAttempts;
 		private long _lastAbLoopSeekTick;

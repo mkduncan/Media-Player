@@ -23,41 +23,37 @@ namespace MediaPlayer
 
 		/// <summary>
 		/// Adds the rows that intact leaf pages still hold and the given lists lack. A row already in a list wins.
-		/// Pass <c>null</c> for a table that needs no rows.
+		/// Pass <c>null</c> for a table that needs no rows. With <paramref name="newerWalPath"/>, the database is an older
+		/// state than the one in that -wal, and pages with an undamaged newer version are left out: a row that is
+		/// missing there was removed. Pages that are free in the newer state count as removed too, unless the newer state
+		/// has no row of the table at all.
 		/// </summary>
 		internal static void AddMissingRows(
 			string dbPath,
 			List<PlaylistDatabase.RecoveredBookmarkRow>? bookmarks,
 			List<PlaylistDatabase.RecoveredPositionRow>? positions,
 			List<PlaylistDatabase.RecoveredTrackPreferenceRow>? trackPreferences,
-			List<PlaylistDatabase.RecoveredMediaFileRow>? mediaFiles)
+			List<PlaylistDatabase.RecoveredMediaFileRow>? mediaFiles,
+			string? newerWalPath = null)
 		{
 			try
 			{
-				var (bmMap, posMap, tpMap, mfMap) = ScanAllLeafPages(dbPath);
+				if (newerWalPath != null)
+				{
+					var (replaced, freed) = FindPagesReplacedIn(dbPath, newerWalPath);
+					bool Any<T>(List<T>? rows) => rows is { Count: > 0 };
+					AddRows(
+						ScanAllLeafPages(dbPath, replaced),
+						Any(bookmarks) ? null : bookmarks,
+						Any(positions) ? null : positions,
+						Any(trackPreferences) ? null : trackPreferences,
+						Any(mediaFiles) ? null : mediaFiles);
+					replaced.UnionWith(freed);
+					AddRows(ScanAllLeafPages(dbPath, replaced), bookmarks, positions, trackPreferences, mediaFiles);
+					return;
+				}
 
-				if (bookmarks != null)
-				{
-					var known = bookmarks.Select(b => b.Id).ToHashSet();
-					bookmarks.AddRange(bmMap.Values.Where(b => !known.Contains(b.Id)));
-					bookmarks.Sort((a, b) => a.Id.CompareTo(b.Id));
-				}
-				if (positions != null)
-				{
-					var known = positions.Select(p => p.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-					positions.AddRange(posMap.Values.Where(p => !known.Contains(p.FilePath)));
-				}
-				if (trackPreferences != null)
-				{
-					var known = trackPreferences.Select(t => t.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-					trackPreferences.AddRange(tpMap.Values.Where(t => !known.Contains(t.FilePath)));
-				}
-				if (mediaFiles != null)
-				{
-					var known = mediaFiles.Select(m => m.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-					mediaFiles.AddRange(mfMap.Values.Where(m => !known.Contains(m.FilePath)));
-					mediaFiles.Sort((a, b) => a.RowId.CompareTo(b.RowId));
-				}
+				AddRows(ScanAllLeafPages(dbPath, new HashSet<uint>()), bookmarks, positions, trackPreferences, mediaFiles);
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OverflowException or ArgumentException)
 			{
@@ -65,13 +61,68 @@ namespace MediaPlayer
 			}
 		}
 
+		private static void AddRows(
+			(Dictionary<long, PlaylistDatabase.RecoveredBookmarkRow> Bookmarks,
+			Dictionary<string, PlaylistDatabase.RecoveredPositionRow> Positions,
+			Dictionary<string, PlaylistDatabase.RecoveredTrackPreferenceRow> TrackPreferences,
+			Dictionary<string, PlaylistDatabase.RecoveredMediaFileRow> MediaFiles) found,
+			List<PlaylistDatabase.RecoveredBookmarkRow>? bookmarks,
+			List<PlaylistDatabase.RecoveredPositionRow>? positions,
+			List<PlaylistDatabase.RecoveredTrackPreferenceRow>? trackPreferences,
+			List<PlaylistDatabase.RecoveredMediaFileRow>? mediaFiles)
+		{
+			if (bookmarks != null)
+			{
+				var known = bookmarks.Select(b => b.Id).ToHashSet();
+				bookmarks.AddRange(found.Bookmarks.Values.Where(b => !known.Contains(b.Id)));
+				bookmarks.Sort((a, b) => a.Id.CompareTo(b.Id));
+			}
+			if (positions != null)
+			{
+				var known = positions.Select(p => p.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+				positions.AddRange(found.Positions.Values.Where(p => !known.Contains(p.FilePath)));
+			}
+			if (trackPreferences != null)
+			{
+				var known = trackPreferences.Select(t => t.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+				trackPreferences.AddRange(found.TrackPreferences.Values.Where(t => !known.Contains(t.FilePath)));
+			}
+			if (mediaFiles != null)
+			{
+				var known = mediaFiles.Select(m => m.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+				mediaFiles.AddRange(found.MediaFiles.Values.Where(m => !known.Contains(m.FilePath)));
+				mediaFiles.Sort((a, b) => a.RowId.CompareTo(b.RowId));
+			}
+		}
+
+		/// <summary>Pages of the older state that the -wal replaces with undamaged ones, and pages that are free after it.</summary>
+		private static (HashSet<uint> Replaced, HashSet<uint> Freed) FindPagesReplacedIn(string dbPath, string newerWalPath)
+		{
+			int pageSize = LoadDatabasePages(dbPath, dbPath + "-wal", out var older, out _);
+			LoadDatabasePages(dbPath, newerWalPath, out var newer, out var freed);
+			var replaced = new HashSet<uint>();
+			foreach (var (pageNumber, page) in newer)
+			{
+				if (!freed.Contains(pageNumber) && IsBtreePage(page, pageSize) &&
+					older.TryGetValue(pageNumber, out var olderPage) && !page.AsSpan().SequenceEqual(olderPage))
+				{
+					replaced.Add(pageNumber);
+				}
+			}
+			return (replaced, freed);
+		}
+
+		private static bool IsBtreePage(byte[] page, int pageSize) =>
+			page[0] is 0x02 or 0x05 or 0x0A or TableLeafPageType &&
+			BinaryPrimitives.ReadUInt16BigEndian(page.AsSpan(3, 2)) * 2 + 8 <= pageSize;
+
 		private static (
 			Dictionary<long, PlaylistDatabase.RecoveredBookmarkRow> Bookmarks,
 			Dictionary<string, PlaylistDatabase.RecoveredPositionRow> Positions,
 			Dictionary<string, PlaylistDatabase.RecoveredTrackPreferenceRow> TrackPreferences,
-			Dictionary<string, PlaylistDatabase.RecoveredMediaFileRow> MediaFiles) ScanAllLeafPages(string dbPath)
+			Dictionary<string, PlaylistDatabase.RecoveredMediaFileRow> MediaFiles) ScanAllLeafPages(string dbPath, HashSet<uint> excludedPages)
 		{
-			int pageSize = LoadDatabasePages(dbPath, out var pages, out var freelistPages);
+			int pageSize = LoadDatabasePages(dbPath, dbPath + "-wal", out var pages, out var freelistPages);
 
 			var bmMap = new Dictionary<long, PlaylistDatabase.RecoveredBookmarkRow>();
 			var posMap = new Dictionary<string, PlaylistDatabase.RecoveredPositionRow>(StringComparer.OrdinalIgnoreCase);
@@ -80,7 +131,7 @@ namespace MediaPlayer
 
 			foreach (var pageNumber in pages.Keys.OrderBy(k => k))
 			{
-				if (pageNumber < 2 || freelistPages.Contains(pageNumber))
+				if (pageNumber < 2 || freelistPages.Contains(pageNumber) || excludedPages.Contains(pageNumber))
 				{
 					continue;
 				}
@@ -99,6 +150,7 @@ namespace MediaPlayer
 
 		private static int LoadDatabasePages(
 			string dbPath,
+			string walPath,
 			out Dictionary<uint, byte[]> pages,
 			out HashSet<uint> freelistPages)
 		{
@@ -127,7 +179,7 @@ namespace MediaPlayer
 				pages[p] = page;
 			}
 
-			OverlayCommittedWalPages(dbPath + "-wal", pageSize, pages);
+			OverlayCommittedWalPages(walPath, pageSize, pages);
 			CollectFreelistPages(pages, pageSize, freelistPages);
 			return pageSize;
 		}
