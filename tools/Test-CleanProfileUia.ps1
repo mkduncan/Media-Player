@@ -5932,8 +5932,28 @@ print(f"SEEDED bm={total_bm} mf={total_mf}")
     $main4g2 = Get-MainAutomationElement -Hwnd $hwnd4g2 -ProcessId $p4g2.Id
     Start-Sleep -Milliseconds 600
 
-    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4g2)
-    Start-Sleep -Milliseconds 120
+    $playCond4g = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Play')))
+    $playEl4g = $main4g2.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $playCond4g)
+    if (-not $playEl4g) { throw "[S4g] Could not find 'Play' button in MainForm before sending Ctrl+Shift+F." }
+    $mainFocused4g = $false
+    $mainFocusDl4g = [DateTime]::UtcNow.AddSeconds(2)
+    while ([DateTime]::UtcNow -lt $mainFocusDl4g) {
+        [void][UiaWin32Helper]::SetForegroundWindow($hwnd4g2)
+        try { $playEl4g.SetFocus() } catch { }
+        Start-Sleep -Milliseconds 60
+        $fgMain4g = [UiaWin32Helper]::GetForegroundWindow()
+        $hasPlayFocus4g = $false
+        try { $hasPlayFocus4g = [bool]$playEl4g.Current.HasKeyboardFocus } catch { }
+        if ($fgMain4g -eq $hwnd4g2 -and $hasPlayFocus4g) {
+            $mainFocused4g = $true
+            break
+        }
+    }
+    if (-not $mainFocused4g) {
+        Write-UiaLog "[S4g] Warning: Play focus confirmation timed out (fg=$([UiaWin32Helper]::GetForegroundWindow()), expected=$hwnd4g2); proceeding with Ctrl+Shift+F."
+    }
     [UiaWin32Helper]::SendCtrlShiftKey(0x46) # Ctrl+Shift+F -> Find Bookmark
     $findWin4g = $null
     $findDl4g = [DateTime]::UtcNow.AddSeconds(10)
@@ -5974,23 +5994,81 @@ print(f"SEEDED bm={total_bm} mf={total_mf}")
         throw "[S4g] Missing Find Bookmark controls or 1000/200 status (search=$($null -ne $searchEl4g), list=$($null -ne $listEl4g), status='$statusText4g')."
     }
 
-    [void][UiaWin32Helper]::SetForegroundWindow($findWin4g.Hwnd)
-    $searchEl4g.SetFocus()
-    Start-Sleep -Milliseconds 100
+    $searchFocused4g = $false
+    $sfDl4g = [DateTime]::UtcNow.AddSeconds(2)
+    while ([DateTime]::UtcNow -lt $sfDl4g) {
+        [void][UiaWin32Helper]::SetForegroundWindow($findWin4g.Hwnd)
+        try { $searchEl4g.SetFocus() } catch { }
+        Start-Sleep -Milliseconds 60
+        $hasSearchFocus4g = $false
+        try { $hasSearchFocus4g = [bool]$searchEl4g.Current.HasKeyboardFocus } catch { }
+        if ([UiaWin32Helper]::GetForegroundWindow() -eq $findWin4g.Hwnd -and $hasSearchFocus4g) {
+            $searchFocused4g = $true
+            break
+        }
+    }
+    if (-not $searchFocused4g) {
+        throw "[S4g] Could not focus 'Search bookmark names' box before typing (fg=$([UiaWin32Helper]::GetForegroundWindow()), expected=$($findWin4g.Hwnd))."
+    }
     [UiaWin32Helper]::SendText('NebulaKey')
 
     $liCond4g = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
     $matchItems4g = @()
+    $matchNames4g = @()
     $filterDl4g = [DateTime]::UtcNow.AddSeconds(5)
+    $statusFiltered4g = ''
     while ([DateTime]::UtcNow -lt $filterDl4g) {
-        $matchItems4g = @($listEl4g.FindAll([System.Windows.Automation.TreeScope]::Children, $liCond4g))
-        if ($matchItems4g.Count -eq 7) { break }
+        try {
+            $filteredTexts4g = @($findEl4g.FindAll([System.Windows.Automation.TreeScope]::Descendants, $textCond4g) | ForEach-Object { [string]$_.Current.Name })
+            $hitFiltered = $filteredTexts4g | Where-Object { ($_ -match '\b7\b') -and ($_ -match '1000') } | Select-Object -First 1
+            if ($hitFiltered) {
+                $statusFiltered4g = $hitFiltered
+                break
+            }
+        }
+        catch {
+            $ex4g = $_.Exception
+            $isTransient4g = ($ex4g -is [System.Windows.Automation.ElementNotAvailableException]) -or
+                ($ex4g -is [System.Runtime.InteropServices.COMException]) -or
+                ($ex4g.InnerException -is [System.Windows.Automation.ElementNotAvailableException]) -or
+                ($ex4g.InnerException -is [System.Runtime.InteropServices.COMException])
+            if (-not $isTransient4g) { throw }
+        }
+        Start-Sleep -Milliseconds 80
+    }
+    while ([DateTime]::UtcNow -lt $filterDl4g) {
+        try {
+            if (-not $listEl4g) {
+                $listEl4g = $findEl4g.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $listCond4g)
+                if (-not $listEl4g) {
+                    Start-Sleep -Milliseconds 80
+                    continue
+                }
+            }
+            $candidateItems4g = @($listEl4g.FindAll([System.Windows.Automation.TreeScope]::Children, $liCond4g))
+            if ($candidateItems4g.Count -eq 7) {
+                $candidateNames4g = @($candidateItems4g | ForEach-Object { [string]$_.Current.Name })
+                if ($candidateNames4g.Count -eq 7) {
+                    $matchItems4g = $candidateItems4g
+                    $matchNames4g = $candidateNames4g
+                    break
+                }
+            }
+        }
+        catch {
+            $ex4g = $_.Exception
+            $isTransient4g = ($ex4g -is [System.Windows.Automation.ElementNotAvailableException]) -or
+                ($ex4g -is [System.Runtime.InteropServices.COMException]) -or
+                ($ex4g.InnerException -is [System.Windows.Automation.ElementNotAvailableException]) -or
+                ($ex4g.InnerException -is [System.Runtime.InteropServices.COMException])
+            if (-not $isTransient4g) { throw }
+            $listEl4g = $findEl4g.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $listCond4g)
+        }
         Start-Sleep -Milliseconds 100
     }
     if ($matchItems4g.Count -ne 7) {
-        throw "[S4g] Expected exactly 7 matches for 'NebulaKey', got $($matchItems4g.Count)."
+        throw "[S4g] Expected exactly 7 matches for 'NebulaKey', got $($matchItems4g.Count) (filteredStatus='$statusFiltered4g')."
     }
-    $matchNames4g = @($matchItems4g | ForEach-Object { [string]$_.Current.Name })
     $expectedNames4g = @('NebulaKey Clip 012', 'NebulaKey Clip 045', 'NebulaKey Clip 088', 'NebulaKey Target', 'NebulaKey Clip 160', 'NebulaKey Clip 181', 'NebulaKey Clip 199')
     foreach ($exp in $expectedNames4g) {
         if (-not ($matchNames4g | Where-Object { $_.Contains($exp) })) {
@@ -6010,28 +6088,68 @@ print(f"SEEDED bm={total_bm} mf={total_mf}")
     }
 
     # Move selection down with real Down arrow keys and press Enter.
-    [void][UiaWin32Helper]::SetForegroundWindow($findWin4g.Hwnd)
-    $searchEl4g.SetFocus()
-    Start-Sleep -Milliseconds 80
+    $searchFocusedDown4g = $false
+    $sfdDl4g = [DateTime]::UtcNow.AddSeconds(2)
+    while ([DateTime]::UtcNow -lt $sfdDl4g) {
+        [void][UiaWin32Helper]::SetForegroundWindow($findWin4g.Hwnd)
+        try { $searchEl4g.SetFocus() } catch { }
+        Start-Sleep -Milliseconds 60
+        $hasSearchFocusDown4g = $false
+        try { $hasSearchFocusDown4g = [bool]$searchEl4g.Current.HasKeyboardFocus } catch { }
+        if ([UiaWin32Helper]::GetForegroundWindow() -eq $findWin4g.Hwnd -and $hasSearchFocusDown4g) {
+            $searchFocusedDown4g = $true
+            break
+        }
+    }
+    if (-not $searchFocusedDown4g) {
+        throw "[S4g] Could not focus 'Search bookmark names' box before Down arrows (fg=$([UiaWin32Helper]::GetForegroundWindow()), expected=$($findWin4g.Hwnd))."
+    }
     for ($step = 0; $step -lt $targetIdx4g; $step++) {
         [UiaWin32Helper]::SendKey(0x28) # VK_DOWN
-        Start-Sleep -Milliseconds 80
+        Start-Sleep -Milliseconds 100
     }
     $selectedOk4g = $false
+    $lastSelIndices4g = @()
     $selDl4g = [DateTime]::UtcNow.AddSeconds(2)
     while ([DateTime]::UtcNow -lt $selDl4g) {
-        $curItems = @($listEl4g.FindAll([System.Windows.Automation.TreeScope]::Children, $liCond4g))
-        if ($curItems.Count -eq 7) {
-            $selPat = $curItems[$targetIdx4g].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
-            if ($selPat.Current.IsSelected) {
-                $selectedOk4g = $true
-                break
+        try {
+            if (-not $listEl4g) {
+                $listEl4g = $findEl4g.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $listCond4g)
+                if (-not $listEl4g) {
+                    Start-Sleep -Milliseconds 60
+                    continue
+                }
             }
+            $curItems = @($listEl4g.FindAll([System.Windows.Automation.TreeScope]::Children, $liCond4g))
+            if ($curItems.Count -eq 7) {
+                $curSelIndices = @()
+                for ($si = 0; $si -lt $curItems.Count; $si++) {
+                    $sp = $curItems[$si].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+                    if ($sp.Current.IsSelected) { $curSelIndices += $si }
+                }
+                $lastSelIndices4g = $curSelIndices
+                if ($curSelIndices -contains $targetIdx4g) {
+                    $selectedOk4g = $true
+                    break
+                }
+            }
+        }
+        catch {
+            $ex4g = $_.Exception
+            $isTransient4g = ($ex4g -is [System.Windows.Automation.ElementNotAvailableException]) -or
+                ($ex4g -is [System.Runtime.InteropServices.COMException]) -or
+                ($ex4g.InnerException -is [System.Windows.Automation.ElementNotAvailableException]) -or
+                ($ex4g.InnerException -is [System.Runtime.InteropServices.COMException])
+            if (-not $isTransient4g) { throw }
+            $listEl4g = $findEl4g.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $listCond4g)
         }
         Start-Sleep -Milliseconds 60
     }
     if (-not $selectedOk4g) {
-        throw "[S4g] Down arrows did not select row $targetIdx4g ('NebulaKey Target')."
+        $fgEnd4g = [UiaWin32Helper]::GetForegroundWindow()
+        $searchEndFocus4g = $false
+        try { $searchEndFocus4g = [bool]$searchEl4g.Current.HasKeyboardFocus } catch { }
+        throw "[S4g] Down arrows did not select row $targetIdx4g ('NebulaKey Target'; selected=[$($lastSelIndices4g -join ',')], fg=$fgEnd4g, expected=$($findWin4g.Hwnd), searchHasFocus=$searchEndFocus4g)."
     }
 
     [UiaWin32Helper]::SendKey(0x0D) # Enter -> open clip_137.mp4 at 7000 ms
