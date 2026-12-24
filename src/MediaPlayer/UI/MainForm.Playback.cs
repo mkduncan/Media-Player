@@ -1192,7 +1192,8 @@ namespace MediaPlayer
 			 _pendingTrackPrefGeneration == _activeMediaGeneration &&
 			 (_pendingSubtitleTrackRestore || _pendingExternalSubtitleRestore)) ||
 			(_pendingTrackPrefGeneration == _activeMediaGeneration &&
-			 !string.IsNullOrWhiteSpace(_pendingPreferredSubtitleLanguage)) ||
+			 string.Equals(_pendingPreferredSubtitleLanguage, PreferredTrackLanguageHelper.OffCode, StringComparison.Ordinal)) ||
+			_preferredSubtitleAppliedGeneration == _activeMediaGeneration ||
 			(_activeTrackPreference != null &&
 			 (_activeTrackPreference.HasSubtitleTrackPreference || _activeTrackPreference.HasExternalSubtitlePreference));
 
@@ -1394,6 +1395,10 @@ namespace MediaPlayer
 				else if (backend.IsPlaying && hasPositiveSubTracks && ++_pendingSubtitleApplyAttempts >= 40)
 				{
 					_pendingPreferredSubtitleLanguage = null;
+				}
+				if (targetSubId.HasValue && _pendingPreferredSubtitleLanguage == null)
+				{
+					_preferredSubtitleAppliedGeneration = _activeMediaGeneration;
 				}
 			}
 

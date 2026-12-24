@@ -225,6 +225,53 @@ namespace MediaPlayer.Tests
 			}
 		}
 
+		[Theory]
+		[InlineData("off", -1)] // subtitles stay off
+		[InlineData("es", 3)] // the Spanish track of the video
+		[InlineData("de", 4)] // no German track, so the subtitle file is shown
+		[InlineData("", 4)] // no preference
+		public void PreferredSubtitleLanguage_DecidesWhetherASubtitleFileNextToTheVideoIsShown(string language, int expectedTrackId)
+		{
+			var dir = CreateTempDir("sidecar");
+			var dataDir = Path.Combine(dir, "data");
+			Directory.CreateDirectory(dataDir);
+			try
+			{
+				var clip = Path.Combine(dir, "movie.mkv");
+				File.WriteAllBytes(clip, new byte[64]);
+				File.WriteAllText(Path.Combine(dir, "movie.srt"), "1\n00:00:01,000 --> 00:00:02,000\nHello\n");
+
+				using var scope = AppPaths.OverrideDataDirectoryForTests(dataDir);
+				StaTestHelper.Run(() =>
+				{
+					using var backend = new FakePlaybackBackend();
+					using var form = new MainForm();
+					form.InitializeForTestsWithBackend(backend);
+					form.Show();
+					try
+					{
+						form.SetPreferredSubtitleLanguageForTests(language);
+						form.SetPlaylistForTests(new[]
+						{
+							new VideoFileInfo { FilePath = clip, Filename = "movie.mkv", Directory = dir, DurationMs = 120_000 }
+						});
+						StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+						Assert.Single(backend.AddedSubtitleFiles);
+						Assert.Equal(expectedTrackId, backend.SubtitleTrackId);
+					}
+					finally
+					{
+						if (!form.IsDisposed) form.Close();
+						Application.DoEvents();
+					}
+				});
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
 		[Fact]
 		public void LibVlcPlayback_PreferredLanguages_ApplyToNewFile_AndHandPickedTrackWins()
 		{

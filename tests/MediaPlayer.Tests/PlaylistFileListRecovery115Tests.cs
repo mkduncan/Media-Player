@@ -1361,6 +1361,52 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public async Task EntryRemovedInTheWal_StaysRemoved_WhenAnotherPageIsRestoredFromTheMainFile()
+		{
+			var dir = CreateTempDir("wal_removed");
+			try
+			{
+				var paths = BuildPermutedPaths(90, "WREM");
+				var seedPath = Path.Combine(dir, "seed.db");
+				var baseCopy = Path.Combine(dir, "base.db");
+				var walCopy = Path.Combine(dir, "wal.bin");
+				using (var seed = new PlaylistDatabase(seedPath)) { }
+				SeedNonAlphabeticalMedia(seedPath, paths, includeBookmarksPosAndTp: false);
+				CheckpointAndClose(seedPath);
+
+				var (pageSize, _, _) = InspectSchemaPages(seedPath);
+				var leaves = FindMediaLeafPagesInOrder(seedPath, paths);
+				Assert.True(leaves.Count >= 3);
+				var bytes = File.ReadAllBytes(seedPath);
+				string FirstOnPage(int page) => paths.First(p =>
+					bytes.AsSpan((page - 1) * pageSize, pageSize).IndexOf(Encoding.ASCII.GetBytes(Path.GetFileName(p))) >= 0);
+				var removed = FirstOnPage(leaves[0]);
+				var touched = FirstOnPage(leaves[1]);
+
+				using (var writer = new SqliteConnection($"Data Source={seedPath};Pooling=False"))
+				{
+					writer.Open();
+					using var change = new SqliteCommand("DELETE FROM MediaFiles WHERE FilePath = @removed; UPDATE MediaFiles SET DurationMs = DurationMs + 1 WHERE FilePath = @touched;", writer);
+					change.Parameters.AddWithValue("@removed", removed);
+					change.Parameters.AddWithValue("@touched", touched);
+					Assert.Equal(2, change.ExecuteNonQuery());
+					CopyFileShared(seedPath, baseCopy);
+					CopyFileShared(seedPath + "-wal", walCopy);
+				}
+				CorruptWalFrameForPageAndFixChecksums(walCopy, pageSize, (uint)leaves[1]);
+
+				using var target = new PlaylistDatabase(Path.Combine(dir, "recovered.db"));
+				var (_, _, _, mediaFiles) = target.RecoverAllFromQuarantinedCopy(baseCopy, walCopy);
+				Assert.Equal(paths.Where(p => p != removed), (await target.GetAllFilesAsync()).Select(f => f.FilePath));
+				Assert.Equal(paths.Count - 1, mediaFiles);
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
 		public void HistoryClearedInTheWal_DoesNotComeBackFromTheMainFile()
 		{
 			var dir = CreateTempDir("cleared_wal");
