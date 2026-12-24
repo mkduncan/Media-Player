@@ -559,6 +559,89 @@ public static class UiaWin32Helper
         return text;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WIN_RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr hWnd, out WIN_RECT lpRect);
+
+    public static IntPtr FindSaveDialogFileNameEdit(IntPtr dlgHwnd, string expectedCurrentSubstring)
+    {
+        if (dlgHwnd == IntPtr.Zero) return IntPtr.Zero;
+        IntPtr match = IntPtr.Zero;
+        EnumChildWindows(dlgHwnd, (child, _) =>
+        {
+            var cls = new StringBuilder(64);
+            GetClassName(child, cls, cls.Capacity);
+            if (string.Equals(cls.ToString(), "Edit", StringComparison.OrdinalIgnoreCase) && IsWindowVisible(child))
+            {
+                string text = GetControlTextLong(child);
+                if (!string.IsNullOrEmpty(text) &&
+                    text.IndexOf(expectedCurrentSubstring, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    match = child;
+                    return false;
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+        return match;
+    }
+
+    public static bool ClickControlCenter(IntPtr hWnd)
+    {
+        if (hWnd == IntPtr.Zero) return false;
+        WIN_RECT rc;
+        if (!GetWindowRect(hWnd, out rc)) return false;
+        int cx = (rc.Left + rc.Right) / 2;
+        int cy = (rc.Top + rc.Bottom) / 2;
+        SetCursorPos(cx, cy);
+        var inputs = new INPUT[2];
+        inputs[0].type = INPUT_MOUSE;
+        inputs[0].u.mi.dwFlags = 0x0002; // MOUSEEVENTF_LEFTDOWN
+        inputs[1].type = INPUT_MOUSE;
+        inputs[1].u.mi.dwFlags = 0x0004; // MOUSEEVENTF_LEFTUP
+        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        return sent == 2;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+    public static bool SetSaveDialogFileName(IntPtr dlgHwnd, string fileName)
+    {
+        if (dlgHwnd == IntPtr.Zero) return false;
+        IntPtr editById = IntPtr.Zero;
+        IntPtr firstEdit = IntPtr.Zero;
+        EnumChildWindows(dlgHwnd, (child, _) =>
+        {
+            var cls = new StringBuilder(64);
+            GetClassName(child, cls, cls.Capacity);
+            if (string.Equals(cls.ToString(), "Edit", StringComparison.OrdinalIgnoreCase))
+            {
+                if (firstEdit == IntPtr.Zero && IsWindowVisible(child)) firstEdit = child;
+                if (GetDlgCtrlID(child) == 1001)
+                {
+                    editById = child;
+                    return false;
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+        IntPtr target = editById != IntPtr.Zero ? editById : firstEdit;
+        if (target == IntPtr.Zero) return false;
+        IntPtr res;
+        // WM_SETTEXT = 0x000C, SMTO_ABORTIFHUNG = 0x0002
+        IntPtr ok = SendMessageTimeout(target, 0x000C, IntPtr.Zero, fileName, 0x0002, 3000, out res);
+        return ok != IntPtr.Zero;
+    }
+
     public static string[] GetDialogChildTexts(IntPtr dlgHwnd)
     {
         var texts = new List<string>();
@@ -792,15 +875,15 @@ if (-not $PseudoLocaleOnly) {
     if (-not $Session4dOnly -and -not $Session4fOnly -and -not $Session4gOnly -and -not (Test-Path $PortraitSourcePath)) {
         throw "Portrait source image not found: $PortraitSourcePath"
     }
+}
 
-    $ffmpegCmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
-    if (-not $ffmpegCmd) {
-        throw "ffmpeg.exe was not found on PATH; cannot generate synthetic UIA test video."
-    }
-    $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
-    if (-not $pythonCmd) {
-        throw "python.exe was not found on PATH; cannot inspect SQLite playlist.db."
-    }
+$ffmpegCmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
+if (-not $ffmpegCmd) {
+    throw "ffmpeg.exe was not found on PATH; cannot generate synthetic UIA test video."
+}
+$pythonCmd = Get-Command python -ErrorAction SilentlyContinue
+if (-not $pythonCmd) {
+    throw "python.exe was not found on PATH; cannot inspect SQLite playlist.db."
 }
 
 $logLines = New-Object System.Collections.Generic.List[string]
@@ -2420,7 +2503,224 @@ function Invoke-PseudoLocaleSession {
         }
         Write-UiaLog "[S5] Scan error pseudo-localized: '$scanErrCell'"
 
-        Write-UiaLog "S5_PSEUDO_PASS=True EXIT=0 MAIN_UIA=$($s5Audit.Checked) MAIN_PSEUDO=$mainPseudoOk PIC_SOUND_UIA=$($picControls.Count) PIC_SOUND_PSEUDO=$picPseudoOk SHORTCUTS_PSEUDO=$shortcutsPseudoOk SCAN_PROGRESS_PSEUDO_OK=True COULDNT_PLAY_PSEUDO_OK=True PLAYLIST_OPEN_ERR_PSEUDO_OK=True FACE_SUMMARY_PSEUDO_OK=True FACE_LABEL_PSEUDO_OK=True SCAN_ERROR_PSEUDO_OK=True CLIPPED=0 OVERLAPPED=0"
+        # Session 5g: Verify a failed chapter export shows ONLY the pseudo-localized resource text
+        # and writes FFmpeg's raw stderr to Logs\app.log without creating an output file.
+        $s5ExpectedResx = Join-Path $WorkRoot 's5_expected.qps-ploc.resx'
+        $pseudoScript = Join-Path $repoRoot 'tools\New-PseudoLocaleResx.ps1'
+        $neutralResx = Join-Path $repoRoot 'src\MediaPlayer\Resources\Strings.resx'
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $pseudoScript -InputResx $neutralResx -OutputResx $s5ExpectedResx
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $s5ExpectedResx)) {
+            throw "[S5g] Failed to generate expected qps-ploc resx via $pseudoScript."
+        }
+        [xml]$expectedResxXml = Get-Content -LiteralPath $s5ExpectedResx -Encoding UTF8
+        $expectedChapErrNode = $expectedResxXml.root.data | Where-Object { $_.name -eq 'Status_ExportChaptersFailed' } | Select-Object -First 1
+        if (-not $expectedChapErrNode -or [string]::IsNullOrWhiteSpace([string]$expectedChapErrNode.value)) {
+            throw "[S5g] Missing Status_ExportChaptersFailed in generated pseudo-locale resx."
+        }
+        $expectedChapErr = [string]$expectedChapErrNode.value
+
+        $s5ChapErrProfile = Join-Path $WorkRoot 's5_pseudo_chaperr_profile'
+        $s5ChapErrMedia = Join-Path $WorkRoot 's5_pseudo_chaperr_media'
+        New-Item -ItemType Directory -Force -Path $s5ChapErrProfile, $s5ChapErrMedia | Out-Null
+        $chapErrClip = Join-Path $s5ChapErrMedia 'chap_err_clip.mp4'
+        [System.IO.File]::Copy($SampleVideoPath, $chapErrClip, $true)
+        $utf8NoBom5g = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText((Join-Path $s5ChapErrProfile 'settings.json'), '{"SettingsVersion":"11","PlayOnAdd":true,"LoopMode":1}', $utf8NoBom5g)
+        $s5ChapErrDb = Join-Path $s5ChapErrProfile 'playlist.db'
+        $s5ChapErrFailOut = Join-Path $s5ChapErrMedia 'chap_err_fail.unsupported'
+
+        [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s5ChapErrProfile, 'Process')
+        $p5ChapErr = Start-Process -FilePath $resolvedPseudo -ArgumentList "`"$chapErrClip`"" -PassThru
+        $SpawnedProcs.Add($p5ChapErr)
+        $hwndChapErr = Wait-UntilReady -Proc $p5ChapErr -ProfileDir $s5ChapErrProfile -TimeoutSeconds 60
+        $main5ChapErr = [System.Windows.Automation.AutomationElement]::FromHandle($hwndChapErr)
+
+        $mediaReady5g = $false
+        $mrDl5g = [DateTime]::UtcNow.AddSeconds(20)
+        while ([DateTime]::UtcNow -lt $mrDl5g) {
+            try {
+                $mc = [int](Invoke-SqliteQueryJson -DbPath $s5ChapErrDb -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM MediaFiles').fetchone()[0])")
+                if ($mc -ge 1) { $mediaReady5g = $true; break }
+            }
+            catch { }
+            Start-Sleep -Milliseconds 150
+        }
+        if (-not $mediaReady5g) { throw "[S5g] Media file was not loaded into playlist.db within 20s." }
+        Start-Sleep -Milliseconds 1200
+
+        # Add a bookmark using Ctrl+D -> Enter (works under any locale).
+        [void][UiaWin32Helper]::SetForegroundWindow($hwndChapErr)
+        Start-Sleep -Milliseconds 120
+        [UiaWin32Helper]::SendCtrlKey(0x44) # Ctrl+D
+        $addBmWin5g = $null
+        $addBmDl5g = [DateTime]::UtcNow.AddSeconds(8)
+        while ([DateTime]::UtcNow -lt $addBmDl5g) {
+            $addBmWin5g = [UiaWin32Helper]::GetVisibleWindowsForProcess($p5ChapErr.Id) |
+                Where-Object { $_.Hwnd -ne $hwndChapErr -and $_.ClassName -ne '#32770' } |
+                Select-Object -First 1
+            if ($addBmWin5g) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $addBmWin5g) { throw "[S5g] Ctrl+D did not open Add Bookmark dialog within 8s." }
+        [void][UiaWin32Helper]::SetForegroundWindow($addBmWin5g.Hwnd)
+        Start-Sleep -Milliseconds 120
+        [UiaWin32Helper]::SendKey(0x0D) # Enter -> save bookmark
+
+        $bmSeeded5g = 0
+        $bmDl5g = [DateTime]::UtcNow.AddSeconds(8)
+        while ([DateTime]::UtcNow -lt $bmDl5g) {
+            try {
+                $bmSeeded5g = [int](Invoke-SqliteQueryJson -DbPath $s5ChapErrDb -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM Bookmarks').fetchone()[0])")
+                if ($bmSeeded5g -ge 1) { break }
+            }
+            catch { }
+            Start-Sleep -Milliseconds 120
+        }
+        if ($bmSeeded5g -lt 1) { throw "[S5g] Bookmark was not persisted to playlist.db after Ctrl+D + Enter." }
+
+        # Open Manage Bookmarks (Ctrl+Shift+B) and trigger Export Chapters via AutomationId.
+        [void][UiaWin32Helper]::SetForegroundWindow($hwndChapErr)
+        Start-Sleep -Milliseconds 120
+        [UiaWin32Helper]::SendCtrlShiftKey(0x42) # Ctrl+Shift+B
+        $mgrWin5g = $null
+        $mgrDl5g = [DateTime]::UtcNow.AddSeconds(8)
+        while ([DateTime]::UtcNow -lt $mgrDl5g) {
+            $mgrWin5g = [UiaWin32Helper]::GetVisibleWindowsForProcess($p5ChapErr.Id) |
+                Where-Object { $_.Hwnd -ne $hwndChapErr -and $_.ClassName -ne '#32770' } |
+                Select-Object -First 1
+            if ($mgrWin5g) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $mgrWin5g) { throw "[S5g] Ctrl+Shift+B did not open Manage Bookmarks dialog within 8s." }
+        $mgrEl5g = [System.Windows.Automation.AutomationElement]::FromHandle($mgrWin5g.Hwnd)
+        $expBtnCond5g = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::AutomationIdProperty,
+            'ExportChaptersButton')
+        $expBtn5g = $null
+        $expBtnDl5g = [DateTime]::UtcNow.AddSeconds(6)
+        while ([DateTime]::UtcNow -lt $expBtnDl5g) {
+            $cand = $mgrEl5g.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $expBtnCond5g)
+            if ($cand -and $cand.Current.IsEnabled) { $expBtn5g = $cand; break }
+            Start-Sleep -Milliseconds 120
+        }
+        if (-not $expBtn5g) { throw "[S5g] Enabled ExportChaptersButton was not found in Manage Bookmarks within 6s." }
+
+        [void][UiaWin32Helper]::SetForegroundWindow($mgrWin5g.Hwnd)
+        $expBtn5g.SetFocus()
+        Start-Sleep -Milliseconds 120
+        [UiaWin32Helper]::SendKey(0x0D) # Enter -> open SaveFileDialog
+
+        $saveDlg5g = $null
+        $saveDl5g = [DateTime]::UtcNow.AddSeconds(10)
+        while ([DateTime]::UtcNow -lt $saveDl5g) {
+            $saveDlg5g = [UiaWin32Helper]::GetVisibleWindowsForProcess($p5ChapErr.Id) |
+                Where-Object { $_.ClassName -eq '#32770' } |
+                Select-Object -First 1
+            if ($saveDlg5g) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $saveDlg5g) { throw "[S5g] Export SaveFileDialog did not open within 10s." }
+        # Locate the actual 'File name:' Edit by its pre-populated default text rather than dlg ID 1001,
+        # which can match the Address Bar on Vista+/Windows Server 2025 IFileSaveDialog, and type real
+        # keystrokes so the shell dialog commits the new path.
+        $editHwnd5g = [IntPtr]::Zero
+        $editDl5g = [DateTime]::UtcNow.AddSeconds(8)
+        while ([DateTime]::UtcNow -lt $editDl5g) {
+            $editHwnd5g = [UiaWin32Helper]::FindSaveDialogFileNameEdit($saveDlg5g.Hwnd, 'chap_err_clip_chapters')
+            if ($editHwnd5g -ne [IntPtr]::Zero) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($editHwnd5g -eq [IntPtr]::Zero) {
+            $childDump5g = [UiaWin32Helper]::GetDialogChildTexts($saveDlg5g.Hwnd) -join ' | '
+            throw "[S5g] Could not locate SaveFileDialog 'File name:' Edit containing 'chap_err_clip_chapters' within 8s. Dialog texts: [$childDump5g]"
+        }
+        $targetText5g = '"' + $s5ChapErrFailOut + '"'
+        $editCommitted5g = $false
+        $actualEditText5g = ''
+        for ($attempt5g = 1; $attempt5g -le 2; $attempt5g++) {
+            [void][UiaWin32Helper]::SetForegroundWindow($saveDlg5g.Hwnd)
+            Start-Sleep -Milliseconds 80
+            [void][UiaWin32Helper]::ClickControlCenter($editHwnd5g)
+            Start-Sleep -Milliseconds 80
+            [UiaWin32Helper]::SendCtrlKey(0x41) # Ctrl+A
+            Start-Sleep -Milliseconds 50
+            [UiaWin32Helper]::SendKey(0x08)     # BackSpace
+            Start-Sleep -Milliseconds 50
+            [UiaWin32Helper]::SendText($targetText5g)
+            $verifyDl5g = [DateTime]::UtcNow.AddSeconds(2)
+            while ([DateTime]::UtcNow -lt $verifyDl5g) {
+                $actualEditText5g = [UiaWin32Helper]::GetControlTextLong($editHwnd5g)
+                if ($actualEditText5g.IndexOf('chap_err_fail.unsupported', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    $editCommitted5g = $true
+                    break
+                }
+                Start-Sleep -Milliseconds 80
+            }
+            if ($editCommitted5g) { break }
+        }
+        if (-not $editCommitted5g) {
+            throw "[S5g] SaveFileDialog 'File name:' Edit did not contain 'chap_err_fail.unsupported' after typing '$targetText5g'. Actual text: '$actualEditText5g'."
+        }
+        Start-Sleep -Milliseconds 100
+        [void][UiaWin32Helper]::SetForegroundWindow($saveDlg5g.Hwnd)
+        [UiaWin32Helper]::SendKey(0x0D) # Enter -> Save
+        $saveCloseDl5g = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $saveCloseDl5g) {
+            if (-not [UiaWin32Helper]::IsWindowVisible($saveDlg5g.Hwnd)) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ([UiaWin32Helper]::IsWindowVisible($saveDlg5g.Hwnd)) {
+            [void][UiaWin32Helper]::PostMessage($saveDlg5g.Hwnd, [UiaWin32Helper]::WM_COMMAND, [IntPtr][UiaWin32Helper]::IDOK, [UiaWin32Helper]::GetDlgItem($saveDlg5g.Hwnd, [UiaWin32Helper]::IDOK))
+        }
+
+        $chapErrStatus = ''
+        $seenChapErrStatuses = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        $ceDl5g = [DateTime]::UtcNow.AddSeconds(20)
+        while ([DateTime]::UtcNow -lt $ceDl5g) {
+            if ($p5ChapErr.HasExited) { break }
+            foreach ($st in (Get-StatusBarTexts -MainEl $main5ChapErr)) {
+                [void]$seenChapErrStatuses.Add($st)
+                if (-not (Test-IsPseudoLocalized $st)) {
+                    throw "[S5g] Observed NON-pseudo-localized status during failed chapter export: '$st'."
+                }
+                if ($st -ceq $expectedChapErr) {
+                    $chapErrStatus = $st
+                    break
+                }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($chapErrStatus)) { break }
+            Start-Sleep -Milliseconds 100
+        }
+
+        [void][UiaWin32Helper]::SetForegroundWindow($mgrWin5g.Hwnd)
+        [UiaWin32Helper]::SendKey(0x1B) # Esc -> close Manage Bookmarks
+        Start-Sleep -Milliseconds 200
+        Close-Cleanly -Proc $p5ChapErr -Hwnd $hwndChapErr
+
+        if ([string]::IsNullOrWhiteSpace($chapErrStatus)) {
+            throw "[S5g] Did not observe expected pseudo-localized Status_ExportChaptersFailed ('$expectedChapErr'). Seen: [$($seenChapErrStatuses -join ' || ')]"
+        }
+        foreach ($rawTok in @('Could not export', 'ffmpeg', 'Unable to', 'Invalid', 'output format', 'chap_err_fail')) {
+            if ($chapErrStatus.IndexOf($rawTok, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "[S5g] Failed chapter export status contained raw text '$rawTok': '$chapErrStatus'."
+            }
+        }
+        if (Test-Path -LiteralPath $s5ChapErrFailOut) {
+            throw "[S5g] Failed chapter export unexpectedly created output file '$s5ChapErrFailOut'."
+        }
+        $chapErrLog = Join-Path $s5ChapErrProfile 'Logs\app.log'
+        if (-not (Test-Path -LiteralPath $chapErrLog)) {
+            throw "[S5g] Missing app.log at '$chapErrLog'."
+        }
+        $logText5g = [System.IO.File]::ReadAllText($chapErrLog)
+        if ($logText5g.IndexOf('Chapter export failed', [System.StringComparison]::Ordinal) -lt 0 -or
+            $logText5g.IndexOf('ffmpeg exit', [System.StringComparison]::Ordinal) -lt 0 -or
+            $logText5g.IndexOf('(no stderr)', [System.StringComparison]::Ordinal) -ge 0) {
+            throw "[S5g] app.log did not record FFmpeg exit code and non-empty stderr for failed chapter export."
+        }
+        Write-UiaLog "[S5] Chapter-export failure pseudo-localized: '$chapErrStatus' (FFmpeg stderr verified in app.log)"
+
+        Write-UiaLog "S5_PSEUDO_PASS=True EXIT=0 MAIN_UIA=$($s5Audit.Checked) MAIN_PSEUDO=$mainPseudoOk PIC_SOUND_UIA=$($picControls.Count) PIC_SOUND_PSEUDO=$picPseudoOk SHORTCUTS_PSEUDO=$shortcutsPseudoOk SCAN_PROGRESS_PSEUDO_OK=True COULDNT_PLAY_PSEUDO_OK=True PLAYLIST_OPEN_ERR_PSEUDO_OK=True FACE_SUMMARY_PSEUDO_OK=True FACE_LABEL_PSEUDO_OK=True SCAN_ERROR_PSEUDO_OK=True CHAPTER_EXPORT_ERR_PSEUDO_OK=True CLIPPED=0 OVERLAPPED=0"
     }
     finally {
         [Environment]::SetEnvironmentVariable('MEDIAPLAYER_UI_CULTURE', $prevCultureEnv, 'Process')
@@ -2446,6 +2746,11 @@ try {
     if ($PseudoLocaleOnly) {
         if ([string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
             throw "-PseudoLocaleExePath is required when -PseudoLocaleOnly is specified."
+        }
+        Write-UiaLog "Generating 4s H.264 synthetic sample video from $PortraitSourcePath..."
+        & $ffmpegCmd.Source -y -hide_banner -loglevel error -loop 1 -i $PortraitSourcePath -vf $CropFilter -t 4 -r 10 -c:v libx264 -pix_fmt yuv420p $sampleVideo
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $sampleVideo)) {
+            throw "ffmpeg failed to generate sample video at $sampleVideo."
         }
         $interactiveTypes = @(
             [System.Windows.Automation.ControlType]::Button,

@@ -19,10 +19,21 @@ param(
 
     [string]$SelfWorkflowPath = '.github/workflows/release.yml',
 
-    [switch]$AllowPullRequestEvents
+    [switch]$AllowPullRequestEvents,
+
+    [string]$RunsJsonPath = '',
+
+    [string]$CommitTreesJsonPath = '',
+
+    [string]$JobsJsonMapPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
+
+$scriptDir = if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+$sameTreeScript = Join-Path $scriptDir 'Find-SameTreeRun.ps1'
+$utf8Strict = New-Object System.Text.UTF8Encoding($false, $true)
+$offlineMode = -not [string]::IsNullOrWhiteSpace($RunsJsonPath)
 
 $sha = $CommitSha.Trim()
 if ($sha -notmatch '^[0-9a-fA-F]{7,40}$') {
@@ -30,6 +41,9 @@ if ($sha -notmatch '^[0-9a-fA-F]{7,40}$') {
 }
 
 if ($sha.Length -lt 40) {
+    if ($offlineMode) {
+        throw "Full 40-character CommitSha is required when using -RunsJsonPath."
+    }
     $commitJson = gh api "repos/$Repository/commits/$sha"
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to resolve commit SHA '$sha' in $Repository (gh api exited with $LASTEXITCODE)."
@@ -41,6 +55,31 @@ if ($sha.Length -lt 40) {
     }
 }
 Write-Host "Checking push workflow gate for $Repository @ $sha"
+
+$treeMap = @{}
+$jobsMap = @{}
+$allOfflineRuns = @()
+if ($offlineMode) {
+    $parsedAll = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $RunsJsonPath).Path, $utf8Strict) | ConvertFrom-Json
+    $allOfflineRuns = if ($parsedAll.PSObject.Properties.Name -contains 'workflow_runs') { @($parsedAll.workflow_runs) } else { @($parsedAll) }
+    if (-not [string]::IsNullOrWhiteSpace($CommitTreesJsonPath)) {
+        $parsedTrees = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $CommitTreesJsonPath).Path, $utf8Strict) | ConvertFrom-Json
+        foreach ($prop in $parsedTrees.PSObject.Properties) {
+            $treeMap[[string]$prop.Name.ToLowerInvariant()] = ([string]$prop.Value).Trim().ToLowerInvariant()
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($JobsJsonMapPath)) {
+        $parsedJobs = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $JobsJsonMapPath).Path, $utf8Strict) | ConvertFrom-Json
+        foreach ($prop in $parsedJobs.PSObject.Properties) {
+            $jobsMap[[string]$prop.Name] = @($prop.Value)
+        }
+    }
+}
+
+$requiredJobsByWorkflow = @{
+    '.github/workflows/ci.yml'     = @('Build and test', 'Face accuracy floor check', 'Publish and smoke-test win-x64')
+    '.github/workflows/codeql.yml' = @('Analyze (C#)')
+}
 
 if (-not (Test-Path $WorkflowsDirectory)) {
     throw "Workflows directory not found: $WorkflowsDirectory"
@@ -103,22 +142,32 @@ Write-Host "Required push-branch workflows ($($requiredPaths.Count)): $($require
 
 # Paginate through workflow runs for $sha without relying on `--jq` quoting quirks.
 $allRuns = New-Object System.Collections.Generic.List[object]
-$page = 1
-while ($true) {
-    $eventQuery = if ($AllowPullRequestEvents) { '' } else { '&event=push' }
-    $raw = gh api "repos/$Repository/actions/runs?head_sha=$sha${eventQuery}&per_page=100&page=$page"
-    if ($LASTEXITCODE -ne 0) {
-        throw "gh api actions/runs failed for $sha (page $page, exit $LASTEXITCODE)."
+if ($offlineMode) {
+    foreach ($item in $allOfflineRuns) {
+        if (-not $item) { continue }
+        if (([string]$item.head_sha).Trim().ToLowerInvariant() -ne $sha.ToLowerInvariant()) { continue }
+        if (-not $AllowPullRequestEvents -and [string]$item.event -ne 'push') { continue }
+        $allRuns.Add($item)
     }
-    $parsed = $raw | ConvertFrom-Json
-    $batch = @($parsed.workflow_runs)
-    foreach ($item in $batch) {
-        if ($item) { $allRuns.Add($item) }
+}
+else {
+    $page = 1
+    while ($true) {
+        $eventQuery = if ($AllowPullRequestEvents) { '' } else { '&event=push' }
+        $raw = gh api "repos/$Repository/actions/runs?head_sha=$sha${eventQuery}&per_page=100&page=$page"
+        if ($LASTEXITCODE -ne 0) {
+            throw "gh api actions/runs failed for $sha (page $page, exit $LASTEXITCODE)."
+        }
+        $parsed = $raw | ConvertFrom-Json
+        $batch = @($parsed.workflow_runs)
+        foreach ($item in $batch) {
+            if ($item) { $allRuns.Add($item) }
+        }
+        if ($batch.Count -lt 100 -or $allRuns.Count -ge [int]$parsed.total_count) {
+            break
+        }
+        $page++
     }
-    if ($batch.Count -lt 100 -or $allRuns.Count -ge [int]$parsed.total_count) {
-        break
-    }
-    $page++
 }
 
 $pushRuns = if ($AllowPullRequestEvents) {
@@ -163,10 +212,78 @@ foreach ($wfPath in ($allPathsToCheck | Sort-Object)) {
         $failures.Add("$wfPath : latest $eventLabel run $($latest.id) concluded '$($latest.conclusion)' (expected 'success') - $($latest.html_url)")
         continue
     }
-    Write-Host "  OK  $wfPath -> run $($latest.id) ($($latest.event), success) $($latest.html_url)"
+
+    $resolvedRunId = [string]$latest.id
+    $resolvedRunUrl = [string]$latest.html_url
+    $resolvedLabel = "$($latest.event), success"
+    if ($requiredJobsByWorkflow.ContainsKey($wfPath)) {
+        $reqJobs = $requiredJobsByWorkflow[$wfPath]
+        $latestJobs = @()
+        if ($jobsMap.ContainsKey($resolvedRunId)) {
+            $latestJobs = @($jobsMap[$resolvedRunId])
+        }
+        elseif (-not $offlineMode) {
+            $rawJobs = gh api "repos/$Repository/actions/runs/$resolvedRunId/jobs?per_page=100"
+            if ($LASTEXITCODE -ne 0) {
+                $failures.Add("$wfPath : failed to query jobs for run $resolvedRunId.")
+                continue
+            }
+            $latestJobs = @((($rawJobs | Out-String) | ConvertFrom-Json).jobs)
+        }
+        $latestHasAll = $true
+        foreach ($rj in $reqJobs) {
+            $jobObj = $latestJobs | Where-Object { [string]$_.name -eq $rj } | Select-Object -First 1
+            if (-not $jobObj -or [string]$jobObj.status -ne 'completed' -or [string]$jobObj.conclusion -ne 'success') {
+                $latestHasAll = $false
+                break
+            }
+        }
+        if (-not $latestHasAll) {
+            $commitTreeSha = ''
+            $shaLower = $sha.ToLowerInvariant()
+            if ($treeMap.ContainsKey($shaLower)) {
+                $commitTreeSha = $treeMap[$shaLower]
+            }
+            elseif (-not $offlineMode) {
+                $rawTree = gh api "repos/$Repository/git/commits/$sha" --jq '.tree.sha'
+                if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($rawTree)) {
+                    $commitTreeSha = ($rawTree | Out-String).Trim().ToLowerInvariant()
+                    $treeMap[$shaLower] = $commitTreeSha
+                }
+            }
+            if ([string]::IsNullOrWhiteSpace($commitTreeSha)) {
+                $failures.Add("$wfPath : run $resolvedRunId skipped required job(s) and commit tree SHA for $sha could not be resolved.")
+                continue
+            }
+            $findArgs = @{
+                WorkflowPath = $wfPath
+                TreeSha      = $commitTreeSha
+                RequiredJobs = $reqJobs
+                ExcludeRunId = $resolvedRunId
+            }
+            if ($offlineMode) {
+                $findArgs['RunsJsonPath'] = $RunsJsonPath
+                if (-not [string]::IsNullOrWhiteSpace($CommitTreesJsonPath)) { $findArgs['CommitTreesJsonPath'] = $CommitTreesJsonPath }
+                if (-not [string]::IsNullOrWhiteSpace($JobsJsonMapPath)) { $findArgs['JobsJsonMapPath'] = $JobsJsonMapPath }
+            }
+            else {
+                $findArgs['Repository'] = $Repository
+            }
+            $findOut = & $sameTreeScript @findArgs
+            if ($LASTEXITCODE -ne 0 -or -not ($findOut | Where-Object { $_ -eq 'SAME_TREE_RUN_FOUND=True' })) {
+                $failures.Add("$wfPath : run $resolvedRunId skipped required job(s) and no completed successful full run exists on tree $commitTreeSha.")
+                continue
+            }
+            $resolvedRunId = ([string]($findOut | Where-Object { $_ -like 'SAME_TREE_RUN_ID=*' } | Select-Object -Last 1)).Substring('SAME_TREE_RUN_ID='.Length).Trim()
+            $resolvedRunUrl = ([string]($findOut | Where-Object { $_ -like 'SAME_TREE_RUN_URL=*' } | Select-Object -Last 1)).Substring('SAME_TREE_RUN_URL='.Length).Trim()
+            $resolvedLabel = "same-tree full run, tree=$commitTreeSha"
+        }
+    }
+
+    Write-Host "  OK  $wfPath -> run $resolvedRunId ($resolvedLabel) $resolvedRunUrl"
     if ($wfPath -ieq '.github/workflows/ci.yml') {
-        $ciRunUrl = [string]$latest.html_url
-        $ciRunId = [string]$latest.id
+        $ciRunUrl = $resolvedRunUrl
+        $ciRunId = $resolvedRunId
     }
 }
 
