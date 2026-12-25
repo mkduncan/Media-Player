@@ -600,16 +600,22 @@ namespace MediaPlayer
 		/// Replaces <c>MediaFiles</c> with <paramref name="orderedFiles"/> in exact sequence inside one
 		/// transaction (preserving <c>rowid</c> order across restarts) without touching bookmarks,
 		/// playback positions, or face subject records.
+		/// With <paramref name="loadedPaths"/>, only rows of these files and of <paramref name="orderedFiles"/>
+		/// are replaced. Other rows, such as those of files on an unplugged drive, stay behind the entry that
+		/// they followed.
 		/// </summary>
-		public Task<int> ReplaceAllMediaFilesAsync(IReadOnlyList<VideoFileInfo> orderedFiles) =>
+		public Task<int> ReplaceAllMediaFilesAsync(IReadOnlyList<VideoFileInfo> orderedFiles, IEnumerable<string>? loadedPaths = null) =>
 			RunLockedAsync("ReplaceAllMediaFiles", 0, conn =>
 			{
 				int inserted = 0;
 				using var txn = conn.BeginTransaction();
-				using (var clearCmd = new SqliteCommand("DELETE FROM MediaFiles;", conn, txn))
-				{
-					clearCmd.ExecuteNonQuery();
-				}
+				var keptAfter = loadedPaths == null
+					? new Dictionary<string, List<string>>()
+					: FindRowsToKeep(conn, txn, orderedFiles, loadedPaths);
+				var kept = new HashSet<string>(keptAfter.Values.SelectMany(paths => paths), StringComparer.Ordinal);
+				DeleteRowsExcept(conn, txn, kept);
+				// Rows are read back in rowid order, and an inserted row gets the highest rowid.
+				MoveRowsToEnd(conn, txn, keptAfter, string.Empty);
 				if (orderedFiles != null && orderedFiles.Count > 0)
 				{
 					const string sql = @"
@@ -640,11 +646,67 @@ namespace MediaPlayer
 							: string.Empty;
 						cmd.ExecuteNonQuery();
 						inserted++;
+						MoveRowsToEnd(conn, txn, keptAfter, info.FilePath);
 					}
 				}
 				txn.Commit();
 				return inserted;
 			}, CorruptionHandling.RecoverAndRetry);
+
+		/// <summary>
+		/// Finds the rows that belong neither to <paramref name="orderedFiles"/> nor to <paramref name="loadedPaths"/>,
+		/// in their order, under the file of <paramref name="orderedFiles"/> that they follow, or under an empty name.
+		/// </summary>
+		private static Dictionary<string, List<string>> FindRowsToKeep(
+			SqliteConnection conn, SqliteTransaction txn, IReadOnlyList<VideoFileInfo>? orderedFiles, IEnumerable<string> loadedPaths)
+		{
+			var ordered = new HashSet<string>(orderedFiles?.Select(f => f.FilePath) ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+			var loaded = new HashSet<string>(loadedPaths, StringComparer.OrdinalIgnoreCase);
+			var keptAfter = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+			string anchor = string.Empty;
+			using var cmd = new SqliteCommand("SELECT FilePath FROM MediaFiles ORDER BY rowid;", conn, txn);
+			using var reader = cmd.ExecuteReader();
+			while (reader.Read())
+			{
+				var path = reader.GetString(0);
+				if (ordered.Contains(path))
+				{
+					anchor = path;
+				}
+				else if (!loaded.Contains(path))
+				{
+					if (!keptAfter.TryGetValue(anchor, out var paths)) keptAfter[anchor] = paths = new List<string>();
+					paths.Add(path);
+				}
+			}
+			return keptAfter;
+		}
+
+		private static void DeleteRowsExcept(SqliteConnection conn, SqliteTransaction txn, HashSet<string> kept)
+		{
+			if (kept.Count == 0)
+			{
+				using var clearCmd = new SqliteCommand("DELETE FROM MediaFiles;", conn, txn);
+				clearCmd.ExecuteNonQuery();
+				return;
+			}
+			using var cmd = new SqliteCommand("DELETE FROM MediaFiles WHERE FilePath NOT IN (SELECT value FROM json_each(@Kept));", conn, txn);
+			cmd.Parameters.AddWithValue("@Kept", JsonSerializer.Serialize(kept));
+			cmd.ExecuteNonQuery();
+		}
+
+		private static void MoveRowsToEnd(SqliteConnection conn, SqliteTransaction txn, Dictionary<string, List<string>> keptAfter, string anchor)
+		{
+			if (!keptAfter.TryGetValue(anchor, out var paths)) return;
+			using var cmd = new SqliteCommand(
+				"UPDATE MediaFiles SET rowid = (SELECT MAX(rowid) FROM MediaFiles) + 1 WHERE FilePath = @FilePath;", conn, txn);
+			var filePathParam = cmd.Parameters.Add("@FilePath", SqliteType.Text);
+			foreach (var path in paths)
+			{
+				filePathParam.Value = path;
+				cmd.ExecuteNonQuery();
+			}
+		}
 
 		private void PruneOrphanedFaceSubjectsCore(SqliteTransaction txn, HashSet<string>? candidateKeys = null)
 		{
