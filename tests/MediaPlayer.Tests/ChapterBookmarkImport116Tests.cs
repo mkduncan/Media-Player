@@ -210,6 +210,32 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public async Task ImportAsync_StartedSeveralTimesAtOnce_AddsEachChapterOnce()
+		{
+			var dir = CreateTempDir("overlap");
+			try
+			{
+				var dummyVideo = Path.Combine(dir, "dummy.mp4");
+				File.WriteAllBytes(dummyVideo, new byte[] { 1, 2, 3 });
+				var fallback = Enumerable.Range(0, 50)
+					.Select(i => new MediaChapterInfo(i, $"Part {i + 1}", i * 10_000L, 10_000L))
+					.ToArray();
+
+				using var db = new PlaylistDatabase(Path.Combine(dir, "playlist.db"));
+				var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
+					ChapterBookmarkImporter.ImportAsync(db, dummyVideo, fallback, null, default))));
+
+				Assert.All(results, r => Assert.True(r.Succeeded));
+				Assert.Equal(50, results.Sum(r => r.ImportedCount));
+				Assert.Equal(50, (await db.GetBookmarksAsync(dummyVideo)).Count);
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
 		public void MainForm_AndManageBookmarks_ImportTenFfprobeChaptersWithinOneMs_AndSecondImportAddsNone()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();

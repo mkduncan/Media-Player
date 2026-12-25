@@ -286,32 +286,30 @@ namespace MediaPlayer
 				return new ChapterBookmarkImportResult(false, 0, 0, 0, UiStrings.Get("Status_NoChaptersToImport"));
 			}
 
-			var existing = await database.GetBookmarksAsync(sourceFilePath).ConfigureAwait(false);
-			var acceptedInBatch = new List<VideoBookmark>(existing);
-			var toInsert = new List<(string Name, long PositionMs)>(chapters.Count);
-			int skippedCount = 0;
-
+			var entries = new List<(string Name, long PositionMs)>(chapters.Count);
 			for (int i = 0; i < chapters.Count; i++)
 			{
-				var ch = chapters[i];
-				long posMs = Math.Clamp(ch.TimeOffsetMs, 0L, VideoFileInfo.MaxSafeDurationMs);
-				string name = BookmarkHelper.SanitizeOptionalName(ch.Name);
+				string name = BookmarkHelper.SanitizeOptionalName(chapters[i].Name);
 				if (string.IsNullOrWhiteSpace(name))
 				{
 					name = UiStrings.Format("Chapter_DefaultName", i + 1);
 				}
-
-				if (IsDuplicateBookmark(acceptedInBatch, name, posMs))
-				{
-					skippedCount++;
-					continue;
-				}
-
-				toInsert.Add((name, posMs));
-				acceptedInBatch.Add(new VideoBookmark(0, sourceFilePath, name, posMs, string.Empty));
+				entries.Add((name, Math.Clamp(chapters[i].TimeOffsetMs, 0L, VideoFileInfo.MaxSafeDurationMs)));
 			}
 
-			if (toInsert.Count == 0)
+			var inserted = await database.AddNewBookmarksAsync(sourceFilePath, entries, IsDuplicateBookmark, contentFingerprint).ConfigureAwait(false);
+			if (inserted == null)
+			{
+				return new ChapterBookmarkImportResult(
+					false,
+					0,
+					0,
+					chapters.Count,
+					UiStrings.Format("Status_ImportChaptersFailed", Path.GetFileName(normSource)));
+			}
+
+			int skippedCount = chapters.Count - inserted.Count;
+			if (inserted.Count == 0)
 			{
 				return new ChapterBookmarkImportResult(
 					true,
@@ -319,17 +317,6 @@ namespace MediaPlayer
 					skippedCount,
 					chapters.Count,
 					UiStrings.Format("Status_ImportChaptersAllDuplicates", skippedCount));
-			}
-
-			var inserted = await database.AddBookmarksAsync(sourceFilePath, toInsert, contentFingerprint).ConfigureAwait(false);
-			if (inserted.Count == 0)
-			{
-				return new ChapterBookmarkImportResult(
-					false,
-					0,
-					skippedCount,
-					chapters.Count,
-					UiStrings.Format("Status_ImportChaptersFailed", Path.GetFileName(normSource)));
 			}
 
 			string message;

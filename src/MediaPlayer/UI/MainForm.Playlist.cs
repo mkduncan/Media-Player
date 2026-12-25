@@ -1246,7 +1246,9 @@ namespace MediaPlayer
 
 			var generation = Interlocked.Increment(ref _playlistViewGeneration);
 			var visibleSpecs = _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns);
-			bool isLargeIcon = _playlistView.View == View.LargeIcon;
+			bool isLargeIcon = false;
+			// Scans call this from worker threads; the view may only be read on the UI thread.
+			await UiHelpers.RunOnUiThreadAsync(this, () => isLargeIcon = _playlistView.View == View.LargeIcon, "RefreshPlaylistViewMode").ConfigureAwait(true);
 			const int backgroundBuildThreshold = 2_000;
 
 			(List<PlaylistVirtualRow> rows, List<int>? selectedIndices, int focusIndex) BuildVirtualRows()

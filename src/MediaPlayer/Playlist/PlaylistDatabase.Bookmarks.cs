@@ -171,21 +171,37 @@ namespace MediaPlayer
 			}, CorruptionHandling.Recover);
 		}
 
-		public Task<List<VideoBookmark>> AddBookmarksAsync(
+		/// <summary>
+		/// Adds the entries that <paramref name="isDuplicate"/> does not find among the file's bookmarks, including those
+		/// added by this call. Checks and inserts under one lock, so that overlapping calls add nothing twice.
+		/// Returns the added bookmarks, or <see langword="null"/> when the database could not be written.
+		/// </summary>
+		public Task<List<VideoBookmark>?> AddNewBookmarksAsync(
 			string filePath,
 			IReadOnlyList<(string Name, long PositionMs)> entries,
+			Func<IReadOnlyList<VideoBookmark>, string, long, bool> isDuplicate,
 			string? contentFingerprint = null)
 		{
-			if (string.IsNullOrWhiteSpace(filePath) || entries == null || entries.Count == 0)
+			if (string.IsNullOrWhiteSpace(filePath) || entries.Count == 0)
 			{
-				return Task.FromResult(new List<VideoBookmark>());
+				return Task.FromResult<List<VideoBookmark>?>(new List<VideoBookmark>());
 			}
 			string now = DateTime.UtcNow.ToString("O");
 			string fp = NormalizeFingerprint(contentFingerprint);
-			return RunLockedAsync("AddBookmarks", new List<VideoBookmark>(), conn =>
+			return RunLockedAsync<List<VideoBookmark>?>("AddNewBookmarks", null, conn =>
 			{
 				var inserted = new List<VideoBookmark>(entries.Count);
 				using var tx = conn.BeginTransaction();
+				var known = new List<VideoBookmark>();
+				using (var read = new SqliteCommand("SELECT Id, Name, PositionMs, CreatedUtc FROM Bookmarks WHERE FilePath = @FilePath;", conn, tx))
+				{
+					read.Parameters.AddWithValue("@FilePath", filePath);
+					using var reader = read.ExecuteReader();
+					while (reader.Read())
+					{
+						known.Add(new VideoBookmark(reader.GetInt64(0), filePath, reader.GetString(1), reader.GetInt64(2), reader.GetString(3)));
+					}
+				}
 				using var cmd = new SqliteCommand(
 					"INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (@FilePath, @Name, @PositionMs, @CreatedUtc, @Fp); SELECT last_insert_rowid();",
 					conn,
@@ -203,10 +219,13 @@ namespace MediaPlayer
 				{
 					long clampedPos = Math.Max(0L, entries[i].PositionMs);
 					string cleanName = BookmarkHelper.SanitizeName(entries[i].Name, clampedPos);
+					if (isDuplicate(known, cleanName, clampedPos)) continue;
 					pName.Value = cleanName;
 					pPos.Value = clampedPos;
 					long id = Convert.ToInt64(cmd.ExecuteScalar());
-					inserted.Add(new VideoBookmark(id, filePath, cleanName, clampedPos, now));
+					var added = new VideoBookmark(id, filePath, cleanName, clampedPos, now);
+					inserted.Add(added);
+					known.Add(added);
 				}
 
 				tx.Commit();
