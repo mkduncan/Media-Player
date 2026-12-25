@@ -236,6 +236,47 @@ namespace MediaPlayer.Tests
 			});
 		}
 
+		/// <summary>The player changes between two dark pictures for ever and never shows the bright frame.</summary>
+		[Fact]
+		public void PausedJump_ToAFrameThatThePlayerNeverShows_EndsAfterAFewSteps()
+		{
+			var clip = MakeClip("skipped.mp4", "-vf", "geq=lum='if(eq(N,372),235,if(mod(N,2),60,40))':cb=128:cr=128", "-c:v", "libx264");
+			using var scope = AppPaths.OverrideDataDirectoryForTests(Path.Combine(_dir, "data"));
+			StaTestHelper.Run(() =>
+			{
+				using var backend = new FakePlaybackBackend();
+				backend.SnapshotOverride = () =>
+				{
+					int grey = backend.NextFrameCalls % 2 == 0 ? 28 : 51; // A luma of 40 and of 60
+					var picture = new Bitmap(256, 192);
+					using var graphics = Graphics.FromImage(picture);
+					graphics.Clear(Color.FromArgb(grey, grey, grey));
+					return picture;
+				};
+				using var form = new MainForm();
+				form.InitializeForTestsWithBackend(backend);
+				form.Show();
+				try
+				{
+					form.SetPlaylistForTests(new[]
+					{
+						new VideoFileInfo { FilePath = clip, Filename = Path.GetFileName(clip), Directory = _dir, DurationMs = DurationMs, FrameRate = 30 }
+					});
+					StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0, allowResume: false));
+					StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
+					StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(12_412, null, form.ActiveMediaGenerationForTests));
+					Assert.False(form.IsPausedPictureAlignedForTests);
+					Assert.Equal(12_412, form.ReportedPlaybackTimeMsForTests);
+					Assert.InRange(backend.NextFrameCalls, 10, 100);
+				}
+				finally
+				{
+					form.Close();
+					Application.DoEvents();
+				}
+			});
+		}
+
 		[Fact]
 		public void PausedSeeks_KeepTheClockWhereTheyWent()
 		{

@@ -173,7 +173,8 @@ namespace MediaPlayer
 				}).ConfigureAwait(true)) return false;
 
 				int unchanged = 0;
-				while (shown != null)
+				// The wanted frame is not further away than this, so more steps mean that VLC passed it without showing it.
+				for (int step = 0; shown != null && step < wanted + 5; step++)
 				{
 					int index = references.FindShown(shown, wanted);
 					reached = index == wanted;
