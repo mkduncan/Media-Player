@@ -193,17 +193,9 @@ namespace MediaPlayer
 				try
 				{
 					if (colorsOff) await Task.Delay(ColorsOffDelayMs).ConfigureAwait(true);
-					bool requested = await Task.Run(() => backend.TakeSnapshot(tempPath, 0, 0)).ConfigureAwait(true);
-					if (!requested)
+					if (await TakeSnapshotAsync(backend, tempPath, 0, 0, _formCts.Token).ConfigureAwait(true) is { } failure)
 					{
-						SetStatus(UiStrings.Get("Status_StillCaptureFailed"));
-						return;
-					}
-
-					bool ready = await WaitForCompletedFileAsync(tempPath, TimeSpan.FromSeconds(3), _formCts.Token).ConfigureAwait(true);
-					if (!ready)
-					{
-						SetStatus(UiStrings.Get("Status_StillTimeout"));
+						SetStatus(UiStrings.Get(failure));
 						return;
 					}
 
@@ -213,10 +205,9 @@ namespace MediaPlayer
 						uint width, height;
 						using (var sideways = new Bitmap(tempPath)) (width, height) = ((uint)sideways.Height, (uint)sideways.Width);
 						File.Delete(tempPath);
-						if (!await Task.Run(() => backend.TakeSnapshot(tempPath, width, height)).ConfigureAwait(true)
-							|| !await WaitForCompletedFileAsync(tempPath, TimeSpan.FromSeconds(3), _formCts.Token).ConfigureAwait(true))
+						if (await TakeSnapshotAsync(backend, tempPath, width, height, _formCts.Token).ConfigureAwait(true) is { } sidewaysFailure)
 						{
-							SetStatus(UiStrings.Get("Status_StillCaptureFailed"));
+							SetStatus(UiStrings.Get(sidewaysFailure));
 							return;
 						}
 					}
@@ -251,6 +242,23 @@ namespace MediaPlayer
 				}
 			});
 			return savedPath;
+		}
+
+		/// <summary>
+		/// Returns the name of the message to show when it fails. VLC writes the file before it returns, and reports
+		/// success also when it got no picture in half a second, as it can happen just after it was started. So it is
+		/// asked again, for three seconds.
+		/// </summary>
+		private static async Task<string?> TakeSnapshotAsync(IPlaybackBackend backend, string path, uint width, uint height, CancellationToken ct)
+		{
+			var deadline = Environment.TickCount64 + 3_000;
+			do
+			{
+				if (!await Task.Run(() => backend.TakeSnapshot(path, width, height)).ConfigureAwait(true)) return "Status_StillCaptureFailed";
+				if (await WaitForCompletedFileAsync(path, TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(true)) return null;
+			}
+			while (Environment.TickCount64 < deadline && !ct.IsCancellationRequested);
+			return "Status_StillTimeout";
 		}
 
 		private static async Task<bool> WaitForCompletedFileAsync(string path, TimeSpan timeout, CancellationToken ct)

@@ -812,6 +812,14 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-25 | `4a4f527` | CI (PR #142, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51817097025 | 1/1 | `896/896` |
 | 2026-12-25 | `fd20b08` | CI (PR #142, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51819862593 | 1/1 | `899/899` |
 | 2026-12-25 | `e09615e` | CI (PR #142, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51821182242 | 1/1 | `900/900` |
+| 2026-12-25 | `eb93337` | CI + CodeQL (PR #142 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51822426983, https://github.com/mkduncan/Media-Player/actions/runs/51822426892 | 4/4, 1/1 | `900/900`; session 4r passed in the packaged program, with the ejected drive |
+| 2026-12-25 | `eb93337` | Mutation, 11 jobs | https://github.com/mkduncan/Media-Player/actions/runs/51822427520 | 11/11 | 89.05% killed (3286/3690); 89.39% for 1.15.0 |
+| 2026-12-25 | `1ed2309` | CI + CodeQL (`main`, #142 merged) | https://github.com/mkduncan/Media-Player/actions/runs/51826623825, https://github.com/mkduncan/Media-Player/actions/runs/51826623862 | pass | Same tree as `eb93337`, so its full run counts |
+| 2026-12-25 | `1ed2309` | Release dry run, 1.16.0 | https://github.com/mkduncan/Media-Player/actions/runs/51828864131 | pass | Nothing published |
+| 2026-12-25 | `v1.16.0` | Release | https://github.com/mkduncan/Media-Player/actions/runs/51831674277 | fails | 899 of 900: a jump left VLC's grey picture (`ExactFrame116Tests`). Nothing published; the tag stays, replaced by `v1.16.1` |
+| 2026-12-25 | `45af7ed` | Repeated jumps (proof branch, never merged) | https://github.com/mkduncan/Media-Player/actions/runs/51833238672 | pass | On a busy computer 4 of 780 jumps ended grey without the repair, 0 of 810 with it, where VLC showed no grey at all |
+| 2026-12-25 | `6889355` | CI (PR #143, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51833329738 | 902/902 | Quick checks |
+| 2026-12-25 | `6889355` | CI (PR #143) | https://github.com/mkduncan/Media-Player/actions/runs/51835359632 | fails | 901 of 902: `Deinterlace_CycleWithDKeyDuringPlayback` got 2 of 3 stills; VLC had dropped a request, repaired |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -962,6 +970,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `feat/chapter-export-progress-cancel` | see `34b3f00` | none | Written anew on the existing FFmpeg runner in `fix/fast-removal-screen-reader`; deleted unmerged |
 | `proof/116-without-fixes` | `25d14fb` | #140 | Closed unmerged: each run has one fix reverted and fails as intended |
 | `proof/115-screen-reader`, `exp/close-stress` | `3932e67`, `b72a054` | none | Deleted unmerged: temporary workflows for the runs named in the ledger |
+| `feat/exact-frame-jump` | `bb0ef58` | #141 | Exact frame after a jump while paused, rotation; merged with #142; remote branch deleted |
+| `feat/watched-folders` | `eb93337` | #142 | Watched folders, release 1.16.0 prepared; merged to `main` (`1ed2309`); remote branch deleted |
 | `feat/daily-db-backup` | `67e15a1` | none | Deleted unmerged: copies would keep cleared history and bring removed entries back; 1.15.0 already recovers a damaged database |
 | `feat/watched-folders-live-sync` | `93b9561` | none | Deleted unmerged: entries of an unplugged drive were removed |
 | `feat/exact-frame-goto` | `cdcdfbc` | none | Deleted unmerged: would have to be written again on the frame clock of #133 |
