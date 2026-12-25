@@ -28,7 +28,7 @@ namespace MediaPlayer
 
 		private static IReadOnlyList<PlaylistColumnSpec> BuildSpecs() => new List<PlaylistColumnSpec>
 		{
-			new("displayName", UiStrings.Get("Col_displayName"), 220, f => PlaylistFilterParser.GetDisplayName(f)),
+			new("displayName", UiStrings.Get("Col_displayName"), 220, PlaylistColumns.FormatDisplayName),
 			new("title", UiStrings.Get("Col_title"), 160, f => f.Title),
 			new("artist", UiStrings.Get("Col_artist"), 120, f => f.Artist),
 			new("album", UiStrings.Get("Col_album"), 120, f => f.Album),

@@ -986,9 +986,11 @@ namespace MediaPlayer
 				if (_shuffleMode == ShuffleMode.All && _shuffledIndices.Count != count)
 					BuildShuffledPlaylistLocked();
 
-				if (!string.IsNullOrWhiteSpace(_activePlaylistSearchTerm))
+				bool skipMissing = _playlist.Any(IsKnownMissing);
+				if (skipMissing || !string.IsNullOrWhiteSpace(_activePlaylistSearchTerm))
 				{
 					var visible = GetVisiblePlaylistIndicesLocked();
+					if (skipMissing) visible.RemoveAll(i => IsKnownMissing(_playlist[i]));
 					return PlaybackNavigation.GetNextVisibleIndex(
 						visible,
 						_shuffleMode,
@@ -1021,9 +1023,11 @@ namespace MediaPlayer
 			}
 			if (file == null || (!SkipFileExistenceCheckForTests && !System.IO.File.Exists(file.FilePath)))
 			{
+				if (file != null) await MarkMissingAsync(file, true).ConfigureAwait(true);
 				SetStatus(UiStrings.Get("Status_FileMissing"));
 				return false;
 			}
+			await MarkMissingAsync(file, false).ConfigureAwait(true);
 
 			await StopAndDisposeCurrentMediaAsync().ConfigureAwait(true);
 			try

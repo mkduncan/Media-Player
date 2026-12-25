@@ -286,6 +286,14 @@ namespace MediaPlayer.Tests
 						AssertNoClippingOrOverlap(sfDlg, "SubtitleFoldersForm");
 					}
 
+					using (var watchedDlg = new WatchedFoldersForm(Array.Empty<string>(), watchAddedFolders: false, theme))
+					{
+						watchedDlg.Show();
+						Application.DoEvents();
+						Assert.True(IsPseudoLocalized(watchedDlg.Text));
+						AssertNoClippingOrOverlap(watchedDlg, "WatchedFoldersForm");
+					}
+
 					using (var viewerDlg = new DatabaseViewerForm(theme))
 					{
 						viewerDlg.Show();
@@ -361,6 +369,12 @@ namespace MediaPlayer.Tests
 							sfDlg150.Show();
 							Application.DoEvents();
 							AssertNoClippingOrOverlap(sfDlg150, "SubtitleFoldersForm@150");
+						}
+						using (var watchedDlg150 = new WatchedFoldersForm(Array.Empty<string>(), watchAddedFolders: false, theme))
+						{
+							watchedDlg150.Show();
+							Application.DoEvents();
+							AssertNoClippingOrOverlap(watchedDlg150, "WatchedFoldersForm@150");
 						}
 						using (var viewerDlg150 = new DatabaseViewerForm(theme))
 						{

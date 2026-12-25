@@ -14,15 +14,15 @@ src/MediaPlayer/
   UI/                       MainForm (partial class split by concern), PlaylistListView, ManageFaceSubjectsForm, DatabaseViewerForm, theming, dialogs, vector icons
   Playback/                 IPlaybackBackend seam (LibVlcPlaybackBackend with UI-thread in-memory PrintWindow capture and black-frame detection), navigation/shuffle, PlayNextQueue, BookmarkChapterExporter, ExactFrame (FFmpeg reference frames for paused jumps), seek gating, LibVLC options
   Playlist/                 Column specs, column layout, multi-level sort stack, PlaylistUndoHistory (bounded undo/redo), path index, M3U/XSPF/JSON I/O (local-only path validation), SQLite store (`user_version = 9`, PlaybackPositions, Bookmarks, and MediaTrackPreferences with `ContentFingerprint`, DPAPI FaceSubjects / structured VideoFaceSubjects)
-  Library/                  Folder scanning, FfmpegBinaryResolver (explicit PATH lookup), ffprobe/ffmpeg runner (Display Matrix rotation, anamorphic SAR, HDR10 PQ tone-mapping, duration-scaled burst & adaptive sampling), metadata parser, per-volume SQLite cache, thumbnails, path validation
-  Infrastructure/           BackgroundWorkCoordinator (serialized cancellable work queue with atomic same-kind cancel drain) and ThrottledProgress
+  Library/                  Folder scanning, FfmpegBinaryResolver (explicit PATH lookup), ffprobe/ffmpeg runner (Display Matrix rotation, anamorphic SAR, HDR10 PQ tone-mapping, duration-scaled burst & adaptive sampling), metadata parser, per-volume SQLite cache, thumbnails, path validation, watched folders (`WatchedFolderService` reports that a folder may have changed; `WatchedFolderContents` reads it; `WatchedFolderMemory` knows what the user removed)
+  Infrastructure/           BackgroundWorkCoordinator (serialized cancellable work queue with atomic same-kind cancel drain), ThrottledProgress and DriveEjectNotice
   FaceAnalysis/             Fail-closed SHA-256 model manager (MIT YuNet + Apache-2.0 SFace defaults pinned by commit SHA), reference preprocessing (`FacePreprocessor`), 5-point ArcFace/SFace/FairFace alignment, fixed-112×112 area-averaged quality scoring (`FaceQualityScorer`), adaptive-gap shot detection and two-stage tracklets (`FaceTrackletBuilder`), quality-gated average-linkage clustering with weighted 10th-percentile anti-chaining guard, calibrated attribute aggregation & pooled-CDF central-80% age ranges (`FaceAttributeAggregator`), versioned label sets (`FaceModelLabelSet`), batched ONNX inference, partial content-hash playlist scanner, overlay window
 tests/MediaPlayer.Tests/    Unit, integration, database, migration, folder ACL, UI/a11y, real-model ONNX E2E, and smoke tests
 tools/                      Icon generator (New-AppIcon.ps1), changelog release-notes builder (Get-ReleaseNotes.ps1), and FaceEval benchmark harness (tools/FaceEval/)
 docs/                       Architecture, accessibility, face-analysis evaluation report, ADR decision log, manual testing record, and screenshots
 ```
 
-`MainForm` is organized into partial files by responsibility (`Playback`, `ExactFrame`, `Playlist`, `PlaylistColumns`, `Thumbnails`, `BackgroundWork`, `Settings`, `VlcEngine`, `MediaOptions`, `FaceAnalysis`, `Help`, `Icons`, and `Misc`). Logic that does not require WinForms lives in standalone types so it can be unit-tested directly.
+`MainForm` is organized into partial files by responsibility (`Playback`, `ExactFrame`, `Playlist`, `PlaylistColumns`, `WatchedFolders`, `Thumbnails`, `BackgroundWork`, `Settings`, `VlcEngine`, `MediaOptions`, `FaceAnalysis`, `Help`, `Icons`, and `Misc`). Logic that does not require WinForms lives in standalone types so it can be unit-tested directly.
 
 ## Startup and Shutdown
 

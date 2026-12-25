@@ -67,6 +67,7 @@ namespace MediaPlayer
 		private Font? _nowPlayingFont;
 		private Color _nowPlayingBackColor;
 		private Color _nowPlayingForeColor;
+		private Color _missingForeColor = SystemColors.GrayText;
 		private int[]? _pendingSelectionIndices;
 		private int _pendingFocusIndex = -1;
 
@@ -583,7 +584,7 @@ namespace MediaPlayer
 			{
 				Tag = row.File,
 				BackColor = BackColor,
-				ForeColor = ForeColor,
+				ForeColor = row.File is { IsMissing: true } ? _missingForeColor : ForeColor,
 				Font = Font
 			};
 
@@ -619,6 +620,9 @@ namespace MediaPlayer
 			_theme = theme;
 			BackColor = theme.ListBackground;
 			ForeColor = theme.Foreground;
+			_missingForeColor = theme.IsHighContrast
+				? theme.Foreground
+				: ThemeManager.EnsureContrast(ThemeManager.Blend(theme.Foreground, theme.ListBackground, 0.35f), theme.ListBackground, 4.5);
 			if (VirtualMode)
 			{
 				_virtualItemCache.Clear();

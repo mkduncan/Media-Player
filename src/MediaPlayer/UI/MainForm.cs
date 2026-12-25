@@ -310,6 +310,7 @@ namespace MediaPlayer
 			UpdateDpiScale();
 			BeginInvoke((Action)StoreOriginalBounds);
 
+			bool newDatabase = !File.Exists(AppPaths.PlaylistDatabasePath);
 			await InitializeDatabaseAsync();
 			await Task.Run(() => CleanUpFaceAnalysisArtifacts(AppPaths.FaceSnapshotsDirectory)).ConfigureAwait(true);
 			await RestoreSavedPlaylistAsync();
@@ -330,6 +331,7 @@ namespace MediaPlayer
 			{
 				SetStatus(UiStrings.Get("Common_Ready"));
 			}
+			StartWatchingFolders(playlistWasLost: newDatabase || !string.IsNullOrWhiteSpace(startupQuarantineNotice));
 			IsReady = true;
 			Logger.Log(Logger.Level.Info, "MainForm ready");
 			OpenPendingExternalPaths();
@@ -887,6 +889,10 @@ namespace MediaPlayer
 				AccessibleName = UiStrings.Get("Menu_Tools_ClearFaceDataAcc")
 			}, IconType.Broom);
 			toolsMenu.DropDownItems.Add(_rescanMenuItem);
+			toolsMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Tools_WatchedFolders"), null, (_, __) => BeginInvoke(ShowWatchedFoldersDialog))
+			{
+				AccessibleName = UiStrings.Get("Menu_Tools_WatchedFoldersAcc")
+			}, IconType.Folder));
 			toolsMenu.DropDownItems.Add(_scanPlaylistFacesMenuItem);
 			toolsMenu.DropDownItems.Add(_rescanPlaylistFacesMenuItem);
 			toolsMenu.DropDownItems.Add(_manageFaceSubjectsMenuItem);
@@ -1967,6 +1973,8 @@ namespace MediaPlayer
 		private void OnFormClosing(object? sender, FormClosingEventArgs e)
 		{
 			_isClosing = true;
+			_watchedFolderService.Dispose();
+			_watchedFolderMemory?.Save();
 			PersistActivePlaybackPositionSync();
 			PersistActiveTrackPreferenceSync();
 			SaveUserSettings();
@@ -1984,6 +1992,7 @@ namespace MediaPlayer
 			PersistentDiskDatabase.AnyDatabaseQuarantined -= OnDiskDatabaseQuarantined;
 			try { _scanGate.Dispose(); } catch { }
 			try { _playlistEditGate.Dispose(); } catch { }
+			_watchedFolderGate.Dispose();
 			if (_thumbnailCache != null) _thumbnailCache.FfmpegMissing -= OnFfmpegMissing;
 			if (_scanner != null) _scanner.FfmpegMissing -= OnFfmpegMissing;
 			_searchDebounceCts?.Cancel();

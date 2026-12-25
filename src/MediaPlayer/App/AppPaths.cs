@@ -57,6 +57,7 @@ namespace MediaPlayer
 		}
 
 		public static string SettingsFilePath => Path.Combine(DataDirectory, "settings.json");
+		public static string WatchedFoldersFilePath => Path.Combine(DataDirectory, "watched-folders.json");
 		public static string PlaylistDatabasePath => Path.Combine(DataDirectory, "playlist.db");
 		public static string DiskCacheDirectory => Path.Combine(DataDirectory, "DiskCache");
 		public static string ThumbnailsDirectory => Path.Combine(DataDirectory, "thumbnails");

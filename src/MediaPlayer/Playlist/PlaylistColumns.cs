@@ -99,9 +99,15 @@ namespace MediaPlayer
 		public static bool MatchesFilter(VideoFileInfo file, string? filterText, PlaylistFilterField field) =>
 			PlaylistFilterParser.MatchesFilter(file, filterText, field);
 
+		internal static string FormatDisplayName(VideoFileInfo file)
+		{
+			var name = PlaylistFilterParser.GetDisplayName(file);
+			return file.IsMissing ? UiStrings.Format("Playlist_MissingDisplayName", name) : name;
+		}
+
 		private static IReadOnlyList<PlaylistColumnSpec> BuildDefaultSpecs() => new List<PlaylistColumnSpec>
 		{
-			new("displayName", UiStrings.Get("Col_displayName"), 145, f => PlaylistFilterParser.GetDisplayName(f)),
+			new("displayName", UiStrings.Get("Col_displayName"), 145, FormatDisplayName),
 			new("duration", UiStrings.Get("Col_duration"), 72, f => f.DurationFormatted, (a, b) => a.DurationMs.CompareTo(b.DurationMs)),
 			new("resolution", UiStrings.Get("Col_resolution"), 90, f => f.Resolution, (a, b) => a.Width != b.Width ? a.Width.CompareTo(b.Width) : a.Height.CompareTo(b.Height)),
 			new("hasAudio", UiStrings.Get("Col_hasAudio"), 72, f => UiStrings.Get(f.HasAudio ? "Col_Yes" : "Col_No")),
