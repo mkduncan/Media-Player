@@ -817,6 +817,9 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-25 | `1ed2309` | CI + CodeQL (`main`, #142 merged) | https://github.com/mkduncan/Media-Player/actions/runs/51826623825, https://github.com/mkduncan/Media-Player/actions/runs/51826623862 | pass | Same tree as `eb93337`, so its full run counts |
 | 2026-12-25 | `1ed2309` | Release dry run, 1.16.0 | https://github.com/mkduncan/Media-Player/actions/runs/51828864131 | pass | Nothing published |
 | 2026-12-25 | `v1.16.0` | Release | https://github.com/mkduncan/Media-Player/actions/runs/51831674277 | fails | 899 of 900: a jump left VLC's grey picture (`ExactFrame116Tests`). Nothing published; the tag stays, replaced by `v1.16.1` |
+| 2026-12-25 | `45af7ed` | Repeated jumps (proof branch, never merged) | https://github.com/mkduncan/Media-Player/actions/runs/51833238672 | pass | On a busy computer 4 of 780 jumps ended grey without the repair, 0 of 810 with it, where VLC showed no grey at all |
+| 2026-12-25 | `6889355` | CI (PR #143, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51833329738 | 902/902 | Quick checks |
+| 2026-12-25 | `6889355` | CI (PR #143) | https://github.com/mkduncan/Media-Player/actions/runs/51835359632 | fails | 901 of 902: `Deinterlace_CycleWithDKeyDuringPlayback` got 2 of 3 stills; VLC had dropped a request, repaired |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 

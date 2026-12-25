@@ -323,6 +323,44 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public void SavedStill_WhenVlcDropsARequest_IsAskedForAgain()
+		{
+			var file = Path.Combine(_dir, "dropped.mp4");
+			File.WriteAllBytes(file, new byte[] { 1 });
+			using var scope = AppPaths.OverrideDataDirectoryForTests(Path.Combine(_dir, "data"));
+			StaTestHelper.Run(() =>
+			{
+				using var backend = new FakePlaybackBackend();
+				int dropped = 2;
+				backend.SnapshotOverride = () => dropped-- > 0 ? null : new Bitmap(320, 240);
+				using var form = new MainForm();
+				form.InitializeForTestsWithBackend(backend);
+				form.Show();
+				try
+				{
+					form.SnapshotDirectoryForTests = Path.Combine(_dir, "stills");
+					form.SetPlaylistForTests(new[]
+					{
+						new VideoFileInfo { FilePath = file, Filename = Path.GetFileName(file), Directory = _dir, DurationMs = DurationMs }
+					});
+					StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0, allowResume: false));
+					var path = StaTestHelper.WaitPumping(form.SaveStillFrameForTestsAsync());
+					Assert.True(File.Exists(path), "The still was given up after a dropped request.");
+					Assert.Equal(3, backend.TakeSnapshotCalls);
+
+					dropped = int.MaxValue;
+					Assert.Null(StaTestHelper.WaitPumping(form.SaveStillFrameForTestsAsync()));
+					Assert.Single(Directory.GetFiles(form.SnapshotDirectoryForTests!));
+				}
+				finally
+				{
+					form.Close();
+					Application.DoEvents();
+				}
+			});
+		}
+
+		[Fact]
 		public void PausedSeeks_KeepTheClockWhereTheyWent()
 		{
 			var clip = MakeClip("clock.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
