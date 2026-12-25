@@ -145,6 +145,37 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public void DriveThatGoesAwayWhileItsNewFileIsAdded_BringsTheFileLater()
+		{
+			var away = Path.Combine(_root, "away");
+			WithProgram(form =>
+			{
+				Compare(form);
+				MakeVideo(Path.Combine(_watched, "one.mp4"));
+				Assert.True(form.PlaylistEditGateForTests.Wait(0));
+				Task compare;
+				try
+				{
+					// The folder is read before the comparison waits for its turn.
+					compare = form.CompareWatchedFolderForTestsAsync(_watched);
+					var end = Environment.TickCount64 + 700;
+					while (Environment.TickCount64 < end) { Application.DoEvents(); Thread.Sleep(10); }
+					Directory.Move(_watched, away);
+				}
+				finally
+				{
+					form.PlaylistEditGateForTests.Release();
+				}
+				StaTestHelper.WaitPumping(compare);
+				Assert.Empty(Names(form));
+
+				Directory.Move(away, _watched);
+				Compare(form);
+				Assert.Equal(new[] { "one.mp4" }, Names(form));
+			});
+		}
+
+		[Fact]
 		public void LostEvents_LeadToAnotherLookAtTheWholeFolder()
 		{
 			using var changed = new BlockingFolders();

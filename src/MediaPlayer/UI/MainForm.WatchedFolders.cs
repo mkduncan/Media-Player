@@ -16,6 +16,7 @@ namespace MediaPlayer
 
 		private readonly WatchedFolderService _watchedFolderService = new();
 		private readonly SemaphoreSlim _watchedFolderGate = new(1, 1);
+		/// <summary>Files that are not in the playlist and are not to be added: the user removed them, or they were not accepted.</summary>
 		private readonly HashSet<string> _settledWatchedFiles = new(StringComparer.OrdinalIgnoreCase);
 		private WatchedFolderMemory? _watchedFolderMemory;
 		private List<string> _watchedFolders = new();
@@ -29,6 +30,7 @@ namespace MediaPlayer
 		internal void SetWatchedFoldersForTests(params string[] folders) => SetWatchedFolders(folders);
 		internal void StartWatchingFoldersForTests() => StartWatchingFolders();
 		internal Task CompareWatchedFolderForTestsAsync(string folder) => CompareWatchedFoldersAsync(new[] { folder });
+		internal SemaphoreSlim PlaylistEditGateForTests => _playlistEditGate;
 
 		/// <summary>Not before the saved playlist is back, because every file that is not in the playlist looks new.</summary>
 		private void StartWatchingFolders(bool playlistWasLost = false)
@@ -149,7 +151,7 @@ namespace MediaPlayer
 			var back = new List<string>();
 			var add = new List<PlaylistEntry>();
 			var unfinished = new List<string>();
-			int newFiles = 0;
+			var newFiles = new List<string>();
 			// Not while the user removes entries or takes that back, so that no file counts as new halfway.
 			await _playlistEditGate.WaitAsync(cancellationToken).ConfigureAwait(true);
 			try
@@ -196,15 +198,16 @@ namespace MediaPlayer
 					// The user can take the folder off the list while it is compared.
 					if (IsWatched(folder))
 					{
-						_settledWatchedFiles.UnionWith(unlisted.Except(unfinished, StringComparer.OrdinalIgnoreCase));
-						foreach (var path in wanted.Except(unfinished, StringComparer.OrdinalIgnoreCase))
-						{
-							add.Add(new PlaylistEntry { FilePath = path, DurationMs = saved.TryGetValue(path, out var file) ? file.DurationMs : 0 });
-							newFiles++;
-						}
+						_settledWatchedFiles.UnionWith(unlisted.Except(wanted, StringComparer.OrdinalIgnoreCase));
+						newFiles.AddRange(wanted.Except(unfinished, StringComparer.OrdinalIgnoreCase));
+						add.AddRange(newFiles.Select(path => new PlaylistEntry { FilePath = path, DurationMs = saved.TryGetValue(path, out var file) ? file.DurationMs : 0 }));
 						_watchedFolderMemory!.Remember(folder, there);
 						await Task.Run(_watchedFolderMemory.Save, cancellationToken).ConfigureAwait(true);
 					}
+				}
+				else
+				{
+					_settledWatchedFiles.RemoveWhere(path => PathValidator.IsSameOrUnder(path, folder));
 				}
 			}
 			finally
@@ -214,11 +217,17 @@ namespace MediaPlayer
 
 			if (gone.Count + back.Count > 0) await UpdatePlaylistRowsForPathsAsync(gone.Concat(back)).ConfigureAwait(true);
 			if (add.Count > 0) await ProcessPlaylistEntriesAsync(add, replace: false, allowAutoPlay: false).ConfigureAwait(true);
+			if (newFiles.Count > 0)
+			{
+				// A file that is not accepted is not offered again and again. One whose drive has just gone away is.
+				var offered = await Task.Run(() => newFiles.Where(File.Exists).ToList(), cancellationToken).ConfigureAwait(true);
+				if (IsWatched(folder)) _settledWatchedFiles.UnionWith(offered);
+			}
 			ReportWatchedFiles("Status_WatchedMissing", gone.Count, gone.FirstOrDefault());
 			ReportWatchedFiles("Status_WatchedBack", back.Count, back.FirstOrDefault());
-			ReportWatchedFiles("Status_WatchedAdded", newFiles, add.LastOrDefault()?.FilePath);
+			ReportWatchedFiles("Status_WatchedAdded", newFiles.Count, newFiles.LastOrDefault());
 			// Files are remembered once they are in the playlist, which the next comparison sees.
-			if (newFiles > 0) _watchedFolderService.Hint(folder);
+			if (newFiles.Count > 0) _watchedFolderService.Hint(folder);
 			if (unfinished.Count > 0) _watchedFolderService.Hint(folder, UnfinishedFileDelay);
 		}
 
