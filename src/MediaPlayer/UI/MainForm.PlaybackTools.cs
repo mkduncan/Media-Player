@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -220,17 +221,25 @@ namespace MediaPlayer
 						}
 					}
 
+					if (colorsOff)
+					{
+						var colors = _pictureAdjustments.CloneSanitized();
+						SwitchColorsOnAfterCapture();
+						colorsOff = false;
+						await Task.Run(() => StillFrameColors.Apply(tempPath, colors)).ConfigureAwait(true);
+					}
+
 					savedPath = StillFrameNamer.CommitAtomicallyWithoutOverwrite(tempPath, safeDir, stem);
 					SetStatus(UiStrings.Format("Status_StillSaved", Path.GetFileName(savedPath)));
 				}
-				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExternalException)
 				{
 					Logger.Log(Logger.Level.Warning, $"Failed to save still frame: {ex.Message}");
 					SetStatus(UiStrings.Get("Status_StillSaveFailed"));
 				}
 				finally
 				{
-					if (colorsOff) backend.ApplyPictureAdjustments(_pictureAdjustments);
+					if (colorsOff) SwitchColorsOnAfterCapture();
 					try
 					{
 						if (File.Exists(tempPath)) File.Delete(tempPath);

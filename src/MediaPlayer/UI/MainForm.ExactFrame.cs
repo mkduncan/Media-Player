@@ -23,6 +23,8 @@ namespace MediaPlayer
 		private ExactFrameReferences? _shownReferences;
 		private int _shownReferenceIndex;
 		private Task _exactFrameSearch = Task.CompletedTask;
+		private int _colorsOffHolds;
+		private IPlaybackBackend? _colorsOffBackend;
 
 		internal bool IsPausedPictureAlignedForTests => _shownReferences != null;
 		internal Task ApplyRotationForTestsAsync(VideoRotation rotation) => ApplyRotationAsync(rotation);
@@ -130,7 +132,7 @@ namespace MediaPlayer
 			}
 			finally
 			{
-				if (colorsOff) backend.ApplyPictureAdjustments(_pictureAdjustments);
+				if (colorsOff) SwitchColorsOnAfterCapture();
 				Interlocked.CompareExchange(ref _alignCts, null, cts);
 			}
 		}
@@ -221,7 +223,7 @@ namespace MediaPlayer
 			}
 			finally
 			{
-				if (colorsOff) backend.ApplyPictureAdjustments(_pictureAdjustments);
+				if (colorsOff) SwitchColorsOnAfterCapture();
 			}
 			return true;
 		}
@@ -283,18 +285,30 @@ namespace MediaPlayer
 
 		/// <summary>
 		/// VLC's snapshots are unusable while its colour filter runs on the graphics card, although the screen is right.
-		/// Returns whether the colours were on, so that the caller applies them again afterwards.
+		/// Returns whether the caller must call <see cref="SwitchColorsOnAfterCapture"/>. A search that another jump
+		/// cancelled can end after the next one has begun, so the colours come back only when nobody needs them off.
 		/// </summary>
 		private bool SwitchColorsOffForCapture(IPlaybackBackend backend)
 		{
 			if (!_pictureAdjustments.HasColorAdjustments) return false;
-			var plain = _pictureAdjustments.CloneSanitized();
-			plain.Brightness = PictureAdjustments.DefaultBrightness;
-			plain.Contrast = PictureAdjustments.DefaultContrast;
-			plain.Saturation = PictureAdjustments.DefaultSaturation;
-			plain.Gamma = PictureAdjustments.DefaultGamma;
-			backend.ApplyPictureAdjustments(plain);
+			if (_colorsOffHolds++ == 0 || !ReferenceEquals(_colorsOffBackend, backend))
+			{
+				var plain = _pictureAdjustments.CloneSanitized();
+				plain.Brightness = PictureAdjustments.DefaultBrightness;
+				plain.Contrast = PictureAdjustments.DefaultContrast;
+				plain.Saturation = PictureAdjustments.DefaultSaturation;
+				plain.Gamma = PictureAdjustments.DefaultGamma;
+				backend.ApplyPictureAdjustments(plain);
+				_colorsOffBackend = backend;
+			}
 			return true;
+		}
+
+		private void SwitchColorsOnAfterCapture()
+		{
+			if (--_colorsOffHolds > 0) return;
+			_colorsOffBackend = null;
+			_playbackBackend?.ApplyPictureAdjustments(_pictureAdjustments);
 		}
 
 		/// <summary>A small copy of the picture that VLC shows now. It passes through a temporary file, which is deleted at once.</summary>

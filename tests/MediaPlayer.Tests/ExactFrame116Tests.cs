@@ -106,6 +106,48 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public void PausedJump_WhileAnotherSearchRunsWithColours_ShowsTheFrameThatFfmpegGives()
+		{
+			var clip = MakeClip("overlap.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
+			int expected = FfmpegFrame(clip, 7_345);
+			WithPausedVideo(clip, (form, backend) =>
+			{
+				form.ApplyPictureAdjustmentsForTests(new PictureAdjustments { Brightness = 1.3f, Contrast = 0.7f });
+				foreach (int pause in new[] { 60, 250, 450 })
+				{
+					var first = form.GoToTimeMsForTestsAsync(12_345, null, form.ActiveMediaGenerationForTests);
+					Pump(pause);
+					Assert.True(StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(7_345, null, form.ActiveMediaGenerationForTests)));
+					StaTestHelper.WaitPumping(first);
+					Assert.True(form.IsPausedPictureAlignedForTests, $"The jump after {pause} ms did not find its frame.");
+					Assert.Equal(expected, SavedStillFrame(form, new Size(160, 120)));
+				}
+			});
+		}
+
+		[Theory]
+		[InlineData(0.2f, 1f, 1f, 1f, 17, 0)] // -203 + 255 * 235 / 256 = 31, and black is cut off at 0.
+		[InlineData(1f, 0.5f, 1f, 1f, 192, 65)] // 65 + 127 * 235 / 256 = 181 and 65 + 127 * 16 / 256 = 72
+		[InlineData(1f, 1f, 1f, 2f, 255, 55)] // The square roots of 235 / 255 and 16 / 255 are 244 / 255 (cut off at 235) and 63 / 255.
+		public void StillColours_FollowVlcsSoftwareFilter(float brightness, float contrast, float saturation, float gamma, int white, int black)
+		{
+			var colors = new PictureAdjustments { Brightness = brightness, Contrast = contrast, Saturation = saturation, Gamma = gamma };
+			using var picture = new Bitmap(3, 1);
+			picture.SetPixel(0, 0, Color.White);
+			picture.SetPixel(1, 0, Color.Black);
+			picture.SetPixel(2, 0, Color.FromArgb(200, 40, 40));
+			StillFrameColors.Apply(picture, colors);
+			Assert.InRange(picture.GetPixel(0, 0).R, white - 1, white + 1);
+			Assert.InRange(picture.GetPixel(1, 0).G, black - 1, black + 1);
+			Assert.True(picture.GetPixel(2, 0).R > picture.GetPixel(2, 0).G);
+
+			colors.Saturation = 0f;
+			StillFrameColors.Apply(picture, colors);
+			var grey = picture.GetPixel(2, 0);
+			Assert.True(grey.R == grey.G && grey.G == grey.B, grey.ToString());
+		}
+
+		[Fact]
 		public void PausedJump_PhoneVideoWithRotationInItsMetadata_ShowsTheFrameThatFfmpegGives()
 		{
 			var clip = MakeClip("landscape.mp4", "-c:v", "libx264", "-bf", "2", "-g", "120");

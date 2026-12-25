@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 - **Rotation turns the picture:** **Playback > Rotation** had no effect, because VLC ignores this setting in the way that it was given. It now turns the video, and still pictures of it.
 - **The clock is right after a jump while paused:** it could stay about two seconds behind the picture until playback went on. The arrow keys, the first frame step, A–B marks, new bookmarks and the saved position all used that wrong time.
-- **Still pictures are right while brightness, contrast, saturation or gamma is changed:** on a graphics card that applies these settings itself, **Save Still Frame** saved a green or garbled picture. The still now shows the video's own colours, without the changes.
+- **Still pictures are right while brightness, contrast, saturation or gamma is changed:** on a graphics card that applies these settings itself, **Save Still Frame** saved a green or garbled picture. The still now has the colours that you chose. While it is taken, the video shows its own colours for a moment.
 - **Changing the audio normalization or deinterlacing while paused keeps the picture:** the video area stayed black until playback went on.
 - **Long chapter exports are no longer cut off after two minutes:** an export now runs as long as it makes progress, and stops after one minute without any.
 - **Removing many entries no longer hangs while a screen reader is attached:** after a screen reader had read a list of 1,000 entries, removing 500 of them took more than 30 seconds. The list now creates its rows only when they are shown, and the removal takes less than 2 seconds. Removing a single entry leaves the keyboard focus on the row that takes its place.
