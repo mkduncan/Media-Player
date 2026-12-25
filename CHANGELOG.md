@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [1.16.0] - 2026-12-25
+## [1.16.1] - 2026-12-25
 
 **Jumps to the exact frame, folders that keep the playlist up to date, larger text, and a Play Next queue that survives a restart.** No new dependencies. The database format is the one of `1.14.0`.
 
@@ -38,6 +38,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Changing the audio normalization or deinterlacing often no longer ends the program:** such a change restarts VLC, and VLC ended the whole program without a message when it was started for the 67th time. Its plugins now stay loaded between the restarts.
 - **Stepping frame by frame can no longer end the program:** reading the frame rate while VLC paused could make VLC free the video that was playing, and the program closed without a message. It was rare: in the tests, once in 40 full runs. The frame rate is now read in a way that VLC allows at any time.
 - **Undo and redo no longer delete the entries of an unplugged drive:** in `1.14.0` and `1.15.0`, undoing a removal while a drive was missing deleted every playlist entry on that drive from the saved playlist, so they did not return with the drive. They now stay, in their place. **Known limit:** clearing the playlist also takes these entries away, and undoing that brings back only the entries that were shown.
+
+## [1.16.0] - 2026-12-25 (unpublished tag)
+
+Never published: a test failed in its release build. After a jump VLC had shown a plain grey picture, and the new search took it for the exact frame. `1.16.1` jumps again in that case; everything else is the same.
 
 ## [1.15.0] - 2026-12-25
 

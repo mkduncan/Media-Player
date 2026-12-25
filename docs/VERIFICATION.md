@@ -816,7 +816,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-25 | `eb93337` | Mutation, 11 jobs | https://github.com/mkduncan/Media-Player/actions/runs/51822427520 | 11/11 | 89.05% killed (3286/3690); 89.39% for 1.15.0 |
 | 2026-12-25 | `1ed2309` | CI + CodeQL (`main`, #142 merged) | https://github.com/mkduncan/Media-Player/actions/runs/51826623825, https://github.com/mkduncan/Media-Player/actions/runs/51826623862 | pass | Same tree as `eb93337`, so its full run counts |
 | 2026-12-25 | `1ed2309` | Release dry run, 1.16.0 | https://github.com/mkduncan/Media-Player/actions/runs/51828864131 | pass | Nothing published |
-| 2026-12-25 | `v1.16.0` | Release | https://github.com/mkduncan/Media-Player/actions/runs/51831674277 | RESULT | RESULTNOTE |
+| 2026-12-25 | `v1.16.0` | Release | https://github.com/mkduncan/Media-Player/actions/runs/51831674277 | fails | 899 of 900: a jump left VLC's grey picture (`ExactFrame116Tests`). Nothing published; the tag stays, replaced by `v1.16.1` |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
