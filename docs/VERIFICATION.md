@@ -820,6 +820,12 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-25 | `45af7ed` | Repeated jumps (proof branch, never merged) | https://github.com/mkduncan/Media-Player/actions/runs/51833238672 | pass | On a busy computer 4 of 780 jumps ended grey without the repair, 0 of 810 with it, where VLC showed no grey at all |
 | 2026-12-25 | `6889355` | CI (PR #143, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51833329738 | 902/902 | Quick checks |
 | 2026-12-25 | `6889355` | CI (PR #143) | https://github.com/mkduncan/Media-Player/actions/runs/51835359632 | fails | 901 of 902: `Deinterlace_CycleWithDKeyDuringPlayback` got 2 of 3 stills; VLC had dropped a request, repaired |
+| 2026-12-25 | `94b5da4` | Jumps and stills (proof branch) | https://github.com/mkduncan/Media-Player/actions/runs/51837355347 | 8/8 | VLC dropped 114 of 3,546 requests for a still; asking again saved every one. None of 740 jumps was grey, so only a unit test proves the second jump |
+| 2026-12-25 | `0683889` | CI + CodeQL (PR #143 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51837650913, https://github.com/mkduncan/Media-Player/actions/runs/51837650899 | 4/4, 1/1 | `903/903`; lines 84.17%, branches 72.00% |
+| 2026-12-25 | `0683889` | Mutation, 11 jobs | https://github.com/mkduncan/Media-Player/actions/runs/51837644931 | 11/11 | 87.56% killed (3231/3690), 277 timeouts; 95.07% with them. 1.15.0: 89.39% and 94.7% |
+| 2026-12-25 | `5c53ca9` | CI + CodeQL (`main`, #143 merged) | https://github.com/mkduncan/Media-Player/actions/runs/51847283997, https://github.com/mkduncan/Media-Player/actions/runs/51847283920 | pass | Same tree as `0683889`, so its full run counts |
+| 2026-12-25 | `5c53ca9` | Release dry run, 1.16.1 | https://github.com/mkduncan/Media-Player/actions/runs/51848888117 | pass | `903/903`; nothing published |
+| 2026-12-25 | `v1.16.1` | Release | https://github.com/mkduncan/Media-Player/actions/runs/51851716823 | pass | Published 21:56:04 UTC; the zip matches `SHA256SUMS.txt` |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -972,6 +978,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `proof/115-screen-reader`, `exp/close-stress` | `3932e67`, `b72a054` | none | Deleted unmerged: temporary workflows for the runs named in the ledger |
 | `feat/exact-frame-jump` | `bb0ef58` | #141 | Exact frame after a jump while paused, rotation; merged with #142; remote branch deleted |
 | `feat/watched-folders` | `eb93337` | #142 | Watched folders, release 1.16.0 prepared; merged to `main` (`1ed2309`); remote branch deleted |
+| `fix/grey-picture-after-jump` | `0683889` | #143 | Grey picture after a jump, dropped stills, release 1.16.1 prepared; merged to `main` (`5c53ca9`); remote branch deleted |
+| `proof/grey-picture` | `94b5da4` | none | Repeated jumps and stills for the two repairs; deleted unmerged |
 | `feat/daily-db-backup` | `67e15a1` | none | Deleted unmerged: copies would keep cleared history and bring removed entries back; 1.15.0 already recovers a damaged database |
 | `feat/watched-folders-live-sync` | `93b9561` | none | Deleted unmerged: entries of an unplugged drive were removed |
 | `feat/exact-frame-goto` | `cdcdfbc` | none | Deleted unmerged: would have to be written again on the frame clock of #133 |
