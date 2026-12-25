@@ -245,7 +245,7 @@ namespace MediaPlayer
 				{
 					if (onOutputLine(line) && !timeoutCts.IsCancellationRequested)
 					{
-						timeoutCts.CancelAfter(timeout);
+						// PROOF: progress does not restart the time limit.
 					}
 				}
 				return string.Empty;
