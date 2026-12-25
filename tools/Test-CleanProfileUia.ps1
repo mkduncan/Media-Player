@@ -8107,6 +8107,207 @@ finally:
     Write-UiaLog "PLAY_NEXT_PERSIST_UIA_OK=True QUEUED=3 REORDERED=delta.mp4,gamma.mp4,beta.mp4 PLAYED_AFTER_RESTART=$($playedAfterRestart -join ',') QUEUE_EMPTY_AFTER_DRAIN=True"
     } # session 4q
 
+    # Session 4r: a watched folder adds new files, marks deleted ones, and finds what changed while the program was closed
+    if (Test-SessionSelected '4r') {
+    Write-UiaLog "Starting Session 4r (Watched folders)..."
+    $s4rProfile = Join-Path $workRoot 's4r_profile'
+    $s4rWatched = Join-Path $workRoot 's4r_watched'
+    $s4rStaging = Join-Path $workRoot 's4r_staging\Season 1.5'
+    New-Item -ItemType Directory -Force -Path $s4rProfile, $s4rWatched, $s4rStaging | Out-Null
+    $s4rClip = Join-Path $s4rStaging 'gamma.mp4'
+    & $ffmpegCmd.Source -y -hide_banner -loglevel error -f lavfi -i 'testsrc=size=128x96:rate=5:duration=2' -c:v libx264 -preset ultrafast -pix_fmt yuv420p $s4rClip
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $s4rClip)) { throw "[S4r] Failed to generate the clip." }
+    foreach ($name in @('alpha.mp4', 'beta.mp4', 'removed.mp4')) { Copy-Item -LiteralPath $s4rClip -Destination (Join-Path $s4rWatched $name) }
+    $s4rSpare = Join-Path $workRoot 's4r_staging\spare.bin'
+    Copy-Item -LiteralPath $s4rClip -Destination $s4rSpare
+    $s4rSettings = @{ SettingsVersion = '11'; PlayOnAdd = $false; ResumePlayback = $false; WatchedFolders = @($s4rWatched) } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText((Join-Path $s4rProfile 'settings.json'), $s4rSettings, (New-Object System.Text.UTF8Encoding($false)))
+    $s4rDb = Join-Path $s4rProfile 'playlist.db'
+    $s4rLog = Join-Path $s4rProfile 'Logs\app.log'
+    $countSql4r = "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM MediaFiles WHERE InPlaylist=1').fetchone()[0])"
+    $rowCond4r = New-Object System.Windows.Automation.OrCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))
+    $listCond4r = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Playlist')
+
+    $waitRows4r = {
+        param($MainEl, [string]$Expected, [string]$Label)
+        $deadline = [DateTime]::UtcNow.AddSeconds(25)
+        $names = @()
+        while ([DateTime]::UtcNow -lt $deadline) {
+            $list = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $listCond4r)
+            if ($list) {
+                $rows = $list.FindAll([System.Windows.Automation.TreeScope]::Children, $rowCond4r)
+                $names = @(for ($i = 0; $i -lt $rows.Count; $i++) { [string]$rows.Item($i).Current.Name }) | Sort-Object
+                if ((@($names) -join '|') -eq $Expected) { return }
+            }
+            Start-Sleep -Milliseconds 150
+        }
+        throw "[S4r][$Label] Expected rows '$Expected', got '$(@($names) -join '|')'."
+    }
+
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4rProfile, 'Process')
+    $p4r1 = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4r1)
+    $hwnd4r1 = Wait-UntilReady -Proc $p4r1 -ProfileDir $s4rProfile -TimeoutSeconds 60
+    $main4r1 = Get-MainAutomationElement -Hwnd $hwnd4r1 -ProcessId $p4r1.Id
+    & $waitRows4r $main4r1 'alpha.mp4|beta.mp4|removed.mp4' 'FilesThatWereThere'
+
+    # Moving a folder in is one event for the folder and none for its files.
+    Move-Item -LiteralPath $s4rStaging -Destination (Join-Path $s4rWatched 'Season 1.5')
+    & $waitRows4r $main4r1 'alpha.mp4|beta.mp4|gamma.mp4|removed.mp4' 'FolderMovedIn'
+
+    Remove-Item -LiteralPath (Join-Path $s4rWatched 'beta.mp4') -Force
+    & $waitRows4r $main4r1 'alpha.mp4|beta.mp4 (missing)|gamma.mp4|removed.mp4' 'FileDeleted'
+    Copy-Item -LiteralPath $s4rSpare -Destination (Join-Path $s4rWatched 'beta.mp4')
+    & $waitRows4r $main4r1 'alpha.mp4|beta.mp4|gamma.mp4|removed.mp4' 'FileIsBack'
+
+    # Tools > Watched Folders... from the keyboard: the folder is in the list, and the checkbox can be switched on.
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4r1)
+    Start-Sleep -Milliseconds 120
+    [UiaWin32Helper]::SendAltKey(0x54) # Alt+T
+    $popup4r = $null
+    $deadline4r = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $deadline4r -and -not $popup4r) {
+        $found = Get-PopupMenuItems -MainHwnd $hwnd4r1 -ProcessId $p4r1.Id -ExcludeHwnds $null
+        if ($found -and $found.Names.Count -gt 0) { $popup4r = $found } else { Start-Sleep -Milliseconds 80 }
+    }
+    if (-not $popup4r) { throw "[S4r] Alt+T did not open the Tools menu." }
+    $menuIdx4r = [array]::IndexOf([string[]]@($popup4r.Names | ForEach-Object { if ($_ -like 'Watched*Folders*') { 'match' } else { $_ } }), 'match')
+    if ($menuIdx4r -lt 0) { throw "[S4r] 'Watched Folders...' is not in the Tools menu ($($popup4r.Names -join ', '))." }
+    for ($k = 0; $k -lt 25; $k++) {
+        if ($popup4r.Elements[$menuIdx4r].Current.HasKeyboardFocus) { break }
+        [UiaWin32Helper]::SendKey(0x28) # Down
+        Start-Sleep -Milliseconds 50
+    }
+    Assert-MenuItemFocused -TargetEl $popup4r.Elements[$menuIdx4r] -ExpectedName $popup4r.Names[$menuIdx4r] -ProcessId $p4r1.Id -SessionLabel 'S4r' -ActionLabel 'Enter'
+    [UiaWin32Helper]::SendKey(0x0D) # Enter
+    $dialog4r = $null
+    $deadline4r = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $deadline4r -and -not $dialog4r) {
+        $dialog4r = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4r1.Id) |
+            Where-Object { $_.Hwnd -ne $hwnd4r1 -and $_.Title -eq 'Watched Folders' } | Select-Object -First 1
+        if (-not $dialog4r) { Start-Sleep -Milliseconds 100 }
+    }
+    if (-not $dialog4r) { throw "[S4r] The Watched Folders dialog did not open." }
+    $dialogEl4r = [System.Windows.Automation.AutomationElement]::FromHandle($dialog4r.Hwnd)
+    $folderItem4r = $dialogEl4r.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $s4rWatched)))
+    if (-not $folderItem4r) { throw "[S4r] The dialog does not list '$s4rWatched'." }
+    [UiaWin32Helper]::SendAltKey(0x57) # Alt+W: Also watch folders that I add
+    Start-Sleep -Milliseconds 150
+    [UiaWin32Helper]::SendKey(0x0D) # Enter: OK
+    Start-Sleep -Milliseconds 400
+
+    # What the user removes stays out, also after a restart.
+    $list4r = $main4r1.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $listCond4r)
+    $removedRow4r = $list4r.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'removed.mp4')))
+    if (-not $removedRow4r) { throw "[S4r] There is no row for removed.mp4." }
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4r1)
+    $list4r.SetFocus()
+    ([System.Windows.Automation.SelectionItemPattern]$removedRow4r.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+    Start-Sleep -Milliseconds 150
+    [UiaWin32Helper]::SendKey(0x2E) # Delete
+    & $waitRows4r $main4r1 'alpha.mp4|beta.mp4|gamma.mp4' 'RemovedByUser'
+    Start-Sleep -Seconds 2
+    & $waitRows4r $main4r1 'alpha.mp4|beta.mp4|gamma.mp4' 'RemovedStaysOut'
+    Close-Cleanly -Proc $p4r1 -Hwnd $hwnd4r1
+    $saved4r = Get-Content -LiteralPath (Join-Path $s4rProfile 'settings.json') -Raw | ConvertFrom-Json
+    if (-not $saved4r.WatchAddedFolders) { throw "[S4r] The checkbox was not saved." }
+
+    # While the program is closed, a folder is deleted and a file is added.
+    Remove-Item -LiteralPath (Join-Path $s4rWatched 'Season 1.5') -Recurse -Force
+    Copy-Item -LiteralPath $s4rSpare -Destination (Join-Path $s4rWatched 'delta.mp4')
+    if (Test-Path -LiteralPath $s4rLog) { Remove-Item -LiteralPath $s4rLog -Force }
+    $p4r2 = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4r2)
+    $hwnd4r2 = Wait-UntilReady -Proc $p4r2 -ProfileDir $s4rProfile -TimeoutSeconds 60
+    $main4r2 = Get-MainAutomationElement -Hwnd $hwnd4r2 -ProcessId $p4r2.Id
+    & $waitRows4r $main4r2 'alpha.mp4|beta.mp4|delta.mp4|gamma.mp4 (missing)' 'ChangedWhileClosed'
+    Close-Cleanly -Proc $p4r2 -Hwnd $hwnd4r2
+    $count4r = [int](Invoke-SqliteQueryJson -DbPath $s4rDb -PythonCode $countSql4r)
+    if ($count4r -ne 4) { throw "[S4r] Expected 4 saved entries, got $count4r." }
+
+    # A drive with a watched folder can still be ejected. This takes a virtual drive, and so administrator rights, as in CI.
+    $isAdmin4r = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if (-not $isAdmin4r) {
+        Write-UiaLog "WATCHED_DRIVE_EJECT=NotChecked (needs administrator rights)"
+    }
+    else {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class DriveEject {
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int CM_Locate_DevNodeW(out uint device, string id, int flags);
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int CM_Query_And_Remove_SubTreeW(uint device, out int vetoType, StringBuilder vetoName, int length, int flags);
+    /// <summary>What Windows does for "Safely remove": empty when the device is gone, or else who refused.</summary>
+    public static string TryRemove(string id) {
+        uint device;
+        int result = CM_Locate_DevNodeW(out device, id, 0);
+        if (result != 0) return "no such device: " + result;
+        int vetoType;
+        var vetoName = new StringBuilder(260);
+        result = CM_Query_And_Remove_SubTreeW(device, out vetoType, vetoName, vetoName.Capacity, 1);
+        return result == 0 ? "" : "result " + result + ", refused by type " + vetoType + " " + vetoName;
+    }
+}
+'@
+        $disk4rFile = Join-Path $workRoot 's4r_drive.vhdx'
+        # Windows can keep the letter of an ejected drive for a while, so this takes one that was never used here.
+        $usedLetters4r = (Get-Item 'HKLM:\SYSTEM\MountedDevices').Property
+        $letter4r = @('R', 'S', 'T', 'U', 'V', 'W') | Where-Object { -not (Test-Path "${_}:\") -and "\DosDevices\${_}:" -notin $usedLetters4r } | Select-Object -First 1
+        if (-not $letter4r) { throw "[S4r] No drive letter is free." }
+        $diskpart4r = Join-Path $workRoot 's4r_diskpart.txt'
+        [System.IO.File]::WriteAllLines($diskpart4r, @("create vdisk file=`"$disk4rFile`" maximum=64 type=expandable", 'attach vdisk', 'create partition primary', 'format fs=ntfs quick label=watched', "assign letter=$letter4r"))
+        $made4r = & diskpart.exe /s $diskpart4r 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "[S4r] The virtual drive could not be made: $($made4r -join ' ')" }
+        try {
+            $onDrive4r = "${letter4r}:\films"
+            New-Item -ItemType Directory -Force -Path $onDrive4r | Out-Null
+            Copy-Item -LiteralPath $s4rSpare -Destination (Join-Path $onDrive4r 'epsilon.mp4')
+            $disk4r = Get-Partition -DriveLetter $letter4r | Get-Disk
+            $device4r = (Get-CimInstance Win32_DiskDrive -Filter "Index=$($disk4r.Number)").PNPDeviceID
+
+            # First the proof that this check can fail: a program that only watches the folder keeps the drive.
+            $plainWatcher4r = New-Object System.IO.FileSystemWatcher $onDrive4r
+            $plainWatcher4r.EnableRaisingEvents = $true
+            $refusal4r = [DriveEject]::TryRemove($device4r)
+            $plainWatcher4r.Dispose()
+            if (-not $refusal4r) { throw "[S4r] The drive was ejected although a program was watching a folder on it." }
+
+            $s4rDriveProfile = Join-Path $workRoot 's4r_drive_profile'
+            New-Item -ItemType Directory -Force -Path $s4rDriveProfile | Out-Null
+            $driveSettings4r = @{ SettingsVersion = '11'; PlayOnAdd = $false; ResumePlayback = $false; WatchedFolders = @($onDrive4r) } | ConvertTo-Json -Compress
+            [System.IO.File]::WriteAllText((Join-Path $s4rDriveProfile 'settings.json'), $driveSettings4r, (New-Object System.Text.UTF8Encoding($false)))
+            [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4rDriveProfile, 'Process')
+            $p4r3 = Start-Process -FilePath $resolvedExe -PassThru
+            $spawnedProcs.Add($p4r3)
+            $hwnd4r3 = Wait-UntilReady -Proc $p4r3 -ProfileDir $s4rDriveProfile -TimeoutSeconds 60
+            $main4r3 = Get-MainAutomationElement -Hwnd $hwnd4r3 -ProcessId $p4r3.Id
+            & $waitRows4r $main4r3 'epsilon.mp4' 'FileOnDrive'
+            Start-Sleep -Seconds 3
+            # Windows itself can hold a new drive for a moment, for example to scan it.
+            $tries4r = 0
+            do {
+                if ($tries4r -gt 0) { Start-Sleep -Seconds 3 }
+                $tries4r++
+                $result4r = [DriveEject]::TryRemove($device4r)
+            } while ($result4r -and $tries4r -lt 5)
+            if ($result4r) { throw "[S4r] The drive of a watched folder could not be ejected: $result4r" }
+            & $waitRows4r $main4r3 'epsilon.mp4 (missing)' 'DriveEjected'
+            Close-Cleanly -Proc $p4r3 -Hwnd $hwnd4r3
+            Write-UiaLog "WATCHED_DRIVE_EJECT_OK=True TRIES=$tries4r PLAIN_WATCHER_REFUSED='$refusal4r'"
+        }
+        finally {
+            [System.IO.File]::WriteAllLines($diskpart4r, @("select vdisk file=`"$disk4rFile`"", 'detach vdisk'))
+            $null = & diskpart.exe /s $diskpart4r 2>&1
+        }
+    }
+    Write-UiaLog "WATCHED_FOLDERS_UIA_OK=True MOVED_IN=gamma.mp4 MISSING_AND_BACK=beta.mp4 REMOVED_STAYS_OUT=removed.mp4 WHILE_CLOSED=delta.mp4,gamma.mp4 SAVED=$count4r"
+    } # session 4r
+
     if ($OnlySession) {
         if (-not $script:selectedSessionRan) { throw "There is no session '$OnlySession'." }
         Write-UiaLog "SESSION$($OnlySession.ToUpperInvariant())_ONLY_PASS=True"

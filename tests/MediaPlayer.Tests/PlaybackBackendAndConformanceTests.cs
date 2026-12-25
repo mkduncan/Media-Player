@@ -236,11 +236,15 @@ namespace MediaPlayer.Tests
 		public int TakeSnapshotCalls { get; private set; }
 		public int CaptureFrameInMemoryCalls { get; private set; }
 		public Func<Bitmap?>? CaptureFrameOverride { get; set; }
+		public Func<Bitmap>? SnapshotOverride { get; set; }
 
 		public bool TakeSnapshot(string filePath, uint width, uint height)
 		{
 			TakeSnapshotCalls++;
-			return false;
+			if (SnapshotOverride == null) return false;
+			using var picture = SnapshotOverride();
+			picture.Save(filePath);
+			return true;
 		}
 
 		public Bitmap? CaptureFrameInMemory()

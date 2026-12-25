@@ -317,16 +317,17 @@ namespace MediaPlayer.Tests
 
 					// 1.7.0 playback tool shortcuts: E, Shift+A/B/C, G/H, J/K, Shift+D
 					backend.IsPlaying = false;
-					backend.Time = 10_000;
+					StaTestHelper.WaitPumping(form.SeekRelativeForTestsAsync(-40));
+					Assert.Equal(10_000, backend.Time);
 					AssertKeyHandled(Keys.E);
 					StaTestHelper.WaitPumping(Task.Delay(40));
 					Assert.Equal(1, backend.NextFrameCalls);
 					Assert.True(backend.Time > 10_000);
 
-					backend.Time = 12_000;
+					StaTestHelper.WaitPumping(form.SeekRelativeForTestsAsync(2));
 					AssertKeyHandled(Keys.Shift | Keys.A);
-					Assert.Equal(12_000, form.AbRepeatLoopForTests.PointAMs);
-					backend.Time = 18_000;
+					Assert.Equal(12_033, form.AbRepeatLoopForTests.PointAMs);
+					StaTestHelper.WaitPumping(form.SeekRelativeForTestsAsync(6));
 					AssertKeyHandled(Keys.Shift | Keys.B);
 					Assert.True(form.AbRepeatLoopForTests.IsActive);
 					AssertKeyHandled(Keys.Shift | Keys.C);

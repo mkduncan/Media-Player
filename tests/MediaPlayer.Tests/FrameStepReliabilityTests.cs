@@ -274,33 +274,33 @@ namespace MediaPlayer.Tests
 						backend.IsPlaying = false;
 						backend.RawTime = 10_000;
 
-						// Relative seek clears stepped target.
+						// A relative seek starts from the shown frame, 10,400 ms, not from VLC's stale 10,000 ms.
 						StaTestHelper.WaitPumping(form.StepFrameForTestsAsync());
 						StaTestHelper.WaitPumping(form.StepFrameForTestsAsync());
 						Assert.Equal(10_400, form.ReportedPlaybackTimeMsForTests);
 						StaTestHelper.WaitPumping(form.SeekRelativeForTestsAsync(-2));
-						Assert.Equal(8_000, form.ReportedPlaybackTimeMsForTests);
+						Assert.Equal(8_400, form.ReportedPlaybackTimeMsForTests);
 
 						// Toggle play/pause resume clears stepped target.
 						StaTestHelper.WaitPumping(form.StepFrameForTestsAsync());
-						Assert.Equal(8_200, form.ReportedPlaybackTimeMsForTests);
+						Assert.Equal(8_600, form.ReportedPlaybackTimeMsForTests);
 						StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
-						Assert.Equal(8_000, form.ReportedPlaybackTimeMsForTests);
+						Assert.Equal(8_400, form.ReportedPlaybackTimeMsForTests);
 
-						// Chapter navigation clears stepped target.
+						// The next chapter after the shown frame starts at 12,000 ms.
 						backend.IsPlaying = false;
 						backend.Chapters.Add(new MediaChapterInfo(0, "One", 0, 12_000));
 						backend.Chapters.Add(new MediaChapterInfo(1, "Two", 12_000, 12_000));
 						StaTestHelper.WaitPumping(form.StepFrameForTestsAsync());
-						Assert.Equal(8_200, form.ReportedPlaybackTimeMsForTests);
+						Assert.Equal(8_600, form.ReportedPlaybackTimeMsForTests);
 						StaTestHelper.WaitPumping(form.NextChapterForTestsAsync());
-						Assert.Equal(8_000, form.ReportedPlaybackTimeMsForTests);
+						Assert.Equal(12_000, form.ReportedPlaybackTimeMsForTests);
 
-						// Stop clears stepped target (FakePlaybackBackend.Stop keeps RawTime=8000 unchanged).
+						// Stop clears stepped target (FakePlaybackBackend.Stop keeps RawTime=12000 unchanged).
 						StaTestHelper.WaitPumping(form.StepFrameForTestsAsync());
-						Assert.Equal(8_200, form.ReportedPlaybackTimeMsForTests);
+						Assert.Equal(12_200, form.ReportedPlaybackTimeMsForTests);
 						StaTestHelper.WaitPumping(form.StopPlaybackForTestsAsync());
-						Assert.Equal(8_000, form.ReportedPlaybackTimeMsForTests);
+						Assert.Equal(12_000, form.ReportedPlaybackTimeMsForTests);
 					}
 					finally
 					{

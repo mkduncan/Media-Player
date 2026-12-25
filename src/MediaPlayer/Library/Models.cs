@@ -73,6 +73,7 @@ namespace MediaPlayer
 		public string ThumbnailPath { get; init; } = string.Empty;
 		public bool ProbingError { get; set; }
 		public string ProbeErrorMessage { get; set; } = string.Empty;
+		public bool IsMissing { get; set; }
 		public string FileHash { get; set; } = string.Empty;
 		public DateTime LastScanned { get; set; }
 		public int ScanCount { get; set; }

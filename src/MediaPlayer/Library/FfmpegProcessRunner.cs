@@ -252,6 +252,82 @@ namespace MediaPlayer
 			}
 		}
 
+		public readonly record struct ProcessBytesResult(int ExitCode, byte[] StandardOutput, string StandardError);
+
+		/// <summary>Runs a process that writes binary data to standard output, and fails when it writes more than <paramref name="maxOutputBytes"/>.</summary>
+		internal static async Task<ProcessBytesResult> RunForBytesAsync(
+			string executablePath,
+			IEnumerable<string> arguments,
+			long maxOutputBytes,
+			TimeSpan timeout,
+			CancellationToken cancellationToken)
+		{
+			cancellationToken.ThrowIfCancellationRequested();
+			var startInfo = CreateStartInfo(executablePath, workingDirectory: null);
+			startInfo.StandardOutputEncoding = null;
+			foreach (var argument in arguments)
+			{
+				startInfo.ArgumentList.Add(argument);
+			}
+			using var process = new Process { StartInfo = startInfo };
+			if (!process.Start())
+			{
+				throw new InvalidOperationException($"Failed to start process: {executablePath}");
+			}
+
+			int pid = process.Id;
+			using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+			timeoutCts.CancelAfter(timeout);
+			try
+			{
+				var stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
+				using var output = new MemoryStream();
+				var buffer = new byte[81_920];
+				int read;
+				while ((read = await process.StandardOutput.BaseStream.ReadAsync(buffer, timeoutCts.Token).ConfigureAwait(false)) > 0)
+				{
+					if (output.Length + read > maxOutputBytes)
+					{
+						throw new InvalidDataException($"{Path.GetFileName(executablePath)} wrote more than {maxOutputBytes} bytes.");
+					}
+					output.Write(buffer, 0, read);
+				}
+				await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+				return new ProcessBytesResult(process.ExitCode, output.ToArray(), await stderrTask.ConfigureAwait(false));
+			}
+			catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+			{
+				TryKillProcess(pid);
+				throw new TimeoutException($"Process timed out after {timeout.TotalSeconds:F0}s: {Path.GetFileName(executablePath)}");
+			}
+			catch
+			{
+				TryKillProcess(pid);
+				throw;
+			}
+		}
+
+		/// <summary>Reads the frame times that FFmpeg's <c>showinfo</c> filter logs, in milliseconds with their fractions.</summary>
+		internal static IReadOnlyList<double> ParseShowInfoTimesMs(string log)
+		{
+			var result = new List<double>();
+			using var reader = new StringReader(log);
+			while (reader.ReadLine() is { } line)
+			{
+				if (!line.StartsWith("[Parsed_showinfo", StringComparison.Ordinal)) continue;
+				int idx = line.IndexOf(" pts_time:", StringComparison.Ordinal);
+				if (idx < 0) continue;
+				var span = line.AsSpan(idx + " pts_time:".Length).TrimStart();
+				int end = span.IndexOf(' ');
+				if (end > 0) span = span[..end];
+				if (double.TryParse(span, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var seconds) && double.IsFinite(seconds))
+				{
+					result.Add(seconds * 1000.0);
+				}
+			}
+			return result;
+		}
+
 		public static async Task<MediaProbeResult> AnalyseMediaAsync(string filePath, CancellationToken cancellationToken)
 		{
 			var binary = FfmpegBinaryResolver.GetFfprobePath();

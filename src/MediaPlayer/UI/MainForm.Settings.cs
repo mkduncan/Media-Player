@@ -39,6 +39,8 @@ namespace MediaPlayer
 			_preferredAudioLanguage = PreferredTrackLanguageHelper.SanitizeLanguageCode(settings.PreferredAudioLanguage, allowOff: false);
 			_preferredSubtitleLanguage = PreferredTrackLanguageHelper.SanitizeLanguageCode(settings.PreferredSubtitleLanguage, allowOff: true);
 			_extraSubtitleFolders = UserSettings.SanitizeExtraSubtitleFolders(settings.ExtraSubtitleFolders);
+			_watchedFolders = UserSettings.SanitizeWatchedFolders(settings.WatchedFolders);
+			_watchAddedFolders = settings.WatchAddedFolders;
 			_snapshotDirectory = settings.SnapshotDirectory;
 			_pictureAdjustments = (settings.Picture ?? new PictureAdjustments()).CloneSanitized();
 			_equalizerSettings = (settings.Equalizer ?? new EqualizerSettings()).CloneSanitized();
@@ -222,6 +224,8 @@ namespace MediaPlayer
 				PreferredAudioLanguage = PreferredTrackLanguageHelper.SanitizeLanguageCode(_preferredAudioLanguage, allowOff: false),
 				PreferredSubtitleLanguage = PreferredTrackLanguageHelper.SanitizeLanguageCode(_preferredSubtitleLanguage, allowOff: true),
 				ExtraSubtitleFolders = UserSettings.SanitizeExtraSubtitleFolders(_extraSubtitleFolders),
+				WatchedFolders = UserSettings.SanitizeWatchedFolders(_watchedFolders),
+				WatchAddedFolders = _watchAddedFolders,
 				SnapshotDirectory = _snapshotDirectory,
 				Picture = _pictureAdjustments.CloneSanitized(),
 				Equalizer = _equalizerSettings.CloneSanitized(),

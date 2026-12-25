@@ -137,7 +137,7 @@ namespace MediaPlayer
 		}
 
 		private readonly object _pendingPlaylistAddsLock = new();
-		private readonly Queue<(List<PlaylistEntry> Entries, bool Replace)> _pendingPlaylistAdds = new();
+		private readonly Queue<(List<PlaylistEntry> Entries, bool Replace, bool AllowAutoPlay)> _pendingPlaylistAdds = new();
 		private long _playlistGeneration;
 
 		internal void AttachScannerForTests(MediaScanner scanner) => _scanner = scanner;
@@ -195,22 +195,26 @@ namespace MediaPlayer
 			if (_isClosing || _formCts.IsCancellationRequested) return;
 			List<PlaylistEntry>? nextEntries = null;
 			bool nextReplace = false;
+			bool nextAutoPlay = false;
 			lock (_pendingPlaylistAddsLock)
 			{
 				if (_pendingPlaylistAdds.Count == 0) return;
 				var next = _pendingPlaylistAdds.Dequeue();
 				nextEntries = next.Entries;
 				nextReplace = next.Replace;
+				nextAutoPlay = next.AllowAutoPlay;
 				// Coalesce consecutive append batches into one scan pass.
 				while (!nextReplace && _pendingPlaylistAdds.Count > 0 && !_pendingPlaylistAdds.Peek().Replace)
 				{
-					nextEntries.AddRange(_pendingPlaylistAdds.Dequeue().Entries);
+					var following = _pendingPlaylistAdds.Dequeue();
+					nextEntries.AddRange(following.Entries);
+					nextAutoPlay |= following.AllowAutoPlay;
 				}
 			}
-			await ProcessPlaylistEntriesAsync(nextEntries, nextReplace).ConfigureAwait(true);
+			await ProcessPlaylistEntriesAsync(nextEntries, nextReplace, nextAutoPlay).ConfigureAwait(true);
 		}
 
-		private async Task ProcessPlaylistEntriesAsync(IEnumerable<PlaylistEntry> entries, bool replace)
+		private async Task ProcessPlaylistEntriesAsync(IEnumerable<PlaylistEntry> entries, bool replace, bool allowAutoPlay = true)
 		{
 			if (_scanner == null)
 			{
@@ -226,7 +230,7 @@ namespace MediaPlayer
 				lock (_pendingPlaylistAddsLock)
 				{
 					if (replace) _pendingPlaylistAdds.Clear();
-					_pendingPlaylistAdds.Enqueue((entryList, replace));
+					_pendingPlaylistAdds.Enqueue((entryList, replace, allowAutoPlay));
 				}
 				SetStatus(UiStrings.Format("Status_QueuedFiles", entryList.Count, UiStrings.Get(entryList.Count == 1 ? "Status_FileSingular" : "Status_FilePlural")));
 				return;
@@ -490,7 +494,7 @@ namespace MediaPlayer
 							}
 						}, "ScanCompleteUi");
 
-						if (_playOnAdd)
+						if (_playOnAdd && allowAutoPlay)
 						{
 							// Playback must start on the UI thread, not on this scan worker.
 							var addedPaths = normalized.Select(n => n.FilePath).ToList();
@@ -577,14 +581,16 @@ namespace MediaPlayer
 						var msg = UiStrings.Get("Status_NoSupportedMedia");
 						SetStatus(msg);
 						AnnounceScanCompleted(msg);
+						WatchAddedFolder(directory);
 					}, "ScanEmpty");
 					return;
 				}
 
 				lock (_pendingPlaylistAddsLock)
 				{
-					_pendingPlaylistAdds.Enqueue((scan.Files.Select(f => new PlaylistEntry { FilePath = f }).ToList(), Replace: false));
+					_pendingPlaylistAdds.Enqueue((scan.Files.Select(f => new PlaylistEntry { FilePath = f }).ToList(), Replace: false, AllowAutoPlay: true));
 				}
+				UiHelpers.SafeInvoke(this, () => WatchAddedFolder(directory), "WatchAddedFolder");
 			}, cancelSameKindQueued: false);
 		}
 
@@ -858,8 +864,22 @@ namespace MediaPlayer
 							});
 							continue;
 						}
-						if (!string.IsNullOrEmpty(dir) && batchedDirs.Contains(dir)) continue;
-						if (!File.Exists(fullPath)) continue;
+						if ((!string.IsNullOrEmpty(dir) && batchedDirs.Contains(dir)) || !File.Exists(fullPath))
+						{
+							// Files that are gone stay hidden, except in a watched folder, which marks them.
+							if (!IsInWatchedFolder(fullPath)) continue;
+							list.Add(new VideoFileInfo
+							{
+								FilePath = fullPath,
+								Filename = Path.GetFileName(fullPath),
+								Extension = Path.GetExtension(fullPath),
+								Directory = dir,
+								DurationMs = Math.Clamp(entry.DurationMs, 0, VideoFileInfo.MaxSafeDurationMs),
+								Metadata = new Dictionary<string, string>(entry.Metadata),
+								IsMissing = true
+							});
+							continue;
+						}
 						var info = new FileInfo(fullPath);
 						list.Add(new VideoFileInfo
 						{
@@ -958,8 +978,10 @@ namespace MediaPlayer
 					await _playlistDatabase.ClearAllMediaFilesAsync().ConfigureAwait(true);
 				}
 				bool clearedQueue;
+				List<string> clearedPaths;
 				lock (_stateLock)
 				{
+					clearedPaths = _playlist.Select(f => f.FilePath).ToList();
 					_playlist.Clear();
 					_playlistPathIndex.Clear();
 					clearedQueue = _playNextQueue.Clear() > 0;
@@ -968,6 +990,7 @@ namespace MediaPlayer
 					_shuffledPosition = -1;
 				}
 				if (clearedQueue) RequestSaveUserSettings();
+				RememberRemovedFromPlaylist(clearedPaths);
 				UiHelpers.SafeInvoke(this, () =>
 				{
 					ClearThumbnailCache();
@@ -1108,6 +1131,7 @@ namespace MediaPlayer
 				Filename = scanned.Filename,
 				Extension = scanned.Extension,
 				Directory = scanned.Directory,
+				IsMissing = existing.IsMissing,
 				FileSize = scanned.FileSize,
 				LastModified = scanned.LastModified,
 				LastAccessed = scanned.LastAccessed,
@@ -1808,6 +1832,7 @@ namespace MediaPlayer
 				}
 				if (queueChanged) RequestSaveUserSettings();
 
+				RememberRemovedFromPlaylist(selectedPaths);
 				if (_playlistDatabase != null)
 				{
 					await _playlistDatabase.DeleteMediaFilesAsync(selectedPaths).ConfigureAwait(true);
@@ -1990,6 +2015,7 @@ namespace MediaPlayer
 			finally
 			{
 				_playlistEditGate.Release();
+				CheckWatchedFolders();
 			}
 		}
 
@@ -2157,6 +2183,7 @@ namespace MediaPlayer
 			finally
 			{
 				_playlistEditGate.Release();
+				CheckWatchedFolders();
 			}
 		}
 
@@ -2288,6 +2315,7 @@ namespace MediaPlayer
 				}
 				_extraSubtitleFolders = UserSettings.SanitizeExtraSubtitleFolders(
 					_extraSubtitleFolders.Select(folder => FolderRelinkPlanner.RelinkFolder(folder, normOld, normNew)));
+				RelinkWatchedFolders(normOld, normNew);
 				RequestSaveUserSettings();
 
 				string? activeRefreshPath = null;

@@ -1,0 +1,364 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using MediaPlayer.Resources;
+
+namespace MediaPlayer
+{
+	// The clock and the picture after a seek while paused. LibVLC 3 keeps reporting an older time, shows a frame
+	// that can be a few frames early, and does nothing visible at the first step.
+	public sealed partial class MainForm
+	{
+		private const int ColorsOffDelayMs = 200;
+		private const int ShownFrameWidth = 256;
+		private const int MaxAlignAttempts = 3;
+
+		private double _pausedClockMs;
+		private bool _pausedTargetIsSeek;
+		private bool _nextStepNeedsCheck;
+		private int _pausedSeekVersion;
+		private CancellationTokenSource? _alignCts;
+		private ExactFrameReferences? _shownReferences;
+		private int _shownReferenceIndex;
+		private Task _exactFrameSearch = Task.CompletedTask;
+		private int _colorsOffHolds;
+		private IPlaybackBackend? _colorsOffBackend;
+
+		internal bool IsPausedPictureAlignedForTests => _shownReferences != null;
+		internal void CancelExactFrameSearchForTests() => _alignCts?.Cancel();
+		internal Task ApplyRotationForTestsAsync(VideoRotation rotation) => ApplyRotationAsync(rotation);
+
+		/// <summary>Seeks, and while paused keeps the wanted time as the clock.</summary>
+		private void SeekToTime(IPlaybackBackend backend, long targetMs)
+		{
+			ClearPausedFrameStepOffset();
+			backend.Time = targetMs;
+			HoldPausedClock(backend, targetMs);
+		}
+
+		private void SeekToFraction(IPlaybackBackend backend, float fraction)
+		{
+			ClearPausedFrameStepOffset();
+			backend.Position = fraction;
+			long length = GetPlaybackLengthMs();
+			if (length > 0) HoldPausedClock(backend, (long)(length * (double)fraction));
+		}
+
+		private bool IsPausedOnMedia(IPlaybackBackend backend)
+		{
+			PlayerState state;
+			lock (_stateLock) state = _playerState;
+			// A seek while paused can leave the state at Buffering, because VLC reports the pause only once.
+			return backend.HasMedia && (state == PlayerState.Paused || (state == PlayerState.Buffering && !backend.IsPlaying));
+		}
+
+		private void HoldPausedClock(IPlaybackBackend backend, long targetMs)
+		{
+			if (!IsPausedOnMedia(backend)) return;
+			SetPausedClock(targetMs);
+			Volatile.Write(ref _awaitingFrameStepPause, backend.IsPlaying);
+			Volatile.Write(ref _pausedTargetIsSeek, true);
+			Volatile.Write(ref _hasPausedFrameStepTarget, true);
+			_nextStepNeedsCheck = true;
+		}
+
+		// Rounded down, so that a jump back to a time taken from this clock finds the same frame, not the one after it.
+		private void SetPausedClock(double timeMs)
+		{
+			_pausedClockMs = Math.Max(0, timeMs);
+			Interlocked.Exchange(ref _pausedFrameStepTargetMs, (long)Math.Floor(_pausedClockMs + 0.001));
+		}
+
+		/// <summary>The time to save or to come back to: the shown time while paused, or else VLC's.</summary>
+		private long GetPositionToKeepMs(IPlaybackBackend? backend)
+		{
+			if (backend == null || !backend.HasMedia) return _lastKnownPositionMs;
+			long shown = GetPlaybackTimeMs();
+			return shown > 0 ? shown : _lastKnownPositionMs;
+		}
+
+		/// <summary>
+		/// After a seek to <paramref name="targetMs"/> while paused, steps VLC forward until it shows the first frame at
+		/// or after that time. Leaves VLC's own choice when FFmpeg is missing or the user does something else first.
+		/// </summary>
+		private Task<bool> ShowExactFrameAsync(long targetMs)
+		{
+			var search = SearchExactFrameAsync(targetMs);
+			_exactFrameSearch = search;
+			return search;
+		}
+
+		/// <summary>Lets a search that is still running finish first, so that a step starts from its frame. A step ends a slow one.</summary>
+		private Task WaitForExactFrameAsync() =>
+			_exactFrameSearch.IsCompleted ? Task.CompletedTask : Task.WhenAny(_exactFrameSearch, Task.Delay(2_000));
+
+		/// <summary>Waits as long as the search takes, because a still picture carries the time of the jump in its name.</summary>
+		private async Task WaitForEndOfExactFrameSearchAsync()
+		{
+			while (!_exactFrameSearch.IsCompleted) await Task.WhenAny(_exactFrameSearch).ConfigureAwait(true);
+		}
+
+		private async Task<bool> SearchExactFrameAsync(long targetMs)
+		{
+			var backend = _playbackBackend;
+			var path = _activeMediaFilePath;
+			if (backend == null || string.IsNullOrWhiteSpace(path) || !Volatile.Read(ref _pausedTargetIsSeek)) return false;
+			if (string.IsNullOrWhiteSpace(FfmpegBinaryResolver.GetFfmpegPath())) return false;
+
+			int version = Volatile.Read(ref _pausedSeekVersion);
+			using var cts = CancellationTokenSource.CreateLinkedTokenSource(_formCts.Token);
+			Interlocked.Exchange(ref _alignCts, cts)?.Cancel();
+			bool colorsOff = false;
+			try
+			{
+				FramePixels? shown = null;
+				await RunWhilePausedAsync(version, async () =>
+				{
+					colorsOff = SwitchColorsOffForCapture(backend);
+					shown = await CaptureAfterSeekAsync(backend, cts.Token).ConfigureAwait(true);
+				}).ConfigureAwait(true);
+				if (shown == null) return false;
+
+				var references = await ExactFrameReferences.LoadAsync(
+					path, targetMs, ResolveEffectiveFrameRate(backend), shown.Width, shown.Height,
+					_videoRotation, backend.CropGeometry, cts.Token).ConfigureAwait(true);
+				if (references == null) return false;
+
+				int wanted = references.IndexFor(targetMs);
+				bool reached = await StepToReferenceAsync(backend, shown, references, wanted, version, cts.Token).ConfigureAwait(true);
+				if (!reached) Logger.Log(Logger.Level.Info, $"The exact frame at {targetMs} ms was not reached.");
+				return reached;
+			}
+			catch (OperationCanceledException)
+			{
+				return false;
+			}
+			catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception)
+			{
+				Logger.Log(Logger.Level.Warning, $"Exact frame at {targetMs} ms: {ex.Message}");
+				return false;
+			}
+			finally
+			{
+				Interlocked.CompareExchange(ref _alignCts, null, cts);
+				if (colorsOff)
+				{
+					// VLC can hang when it gets a setting while another thread stops the media, so this waits for its turn too.
+					await RunPlaybackActionAsync(() =>
+					{
+						SwitchColorsOnAfterCapture();
+						return Task.CompletedTask;
+					}).ConfigureAwait(true);
+				}
+			}
+		}
+
+		/// <summary>
+		/// Each step takes the playback lock for itself, so that playing or seeking goes first and ends the search.
+		/// VLC sometimes passes a frame without showing it; then the search starts again a little earlier.
+		/// </summary>
+		private async Task<bool> StepToReferenceAsync(
+			IPlaybackBackend backend, FramePixels? shown, ExactFrameReferences references, int wanted, int version, CancellationToken cancellationToken)
+		{
+			bool reached = false;
+			for (int attempt = 0; attempt < MaxAlignAttempts && !reached; attempt++)
+			{
+				if (attempt > 0 && !await RunWhilePausedAsync(version, async () =>
+				{
+					backend.Time = GetEarlierSeekMs(references, wanted, attempt);
+					_nextStepNeedsCheck = true;
+					shown = await CaptureAfterSeekAsync(backend, cancellationToken).ConfigureAwait(true);
+				}).ConfigureAwait(true)) return false;
+
+				int unchanged = 0;
+				// The wanted frame is not further away than this, so more steps mean that VLC passed it without showing it.
+				for (int step = 0; shown != null && step < wanted + 5; step++)
+				{
+					int index = references.FindShown(shown, wanted);
+					reached = index == wanted;
+					if (reached || index < 0 || index > wanted) break;
+					// VLC cannot step into the last frames of a file: it shows them only when it plays to the end.
+					if (unchanged > wanted - index + 2) return false;
+					var before = shown;
+					if (!await RunWhilePausedAsync(version, async () =>
+					{
+						shown = await StepAndCaptureAsync(backend, before, cancellationToken).ConfigureAwait(true);
+						_nextStepNeedsCheck = false;
+					}).ConfigureAwait(true)) return false;
+					unchanged = shown != null && shown.SameAs(before) ? unchanged + 1 : 0;
+				}
+			}
+
+			return reached && await RunWhilePausedAsync(version, () =>
+			{
+				_shownReferences = references;
+				_shownReferenceIndex = wanted;
+				return Task.CompletedTask;
+			}).ConfigureAwait(true);
+		}
+
+		/// <summary>
+		/// The first step after a seek: VLC often shows nothing new for it, or passes a frame. Returns false when the
+		/// ordinary step has to do.
+		/// </summary>
+		private async Task<bool> StepFirstFrameAfterSeekAsync(IPlaybackBackend backend)
+		{
+			_nextStepNeedsCheck = false;
+			var references = _shownReferences;
+			int next = _shownReferenceIndex + 1;
+			var token = _formCts.Token;
+			bool colorsOff = SwitchColorsOffForCapture(backend);
+			try
+			{
+				if (colorsOff) await Task.Delay(ColorsOffDelayMs, token).ConfigureAwait(true);
+				var before = await CaptureShownFrameAsync(backend, token).ConfigureAwait(true);
+				if (before == null) return false;
+				var shown = await StepAndCaptureAsync(backend, before, token).ConfigureAwait(true);
+				if (references == null || next >= references.Frames.Count)
+				{
+					if (shown != null && shown.SameAs(before)) await StepAndCaptureAsync(backend, before, token).ConfigureAwait(true);
+					return true;
+				}
+
+				for (int attempt = 1; ; attempt++)
+				{
+					for (int step = 0; shown != null && step < 8; step++)
+					{
+						int index = references.FindShown(shown, next);
+						if (index == next) return true;
+						if (index < 0 || index > next) break;
+						shown = await StepAndCaptureAsync(backend, shown, token).ConfigureAwait(true);
+					}
+					if (attempt == MaxAlignAttempts) return true;
+					backend.Time = GetEarlierSeekMs(references, next, attempt);
+					shown = await CaptureAfterSeekAsync(backend, token).ConfigureAwait(true);
+				}
+			}
+			catch (OperationCanceledException)
+			{
+				// The program is closing.
+			}
+			finally
+			{
+				if (colorsOff) SwitchColorsOnAfterCapture();
+			}
+			return true;
+		}
+
+		/// <summary>Moves the clock to the next frame, whose own time is known near a frame that was jumped to.</summary>
+		private bool TryAdvanceClockByReference()
+		{
+			var references = _shownReferences;
+			if (references == null || _shownReferenceIndex + 1 >= references.Frames.Count) return false;
+			_shownReferenceIndex++;
+			SetPausedClock(references.Frames[_shownReferenceIndex].TimeMs);
+			return true;
+		}
+
+		/// <summary>Runs one short action under the playback lock if the picture still belongs to the same paused seek.</summary>
+		private async Task<bool> RunWhilePausedAsync(int version, Func<Task> action)
+		{
+			bool ran = false;
+			await RunPlaybackActionAsync(async () =>
+			{
+				if (_isStoppingMedia || Volatile.Read(ref _pausedSeekVersion) != version || !Volatile.Read(ref _hasPausedFrameStepTarget)) return;
+				try
+				{
+					await action().ConfigureAwait(true);
+				}
+				catch (OperationCanceledException)
+				{
+					// Another jump took over, which is no playback error.
+					return;
+				}
+				ran = Volatile.Read(ref _pausedSeekVersion) == version;
+			}).ConfigureAwait(true);
+			return ran;
+		}
+
+		private static long GetEarlierSeekMs(ExactFrameReferences references, int wanted, int attempt) =>
+			Math.Max(0L, (long)references.Frames[Math.Max(0, wanted - (attempt * 2))].TimeMs - 1);
+
+		/// <summary>
+		/// After a seek VLC can still show the old picture, or none. One step brings the first new one, and shows it
+		/// again when it was already there.
+		/// </summary>
+		private static async Task<FramePixels?> CaptureAfterSeekAsync(IPlaybackBackend backend, CancellationToken cancellationToken)
+		{
+			for (int attempt = 0; attempt < 2; attempt++)
+			{
+				await Task.Delay(60, cancellationToken).ConfigureAwait(true);
+				backend.NextFrame();
+				await Task.Delay(60, cancellationToken).ConfigureAwait(true);
+				var shown = await CaptureShownFrameAsync(backend, cancellationToken).ConfigureAwait(true);
+				if (shown != null) return shown;
+			}
+			return null;
+		}
+
+		private static async Task<FramePixels?> StepAndCaptureAsync(IPlaybackBackend backend, FramePixels? before, CancellationToken cancellationToken)
+		{
+			backend.NextFrame();
+			var deadline = Environment.TickCount64 + 160;
+			while (true)
+			{
+				await Task.Delay(15, cancellationToken).ConfigureAwait(true);
+				var shown = await CaptureShownFrameAsync(backend, cancellationToken).ConfigureAwait(true);
+				if (shown == null || before == null || !shown.SameAs(before) || Environment.TickCount64 >= deadline) return shown;
+			}
+		}
+
+		/// <summary>
+		/// VLC's snapshots are unusable while its colour filter runs on the graphics card, although the screen is right.
+		/// Returns whether the caller must call <see cref="SwitchColorsOnAfterCapture"/>. A search that another jump
+		/// cancelled can end after the next one has begun, so the colours come back only when nobody needs them off.
+		/// </summary>
+		private bool SwitchColorsOffForCapture(IPlaybackBackend backend)
+		{
+			if (!_pictureAdjustments.HasColorAdjustments) return false;
+			if (_colorsOffHolds++ == 0 || !ReferenceEquals(_colorsOffBackend, backend))
+			{
+				var plain = _pictureAdjustments.CloneSanitized();
+				plain.Brightness = PictureAdjustments.DefaultBrightness;
+				plain.Contrast = PictureAdjustments.DefaultContrast;
+				plain.Saturation = PictureAdjustments.DefaultSaturation;
+				plain.Gamma = PictureAdjustments.DefaultGamma;
+				backend.ApplyPictureAdjustments(plain);
+				_colorsOffBackend = backend;
+			}
+			return true;
+		}
+
+		private void SwitchColorsOnAfterCapture()
+		{
+			if (--_colorsOffHolds > 0) return;
+			_colorsOffBackend = null;
+			_playbackBackend?.ApplyPictureAdjustments(_pictureAdjustments);
+		}
+
+		/// <summary>A small copy of the picture that VLC shows now. It passes through a temporary file, which is deleted at once.</summary>
+		private static async Task<FramePixels?> CaptureShownFrameAsync(IPlaybackBackend backend, CancellationToken cancellationToken)
+		{
+			var path = Path.Combine(Path.GetTempPath(), $"mediaplayer_frame_{Guid.NewGuid():N}.png");
+			try
+			{
+				if (!await Task.Run(() => backend.TakeSnapshot(path, ShownFrameWidth, 0), cancellationToken).ConfigureAwait(true)) return null;
+				if (!await WaitForCompletedFileAsync(path, TimeSpan.FromMilliseconds(400), cancellationToken).ConfigureAwait(true)) return null;
+				using var bitmap = new Bitmap(path);
+				return FramePixels.FromBitmap(bitmap);
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+			{
+				Logger.Log(Logger.Level.Debug, $"The shown frame could not be read: {ex.Message}");
+				return null;
+			}
+			finally
+			{
+				try { File.Delete(path); }
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Logger.Log(Logger.Level.Debug, $"Could not delete {path}: {ex.Message}"); }
+			}
+		}
+	}
+}

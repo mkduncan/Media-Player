@@ -45,15 +45,32 @@ namespace MediaPlayer
 			DateTime LastAccessTimeUtc,
 			DateTime CreationTimeUtc);
 
+		/// <summary>The files directly in the directory. Throws when it cannot be read.</summary>
+		internal static IEnumerable<FastFileStat> EnumerateFileStats(string directory) =>
+			new FileSystemEnumerable<FastFileStat>(
+				directory,
+				(ref FileSystemEntry e) =>
+				{
+					var name = e.FileName.ToString();
+					return new FastFileStat(
+						Path.Combine(directory, name),
+						name,
+						Path.GetExtension(name),
+						directory,
+						e.Length,
+						e.LastWriteTimeUtc.UtcDateTime,
+						e.LastAccessTimeUtc.UtcDateTime,
+						e.CreationTimeUtc.UtcDateTime);
+				},
+				new EnumerationOptions { RecurseSubdirectories = false, IgnoreInaccessible = false })
+			{
+				ShouldIncludePredicate = static (ref FileSystemEntry e) => !e.IsDirectory
+			};
+
 		internal static Dictionary<string, FastFileStat> EnumerateDirectoryFileStats(IEnumerable<string> directories)
 		{
 			var stats = new Dictionary<string, FastFileStat>(StringComparer.OrdinalIgnoreCase);
 			var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-			var options = new EnumerationOptions
-			{
-				RecurseSubdirectories = false,
-				IgnoreInaccessible = true
-			};
 
 			foreach (var rawDir in directories)
 			{
@@ -61,28 +78,7 @@ namespace MediaPlayer
 				try
 				{
 					if (!Directory.Exists(rawDir)) continue;
-					var dir = rawDir;
-					var enumerable = new FileSystemEnumerable<FastFileStat>(
-						dir,
-						(ref FileSystemEntry e) =>
-						{
-							var name = e.FileName.ToString();
-							return new FastFileStat(
-								Path.Combine(dir, name),
-								name,
-								Path.GetExtension(name),
-								dir,
-								e.Length,
-								e.LastWriteTimeUtc.UtcDateTime,
-								e.LastAccessTimeUtc.UtcDateTime,
-								e.CreationTimeUtc.UtcDateTime);
-						},
-						options)
-					{
-						ShouldIncludePredicate = static (ref FileSystemEntry e) => !e.IsDirectory
-					};
-
-					foreach (var entry in enumerable)
+					foreach (var entry in EnumerateFileStats(rawDir))
 					{
 						stats[entry.FullPath] = entry;
 					}

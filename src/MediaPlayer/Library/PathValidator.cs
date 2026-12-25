@@ -147,20 +147,26 @@ namespace MediaPlayer
 				var info = new DirectoryInfo(normalized);
 				if (!info.Exists) return false;
 				if (info.Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
-				var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-				var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-				var programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-				foreach (var protectedRoot in new[] { windows, programFiles, programFilesX86 })
-				{
-					if (!string.IsNullOrEmpty(protectedRoot) && IsSameOrUnder(normalized, Path.GetFullPath(protectedRoot)))
-						return false;
-				}
-				return true;
+				return !IsInProtectedDirectory(normalized);
 			}
 			catch
 			{
 				return false;
 			}
+		}
+
+		/// <summary>True for the Windows and Program Files folders and everything in them.</summary>
+		public static bool IsInProtectedDirectory(string normalized)
+		{
+			var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+			var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+			var programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+			foreach (var protectedRoot in new[] { windows, programFiles, programFilesX86 })
+			{
+				if (!string.IsNullOrEmpty(protectedRoot) && IsSameOrUnder(normalized, Path.GetFullPath(protectedRoot)))
+					return true;
+			}
+			return false;
 		}
 	}
 }

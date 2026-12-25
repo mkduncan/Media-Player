@@ -12,17 +12,17 @@ src/MediaPlayer/
   App/                      Entry point, exception handling, AppPaths, single-instance pipe, logging, settings, constants
   Assets/                   Multi-resolution embedded AppIcon.ico
   UI/                       MainForm (partial class split by concern), PlaylistListView, ManageFaceSubjectsForm, DatabaseViewerForm, theming, dialogs, vector icons
-  Playback/                 IPlaybackBackend seam (LibVlcPlaybackBackend with UI-thread in-memory PrintWindow capture and black-frame detection), navigation/shuffle, PlayNextQueue, BookmarkChapterExporter, seek gating, LibVLC options
+  Playback/                 IPlaybackBackend seam (LibVlcPlaybackBackend with UI-thread in-memory PrintWindow capture and black-frame detection), navigation/shuffle, PlayNextQueue, BookmarkChapterExporter, ExactFrame (FFmpeg reference frames for paused jumps), seek gating, LibVLC options
   Playlist/                 Column specs, column layout, multi-level sort stack, PlaylistUndoHistory (bounded undo/redo), path index, M3U/XSPF/JSON I/O (local-only path validation), SQLite store (`user_version = 9`, PlaybackPositions, Bookmarks, and MediaTrackPreferences with `ContentFingerprint`, DPAPI FaceSubjects / structured VideoFaceSubjects)
-  Library/                  Folder scanning, FfmpegBinaryResolver (explicit PATH lookup), ffprobe/ffmpeg runner (Display Matrix rotation, anamorphic SAR, HDR10 PQ tone-mapping, duration-scaled burst & adaptive sampling), metadata parser, per-volume SQLite cache, thumbnails, path validation
-  Infrastructure/           BackgroundWorkCoordinator (serialized cancellable work queue with atomic same-kind cancel drain) and ThrottledProgress
+  Library/                  Folder scanning, FfmpegBinaryResolver (explicit PATH lookup), ffprobe/ffmpeg runner (Display Matrix rotation, anamorphic SAR, HDR10 PQ tone-mapping, duration-scaled burst & adaptive sampling), metadata parser, per-volume SQLite cache, thumbnails, path validation, watched folders (`WatchedFolderService` reports that a folder may have changed; `WatchedFolderContents` reads it; `WatchedFolderMemory` knows what the user removed)
+  Infrastructure/           BackgroundWorkCoordinator (serialized cancellable work queue with atomic same-kind cancel drain), ThrottledProgress and DriveEjectNotice
   FaceAnalysis/             Fail-closed SHA-256 model manager (MIT YuNet + Apache-2.0 SFace defaults pinned by commit SHA), reference preprocessing (`FacePreprocessor`), 5-point ArcFace/SFace/FairFace alignment, fixed-112×112 area-averaged quality scoring (`FaceQualityScorer`), adaptive-gap shot detection and two-stage tracklets (`FaceTrackletBuilder`), quality-gated average-linkage clustering with weighted 10th-percentile anti-chaining guard, calibrated attribute aggregation & pooled-CDF central-80% age ranges (`FaceAttributeAggregator`), versioned label sets (`FaceModelLabelSet`), batched ONNX inference, partial content-hash playlist scanner, overlay window
 tests/MediaPlayer.Tests/    Unit, integration, database, migration, folder ACL, UI/a11y, real-model ONNX E2E, and smoke tests
 tools/                      Icon generator (New-AppIcon.ps1), changelog release-notes builder (Get-ReleaseNotes.ps1), and FaceEval benchmark harness (tools/FaceEval/)
 docs/                       Architecture, accessibility, face-analysis evaluation report, ADR decision log, manual testing record, and screenshots
 ```
 
-`MainForm` is organized into partial files by responsibility (`Playback`, `Playlist`, `PlaylistColumns`, `Thumbnails`, `BackgroundWork`, `Settings`, `VlcEngine`, `MediaOptions`, `FaceAnalysis`, `Help`, `Icons`, and `Misc`). Logic that does not require WinForms lives in standalone types so it can be unit-tested directly.
+`MainForm` is organized into partial files by responsibility (`Playback`, `ExactFrame`, `Playlist`, `PlaylistColumns`, `WatchedFolders`, `Thumbnails`, `BackgroundWork`, `Settings`, `VlcEngine`, `MediaOptions`, `FaceAnalysis`, `Help`, `Icons`, and `Misc`). Logic that does not require WinForms lives in standalone types so it can be unit-tested directly.
 
 ## Startup and Shutdown
 
@@ -43,6 +43,15 @@ docs/                       Architecture, accessibility, face-analysis evaluatio
 - **Playback commands are serialized.** Play, pause, stop, next, previous, rotation/normalization reloads, and seeks (including slider drag updates) route through `RunPlaybackActionAsync` / `_playbackSemaphore` over `IPlaybackBackend`.
 - **Playlist state is guarded by `_stateLock`.** `_playlist`, `_currentIndex`, `_playerState`, shuffle state, `_playlistPathIndex`, and `_sortStack` are read and mutated under `_stateLock`. Never hold `_stateLock` across an `await` or UI call.
 - **Background jobs are serialized.** Recursive folder enumeration (including drag-and-drop and Explorer forwarded folders, `BackgroundWorkKind.MediaScan`), `ffprobe` metadata probing, batch thumbnail generation (`BackgroundWorkKind.ThumbnailGeneration`), cache maintenance (`BackgroundWorkKind.CacheCleanup`), and playlist face scans (`BackgroundWorkKind.FaceScan`) run through `BackgroundWorkCoordinator` (cancelling a work kind atomically drains matching queued items and cancels the active token; folder/file additions queue without cancelling active `MediaScan` jobs). On-scroll reloads of evicted visible thumbnails run directly through per-path deduplicated `ThumbnailCache` so scrolling remains responsive without racing `.partial.png` temp files. Child `ffmpeg` and `ffprobe` executables are resolved once from absolute local `PATH` entries via `FfmpegBinaryResolver` (ignoring the working directory and `ffmpeg.config.json`), invoked via `ProcessStartInfo.ArgumentList`, and killed by process tree on timeout, cancellation, or shutdown.
+
+## Jumps While Paused
+
+LibVLC 3 stops up to five frames before the time of a seek and, while it stays paused, reports a time that is wrong for good.
+
+- **The program keeps the clock.** Every seek goes through `SeekToTime` or `SeekToFraction`, which hold the requested time until playback goes on. `GetPlaybackTimeMs` returns that time, so relative seeks, bookmarks, A–B marks and saved positions start from it.
+- **The picture is compared, not trusted.** After an exact jump `SearchExactFrameAsync` reads the frames around the target with FFmpeg, takes a 256-pixel snapshot of what VLC shows, and steps forward until both are the same frame. `next_frame` sometimes passes a frame without showing it; then VLC seeks again a little earlier. Each step takes the playback lock for itself, so any other command goes first and ends the search.
+- **Snapshots need the colour filter off.** With VLC's `adjust` filter on the graphics card a snapshot is garbled although the screen is right. `SwitchColorsOffForCapture` turns the filter off while a picture is taken.
+- **Rotation is an engine setting.** The video output reads `video-filter` from the player, not from the media, so rotation, like audio normalization, restarts the engine (`RestartEngineKeepingPlaceAsync`).
 
 ## Playlist Model
 

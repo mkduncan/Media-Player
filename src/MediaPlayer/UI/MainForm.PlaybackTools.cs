@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -66,40 +67,48 @@ namespace MediaPlayer
 			RequestSaveUserSettings();
 		}
 
-		private Task StepFrameAsync() =>
-			RunPlaybackActionAsync(async () =>
+		private async Task StepFrameAsync()
+		{
+			await WaitForExactFrameAsync();
+			await RunPlaybackActionAsync(async () =>
 			{
 				var backend = _playbackBackend;
 				if (backend == null || !backend.HasMedia) return;
+				CancelExactFrameSearch();
 				long currentEffectiveMs = Math.Max(0L, GetPlaybackTimeMs());
+				bool afterSeek = _nextStepNeedsCheck && !backend.IsPlaying;
 				if (backend.IsPlaying)
 				{
 					Volatile.Write(ref _awaitingFrameStepPause, true);
 					backend.Pause();
 					UpdatePlayerState(PlayerState.Paused);
 				}
-				backend.NextFrame();
+				if (!afterSeek || !await StepFirstFrameAfterSeekAsync(backend))
+				{
+					backend.NextFrame();
+				}
 				// LibVLC 3.0.x advances the displayed video frame on next_frame while keeping
 				// libvlc_media_player_get_time() mostly frozen on the paused input clock (with
 				// occasional small ticks such as +17 ms on keyframe boundaries). Track a monotonic
 				// paused frame-step target so neither transient IsPlaying during async pause nor
 				// small raw clock ticks wipe accumulated frame steps and jump the clock backwards.
-				long rawAfter = Math.Max(0L, backend.Time);
+				// After a seek the raw clock is stale, so only the time that was sought counts.
+				long rawAfter = Volatile.Read(ref _pausedTargetIsSeek) ? 0L : Math.Max(0L, backend.Time);
 				float fps = ResolveEffectiveFrameRate(backend);
-				if (float.IsFinite(fps) && fps > 0.1f && fps <= 240f)
+				if (!TryAdvanceClockByReference() && float.IsFinite(fps) && fps > 0.1f && fps <= 240f)
 				{
-					long frameMs = Math.Max(1L, (long)Math.Round(1000.0 / fps));
-					long nextTargetMs = Math.Max(rawAfter, currentEffectiveMs + frameMs);
+					bool continues = Volatile.Read(ref _hasPausedFrameStepTarget) && currentEffectiveMs == Interlocked.Read(ref _pausedFrameStepTargetMs);
+					double nextTargetMs = Math.Max(rawAfter, (continues ? _pausedClockMs : currentEffectiveMs) + (1000.0 / fps));
 					long length = GetPlaybackLengthMs();
 					if (length > 0) nextTargetMs = Math.Min(length, nextTargetMs);
-					Interlocked.Exchange(ref _pausedFrameStepTargetMs, nextTargetMs);
+					SetPausedClock(nextTargetMs);
 					Volatile.Write(ref _hasPausedFrameStepTarget, true);
 				}
 				UpdatePlayerState(PlayerState.Paused);
 				UpdatePlaybackUi();
 				SetStatus(UiStrings.Get("Status_SteppedFrame"));
-				await Task.CompletedTask;
 			});
+		}
 
 		private float ResolveEffectiveFrameRate(IPlaybackBackend backend)
 		{
@@ -130,8 +139,18 @@ namespace MediaPlayer
 			return 0f;
 		}
 
+		private void CancelExactFrameSearch()
+		{
+			Interlocked.Increment(ref _pausedSeekVersion);
+			Interlocked.Exchange(ref _alignCts, null)?.Cancel();
+		}
+
 		private void ClearPausedFrameStepOffset()
 		{
+			CancelExactFrameSearch();
+			_shownReferences = null;
+			_nextStepNeedsCheck = false;
+			Volatile.Write(ref _pausedTargetIsSeek, false);
 			Volatile.Write(ref _hasPausedFrameStepTarget, false);
 			Volatile.Write(ref _awaitingFrameStepPause, false);
 			Interlocked.Exchange(ref _pausedFrameStepTargetMs, 0L);
@@ -140,6 +159,7 @@ namespace MediaPlayer
 		private async Task<string?> SaveStillFrameAsync()
 		{
 			string? savedPath = null;
+			await WaitForEndOfExactFrameSearchAsync();
 			await RunPlaybackActionAsync(async () =>
 			{
 				var backend = _playbackBackend;
@@ -168,9 +188,11 @@ namespace MediaPlayer
 				long timeMs = Math.Max(0L, GetPlaybackTimeMs());
 				var stem = StillFrameNamer.BuildBaseStem(_activeMediaFilePath, timeMs);
 				var tempPath = StillFrameNamer.BuildTempPath(safeDir, stem);
+				bool colorsOff = SwitchColorsOffForCapture(backend);
 
 				try
 				{
+					if (colorsOff) await Task.Delay(ColorsOffDelayMs).ConfigureAwait(true);
 					bool requested = await Task.Run(() => backend.TakeSnapshot(tempPath, 0, 0)).ConfigureAwait(true);
 					if (!requested)
 					{
@@ -185,16 +207,39 @@ namespace MediaPlayer
 						return;
 					}
 
+					if (_videoRotation is VideoRotation.Rotate90 or VideoRotation.Rotate270)
+					{
+						// VLC turns the picture but writes it with the width and height of the video, which squashes it.
+						uint width, height;
+						using (var sideways = new Bitmap(tempPath)) (width, height) = ((uint)sideways.Height, (uint)sideways.Width);
+						File.Delete(tempPath);
+						if (!await Task.Run(() => backend.TakeSnapshot(tempPath, width, height)).ConfigureAwait(true)
+							|| !await WaitForCompletedFileAsync(tempPath, TimeSpan.FromSeconds(3), _formCts.Token).ConfigureAwait(true))
+						{
+							SetStatus(UiStrings.Get("Status_StillCaptureFailed"));
+							return;
+						}
+					}
+
+					if (colorsOff)
+					{
+						var colors = _pictureAdjustments.CloneSanitized();
+						SwitchColorsOnAfterCapture();
+						colorsOff = false;
+						await Task.Run(() => StillFrameColors.Apply(tempPath, colors)).ConfigureAwait(true);
+					}
+
 					savedPath = StillFrameNamer.CommitAtomicallyWithoutOverwrite(tempPath, safeDir, stem);
 					SetStatus(UiStrings.Format("Status_StillSaved", Path.GetFileName(savedPath)));
 				}
-				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExternalException)
 				{
 					Logger.Log(Logger.Level.Warning, $"Failed to save still frame: {ex.Message}");
 					SetStatus(UiStrings.Get("Status_StillSaveFailed"));
 				}
 				finally
 				{
+					if (colorsOff) SwitchColorsOnAfterCapture();
 					try
 					{
 						if (File.Exists(tempPath)) File.Delete(tempPath);
@@ -235,7 +280,7 @@ namespace MediaPlayer
 		{
 			var backend = _playbackBackend;
 			if (backend == null || !backend.HasMedia) return;
-			long timeMs = Math.Max(0L, backend.Time);
+			long timeMs = Math.Max(0L, GetPlaybackTimeMs());
 			_abRepeatLoop.MarkA(timeMs);
 			UpdatePlaybackToolsStatusIndicator();
 			SetStatus(UiStrings.Format("Status_AbRepeatASet", VideoFileInfo.FormatTime(timeMs)));
@@ -245,7 +290,7 @@ namespace MediaPlayer
 		{
 			var backend = _playbackBackend;
 			if (backend == null || !backend.HasMedia) return;
-			long timeMs = Math.Max(0L, backend.Time);
+			long timeMs = Math.Max(0L, GetPlaybackTimeMs());
 			if (!_abRepeatLoop.MarkB(timeMs))
 			{
 				SetStatus(_abRepeatLoop.PointAMs.HasValue

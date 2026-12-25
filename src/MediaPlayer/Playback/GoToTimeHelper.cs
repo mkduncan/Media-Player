@@ -75,6 +75,14 @@ namespace MediaPlayer
 			}
 		}
 
+		/// <summary>The time as it can be typed in again: with milliseconds when it has them.</summary>
+		public static string FormatTime(long ms)
+		{
+			var text = VideoFileInfo.FormatTime(ms);
+			long fraction = Math.Max(0L, ms) % 1000;
+			return fraction == 0 ? text : string.Create(CultureInfo.InvariantCulture, $"{text}.{fraction:D3}");
+		}
+
 		public static bool TryValidateTargetTime(string? input, long durationMs, out long targetMs, out string errorResourceKey)
 		{
 			if (!TryParseTimeMs(input, out targetMs))

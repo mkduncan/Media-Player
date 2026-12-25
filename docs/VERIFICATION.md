@@ -799,6 +799,19 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-25 | `fd698b1` | 20 full test runs | https://github.com/mkduncan/Media-Player/actions/runs/51731553316 | 4/4 | `869/869` each time, no crash |
 | 2026-12-25 | `b3d44d1` | CI (PR #139 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51734744187 | 3/4 | `869/869`; the packaged-program check still expected 47 shortcuts, and the program has 48 |
 | 2026-12-24 | `561d711` | Mutation testing (`main`) | https://github.com/mkduncan/Media-Player/actions/runs/51673672364 | 8/10 | Two jobs ran into their time limits: bookmarks (40 min, now with `PlaylistDatabase.Relink.cs`) and recovery (60 min); no score. Repaired by an 11th job |
+| 2026-12-25 | `94f1da7` | CI (PR #139 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51737404498 | 4/4 | `869/869`; packaged program checked by keyboard and screen reader |
+| 2026-12-25 | `94f1da7` | CodeQL (PR #139 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51737404513 | 1/1 | `0` open alerts |
+| 2026-12-25 | `d11d249` | CI (`main`, #139 merged) | https://github.com/mkduncan/Media-Player/actions/runs/51741031457 | 1/1 | Same tree as `94f1da7`, so its full run counts and the other jobs were skipped |
+| 2026-12-25 | `d11d249` | CodeQL (`main`) | https://github.com/mkduncan/Media-Player/actions/runs/51741031450 | 1/1 | `0` open alerts |
+| 2026-12-25 | `1da5729` | CI (PR #141, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51811815597 | fails | 879 of 880 tests: stills no longer had the colours that the user chose. Repaired in `00407a7` |
+| 2026-12-25 | `11e9c20` | CI (PR #141, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51814416233 | fails | 883 of 885 tests: both read black bars in stills whose black is grey at the chosen colours. The tests were repaired |
+| 2026-12-25 | `bb0ef58` | CI (PR #141, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51815609269 | 1/1 | `885/885` |
+| 2026-12-25 | `4fc979f` | Interface session 4r alone, twice | https://github.com/mkduncan/Media-Player/actions/runs/51815425944 | fails | Round 1 passed; in round 2 the drive letter of the ejected virtual drive was still taken. The script now uses a fresh letter |
+| 2026-12-25 | `71addff` | Interface session 4r alone, twice | https://github.com/mkduncan/Media-Player/actions/runs/51815877385 | pass | The program let go of the ejected drive both times; an ordinary watching program made Windows refuse |
+| 2026-12-25 | `bb0ef58` | CI + CodeQL (PR #141 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51816718034, https://github.com/mkduncan/Media-Player/actions/runs/51816718042 | 4/4, 1/1 | `885/885`; packaged program checked by keyboard and screen reader |
+| 2026-12-25 | `4a4f527` | CI (PR #142, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51817097025 | 1/1 | `896/896` |
+| 2026-12-25 | `fd20b08` | CI (PR #142, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51819862593 | 1/1 | `899/899` |
+| 2026-12-25 | `e09615e` | CI (PR #142, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51821182242 | 1/1 | `900/900` |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 

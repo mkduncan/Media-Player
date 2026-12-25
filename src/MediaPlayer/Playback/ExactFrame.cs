@@ -1,0 +1,186 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace MediaPlayer
+{
+	/// <summary>A small RGB copy of one picture.</summary>
+	internal sealed record FramePixels(int Width, int Height, byte[] Rgb)
+	{
+		public bool SameAs(FramePixels other) =>
+			Width == other.Width && Height == other.Height && Rgb.AsSpan().SequenceEqual(other.Rgb);
+
+		public static FramePixels FromBitmap(Bitmap bitmap)
+		{
+			int width = bitmap.Width;
+			int height = bitmap.Height;
+			var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+			try
+			{
+				var rgb = new byte[width * height * 3];
+				var row = new byte[width * 3];
+				for (int y = 0; y < height; y++)
+				{
+					Marshal.Copy(data.Scan0 + y * data.Stride, row, 0, row.Length);
+					int target = y * row.Length;
+					for (int x = 0; x < row.Length; x += 3)
+					{
+						rgb[target + x] = row[x + 2];
+						rgb[target + x + 1] = row[x + 1];
+						rgb[target + x + 2] = row[x];
+					}
+				}
+				return new FramePixels(width, height, rgb);
+			}
+			finally
+			{
+				bitmap.UnlockBits(data);
+			}
+		}
+	}
+
+	internal readonly record struct ReferenceFrame(double TimeMs, byte[] Rgb);
+
+	/// <summary>
+	/// The frames of a file around a wanted time, decoded by FFmpeg. LibVLC 3 does not tell which frame it shows
+	/// after a seek while paused (in MP4 files it is often a few frames early), so its picture is compared with these.
+	/// </summary>
+	internal sealed class ExactFrameReferences
+	{
+		private const int MaxFrames = 240;
+		// Differences above this are something that only one of the two pictures has, such as a subtitle.
+		private const int MaxPixelDifference = 48;
+
+		public ExactFrameReferences(int width, int height, IReadOnlyList<ReferenceFrame> frames)
+		{
+			Width = width;
+			Height = height;
+			Frames = frames;
+		}
+
+		public int Width { get; }
+		public int Height { get; }
+		public IReadOnlyList<ReferenceFrame> Frames { get; }
+
+		/// <summary>The first frame at or after <paramref name="targetMs"/>, which is the one <c>ffmpeg -ss</c> gives, or the last frame.</summary>
+		public int IndexFor(long targetMs)
+		{
+			for (int i = 0; i < Frames.Count; i++)
+			{
+				if (Frames[i].TimeMs >= targetMs - 0.01) return i;
+			}
+			return Frames.Count - 1;
+		}
+
+		/// <summary>
+		/// Finds the frame that <paramref name="shown"/> is a picture of. When it looks the same as
+		/// <paramref name="wanted"/>, that index is returned, also when other frames look the same.
+		/// </summary>
+		public int FindShown(FramePixels shown, int wanted)
+		{
+			if (shown.Width != Width || shown.Height != Height) return -1;
+			int best = -1;
+			double bestDistance = double.MaxValue;
+			double wantedDistance = double.MaxValue;
+			for (int i = 0; i < Frames.Count; i++)
+			{
+				double distance = Distance(shown.Rgb, Frames[i].Rgb);
+				if (i == wanted) wantedDistance = distance;
+				if (distance < bestDistance)
+				{
+					bestDistance = distance;
+					best = i;
+				}
+			}
+			return wantedDistance <= bestDistance ? wanted : best;
+		}
+
+		private static double Distance(byte[] a, byte[] b)
+		{
+			double sum = 0;
+			for (int i = 0; i < a.Length; i++)
+			{
+				double difference = Math.Min(MaxPixelDifference, Math.Abs(a[i] - b[i]));
+				sum += difference * difference;
+			}
+			return sum;
+		}
+
+		/// <summary>How much of the file before the wanted time is decoded: more than VLC is ever early.</summary>
+		internal static long GetLeadMs(float framesPerSecond) =>
+			framesPerSecond > 0.1f ? Math.Clamp((long)(16_000 / framesPerSecond), 500L, 4_000L) : 1_000L;
+
+		internal static IReadOnlyList<string> BuildArguments(
+			string filePath, long startMs, long lengthMs, int width, int height, VideoRotation rotation, string? cropRatio)
+		{
+			var filters = new List<string>();
+			switch (rotation)
+			{
+				case VideoRotation.Rotate90: filters.Add("transpose=clock"); break;
+				case VideoRotation.Rotate180: filters.Add("hflip,vflip"); break;
+				case VideoRotation.Rotate270: filters.Add("transpose=cclock"); break;
+			}
+			if (cropRatio != null)
+			{
+				string ratio = cropRatio.Replace(':', '/');
+				filters.Add($"crop=w='min(iw,ih*({ratio})/sar)':h='min(ih,iw*sar/({ratio}))'");
+			}
+			filters.Add($"scale={width}:{height}:flags=bicubic");
+			filters.Add("format=rgb24");
+			filters.Add("showinfo=checksum=0");
+			return new[]
+			{
+				"-hide_banner", "-nostdin", "-nostats", "-loglevel", "info",
+				// VLC's own picture leaves out the rotation that a phone writes into the file.
+				"-noautorotate",
+				"-ss", (startMs / 1000.0).ToString("F3", CultureInfo.InvariantCulture),
+				"-i", filePath,
+				"-t", (lengthMs / 1000.0).ToString("F3", CultureInfo.InvariantCulture),
+				"-map", "0:V:0", "-an", "-sn", "-dn",
+				"-fps_mode", "passthrough",
+				"-frames:v", MaxFrames.ToString(CultureInfo.InvariantCulture),
+				"-vf", string.Join(",", filters),
+				"-f", "rawvideo", "pipe:1"
+			};
+		}
+
+		/// <summary>Returns null when FFmpeg is missing or cannot decode this part of the file.</summary>
+		public static async Task<ExactFrameReferences?> LoadAsync(
+			string filePath, long targetMs, float framesPerSecond, int width, int height,
+			VideoRotation rotation, string? cropRatio, CancellationToken cancellationToken)
+		{
+			var ffmpegPath = FfmpegBinaryResolver.GetFfmpegPath();
+			if (string.IsNullOrWhiteSpace(ffmpegPath) || !PathValidator.TryGetLocalFilePath(filePath, out var localPath)) return null;
+
+			long lead = GetLeadMs(framesPerSecond);
+			long startMs = Math.Max(0L, targetMs - lead);
+			int frameBytes = width * height * 3;
+			var result = await FfmpegProcessRunner.RunForBytesAsync(
+				ffmpegPath,
+				BuildArguments(localPath, startMs, targetMs - startMs + lead / 2, width, height, rotation, cropRatio),
+				maxOutputBytes: (long)frameBytes * MaxFrames,
+				TimeSpan.FromSeconds(10),
+				cancellationToken).ConfigureAwait(false);
+			if (result.ExitCode != 0)
+			{
+				Logger.Log(Logger.Level.Warning, $"FFmpeg could not decode the frames around {targetMs} ms (exit {result.ExitCode}).");
+				return null;
+			}
+
+			var times = FfmpegProcessRunner.ParseShowInfoTimesMs(result.StandardError);
+			int count = Math.Min(times.Count, result.StandardOutput.Length / frameBytes);
+			if (count == 0) return null;
+			var frames = new ReferenceFrame[count];
+			for (int i = 0; i < count; i++)
+			{
+				frames[i] = new ReferenceFrame(startMs + times[i], result.StandardOutput.AsSpan(i * frameBytes, frameBytes).ToArray());
+			}
+			return new ExactFrameReferences(width, height, frames);
+		}
+	}
+}

@@ -54,6 +54,8 @@ namespace MediaPlayer
 		public string PreferredAudioLanguage { get; set; } = string.Empty;
 		public string PreferredSubtitleLanguage { get; set; } = string.Empty;
 		public List<string> ExtraSubtitleFolders { get; set; } = new();
+		public List<string> WatchedFolders { get; set; } = new();
+		public bool WatchAddedFolders { get; set; }
 		public string? SnapshotDirectory { get; set; }
 		public PictureAdjustments Picture { get; set; } = new();
 		public EqualizerSettings Equalizer { get; set; } = new();
@@ -68,6 +70,10 @@ namespace MediaPlayer
 		public List<PlaylistSortEntryDto> PlaylistSortStack { get; set; } = new();
 		public List<string> PlayNextQueue { get; set; } = new();
 		public int TextSizePercent { get; set; } = UiTextScale.DefaultPercent;
+
+		/// <summary>Also keeps folders that are not there now, because their drive may be unplugged.</summary>
+		public static List<string> SanitizeWatchedFolders(IEnumerable<string>? folders) =>
+			SanitizeExtraSubtitleFolders(folders).Where(folder => !PathValidator.IsInProtectedDirectory(folder)).ToList();
 
 		public static List<string> SanitizeExtraSubtitleFolders(IEnumerable<string>? folders)
 		{
@@ -156,6 +162,7 @@ namespace MediaPlayer
 			PlayNextQueue = MediaPlayer.PlayNextQueue.SanitizeEntries(PlayNextQueue);
 			TextSizePercent = UiTextScale.ClampPercent(TextSizePercent);
 			ExtraSubtitleFolders = SanitizeExtraSubtitleFolders(ExtraSubtitleFolders);
+			WatchedFolders = SanitizeWatchedFolders(WatchedFolders);
 			PreferredAudioLanguage = PreferredTrackLanguageHelper.SanitizeLanguageCode(PreferredAudioLanguage, allowOff: false);
 			PreferredSubtitleLanguage = PreferredTrackLanguageHelper.SanitizeLanguageCode(PreferredSubtitleLanguage, allowOff: true);
 			if (!string.IsNullOrWhiteSpace(SnapshotDirectory))

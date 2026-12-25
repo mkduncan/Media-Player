@@ -6,13 +6,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-25
+
+**Jumps to the exact frame, folders that keep the playlist up to date, larger text, and a Play Next queue that survives a restart.** No new dependencies. The database format is the one of `1.14.0`.
+
+**Please update, whichever version you use.** This release repairs three faults that lose entries or end the program:
+- **`1.14.0` and `1.15.0`:** undoing or redoing a removal while a drive is unplugged deletes every entry of that drive from the saved playlist.
+- **`1.7.0` to `1.15.0`:** stepping frame by frame can end the program without a message. This is rare. It was seen in `1.15.0`; the other versions have the same code.
+- **`1.15.0` and, by their code, all earlier versions:** the program ends without a message when VLC is started for the 67th time in one session. Each change of the audio normalization or deinterlacing starts it again.
+
+### Changed behaviour
+- **Exact jumps take a moment longer:** with FFmpeg on `PATH`, a jump while paused shows VLC's picture first and the exact frame 0.2 to 0.7 seconds later.
+- **Rotation starts VLC again,** as changing the audio normalization does, so the picture is gone for a moment. Before, rotation did nothing.
+- **Files that are gone are shown in watched folders:** elsewhere they stay hidden after a restart, as before.
+
 ### Added
+- **Jumps land on the exact frame:** while a video is paused, **Go to Time** (`Ctrl+G`), a bookmark and a chapter now show the first frame at or after that time, the same one that FFmpeg gives for it. VLC alone stopped up to five frames too early. **Go to Time** also takes and shows milliseconds, such as `01:30.250`. This needs FFmpeg on `PATH`; without it the picture is VLC's own choice, as before. **Known limit:** VLC cannot stop on the last few frames of a file.
+- **Watched folders:** **Tools > Watched Folders...** takes local folders whose new files are added to the playlist by themselves, without starting to play. That includes files in folders that are moved in, files that are still being copied (once they are complete), and what changed while the program was closed. A file that is gone, for example on an unplugged drive, stays in the playlist with its bookmarks and position, marked **(missing)**, and loses the mark when it is back. What you remove from the playlist stays out, and **Next** goes past missing files. A drive with a watched folder on it can still be ejected. Nothing is watched until you choose it; the dialog can also watch every folder that you add. **Known limits:** network folders cannot be watched, and after a damaged playlist database files that you had removed can come back.
 - **The Play Next queue is kept, and can be put in order (`Ctrl+Shift+Q`):** the queue is saved with the settings and is there again after a restart, with the entries whose files are not there now, such as those on an unplugged drive. **Playback > Manage Play Next Queue...** moves entries (`Alt+Up` / `Alt+Down`), removes them, or plays one now.
 - **Larger text (`View > Text Size`):** the playlist and every dialog can be shown at 100%, 115%, 125%, 135% or 150%. The playlist columns grow with the text, and the choice is saved.
 - **Chapters as bookmarks:** **Playback > Bookmarks > Import Chapters as Bookmarks**, and a button in **Manage Bookmarks**, save the chapters of a file as named bookmarks. Running it again adds nothing twice.
 - **Exporting bookmarks as chapters shows its progress and can be canceled:** in **Manage Bookmarks**, or from the **Bookmarks** menu when that window is closed. A canceled export leaves the old file as it was and no partial file behind, also when the program is closed.
 
 ### Fixed
+- **Rotation turns the picture:** **Playback > Rotation** had no effect, because VLC ignores this setting in the way that it was given. It now turns the video, and still pictures of it.
+- **The clock is right after a jump while paused:** it could stay about two seconds behind the picture until playback went on. The arrow keys, the first frame step, A–B marks, new bookmarks and the saved position all used that wrong time.
+- **Still pictures are right while brightness, contrast, saturation or gamma is changed:** on a graphics card that applies these settings itself, **Save Still Frame** saved a green or garbled picture. The still now has the colours that you chose. While it is taken, the video shows its own colours for a moment.
+- **Changing the audio normalization or deinterlacing while paused keeps the picture:** the video area stayed black until playback went on.
 - **Long chapter exports are no longer cut off after two minutes:** an export now runs as long as it makes progress, and stops after one minute without any.
 - **Removing many entries no longer hangs while a screen reader is attached:** after a screen reader had read a list of 1,000 entries, removing 500 of them took more than 30 seconds. The list now creates its rows only when they are shown, and the removal takes less than 2 seconds. Removing a single entry leaves the keyboard focus on the row that takes its place.
 - **Changing the audio normalization or deinterlacing often no longer ends the program:** such a change restarts VLC, and VLC ended the whole program without a message when it was started for the 67th time. Its plugins now stay loaded between the restarts.

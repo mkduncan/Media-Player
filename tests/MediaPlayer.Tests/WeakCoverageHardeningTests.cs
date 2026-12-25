@@ -322,7 +322,7 @@ namespace MediaPlayer.Tests
 					rot180.PerformClick();
 					WaitUntil(() => rot180.Checked && !rot90.Checked && backend.PlayedFiles.Count == playedBeforePausedRotate + 1, "Expected 180° rotation to reload paused media.");
 					Assert.False(backend.IsPlaying);
-					Assert.Equal(0.42f, backend.Position, precision: 3);
+					Assert.InRange(backend.Time, 41_999, 42_000);
 
 					// 3. Rotating while playing reloads the current clip, restores position, and keeps playing.
 					StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
@@ -333,7 +333,7 @@ namespace MediaPlayer.Tests
 					rot270.PerformClick();
 					WaitUntil(() => rot270.Checked && !rot180.Checked && backend.PlayedFiles.Count == playedBeforePlayingRotate + 1, "Expected 270° rotation to reload playing media.");
 					Assert.True(backend.IsPlaying);
-					Assert.Equal(0.65f, backend.Position, precision: 3);
+					Assert.InRange(backend.Time, 64_999, 65_000);
 
 					rot0.PerformClick();
 					WaitUntil(() => rot0.Checked && !rot270.Checked, "Expected 0° rotation checked.");
