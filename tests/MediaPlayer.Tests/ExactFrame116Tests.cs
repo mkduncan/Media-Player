@@ -429,7 +429,8 @@ namespace MediaPlayer.Tests
 				high = Math.Max(high, pixel.G);
 			}
 			if (high < 60) return 0;
-			Assert.True(high - low > 150, $"The picture shows no black and white bars: {string.Join(' ', levels)}.");
+			// With changed colours the bars are grey and white, about 127 apart.
+			Assert.True(high - low > 100, $"The picture shows no dark and light bars: {string.Join(' ', levels)}.");
 			int number = 0;
 			for (int bit = 0; bit < 10; bit++)
 			{
