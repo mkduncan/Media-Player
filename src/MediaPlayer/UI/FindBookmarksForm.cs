@@ -105,7 +105,8 @@ namespace MediaPlayer
 			AccessibleName = title;
 			Icon = AppIcon.Get();
 			HandleCreated += (_, __) => WindowTheming.ApplyTitleBar(this, _theme);
-			Size = new Size(760, 480);
+			UiTextScale.ApplyToDialog(this);
+			Size = UiTextScale.DialogSize(760, 480);
 			MinimumSize = new Size(560, 340);
 			StartPosition = FormStartPosition.CenterParent;
 			KeyPreview = true;

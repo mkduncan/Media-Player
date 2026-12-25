@@ -96,6 +96,8 @@ namespace MediaPlayer
 		internal void PopulatePlayNextQueueMenuForTests() => PopulatePlayNextQueueMenu();
 		internal int QueueSelectedToPlayNextForTests() => QueueSelectedToPlayNext();
 		internal void ClearPlayNextQueueForTests() => ClearPlayNextQueue();
+		internal bool RemovePlayNextQueueEntryForTests(string filePath) => RemovePlayNextQueueEntry(filePath);
+		internal ManagePlayNextQueueForm CreateManagePlayNextQueueFormForTests() => CreateManagePlayNextQueueForm();
 		internal Task PlayQueuedEntryForTestsAsync(int queueIndex)
 		{
 			string? path = null;
@@ -649,13 +651,17 @@ namespace MediaPlayer
 				if (preferPlayNextQueue)
 				{
 					int nextQueued = -1;
+					bool queueChanged = false;
 					lock (_stateLock)
 					{
+						int prevQueueCount = _playNextQueue.Count;
 						if (_playNextQueue.TryDequeueNextIndex(_playlistPathIndex, out var dequeuedIdx))
 						{
 							nextQueued = dequeuedIdx;
 						}
+						queueChanged = _playNextQueue.Count != prevQueueCount;
 					}
+					if (queueChanged) RequestSaveUserSettings();
 					if (nextQueued >= 0 && nextQueued < count)
 					{
 						index = nextQueued;
@@ -678,16 +684,20 @@ namespace MediaPlayer
 			int visibleCount;
 			int currentIndex;
 			int queuedIndex = -1;
+			bool queueChanged = false;
 			lock (_stateLock)
 			{
 				count = _playlist.Count;
 				visibleCount = GetVisiblePlaylistIndicesLocked().Count;
 				currentIndex = _currentIndex;
+				int prevQueueCount = _playNextQueue.Count;
 				if (count > 0 && _playNextQueue.TryDequeueNextIndex(_playlistPathIndex, out var dequeuedIdx))
 				{
 					queuedIndex = dequeuedIdx;
 				}
+				queueChanged = _playNextQueue.Count != prevQueueCount;
 			}
+			if (queueChanged) RequestSaveUserSettings();
 			if (count == 0)
 			{
 				SetStatus(UiStrings.Get("Status_PlaylistEmpty"));
@@ -716,14 +726,9 @@ namespace MediaPlayer
 
 		internal int QueueSelectedToPlayNext()
 		{
-			var selected = new List<VideoFileInfo>();
-			if (_playlistView != null && !_playlistView.IsDisposed)
-			{
-				foreach (ListViewItem lvi in _playlistView.SelectedItems)
-				{
-					if (lvi.Tag is VideoFileInfo info) selected.Add(info);
-				}
-			}
+			var selected = _playlistView != null && !_playlistView.IsDisposed
+				? _playlistView.GetSelectedFiles()
+				: new List<VideoFileInfo>();
 			if (selected.Count == 0)
 			{
 				var emptyMsg = UiStrings.Get("Status_SelectPlaylistItemToQueue");
@@ -749,6 +754,10 @@ namespace MediaPlayer
 				queueCount = _playNextQueue.Count;
 			}
 
+			if (added > 0)
+			{
+				RequestSaveUserSettings();
+			}
 			string message = added == 0
 				? UiStrings.Get("Status_AlreadyInPlayNextQueue")
 				: added == 1
@@ -765,35 +774,83 @@ namespace MediaPlayer
 			lock (_stateLock) cleared = _playNextQueue.Clear();
 			if (cleared > 0)
 			{
+				RequestSaveUserSettings();
 				var msg = UiStrings.Get("Status_PlayNextQueueCleared");
 				SetStatus(msg);
 				AnnouncePlaylistAction(msg);
 			}
 		}
 
+		private bool MovePlayNextQueueEntry(string filePath, int delta)
+		{
+			bool moved;
+			lock (_stateLock) moved = _playNextQueue.TryMove(filePath, delta);
+			if (moved) RequestSaveUserSettings();
+			return moved;
+		}
+
+		private bool RemovePlayNextQueueEntry(string filePath)
+		{
+			bool removed;
+			lock (_stateLock) removed = _playNextQueue.Remove(filePath);
+			if (removed) RequestSaveUserSettings();
+			return removed;
+		}
+
+		private List<(string FilePath, string DisplayName)> GetPlayNextQueueDisplayEntries()
+		{
+			var items = new List<(string FilePath, string DisplayName)>();
+			lock (_stateLock)
+			{
+				foreach (var path in _playNextQueue.Snapshot())
+				{
+					string name = _playlistPathIndex.TryGetValue(path, out var idx) && idx >= 0 && idx < _playlist.Count
+						? _playlist[idx].Filename
+						: System.IO.Path.GetFileName(path);
+					items.Add((path, name));
+				}
+			}
+			return items;
+		}
+
+		private ManagePlayNextQueueForm CreateManagePlayNextQueueForm() =>
+			new(
+				GetPlayNextQueueDisplayEntries,
+				MovePlayNextQueueEntry,
+				RemovePlayNextQueueEntry,
+				ClearPlayNextQueue,
+				PlayQueuedEntryAsync,
+				_themeColors);
+
+		private void ShowManagePlayNextQueueDialog()
+		{
+			using var dlg = CreateManagePlayNextQueueForm();
+			dlg.ShowDialog(this);
+		}
+
 		private Task PlayQueuedEntryAsync(string filePath) =>
 			RunPlaybackActionAsync(async () =>
 			{
-				int targetIndex = -1;
+				int targetIndex;
 				lock (_stateLock)
 				{
-					if (_playNextQueue.Remove(filePath) &&
-						_playlistPathIndex.TryGetValue(filePath, out var idx) &&
-						idx >= 0 && idx < _playlist.Count)
-					{
-						targetIndex = idx;
-					}
+					if (!_playNextQueue.Contains(filePath)) return;
+					targetIndex = _playlistPathIndex.TryGetValue(filePath, out var idx) && idx >= 0 && idx < _playlist.Count ? idx : -1;
+					if (targetIndex >= 0) _playNextQueue.Remove(filePath);
 				}
-				if (targetIndex >= 0)
+				if (targetIndex < 0)
 				{
-					await PlayCurrentInternalAsync(targetIndex, preferPlayNextQueue: true).ConfigureAwait(true);
+					SetStatus(UiStrings.Get("Status_FileMissing"));
+					return;
 				}
+				RequestSaveUserSettings();
+				await PlayCurrentInternalAsync(targetIndex, preferPlayNextQueue: true).ConfigureAwait(true);
 			});
 
 		private void PopulatePlayNextQueueMenu()
 		{
 			_playNextQueueMenu.DropDownItems.Clear();
-			bool hasSelection = _playlistView != null && !_playlistView.IsDisposed && _playlistView.SelectedItems.Count > 0;
+			bool hasSelection = _playlistView != null && !_playlistView.IsDisposed && _playlistView.SelectedIndices.Count > 0;
 			var items = new List<(string Path, string Label)>();
 			lock (_stateLock)
 			{
@@ -1820,7 +1877,6 @@ namespace MediaPlayer
 			}, "UpdatePlaybackUi");
 		}
 
-		private ListViewItem? _nowPlayingItem;
 		private Font? _nowPlayingFont;
 
 		/// <summary>Marks the now-playing row with a bold, accent-tinted style. The selection is left to the
@@ -1842,41 +1898,26 @@ namespace MediaPlayer
 				}
 			}
 
-			ListViewItem? item = null;
-			if (!string.IsNullOrWhiteSpace(currentFilePath))
-			{
-				_filePathToListViewItem.TryGetValue(currentFilePath, out item);
-			}
-
-			if (_nowPlayingItem != null && !ReferenceEquals(_nowPlayingItem, item) && _nowPlayingItem.ListView != null)
-			{
-				_nowPlayingItem.Font = _playlistView.Font;
-				_nowPlayingItem.BackColor = _playlistView.BackColor;
-				_nowPlayingItem.ForeColor = _playlistView.ForeColor;
-			}
-			_nowPlayingItem = item;
-			if (item == null) return;
-
-			if (_nowPlayingFont == null || !_nowPlayingFont.Size.Equals(_playlistView.Font.Size))
+			if (!string.IsNullOrWhiteSpace(currentFilePath) && (_nowPlayingFont == null || !_nowPlayingFont.Size.Equals(_playlistView.Font.Size)))
 			{
 				_nowPlayingFont?.Dispose();
 				_nowPlayingFont = new Font(_playlistView.Font, FontStyle.Bold);
 			}
-			item.Font = _nowPlayingFont;
+
+			Color backColor;
+			Color foreColor;
 			if (_themeColors.IsHighContrast)
 			{
-				item.BackColor = _themeColors.Highlight;
-				item.ForeColor = _themeColors.HighlightText;
+				backColor = _themeColors.Highlight;
+				foreColor = _themeColors.HighlightText;
 			}
 			else
 			{
-				item.BackColor = ThemeManager.Blend(_themeColors.ListBackground, _themeColors.Accent, 0.28f);
-				item.ForeColor = _playlistView.ForeColor;
+				backColor = ThemeManager.Blend(_themeColors.ListBackground, _themeColors.Accent, 0.28f);
+				foreColor = _playlistView.ForeColor;
 			}
-			if (reveal)
-			{
-				item.EnsureVisible();
-			}
+
+			_playlistView.SetNowPlayingStyle(currentFilePath, _nowPlayingFont, backColor, foreColor, reveal);
 		}
 
 
@@ -2643,11 +2684,26 @@ namespace MediaPlayer
 				ShortcutKeyDisplayString = "Shift+F2",
 				AccessibleName = UiStrings.Get("Menu_Playback_PreviousBookmark")
 			});
-			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ExportBookmarksAsChapters"), null, async (_, __) => await PromptExportBookmarksAsChaptersAsync())
+			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ImportChaptersAsBookmarks"), null, async (_, __) => await ImportChaptersAsBookmarksAsync(filePathOverride: null, _formCts.Token))
 			{
-				Enabled = hasBookmarks,
-				AccessibleName = UiStrings.Get("Menu_Playback_ExportBookmarksAsChapters")
+				Enabled = hasMedia,
+				AccessibleName = UiStrings.Get("Menu_Playback_ImportChaptersAsBookmarks")
 			});
+			if (_chapterExportCts != null)
+			{
+				_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_CancelChapterExport"), null, (_, __) => _chapterExportCts?.Cancel())
+				{
+					AccessibleName = UiStrings.Get("Menu_Playback_CancelChapterExport")
+				});
+			}
+			else
+			{
+				_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ExportBookmarksAsChapters"), null, async (_, __) => await PromptExportBookmarksAsChaptersAsync())
+				{
+					Enabled = hasBookmarks,
+					AccessibleName = UiStrings.Get("Menu_Playback_ExportBookmarksAsChapters")
+				});
+			}
 			_bookmarksMenu.DropDownItems.Add(new ToolStripSeparator());
 			var showTicksItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ShowSeekBarBookmarkTicks"))
 			{
@@ -2940,7 +2996,9 @@ namespace MediaPlayer
 				_themeColors,
 				bm => JumpToBookmarkAsync(bm),
 				() => _ = RefreshActiveBookmarksAsync(filePath),
-				bookmarks => PromptExportBookmarksAsChaptersAsync(filePath, bookmarks));
+				(bookmarks, progress) => PromptExportBookmarksAsChaptersAsync(filePath, bookmarks, progress),
+				() => ImportChaptersAsBookmarksAsync(filePath, _formCts.Token),
+				() => _chapterExportCts?.Cancel());
 			dialog.Owner = this;
 			dialog.ShowDialog(this);
 			_ = RefreshActiveBookmarksAsync(filePath);
@@ -2948,8 +3006,10 @@ namespace MediaPlayer
 
 		private async Task<BookmarkChapterExportResult?> PromptExportBookmarksAsChaptersAsync(
 			string? filePathOverride = null,
-			IReadOnlyList<VideoBookmark>? bookmarksOverride = null)
+			IReadOnlyList<VideoBookmark>? bookmarksOverride = null,
+			IProgress<int>? percentProgress = null)
 		{
+			if (RefuseSecondChapterExport() is { } refused) return refused;
 			var sourcePath = filePathOverride ?? _activeMediaFilePath;
 			if (string.IsNullOrWhiteSpace(sourcePath))
 			{
@@ -2988,7 +3048,15 @@ namespace MediaPlayer
 				return null;
 			}
 
-			return await ExportBookmarksAsChaptersCoreAsync(sourcePath, dlg.FileName, bookmarks, _formCts.Token).ConfigureAwait(true);
+			return await ExportBookmarksAsChaptersCoreAsync(sourcePath, dlg.FileName, bookmarks, CancellationToken.None, percentProgress).ConfigureAwait(true);
+		}
+
+		private BookmarkChapterExportResult? RefuseSecondChapterExport()
+		{
+			if (_chapterExportCts == null) return null;
+			var msg = UiStrings.Get("Status_ExportChaptersAlreadyRunning");
+			SetStatus(msg);
+			return new BookmarkChapterExportResult(false, null, 0, msg);
 		}
 
 		internal Task<BookmarkChapterExportResult> ExportBookmarksAsChaptersForTestsAsync(
@@ -3012,24 +3080,88 @@ namespace MediaPlayer
 			string sourcePath,
 			string destinationPath,
 			IReadOnlyList<VideoBookmark> bookmarks,
+			System.Threading.CancellationToken cancellationToken,
+			IProgress<int>? percentProgress = null)
+		{
+			if (RefuseSecondChapterExport() is { } refused) return refused;
+			using var exportCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _formCts.Token);
+			_chapterExportCts = exportCts;
+			try
+			{
+				SetStatus(UiStrings.Get("Status_ExportingBookmarksAsChapters"));
+				long knownDurationMs = 0L;
+				if (string.Equals(_activeMediaFilePath, sourcePath, StringComparison.OrdinalIgnoreCase))
+				{
+					knownDurationMs = GetPlaybackLengthMs();
+					if (knownDurationMs <= 0)
+					{
+						knownDurationMs = _lastKnownDurationMs;
+					}
+				}
+				var statusProgress = new Progress<int>(percent =>
+				{
+					// Reports are posted, so the last one can arrive after the result.
+					if (_chapterExportCts != exportCts) return;
+					SetStatus(UiStrings.Format("Status_ExportChaptersProgress", percent));
+					percentProgress?.Report(percent);
+				});
+				var export = BookmarkChapterExporter.ExportAsync(
+					sourcePath,
+					destinationPath,
+					bookmarks,
+					knownDurationMs,
+					exportCts.Token,
+					statusProgress);
+				_chapterExportTask = export;
+				var result = await export.ConfigureAwait(true);
+				SetStatus(result.Message);
+				AnnouncePlaylistAction(result.Message);
+				return result;
+			}
+			finally
+			{
+				_chapterExportCts = null;
+				_chapterExportTask = null;
+			}
+		}
+
+		internal Task<ChapterBookmarkImportResult> ImportChaptersAsBookmarksForTestsAsync(
+			string? filePathOverride = null,
+			System.Threading.CancellationToken cancellationToken = default) =>
+			ImportChaptersAsBookmarksAsync(filePathOverride, cancellationToken);
+
+		private async Task<ChapterBookmarkImportResult> ImportChaptersAsBookmarksAsync(
+			string? filePathOverride,
 			System.Threading.CancellationToken cancellationToken)
 		{
-			SetStatus(UiStrings.Get("Status_ExportingBookmarksAsChapters"));
-			long knownDurationMs = 0L;
-			if (string.Equals(_activeMediaFilePath, sourcePath, StringComparison.OrdinalIgnoreCase))
+			var sourcePath = filePathOverride ?? _activeMediaFilePath;
+			if (string.IsNullOrWhiteSpace(sourcePath) || _playlistDatabase == null)
 			{
-				knownDurationMs = GetPlaybackLengthMs();
-				if (knownDurationMs <= 0)
-				{
-					knownDurationMs = _lastKnownDurationMs;
-				}
+				var msg = UiStrings.Get("Status_OpenVideoBeforeManageBookmarks");
+				SetStatus(msg);
+				return new ChapterBookmarkImportResult(false, 0, 0, 0, msg);
 			}
-			var result = await BookmarkChapterExporter.ExportAsync(
+
+			SetStatus(UiStrings.Get("Status_ImportingChaptersAsBookmarks"));
+			// Another file may have started playing since the bookmarks window was opened for this one.
+			bool isPlaying = string.Equals(_activeMediaFilePath, sourcePath, StringComparison.OrdinalIgnoreCase);
+			var fallback = isPlaying && _playbackBackend?.HasMedia == true ? _playbackBackend.GetChapters() : null;
+			var fingerprint = isPlaying
+				? _activeMediaFingerprint
+				: (await ContentFingerprintHelper.ComputeFingerprintsForFileAsync(sourcePath, cancellationToken).ConfigureAwait(true)).Current;
+
+			var result = await ChapterBookmarkImporter.ImportAsync(
+				_playlistDatabase,
 				sourcePath,
-				destinationPath,
-				bookmarks,
-				knownDurationMs,
+				fallback,
+				fingerprint,
 				cancellationToken).ConfigureAwait(true);
+
+			if (result.ImportedCount > 0)
+			{
+				await RefreshActiveBookmarksAsync(sourcePath).ConfigureAwait(true);
+			}
+
 			SetStatus(result.Message);
 			AnnouncePlaylistAction(result.Message);
 			return result;

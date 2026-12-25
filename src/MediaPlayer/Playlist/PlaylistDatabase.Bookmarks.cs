@@ -172,6 +172,68 @@ namespace MediaPlayer
 		}
 
 		/// <summary>
+		/// Adds the entries that <paramref name="isDuplicate"/> does not find among the file's bookmarks, including those
+		/// added by this call. Checks and inserts under one lock, so that overlapping calls add nothing twice.
+		/// Returns the added bookmarks, or <see langword="null"/> when the database could not be written.
+		/// </summary>
+		public Task<List<VideoBookmark>?> AddNewBookmarksAsync(
+			string filePath,
+			IReadOnlyList<(string Name, long PositionMs)> entries,
+			Func<IReadOnlyList<VideoBookmark>, string, long, bool> isDuplicate,
+			string? contentFingerprint = null)
+		{
+			if (string.IsNullOrWhiteSpace(filePath) || entries.Count == 0)
+			{
+				return Task.FromResult<List<VideoBookmark>?>(new List<VideoBookmark>());
+			}
+			string now = DateTime.UtcNow.ToString("O");
+			string fp = NormalizeFingerprint(contentFingerprint);
+			return RunLockedAsync<List<VideoBookmark>?>("AddNewBookmarks", null, conn =>
+			{
+				var inserted = new List<VideoBookmark>(entries.Count);
+				using var tx = conn.BeginTransaction();
+				var known = new List<VideoBookmark>();
+				using (var read = new SqliteCommand("SELECT Id, Name, PositionMs, CreatedUtc FROM Bookmarks WHERE FilePath = @FilePath;", conn, tx))
+				{
+					read.Parameters.AddWithValue("@FilePath", filePath);
+					using var reader = read.ExecuteReader();
+					while (reader.Read())
+					{
+						known.Add(new VideoBookmark(reader.GetInt64(0), filePath, reader.GetString(1), reader.GetInt64(2), reader.GetString(3)));
+					}
+				}
+				using var cmd = new SqliteCommand(
+					"INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (@FilePath, @Name, @PositionMs, @CreatedUtc, @Fp); SELECT last_insert_rowid();",
+					conn,
+					tx);
+				var pFilePath = cmd.Parameters.Add("@FilePath", SqliteType.Text);
+				var pName = cmd.Parameters.Add("@Name", SqliteType.Text);
+				var pPos = cmd.Parameters.Add("@PositionMs", SqliteType.Integer);
+				var pCreated = cmd.Parameters.Add("@CreatedUtc", SqliteType.Text);
+				var pFp = cmd.Parameters.Add("@Fp", SqliteType.Text);
+				pFilePath.Value = filePath;
+				pCreated.Value = now;
+				pFp.Value = fp;
+
+				for (int i = 0; i < entries.Count; i++)
+				{
+					long clampedPos = Math.Max(0L, entries[i].PositionMs);
+					string cleanName = BookmarkHelper.SanitizeName(entries[i].Name, clampedPos);
+					if (isDuplicate(known, cleanName, clampedPos)) continue;
+					pName.Value = cleanName;
+					pPos.Value = clampedPos;
+					long id = Convert.ToInt64(cmd.ExecuteScalar());
+					var added = new VideoBookmark(id, filePath, cleanName, clampedPos, now);
+					inserted.Add(added);
+					known.Add(added);
+				}
+
+				tx.Commit();
+				return inserted;
+			}, CorruptionHandling.Recover);
+		}
+
+		/// <summary>
 		/// Re-keys empty or legacy <c>v1:</c> <c>ContentFingerprint</c> values on rows for <paramref name="filePath"/>
 		/// to <paramref name="contentFingerprint"/> and, when <paramref name="filePath"/> has no playback position or
 		/// bookmarks yet, reattaches (moves) rows when a previous path sharing <paramref name="contentFingerprint"/>

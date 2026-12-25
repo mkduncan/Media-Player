@@ -66,6 +66,8 @@ namespace MediaPlayer
 		public List<string> HiddenPlaylistColumnKeys { get; set; } = new();
 		public Dictionary<string, int> PlaylistColumnWidths { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 		public List<PlaylistSortEntryDto> PlaylistSortStack { get; set; } = new();
+		public List<string> PlayNextQueue { get; set; } = new();
+		public int TextSizePercent { get; set; } = UiTextScale.DefaultPercent;
 
 		public static List<string> SanitizeExtraSubtitleFolders(IEnumerable<string>? folders)
 		{
@@ -151,6 +153,8 @@ namespace MediaPlayer
 			HiddenPlaylistColumnKeys ??= new();
 			PlaylistColumnWidths = PlaylistColumnLayout.SanitizeColumnWidths(PlaylistColumnWidths);
 			PlaylistSortStack ??= new();
+			PlayNextQueue = MediaPlayer.PlayNextQueue.SanitizeEntries(PlayNextQueue);
+			TextSizePercent = UiTextScale.ClampPercent(TextSizePercent);
 			ExtraSubtitleFolders = SanitizeExtraSubtitleFolders(ExtraSubtitleFolders);
 			PreferredAudioLanguage = PreferredTrackLanguageHelper.SanitizeLanguageCode(PreferredAudioLanguage, allowOff: false);
 			PreferredSubtitleLanguage = PreferredTrackLanguageHelper.SanitizeLanguageCode(PreferredSubtitleLanguage, allowOff: true);

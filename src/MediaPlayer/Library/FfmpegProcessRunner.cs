@@ -162,6 +162,25 @@ namespace MediaPlayer
 			return RunCoreAsync(startInfo, timeout, cancellationToken, onProcessStarted);
 		}
 
+		/// <summary>
+		/// Runs a process that writes its progress to standard output. <paramref name="onOutputLine"/> gets each line
+		/// and returns true when the line shows progress, which restarts <paramref name="stallTimeout"/>.
+		/// </summary>
+		internal static Task<ProcessRunResult> RunWithProgressAsync(
+			string executablePath,
+			IEnumerable<string> arguments,
+			TimeSpan stallTimeout,
+			Func<string, bool> onOutputLine,
+			CancellationToken cancellationToken)
+		{
+			var startInfo = CreateStartInfo(executablePath, workingDirectory: null);
+			foreach (var argument in arguments)
+			{
+				startInfo.ArgumentList.Add(argument);
+			}
+			return RunCoreAsync(startInfo, stallTimeout, cancellationToken, onOutputLine: onOutputLine);
+		}
+
 		private static ProcessStartInfo CreateStartInfo(string executablePath, string? workingDirectory) => new()
 		{
 			FileName = executablePath,
@@ -178,7 +197,8 @@ namespace MediaPlayer
 			ProcessStartInfo startInfo,
 			TimeSpan timeout,
 			CancellationToken cancellationToken,
-			Action<int>? onProcessStarted = null)
+			Action<int>? onProcessStarted = null,
+			Func<string, bool>? onOutputLine = null)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
 			using var process = new Process { StartInfo = startInfo };
@@ -190,11 +210,12 @@ namespace MediaPlayer
 
 			int pid = process.Id;
 			onProcessStarted?.Invoke(pid);
-			var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-			var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
-
 			using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 			timeoutCts.CancelAfter(timeout);
+			var stdoutTask = onOutputLine == null
+				? process.StandardOutput.ReadToEndAsync(cancellationToken)
+				: ReadLinesAsync();
+			var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
 			try
 			{
 				await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
@@ -217,6 +238,18 @@ namespace MediaPlayer
 				StandardError = await stderrTask.ConfigureAwait(false),
 				ProcessId = pid
 			};
+
+			async Task<string> ReadLinesAsync()
+			{
+				while (await process.StandardOutput.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
+				{
+					if (onOutputLine(line) && !timeoutCts.IsCancellationRequested)
+					{
+						timeoutCts.CancelAfter(timeout);
+					}
+				}
+				return string.Empty;
+			}
 		}
 
 		public static async Task<MediaProbeResult> AnalyseMediaAsync(string filePath, CancellationToken cancellationToken)

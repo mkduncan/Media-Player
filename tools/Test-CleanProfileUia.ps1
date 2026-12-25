@@ -18,17 +18,8 @@ param(
 
     [switch]$PseudoLocaleOnly,
 
-    [switch]$Session4dOnly,
-
-    [switch]$Session4fOnly,
-
-    [switch]$Session4gOnly,
-
-    [switch]$Session4hOnly,
-
-    [switch]$Session4mOnly,
-
-    [switch]$Session4iOnly,
+    # Runs one session alone, e.g. '4f' (the letters are in the headings of the sessions).
+    [string]$OnlySession = '',
 
     [string]$LogFile = ''
 )
@@ -54,23 +45,8 @@ if ($PSVersionTable.PSEdition -ne 'Desktop') {
     if ($PseudoLocaleOnly) {
         $fwdArgs += '-PseudoLocaleOnly'
     }
-    if ($Session4dOnly) {
-        $fwdArgs += '-Session4dOnly'
-    }
-    if ($Session4fOnly) {
-        $fwdArgs += '-Session4fOnly'
-    }
-    if ($Session4gOnly) {
-        $fwdArgs += '-Session4gOnly'
-    }
-    if ($Session4hOnly) {
-        $fwdArgs += '-Session4hOnly'
-    }
-    if ($Session4mOnly) {
-        $fwdArgs += '-Session4mOnly'
-    }
-    if ($Session4iOnly) {
-        $fwdArgs += '-Session4iOnly'
+    if ($OnlySession) {
+        $fwdArgs += @('-OnlySession', $OnlySession)
     }
     if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
         $fwdArgs += @('-LogFile', $LogFile)
@@ -887,7 +863,7 @@ if (-not (Test-Path $resolvedExe)) {
     throw "Executable not found: $ExePath"
 }
 if (-not $PseudoLocaleOnly) {
-    if (-not $Session4dOnly -and -not $Session4fOnly -and -not $Session4gOnly -and -not $Session4mOnly -and -not $Session4iOnly -and -not $Session4hOnly -and -not (Test-Path $PortraitSourcePath)) {
+    if (-not $OnlySession -and -not (Test-Path $PortraitSourcePath)) {
         throw "Portrait source image not found: $PortraitSourcePath"
     }
 }
@@ -899,6 +875,13 @@ if (-not $ffmpegCmd) {
 $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
 if (-not $pythonCmd) {
     throw "python.exe was not found on PATH; cannot inspect SQLite playlist.db."
+}
+
+$script:selectedSessionRan = $false
+function Test-SessionSelected([string]$Id) {
+    if ($OnlySession -and $OnlySession -ne $Id) { return $false }
+    $script:selectedSessionRan = $true
+    return $true
 }
 
 $logLines = New-Object System.Collections.Generic.List[string]
@@ -1692,9 +1675,10 @@ function Test-NoCaptionClipping {
     param(
         [System.Windows.Automation.AutomationElement]$RootEl,
         [System.Windows.Automation.TreeWalker]$Walker,
-        [string]$ContextLabel
+        [string]$ContextLabel,
+        [double]$FontSizePt = 9.0
     )
-    $font = New-Object System.Drawing.Font('Segoe UI', 9.0)
+    $font = New-Object System.Drawing.Font('Segoe UI', [float]$FontSizePt)
     $clipped = New-Object System.Collections.Generic.List[string]
     try {
         $all = $RootEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
@@ -1732,6 +1716,262 @@ function Test-NoCaptionClipping {
         $font.Dispose()
     }
     return $clipped
+}
+
+function Invoke-TextSize150PseudoSession {
+    param(
+        [string]$PseudoExe,
+        [string]$WorkRoot,
+        [object[]]$InteractiveTypes,
+        [System.Windows.Automation.TreeWalker]$Walker,
+        [System.Collections.Generic.List[System.Diagnostics.Process]]$SpawnedProcs
+    )
+    $resolvedPseudo = (Resolve-Path -LiteralPath $PseudoExe).Path
+    $ffmpegCmdLocal = Get-Command ffmpeg -ErrorAction SilentlyContinue
+    if (-not $ffmpegCmdLocal) { throw "[S5h] ffmpeg.exe not found on PATH." }
+    $pythonCmdLocal = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $pythonCmdLocal) { throw "[S5h] python.exe not found on PATH." }
+
+    $s5hProfile = Join-Path $WorkRoot 's5h_text150_profile'
+    $s5hMedia = Join-Path $WorkRoot 's5h_text150_media'
+    New-Item -ItemType Directory -Force -Path $s5hProfile, $s5hMedia | Out-Null
+    $s5hClip = Join-Path $s5hMedia 's5_text150_clip.mp4'
+    & $ffmpegCmdLocal.Source -y -hide_banner -loglevel error -f lavfi -i 'testsrc=size=128x96:rate=5:duration=2' -c:v libx264 -preset ultrafast -pix_fmt yuv420p $s5hClip
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $s5hClip)) {
+        throw "[S5h] Failed to generate clip."
+    }
+
+    $s5hSettingsPath = Join-Path $s5hProfile 'settings.json'
+    [System.IO.File]::WriteAllText($s5hSettingsPath, '{"SettingsVersion":"11","PlayOnAdd":false,"ResumePlayback":false}', (New-Object System.Text.UTF8Encoding($false)))
+
+    # Seed launch #0 to create schema playlist.db, then insert 1 clip.
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s5hProfile, 'Process')
+    $pSeed = Start-Process -FilePath $resolvedPseudo -PassThru
+    $SpawnedProcs.Add($pSeed)
+    $hSeed = Wait-UntilReady -Proc $pSeed -ProfileDir $s5hProfile -TimeoutSeconds 60
+    Close-Cleanly -Proc $pSeed -Hwnd $hSeed
+
+    $s5hDb = Join-Path $s5hProfile 'playlist.db'
+    $seedPy = "import os, sqlite3, sys; c=sqlite3.connect(sys.argv[1]); c.execute('INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata, InPlaylist) VALUES (?,?,?,?,?,?,?,?,1);', (sys.argv[2], os.path.basename(sys.argv[2]), os.path.dirname(sys.argv[2]), 2000, '', '', '', '')); c.commit(); c.close()"
+    $null = (& $pythonCmdLocal.Source -c $seedPy $s5hDb $s5hClip)
+    if ($LASTEXITCODE -ne 0) { throw "[S5h] Failed to seed clip into playlist.db." }
+
+    $getFirstRowH = {
+        param($MainEl)
+        $plEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Table)))
+        if (-not $plEl) {
+            $plEl = $MainEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataGrid)))
+        }
+        if (-not $plEl) { return 0.0 }
+        $rowCond = New-Object System.Windows.Automation.OrCondition(
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)),
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))
+        $row = $plEl.FindFirst([System.Windows.Automation.TreeScope]::Children, $rowCond)
+        if (-not $row) { return 0.0 }
+        return [double]$row.Current.BoundingRectangle.Height
+    }
+
+    $s5hLog = Join-Path (Join-Path $s5hProfile 'Logs') 'app.log'
+    if (Test-Path -LiteralPath $s5hLog) { Remove-Item -LiteralPath $s5hLog -Force }
+
+    # Launch #1: measure baseline row height, select 150% via View > Text Size menu, close.
+    $p1 = Start-Process -FilePath $resolvedPseudo -PassThru
+    $SpawnedProcs.Add($p1)
+    $h1 = Wait-UntilReady -Proc $p1 -ProfileDir $s5hProfile -TimeoutSeconds 60
+    $m1 = Get-MainAutomationElement -Hwnd $h1 -ProcessId $p1.Id
+    $dlH1 = [DateTime]::UtcNow.AddSeconds(10)
+    $rowH100 = 0.0
+    while ([DateTime]::UtcNow -lt $dlH1) {
+        $rowH100 = & $getFirstRowH $m1
+        if ($rowH100 -gt 0) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if ($rowH100 -le 0) { throw "[S5h] Could not measure baseline playlist row height at 100%." }
+
+    [void][UiaWin32Helper]::SetForegroundWindow($h1)
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendAltKey(0x56) # Alt+V -> View menu
+    $viewPop = $null
+    $dlV = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $dlV) {
+        $viewPop = Get-PopupMenuItems -MainHwnd $h1 -ProcessId $p1.Id -ExcludeHwnds $null | Select-Object -First 1
+        if ($viewPop) { break }
+        Start-Sleep -Milliseconds 80
+    }
+    if (-not $viewPop) { throw "[S5h] Alt+V did not open View menu." }
+    # Text Size is the last item in the View menu (right below Theme).
+    $tsIdx = $viewPop.Elements.Count - 1
+    for ($k = 0; $k -lt 30; $k++) {
+        if ($viewPop.Elements[$tsIdx].Current.HasKeyboardFocus) { break }
+        [UiaWin32Helper]::SendKey(0x28)
+        Start-Sleep -Milliseconds 40
+    }
+    [UiaWin32Helper]::SendKey(0x27) # Right -> Text Size submenu
+    $excl = New-Object 'System.Collections.Generic.HashSet[IntPtr]'
+    [void]$excl.Add($viewPop.Hwnd)
+    $tsPop = $null
+    $dlTs = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $dlTs) {
+        $tsPop = Get-PopupMenuItems -MainHwnd $h1 -ProcessId $p1.Id -ExcludeHwnds $excl |
+            Where-Object { ($_.Names | Where-Object { $_ -like '*150%*' }).Count -gt 0 } |
+            Select-Object -First 1
+        if ($tsPop) { break }
+        Start-Sleep -Milliseconds 80
+    }
+    if (-not $tsPop) { throw "[S5h] Text Size submenu did not expose 150% option." }
+    $idx150 = -1
+    for ($i = 0; $i -lt $tsPop.Names.Count; $i++) { if ($tsPop.Names[$i] -like '*150%*') { $idx150 = $i; break } }
+    for ($k = 0; $k -lt 10; $k++) {
+        if ($tsPop.Elements[$idx150].Current.HasKeyboardFocus) { break }
+        [UiaWin32Helper]::SendKey(0x28)
+        Start-Sleep -Milliseconds 40
+    }
+    [UiaWin32Helper]::SendKey(0x0D) # Enter -> select 150%
+    [void](Wait-StatusBarContains -MainEl $m1 -Substring '150%' -TimeoutMs 8000 -Context 'S5h select 150%')
+    Start-Sleep -Milliseconds 250
+    Close-Cleanly -Proc $p1 -Hwnd $h1
+
+    $s1 = Get-Content -LiteralPath $s5hSettingsPath -Raw | ConvertFrom-Json
+    if ([int]$s1.TextSizePercent -ne 150) {
+        throw "[S5h] Expected TextSizePercent=150 in settings.json after close, got $($s1.TextSizePercent)."
+    }
+
+    # Launch #2 (restart): verify 150% persisted, playlist row grew, and dialogs have 0 clipping/overlap at 150%.
+    if (Test-Path -LiteralPath $s5hLog) { Remove-Item -LiteralPath $s5hLog -Force }
+    $p2 = Start-Process -FilePath $resolvedPseudo -PassThru
+    $SpawnedProcs.Add($p2)
+    $h2 = Wait-UntilReady -Proc $p2 -ProfileDir $s5hProfile -TimeoutSeconds 60
+    $m2 = Get-MainAutomationElement -Hwnd $h2 -ProcessId $p2.Id
+    $dlH2 = [DateTime]::UtcNow.AddSeconds(10)
+    $rowH150 = 0.0
+    while ([DateTime]::UtcNow -lt $dlH2) {
+        $rowH150 = & $getFirstRowH $m2
+        if ($rowH150 -gt 0) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if ($rowH150 -le $rowH100) {
+        throw "[S5h] Expected playlist row height at 150% ($rowH150) > 100% ($rowH100) after restart."
+    }
+
+    # Picture & Sound (Ctrl+E) at 150%
+    [void][UiaWin32Helper]::SetForegroundWindow($h2)
+    [UiaWin32Helper]::SendCtrlKey(0x45)
+    $picWin = $null
+    $dlP = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $dlP) {
+        $picWin = [UiaWin32Helper]::GetVisibleWindowsForProcess($p2.Id) | Where-Object { $_.Hwnd -ne $h2 -and (Test-IsPseudoLocalized $_.Title) } | Select-Object -First 1
+        if ($picWin) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $picWin) { throw "[S5h] Ctrl+E did not open Picture & Sound at 150%." }
+    $picEl = [System.Windows.Automation.AutomationElement]::FromHandle($picWin.Hwnd)
+    $picClip = @(Test-NoCaptionClipping -RootEl $picEl -Walker $Walker -ContextLabel 'PicSound150' -FontSizePt 13.5)
+    $dlgTypes = $InteractiveTypes + @([System.Windows.Automation.ControlType]::CheckBox)
+    $picAll = $picEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    $picLeaves = New-Object System.Collections.Generic.List[object]
+    foreach ($el in $picAll) {
+        $ct = $el.Current.ControlType
+        if ($dlgTypes -notcontains $ct -or -not $el.Current.IsKeyboardFocusable) { continue }
+        $par = $null; try { $par = $Walker.GetParent($el) } catch { }
+        if ($par -and $par.Current.ControlType -in @([System.Windows.Automation.ControlType]::ScrollBar, [System.Windows.Automation.ControlType]::Slider, [System.Windows.Automation.ControlType]::ComboBox)) { continue }
+        $picLeaves.Add($el)
+    }
+    $picOvl = 0
+    $picOvlPairs = New-Object System.Collections.Generic.List[string]
+    for ($i = 0; $i -lt $picLeaves.Count; $i++) {
+        $ra = $picLeaves[$i].Current.BoundingRectangle
+        if ($ra.IsEmpty) { continue }
+        for ($j = $i + 1; $j -lt $picLeaves.Count; $j++) {
+            $rb = $picLeaves[$j].Current.BoundingRectangle
+            if ($rb.IsEmpty) { continue }
+            $ix = [Math]::Min($ra.Right, $rb.Right) - [Math]::Max($ra.Left, $rb.Left)
+            $iy = [Math]::Min($ra.Bottom, $rb.Bottom) - [Math]::Max($ra.Top, $rb.Top)
+            if ($ix -gt 1 -and $iy -gt 1) {
+                $picOvl++
+                $picOvlPairs.Add("'$($picLeaves[$i].Current.Name)'[$($picLeaves[$i].Current.ControlType.ProgrammaticName) $ra] x '$($picLeaves[$j].Current.Name)'[$($picLeaves[$j].Current.ControlType.ProgrammaticName) $rb]")
+            }
+        }
+    }
+    if ($picClip.Count -gt 0 -or $picOvl -gt 0) {
+        throw "[S5h] Picture & Sound @ 150% clipping/overlap: clipped=$($picClip -join '; ') overlapped=$picOvl pairs=$($picOvlPairs -join ' | ')"
+    }
+    [void][UiaWin32Helper]::SetForegroundWindow($picWin.Hwnd)
+    [UiaWin32Helper]::SendKey(0x1B)
+    Start-Sleep -Milliseconds 150
+
+    # Keyboard Shortcuts (F1) at 150%
+    [void][UiaWin32Helper]::SetForegroundWindow($h2)
+    [UiaWin32Helper]::SendKey(0x70)
+    $scWin = $null
+    $dlS = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $dlS) {
+        $scWin = [UiaWin32Helper]::GetVisibleWindowsForProcess($p2.Id) | Where-Object { $_.Hwnd -ne $h2 -and $_.Hwnd -ne $picWin.Hwnd -and (Test-IsPseudoLocalized $_.Title) } | Select-Object -First 1
+        if ($scWin) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $scWin) { throw "[S5h] F1 did not open Keyboard Shortcuts at 150%." }
+    $scEl = [System.Windows.Automation.AutomationElement]::FromHandle($scWin.Hwnd)
+    $scClip = @(Test-NoCaptionClipping -RootEl $scEl -Walker $Walker -ContextLabel 'Shortcuts150' -FontSizePt 13.5)
+    if ($scClip.Count -gt 0) {
+        throw "[S5h] Keyboard Shortcuts @ 150% clipping: $($scClip -join '; ')"
+    }
+    [void][UiaWin32Helper]::SetForegroundWindow($scWin.Hwnd)
+    [UiaWin32Helper]::SendKey(0x1B)
+    Start-Sleep -Milliseconds 150
+
+    # Load the seeded clip so Go to Time (Ctrl+G) is enabled, then audit Go to Time at 150%.
+    $plCond5h = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Playlist')
+    $plEl5h = $m2.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond5h)
+    if (-not $plEl5h) {
+        $plEl5h = $m2.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Table)))
+    }
+    if (-not $plEl5h) { throw "[S5h] Could not find Playlist control before Ctrl+G." }
+    $rowCond5h = New-Object System.Windows.Automation.OrCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))
+    $firstRow5h = $plEl5h.FindFirst([System.Windows.Automation.TreeScope]::Children, $rowCond5h)
+    if ($firstRow5h) {
+        try { $firstRow5h.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() } catch { }
+    }
+    [void][UiaWin32Helper]::SetForegroundWindow($h2)
+    $plEl5h.SetFocus()
+    Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendKey(0x0D) # Enter -> open s5_text150_clip.mp4
+    $dlLoad = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $dlLoad) {
+        $sb5h = New-Object System.Text.StringBuilder 512
+        [void][UiaWin32Helper]::GetWindowText($h2, $sb5h, $sb5h.Capacity)
+        if ($sb5h.ToString().IndexOf('s5_text150_clip.mp4', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { break }
+        Start-Sleep -Milliseconds 120
+    }
+    Start-Sleep -Milliseconds 250
+
+    # Go to Time (Ctrl+G) at 150%
+    [void][UiaWin32Helper]::SetForegroundWindow($h2)
+    [UiaWin32Helper]::SendCtrlKey(0x47)
+    $gtWin = $null
+    $dlG = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $dlG) {
+        $gtWin = [UiaWin32Helper]::GetVisibleWindowsForProcess($p2.Id) | Where-Object { $_.Hwnd -ne $h2 -and $_.Hwnd -ne $scWin.Hwnd -and (Test-IsPseudoLocalized $_.Title) } | Select-Object -First 1
+        if ($gtWin) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $gtWin) { throw "[S5h] Ctrl+G did not open Go to Time at 150%." }
+    $gtEl = [System.Windows.Automation.AutomationElement]::FromHandle($gtWin.Hwnd)
+    $gtClip = @(Test-NoCaptionClipping -RootEl $gtEl -Walker $Walker -ContextLabel 'GoTo150' -FontSizePt 13.5)
+    if ($gtClip.Count -gt 0) {
+        throw "[S5h] Go to Time @ 150% clipping: $($gtClip -join '; ')"
+    }
+    [void][UiaWin32Helper]::SetForegroundWindow($gtWin.Hwnd)
+    [UiaWin32Helper]::SendKey(0x1B)
+    Start-Sleep -Milliseconds 150
+
+    Close-Cleanly -Proc $p2 -Hwnd $h2
+    $s2 = Get-Content -LiteralPath $s5hSettingsPath -Raw | ConvertFrom-Json
+    if ([int]$s2.TextSizePercent -ne 150) {
+        throw "[S5h] TextSizePercent lost after second restart: $($s2.TextSizePercent)."
+    }
+    Write-UiaLog "TEXT_SIZE_150_PSEUDO_OK=True RESTART_PERSISTED=True LIST_ROW_H_100=$([int]$rowH100) LIST_ROW_H_150=$([int]$rowH150) PIC_SOUND_150_CLIPPED=0 PIC_SOUND_150_OVERLAPPED=0 SHORTCUTS_150_CLIPPED=0 GOTO_150_CLIPPED=0"
 }
 
 function Invoke-PseudoLocaleSession {
@@ -2009,13 +2249,13 @@ function Invoke-PseudoLocaleSession {
         if ($groupsPseudoOk -ne 5) {
             throw "[S5] Expected 5 pseudo-localized shortcut group headers, found $groupsPseudoOk (rows=$rowCount)."
         }
-        if ($shortcutsPseudoOk -ne 47) {
-            throw "[S5] Expected 47 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
+        if ($shortcutsPseudoOk -ne 48) {
+            throw "[S5] Expected 48 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
         }
         [void][UiaWin32Helper]::SetForegroundWindow($scWin.Hwnd)
         [UiaWin32Helper]::SendKey(0x1B)
         Start-Sleep -Milliseconds 200
-        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/47 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
+        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/48 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
 
         if ($clippedAll.Count -gt 0) {
             throw "[S5] Found $($clippedAll.Count) clipped text control(s): $($clippedAll -join '; ')"
@@ -2736,6 +2976,7 @@ function Invoke-PseudoLocaleSession {
         Write-UiaLog "[S5] Chapter-export failure pseudo-localized: '$chapErrStatus' (FFmpeg stderr verified in app.log)"
 
         Write-UiaLog "S5_PSEUDO_PASS=True EXIT=0 MAIN_UIA=$($s5Audit.Checked) MAIN_PSEUDO=$mainPseudoOk PIC_SOUND_UIA=$($picControls.Count) PIC_SOUND_PSEUDO=$picPseudoOk SHORTCUTS_PSEUDO=$shortcutsPseudoOk SCAN_PROGRESS_PSEUDO_OK=True COULDNT_PLAY_PSEUDO_OK=True PLAYLIST_OPEN_ERR_PSEUDO_OK=True FACE_SUMMARY_PSEUDO_OK=True FACE_LABEL_PSEUDO_OK=True SCAN_ERROR_PSEUDO_OK=True CHAPTER_EXPORT_ERR_PSEUDO_OK=True CLIPPED=0 OVERLAPPED=0"
+        Invoke-TextSize150PseudoSession -PseudoExe $PseudoExe -WorkRoot $WorkRoot -InteractiveTypes $InteractiveTypes -Walker $Walker -SpawnedProcs $SpawnedProcs
     }
     finally {
         [Environment]::SetEnvironmentVariable('MEDIAPLAYER_UI_CULTURE', $prevCultureEnv, 'Process')
@@ -2758,6 +2999,26 @@ New-Item -ItemType Directory -Force -Path $s1Profile, $s2Profile, $s3Profile, $s
 $prevDataDir = [Environment]::GetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', 'Process')
 $prevForceHc = [Environment]::GetEnvironmentVariable('MEDIAPLAYER_FORCE_HIGH_CONTRAST', 'Process')
 try {
+    if ($OnlySession -eq '5h') {
+        if ([string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
+            throw "Session 5h requires -PseudoLocaleExePath."
+        }
+        $interactiveTypes = @(
+            [System.Windows.Automation.ControlType]::Button,
+            [System.Windows.Automation.ControlType]::Edit,
+            [System.Windows.Automation.ControlType]::ComboBox,
+            [System.Windows.Automation.ControlType]::Slider,
+            [System.Windows.Automation.ControlType]::List,
+            [System.Windows.Automation.ControlType]::DataGrid,
+            [System.Windows.Automation.ControlType]::Table,
+            [System.Windows.Automation.ControlType]::MenuBar,
+            [System.Windows.Automation.ControlType]::MenuItem
+        )
+        $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+        Invoke-TextSize150PseudoSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs
+        Write-UiaLog "SESSION5H_ONLY_PASS=True"
+        return
+    }
     if ($PseudoLocaleOnly) {
         if ([string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
             throw "-PseudoLocaleExePath is required when -PseudoLocaleOnly is specified."
@@ -2783,7 +3044,7 @@ try {
         Write-UiaLog "ALL_UIA_CHECKS_PASSED=True"
         return
     }
-    if (-not $Session4dOnly -and -not $Session4fOnly -and -not $Session4gOnly -and -not $Session4mOnly -and -not $Session4iOnly -and -not $Session4hOnly) {
+    if (-not $OnlySession) {
         Write-UiaLog "Generating 4s H.264 synthetic sample video from $PortraitSourcePath..."
         & $ffmpegCmd.Source -y -hide_banner -loglevel error -loop 1 -i $PortraitSourcePath -vf $CropFilter -t 4 -r 10 -c:v libx264 -pix_fmt yuv420p $sampleVideo
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path $sampleVideo)) {
@@ -2791,7 +3052,7 @@ try {
         }
     }
 
-    if (-not $Session4fOnly -and -not $Session4gOnly -and -not $Session4mOnly -and -not $Session4iOnly -and -not $Session4hOnly) {
+    if (-not $OnlySession -or $OnlySession -eq '4d') {
         Write-UiaLog "Generating 24s three-chapter MKV clip..."
         $metaText = ";FFMETADATA1`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=0`nEND=8000`ntitle=Intro`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=8000`nEND=16000`ntitle=Middle`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=16000`nEND=24000`ntitle=Finale`n"
         [System.IO.File]::WriteAllText($chapterMeta, $metaText, (New-Object System.Text.UTF8Encoding($false)))
@@ -2801,24 +3062,15 @@ try {
         }
     }
 
-    if ($Session4fOnly -or $Session4mOnly -or $Session4iOnly) {
-        Write-UiaLog "Skipping Sessions 1-4e for standalone session..."
-    }
-    elseif ($Session4gOnly) {
-        Write-UiaLog "Skipping Sessions 1-4f for Session4gOnly..."
-    }
-    elseif ($Session4hOnly) {
-        Write-UiaLog "Skipping Sessions 1-4f for Session4hOnly..."
-    }
-    elseif ($Session4dOnly) {
-        Write-UiaLog "Initializing fresh schema playlist.db for Session4dOnly..."
+    if ($OnlySession -eq '4d') {
+        Write-UiaLog "Initializing fresh schema playlist.db for session 4d..."
         [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s1Profile, 'Process')
         $pSeed4d = Start-Process -FilePath $resolvedExe -PassThru
         $spawnedProcs.Add($pSeed4d)
         $hwndSeed4d = Wait-UntilReady -Proc $pSeed4d -ProfileDir $s1Profile -TimeoutSeconds 60
         Close-Cleanly -Proc $pSeed4d -Hwnd $hwndSeed4d
     }
-    else {
+    elseif (-not $OnlySession) {
 
     # ================================================================
     # Session 1: First run, schema/settings v4, consent false, 0 downloads, UIA audit
@@ -4954,9 +5206,9 @@ print(json.dumps({
     Write-UiaLog "[S4] Corrupt DB recovery end-to-end verified (DB_RECOVERY_UIA_OK=True DB_RECOVERY_EXACT_TIMES_OK=True; stats=$recoveredStats)"
     Write-UiaLog "S4_CHAP_PASS=True EXIT=0 UIA_CHECKED=$($s4Audit.Checked) UIA_EXCLUDED=$($s4Audit.ExcludedCount) UIA_UNNAMED=0 FOCUS_VERIFIED=$($s4Focus.Verified) FOCUS_TOTAL=$($s4Focus.Total) CHAPTERS_COUNT=$($chapListNames.Count) CHAPTER_LIST_OK=True CHAPTER_NEXT_OK=True CHAPTER_PREV_OK=True CHAP_FOCUS_ASSERTED=True TOOLS_170_KB_OK=True DEINTERLACE_KB_OK=True BOOKMARKS_KB_OK=True BOOKMARK_NAV_KB_OK=True SEEK_BM_UIA_OK=True BM_ANNOUNCE_UIA_OK=True BOOKMARKS_LIST_UIA_OK=True SCAN_ANNOUNCE_UIA_OK=True GOTO_TIME_KB_OK=True GOTO_TIME_FFMPEG_OK=True SEEK_BM_TICKS_UIA_OK=True SEEK_BM_TICKS_CONTRAST=$tickContrastStr DB_RECOVERY_UIA_OK=True DB_RECOVERY_EXACT_TIMES_OK=True"
 
-    } # end if (-not $Session4dOnly)
+    } # sessions 1 to 4c
 
-    if (-not $Session4fOnly -and -not $Session4gOnly -and -not $Session4mOnly -and -not $Session4iOnly -and -not $Session4hOnly) {
+    if (Test-SessionSelected '4d') {
     # ================================================================
     # Session 4d: Playlist Undo (Ctrl+Z) — remove 500 of 1,000 entries and restore exact order, selection & bookmarks
     # ================================================================
@@ -5429,7 +5681,7 @@ print(json.dumps(rows))
     Write-UiaLog "UNDO_PLAYLIST_UIA_OK=True ITEMS=1000 REMOVED=500 RESTORED=1000 REDONE=500 SELECTION_RESTORED=500 BOOKMARKS_INTACT=4 S4U_DELETE_MS=$s4uDeleteMs S4U_UNDO_MS=$s4uUndoMs S4U_REDO_MS=$s4uRedoMs S4U_FILTER_MS=$s4uFilterMs"
     Write-UiaLog "REDO_PLAYLIST_UIA_OK=True ITEMS=1000 REMOVED=500 RESTORED=1000 REDONE=500 BOOKMARKS_INTACT=4 S4U_REDO_MS=$s4uRedoMs"
 
-    if ($Session4dOnly) {
+    if ($OnlySession) {
         Write-UiaLog "SESSION4D_ONLY_PASS=True"
         return
     }
@@ -5718,9 +5970,9 @@ finally:
 
     Close-Cleanly -Proc $pPn -Hwnd $hwndPn
     Write-UiaLog "PLAY_NEXT_UIA_OK=True QUEUED=2 ORDER_UNCHANGED=True FILTER_UNCHANGED=True"
-    } # end if (-not $Session4fOnly -and -not $Session4mOnly)
+    } # sessions 4d and 4e
 
-    if (-not $Session4gOnly -and -not $Session4mOnly -and -not $Session4iOnly -and -not $Session4hOnly) {
+    if (Test-SessionSelected '4f') {
     # ================================================================
     # Session 4f: Packaged-exe checks for remembered tracks/delays,
     # 200-char bookmark scrolling (real mouse & keyboard), and chapter export
@@ -6286,14 +6538,176 @@ print(json.dumps({"page": media_page, "tp_count": len(tp_rows)}))
     }
     Close-Cleanly -Proc $p4fRec2 -Hwnd $hwnd4fRec2
     Write-UiaLog "TRACK_PREFS_RECOVERY_UIA_OK=True AUDIO=French SUB=Spanish AUDIO_DELAY_MS=100 SUB_DELAY_MS=50 QUARANTINED=$($s4fCorruptBackups.Count)"
+    } # session 4f
 
-    if ($Session4fOnly) {
-        Write-UiaLog "SESSION4F_ONLY_PASS=True"
-        return
+    if (Test-SessionSelected '4l') {
+    # ================================================================
+    # Session 4l: Import 10 chapters as bookmarks (<= 1 ms, deduped)
+    # ================================================================
+    $ffprobeCmd4l = Get-Command ffprobe -ErrorAction SilentlyContinue
+    if (-not $ffprobeCmd4l) {
+        throw "[S4l] ffprobe.exe was not found on PATH; cannot verify imported chapters."
     }
-    } # end if (-not $Session4gOnly -and -not $Session4mOnly -and -not $Session4iOnly -and -not $Session4hOnly)
 
-    if (-not $Session4gOnly -and -not $Session4iOnly -and -not $Session4hOnly) {
+    Write-UiaLog "[S4l] Generating 20s 10-chapter MKV clip..."
+    $s4lProfile = Join-Path $workRoot 's_116_chap_import_profile'
+    $s4lMediaDir = Join-Path $workRoot 's_116_chap_import_media'
+    New-Item -ItemType Directory -Force -Path $s4lProfile, $s4lMediaDir | Out-Null
+    $s4lMeta = Join-Path $s4lMediaDir 'ten_chapters.ffmeta'
+    $s4lMkv = Join-Path $s4lMediaDir 'ten_chapters.mkv'
+    $s4lSpec = @(
+        @{ Start = 0;     End = 1250;  Title = 'Overture' },
+        @{ Start = 1250;  End = 3417;  Title = 'Scene 1: Arrival' },
+        @{ Start = 3417;  End = 5803;  Title = 'Cafe Dialogue - Morning' },
+        @{ Start = 5803;  End = 7125;  Title = 'Act II Opening' },
+        @{ Start = 7125;  End = 9640;  Title = 'Chase Sequence' },
+        @{ Start = 9640;  End = 11008; Title = 'Quiet Interlude' },
+        @{ Start = 11008; End = 13555; Title = 'Turning Point' },
+        @{ Start = 13555; End = 16290; Title = 'Epilogue Preview' },
+        @{ Start = 16290; End = 18742; Title = 'Credits Roll' },
+        @{ Start = 18742; End = 20000; Title = 'Post-Credits Tag' }
+    )
+    $metaSb4l = New-Object System.Text.StringBuilder
+    [void]$metaSb4l.Append(";FFMETADATA1`n")
+    foreach ($c4 in $s4lSpec) {
+        [void]$metaSb4l.Append("[CHAPTER]`nTIMEBASE=1/1000`nSTART=$($c4.Start)`nEND=$($c4.End)`ntitle=$($c4.Title)`n")
+    }
+    [System.IO.File]::WriteAllText($s4lMeta, $metaSb4l.ToString(), (New-Object System.Text.UTF8Encoding($false)))
+    & $ffmpegCmd.Source -y -hide_banner -loglevel error -f lavfi -i 'color=c=black:s=160x120:r=5:d=20' -f ffmetadata -i $s4lMeta -map 0:v -map_metadata 1 -c:v libx264 -preset ultrafast -pix_fmt yuv420p $s4lMkv
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $s4lMkv)) {
+        throw "[S4l] ffmpeg failed to generate 10-chapter MKV clip."
+    }
+
+    $probeJson4l = & $ffprobeCmd4l.Source -v error -show_chapters -of json $s4lMkv
+    if ($LASTEXITCODE -ne 0) { throw "[S4l] ffprobe failed on $s4lMkv." }
+    $probeChapters4l = @((($probeJson4l | ConvertFrom-Json).chapters) | Sort-Object { [double]$_.start_time })
+    if ($probeChapters4l.Count -ne 10) {
+        throw "[S4l] Expected 10 chapters from ffprobe, got $($probeChapters4l.Count)."
+    }
+
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4lProfile, 'Process')
+    $p4l = Start-Process -FilePath $resolvedExe -ArgumentList "`"$s4lMkv`"" -PassThru
+    $spawnedProcs.Add($p4l)
+    $hwnd4l = Wait-UntilReady -Proc $p4l -ProfileDir $s4lProfile -TimeoutSeconds 60 -MinReadyCount 1
+    $main4l = Get-MainAutomationElement -Hwnd $hwnd4l -ProcessId $p4l.Id
+    $stopBtn4l = $null
+    $stopDl4l = [DateTime]::UtcNow.AddSeconds(15)
+    $stopCond4l = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Stop')
+    while ([DateTime]::UtcNow -lt $stopDl4l) {
+        $stopBtn4l = $main4l.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $stopCond4l)
+        if ($stopBtn4l) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $stopBtn4l) { throw "[S4l] Could not find 'Stop' button within 15s." }
+    Start-Sleep -Milliseconds 600
+
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4l)
+    $stopBtn4l.SetFocus()
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendCtrlShiftKey(0x42) # Ctrl+Shift+B -> Manage Bookmarks
+    $mgrWin4l = $null
+    $mgrDl4l = [DateTime]::UtcNow.AddSeconds(8)
+    while ([DateTime]::UtcNow -lt $mgrDl4l) {
+        $mgrWin4l = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4l.Id) |
+            Where-Object { $_.Hwnd -ne $hwnd4l -and $_.Title -like '*Bookmarks*' } |
+            Select-Object -First 1
+        if ($mgrWin4l) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $mgrWin4l) { throw "[S4l] Ctrl+Shift+B did not open 'Manage Bookmarks' dialog within 8s." }
+    $mgrEl4l = [System.Windows.Automation.AutomationElement]::FromHandle($mgrWin4l.Hwnd)
+
+    $importBtnCond4l = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Import chapters as bookmarks'))
+    )
+    $importBtn4l = $mgrEl4l.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $importBtnCond4l)
+    if (-not $importBtn4l) { throw "[S4l] Could not find 'Import chapters as bookmarks' button." }
+
+    $importInvoke4l = $importBtn4l.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+    $statusCond4l = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Bookmarks status')
+    $listItemCond4l = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+
+    # First import: must add 10 bookmarks.
+    $importInvoke4l.Invoke()
+    $stDl4l = [DateTime]::UtcNow.AddSeconds(10)
+    $stText1 = ''
+    $ok1 = $false
+    while ([DateTime]::UtcNow -lt $stDl4l) {
+        try {
+            $sn = $mgrEl4l.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $statusCond4l)
+            if ($sn) {
+                $sh = [IntPtr]$sn.Current.NativeWindowHandle
+                if ($sh -ne [IntPtr]::Zero) { $stText1 = [UiaWin32Helper]::GetControlText($sh).Trim() }
+            }
+            $items1 = $mgrEl4l.FindAll([System.Windows.Automation.TreeScope]::Descendants, $listItemCond4l)
+            if ($stText1 -like '*Imported 10 chapters as bookmarks*' -and $items1.Count -eq 10) {
+                $ok1 = $true
+                break
+            }
+        }
+        catch { }
+        Start-Sleep -Milliseconds 120
+    }
+    if (-not $ok1) { throw "[S4l] First chapter import did not add 10 bookmarks (status='$stText1')." }
+
+    # Second import: must add 0 duplicates.
+    $importBtn4l = $mgrEl4l.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $importBtnCond4l)
+    $importBtn4l.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $stDl4l2 = [DateTime]::UtcNow.AddSeconds(10)
+    $stText2 = ''
+    $ok2 = $false
+    while ([DateTime]::UtcNow -lt $stDl4l2) {
+        try {
+            $sn = $mgrEl4l.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $statusCond4l)
+            if ($sn) {
+                $sh = [IntPtr]$sn.Current.NativeWindowHandle
+                if ($sh -ne [IntPtr]::Zero) { $stText2 = [UiaWin32Helper]::GetControlText($sh).Trim() }
+            }
+            $items2 = $mgrEl4l.FindAll([System.Windows.Automation.TreeScope]::Descendants, $listItemCond4l)
+            if ($stText2 -like '*All 10 chapters are already saved as bookmarks*' -and $items2.Count -eq 10) {
+                $ok2 = $true
+                break
+            }
+        }
+        catch { }
+        Start-Sleep -Milliseconds 120
+    }
+    if (-not $ok2) { throw "[S4l] Second chapter import did not skip all 10 duplicates (status='$stText2')." }
+
+    [void][UiaWin32Helper]::SetForegroundWindow($mgrWin4l.Hwnd)
+    [UiaWin32Helper]::SendKey(0x1B) # Esc
+    Start-Sleep -Milliseconds 200
+    Close-Cleanly -Proc $p4l -Hwnd $hwnd4l
+
+    $s4lDb = Join-Path $s4lProfile 'playlist.db'
+    $bmJson4l = & $pythonCmd.Source -c "import json, sqlite3, sys; con = sqlite3.connect(sys.argv[1]); rows = con.execute('SELECT Name, PositionMs FROM Bookmarks ORDER BY PositionMs ASC, Id ASC').fetchall(); con.close(); print(json.dumps([{'name': r[0], 'pos_ms': r[1]} for r in rows]))" $s4lDb
+    if ($LASTEXITCODE -ne 0) { throw "[S4l] Failed to query Bookmarks table." }
+    $savedBms4l = @($bmJson4l | ConvertFrom-Json | ForEach-Object { $_ })
+    if ($savedBms4l.Count -ne 10) {
+        throw "[S4l] Expected 10 bookmarks in DB after two imports, got $($savedBms4l.Count)."
+    }
+
+    [double]$maxDelta4l = 0.0
+    for ($ci = 0; $ci -lt 10; $ci++) {
+        $expTitle = [string]$probeChapters4l[$ci].tags.title
+        $actTitle = [string]$savedBms4l[$ci].name
+        if ($actTitle -cne $expTitle) {
+            throw "[S4l] Chapter[$ci] title mismatch: expected '$expTitle', got '$actTitle'."
+        }
+        $expMs = [double]$probeChapters4l[$ci].start_time * 1000.0
+        $actMs = [double]$savedBms4l[$ci].pos_ms
+        $delta = [Math]::Abs($actMs - $expMs)
+        if ($delta -gt $maxDelta4l) { $maxDelta4l = $delta }
+        if ($delta -gt 1.0) {
+            throw "[S4l] Chapter[$ci] start delta ${delta}ms exceeds 1ms (bm=$actMs, ffprobe=$expMs)."
+        }
+    }
+    $maxDelta4lFmt = '{0:F3}' -f $maxDelta4l
+    Write-UiaLog "CHAPTER_IMPORT_UIA_OK=True CHAPTERS=10 SECOND_IMPORT_ADDED=0 MAX_TIME_DELTA_MS=$maxDelta4lFmt"
+    } # session 4l
+
+    if (Test-SessionSelected '4m') {
     # ================================================================
     # Session 4m: Preferred audio & subtitle languages (unopened vs manual)
     # ================================================================
@@ -6543,14 +6957,9 @@ print(json.dumps({"page": media_page, "tp_count": len(tp_rows)}))
     }
     Close-Cleanly -Proc $p4m6 -Hwnd $hwnd4m6
 
-    Write-UiaLog "PREFERRED_LANGUAGES_UIA_OK=True NEW_FILE_AUDIO=French NEW_FILE_SUB=Spanish MANUAL_WIN_AUDIO=English MANUAL_WIN_SUB=English REMEMBER_SWITCH_OFF_DEFAULT_OK=True"
-    if ($Session4mOnly) {
-        Write-UiaLog "SESSION4M_ONLY_PASS=True"
-        return
-    }
-    } # end if (-not $Session4gOnly -and -not $Session4iOnly -and -not $Session4hOnly)
+    Write-UiaLog "PREFERRED_LANGUAGES_UIA_OK=True NEW_FILE_AUDIO=French NEW_FILE_SUB=Spanish MANUAL_WIN_AUDIO=English MANUAL_WIN_SUB=English REMEMBER_SWITCH_OFF_DEFAULT_OK=True"    } # session 4m
 
-    if (-not $Session4gOnly -and -not $Session4mOnly -and -not $Session4hOnly) {
+    if (Test-SessionSelected '4i') {
     # ================================================================
     # Session 4i: Damaged playlist.db recovers playlist entries in exact
     # non-alphabetical order with the recovered count in the notice
@@ -6780,14 +7189,9 @@ elif action == 'read_state':
         throw "[S4i-B] SQLite state mismatch after middle leaf recovery."
     }
 
-    Write-UiaLog "PLAYLIST_RECOVERY_UIA_OK=True HEADER_RECOVERED=120 PARTIAL_RECOVERED=$expectedBCount ORDER_MATCH=True NOTICE_COUNT_OK=True"
-    if ($Session4iOnly) {
-        Write-UiaLog "SESSION4I_ONLY_PASS=True"
-        return
-    }
-    } # end if (-not $Session4gOnly -and -not $Session4mOnly -and -not $Session4hOnly)
+    Write-UiaLog "PLAYLIST_RECOVERY_UIA_OK=True HEADER_RECOVERED=120 PARTIAL_RECOVERED=$expectedBCount ORDER_MATCH=True NOTICE_COUNT_OK=True"    } # session 4i
 
-    if (-not $Session4gOnly -and -not $Session4mOnly -and -not $Session4iOnly) {
+    if (Test-SessionSelected '4h') {
     # ================================================================
     # Session 4h: Relink Moved Folder (500 files across 10 subfolders)
     # ================================================================
@@ -7003,14 +7407,9 @@ print("VERIFY_500_OK")
     $verifyOut4h = & $pythonCmd4h.Source $verifyPy4hPath $s4hDb $s4hOldRoot $s4hNewRoot
     if ($LASTEXITCODE -ne 0) { throw "[S4h] SQLite verification failed: $verifyOut4h" }
 
-    Write-UiaLog "RELINK_FOLDER_UIA_OK=True ENTRIES=500 BOOKMARKS=500 POSITIONS=500"
-    if ($Session4hOnly) {
-        Write-UiaLog "SESSION4H_ONLY_PASS=True"
-        return
-    }
-    } # end if (-not $Session4gOnly -and -not $Session4mOnly -and -not $Session4iOnly)
+    Write-UiaLog "RELINK_FOLDER_UIA_OK=True ENTRIES=500 BOOKMARKS=500 POSITIONS=500"    } # session 4h
 
-    if (-not $Session4mOnly -and -not $Session4iOnly -and -not $Session4hOnly) {
+    if (Test-SessionSelected '4g') {
     # --- Session 4g: Find Bookmark anywhere (1,000 bookmarks across 200 files, Ctrl+Shift+F + Enter) ---
     Write-UiaLog "=== Session 4g: Find Bookmark anywhere (1000 bookmarks / 200 files) ==="
     $s4gProfile = Join-Path $workRoot 's4g_find_bookmark_profile'
@@ -7368,13 +7767,351 @@ print(f"SEEDED bm={total_bm} mf={total_mf}")
     Close-Cleanly -Proc $p4g2 -Hwnd $hwnd4g2
     $finalFmt4g = '{0:F3}' -f $actualSec4g
     Write-UiaLog "FIND_BOOKMARK_UIA_OK=True TOTAL_BOOKMARKS=1000 TOTAL_FILES=200 QUERY=NebulaKey MATCHES=7 TARGET_FILE=clip_137.mp4 TARGET_MS=11000 ACTUAL_S=$finalFmt4g ELAPSED_S=$($elapsedObj4g.Elapsed) SEEK_VP=$rawFinal"
+    } # session 4g
 
-    if ($Session4gOnly) {
-        Write-UiaLog "SESSION4G_ONLY_PASS=True"
+    if (Test-SessionSelected '4p') {
+    # --- Session 4p: Fast bulk removal under an attached UIA client (read all cells first) ---
+    Write-UiaLog "=== Session 4p: Fast removal under screen reader (read all cells, delete 500/1000 <= 2s) ==="
+    $s4pProfile = Join-Path $workRoot 's4p_fast_removal_profile'
+    $s4pMediaDir = Join-Path $workRoot 's4p_media'
+    New-Item -ItemType Directory -Force -Path $s4pProfile, $s4pMediaDir | Out-Null
+    $pythonCmd4p = Get-Command python -ErrorAction Stop
+    [System.IO.File]::WriteAllText((Join-Path $s4pProfile 'settings.json'), '{"SettingsVersion":"11","PlayOnAdd":false,"ResumePlayback":false}', [System.Text.UTF8Encoding]::new($false))
+    for ($i = 0; $i -lt 1000; $i++) {
+        [System.IO.File]::WriteAllBytes((Join-Path $s4pMediaDir ('entry_{0:D4}.mp4' -f $i)), [byte[]]@(0, 0, 0, 1))
+    }
+
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4pProfile, 'Process')
+    $p4pInit = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4pInit)
+    $hwnd4pInit = Wait-UntilReady -Proc $p4pInit -ProfileDir $s4pProfile -TimeoutSeconds 45
+    Close-Cleanly -Proc $p4pInit -Hwnd $hwnd4pInit
+
+    $s4pDbPath = Join-Path $s4pProfile 'playlist.db'
+    $seed4pPy = @"
+import os, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+md = sys.argv[2]
+for i in range(1000):
+    fn = f'entry_{i:04d}.mp4'
+    con.execute('INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, InPlaylist) VALUES (?,?,?,10000,1)', (os.path.join(md, fn), fn, md))
+con.commit()
+con.execute('PRAGMA wal_checkpoint(TRUNCATE);')
+con.close()
+"@
+    $seed4pPy | & $pythonCmd4p.Source - $s4pDbPath $s4pMediaDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "[S4p] Failed to seed 1000 playlist entries."
+    }
+
+    $s4pLogPath = Join-Path $s4pProfile 'Logs\app.log'
+    Remove-Item -Path $s4pLogPath -Force -ErrorAction SilentlyContinue
+    $p4p = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4p)
+    $hwnd4p = Wait-UntilReady -Proc $p4p -ProfileDir $s4pProfile -TimeoutSeconds 45
+    $main4p = Get-MainAutomationElement -Hwnd $hwnd4p -ProcessId $p4p.Id
+    $plCond4p = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Playlist')
+    $itemCond4p = New-Object System.Windows.Automation.OrCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))
+    $plEl4p = $null
+    $items4p = $null
+    $dl4p = [DateTime]::UtcNow.AddSeconds(30)
+    while ([DateTime]::UtcNow -lt $dl4p) {
+        $plEl4p = $main4p.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond4p)
+        if ($plEl4p) {
+            $items4p = $plEl4p.FindAll([System.Windows.Automation.TreeScope]::Children, $itemCond4p)
+            if ($items4p -and $items4p.Count -eq 1000) { break }
+        }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $plEl4p -or -not $items4p -or $items4p.Count -ne 1000) {
+        $got = if ($items4p) { $items4p.Count } else { 0 }
+        throw "[S4p] Expected 1000 playlist items, got $got."
+    }
+
+    # Read every cell of all 1,000 rows like a screen reader / UIA client.
+    $readSw4p = [System.Diagnostics.Stopwatch]::StartNew()
+    $cellsRead4p = 0
+    for ($i = 0; $i -lt 1000; $i++) {
+        $row = $items4p.Item($i)
+        $cells = $row.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+        for ($c = 0; $c -lt $cells.Count; $c++) {
+            [void]$cells.Item($c).Current.Name
+            $cellsRead4p++
+        }
+    }
+    $readSw4p.Stop()
+    if ($cellsRead4p -lt 19000) {
+        throw "[S4p] Expected at least 19000 UIA cells read, got $cellsRead4p."
+    }
+    Write-UiaLog "[S4p] Read all $cellsRead4p UIA cells in $([int]$readSw4p.ElapsedMilliseconds)ms"
+
+    # Select indices 100..599 (500 rows)
+    $items4p.Item(100).GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    for ($i = 101; $i -lt 600; $i++) {
+        $items4p.Item($i).GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).AddToSelection()
+    }
+    $selCount4p = $plEl4p.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection().Length
+    if ($selCount4p -ne 500) {
+        throw "[S4p] Expected 500 selected rows before Delete, got $selCount4p."
+    }
+
+    $sbCond4p = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::StatusBar)
+    $sb4p = $main4p.FindFirst([System.Windows.Automation.TreeScope]::Children, $sbCond4p)
+    if (-not $sb4p) {
+        $sb4p = $main4p.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $sbCond4p)
+    }
+    if (-not $sb4p) {
+        throw "[S4p] Could not locate StatusBar before Delete."
+    }
+    $txtCond4p = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4p)
+    $plEl4p.SetFocus()
+    Start-Sleep -Milliseconds 100
+
+    $delSw4p = [System.Diagnostics.Stopwatch]::StartNew()
+    [UiaWin32Helper]::SendKey(0x2E) # VK_DELETE
+    $delStatusSeen = $false
+    $delDl4p = [DateTime]::UtcNow.AddSeconds(15)
+    while ([DateTime]::UtcNow -lt $delDl4p) {
+        $texts = $sb4p.FindAll([System.Windows.Automation.TreeScope]::Children, $txtCond4p)
+        for ($t = 0; $t -lt $texts.Count; $t++) {
+            if ([string]$texts.Item($t).Current.Name -match 'Removed 500 items from playlist') {
+                $delStatusSeen = $true
+                break
+            }
+        }
+        if ($delStatusSeen) { break }
+        Start-Sleep -Milliseconds 25
+    }
+    $delSw4p.Stop()
+    $deleteMs4p = [int]$delSw4p.ElapsedMilliseconds
+    if (-not $delStatusSeen) {
+        throw "[S4p] StatusBar did not show 'Removed 500 items from playlist' within 15s (elapsed=${deleteMs4p}ms)."
+    }
+
+    $remUia4p = $plEl4p.FindAll([System.Windows.Automation.TreeScope]::Children, $itemCond4p).Count
+    $remDb4p = [int](("import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute('SELECT COUNT(*) FROM MediaFiles WHERE InPlaylist=1').fetchone()[0])" | & $pythonCmd4p.Source - $s4pDbPath).Trim())
+    if ($remUia4p -ne 500 -or $remDb4p -ne 500) {
+        throw "[S4p] Expected UIA=500 and DB=500 after Delete, got UIA=$remUia4p DB=$remDb4p."
+    }
+    if ($deleteMs4p -gt 2000) {
+        throw "[S4p] Removing 500 of 1,000 entries after reading $cellsRead4p cells took ${deleteMs4p}ms (limit 2000ms)."
+    }
+
+    # Undo (Ctrl+Z) must restore all 1,000 entries cleanly.
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4p)
+    $plEl4p.SetFocus()
+    Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendCtrlKey(0x5A)
+    [void](Wait-StatusBarContains -MainEl $main4p -Substring 'Undid removal of 500 playlist items' -TimeoutMs 10000 -Context 'S4p Ctrl+Z')
+    $restoredUia4p = $plEl4p.FindAll([System.Windows.Automation.TreeScope]::Children, $itemCond4p).Count
+    if ($restoredUia4p -ne 1000) {
+        throw "[S4p] Expected 1000 items after Ctrl+Z, got $restoredUia4p."
+    }
+
+    Close-Cleanly -Proc $p4p -Hwnd $hwnd4p
+    Write-UiaLog "FAST_REMOVAL_UIA_OK=True CELLS_READ=$cellsRead4p DELETE_MS=$deleteMs4p REMAINING_UIA=$remUia4p REMAINING_DB=$remDb4p RESTORED_UIA=$restoredUia4p"
+    } # session 4p
+
+    # Session 4q: the Play Next queue, reordered from the keyboard, plays in that order after a restart
+    if (Test-SessionSelected '4q') {
+    Write-UiaLog "Starting Session 4q (Persistent Play Next queue)..."
+    $s4qMediaDir = Join-Path $workRoot 's_115_pn_media'
+    $s4qProfile = Join-Path $workRoot 's_115_pn_profile'
+    New-Item -ItemType Directory -Force -Path $s4qMediaDir, $s4qProfile | Out-Null
+
+    $s4qBase = Join-Path $s4qMediaDir '_tmpl.mp4'
+    & $ffmpegCmd.Source -y -hide_banner -loglevel error -f lavfi -i 'testsrc=size=128x96:rate=5:duration=2' -c:v libx264 -preset ultrafast -pix_fmt yuv420p $s4qBase
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $s4qBase)) {
+        throw "[S4q] Failed to generate template clip."
+    }
+    $s4qNames = @('alpha.mp4', 'beta.mp4', 'gamma.mp4', 'delta.mp4')
+    $s4qPaths = @()
+    foreach ($nm in $s4qNames) {
+        $dst = Join-Path $s4qMediaDir $nm
+        Copy-Item -LiteralPath $s4qBase -Destination $dst -Force
+        $s4qPaths += $dst
+    }
+    Remove-Item -LiteralPath $s4qBase -Force -ErrorAction SilentlyContinue
+
+    $s4qSettingsPath = Join-Path $s4qProfile 'settings.json'
+    [System.IO.File]::WriteAllText($s4qSettingsPath, '{"SettingsVersion":"11","PlayOnAdd":false,"ResumePlayback":false}', (New-Object System.Text.UTF8Encoding($false)))
+
+    # Seed launch #1 to initialize genuine schema playlist.db.
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4qProfile, 'Process')
+    $p4qSeed = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4qSeed)
+    $hwnd4qSeed = Wait-UntilReady -Proc $p4qSeed -ProfileDir $s4qProfile -TimeoutSeconds 60
+    Close-Cleanly -Proc $p4qSeed -Hwnd $hwnd4qSeed
+
+    $s4qDb = Join-Path $s4qProfile 'playlist.db'
+    $s4qSeedPy = @'
+import os, sqlite3, sys
+db_path = sys.argv[1]
+paths = sys.argv[2:]
+con = sqlite3.connect(db_path)
+try:
+    for fp in paths:
+        con.execute(
+            'INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, LastPlayed, FaceScanHash, FaceSubjectsSummary, Metadata, InPlaylist) VALUES (?,?,?,?,?,?,?,?,1);',
+            (fp, os.path.basename(fp), os.path.dirname(fp), 2000, '', '', '', ''))
+    con.commit()
+finally:
+    con.close()
+'@
+    $null = ($s4qSeedPy | & $pythonCmd.Source - $s4qDb @s4qPaths)
+    if ($LASTEXITCODE -ne 0) { throw "[S4q] Failed to seed playlist.db." }
+
+    # Delete stale app.log before relaunching on the same profile.
+    $s4qLog = Join-Path (Join-Path $s4qProfile 'Logs') 'app.log'
+    if (Test-Path -LiteralPath $s4qLog) { Remove-Item -LiteralPath $s4qLog -Force }
+
+    # Launch #1b: queue beta, gamma, delta; open Ctrl+Shift+Q; reorder via keyboard to delta, gamma, beta.
+    $p4q1 = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4q1)
+    $hwnd4q1 = Wait-UntilReady -Proc $p4q1 -ProfileDir $s4qProfile -TimeoutSeconds 60
+    $main4q1 = Get-MainAutomationElement -Hwnd $hwnd4q1 -ProcessId $p4q1.Id
+
+    $plCond4q = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Playlist')
+    $plEl4q = $main4q1.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond4q)
+    if (-not $plEl4q) { throw "[S4q] Missing Playlist control." }
+
+    $rowCond4q = New-Object System.Windows.Automation.OrCondition(
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)),
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))
+    $dl4qRows = [DateTime]::UtcNow.AddSeconds(15)
+    $rows4q = $null
+    while ([DateTime]::UtcNow -lt $dl4qRows) {
+        $rows4q = $plEl4q.FindAll([System.Windows.Automation.TreeScope]::Children, $rowCond4q)
+        if ($rows4q.Count -eq 4) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $rows4q -or $rows4q.Count -ne 4) {
+        throw "[S4q] Expected 4 playlist rows, got $(if ($rows4q) { $rows4q.Count } else { 0 })."
+    }
+
+    foreach ($idx in @(1, 2, 3)) {
+        [void][UiaWin32Helper]::SetForegroundWindow($hwnd4q1)
+        $plEl4q.SetFocus()
+        Start-Sleep -Milliseconds 60
+        $selPat = $rows4q.Item($idx).GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+        $selPat.Select()
+        Start-Sleep -Milliseconds 80
+        [UiaWin32Helper]::SendKey(0x51) # Q
+        Start-Sleep -Milliseconds 120
+    }
+
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4q1)
+    [UiaWin32Helper]::SendCtrlShiftKey(0x51) # Ctrl+Shift+Q -> Manage Play Next Queue
+    $dlgWin4q = $null
+    $dl4qDlg = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $dl4qDlg) {
+        $dlgWin4q = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4q1.Id) |
+            Where-Object { $_.Hwnd -ne $hwnd4q1 -and $_.Title -eq 'Manage Play Next Queue' } |
+            Select-Object -First 1
+        if ($dlgWin4q) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $dlgWin4q) { throw "[S4q] Ctrl+Shift+Q did not open Manage Play Next Queue dialog." }
+
+    $dlgEl4q = [System.Windows.Automation.AutomationElement]::FromHandle($dlgWin4q.Hwnd)
+    $listCond4q = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Play Next queue entries')
+    $listEl4q = $dlgEl4q.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $listCond4q)
+    if (-not $listEl4q) { throw "[S4q] Missing 'Play Next queue entries' ListBox." }
+
+    $getQueueTexts = {
+        param($El)
+        $ic = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+        $items = $El.FindAll([System.Windows.Automation.TreeScope]::Children, $ic)
+        $out = @()
+        for ($qi = 0; $qi -lt $items.Count; $qi++) { $out += [string]$items.Item($qi).Current.Name }
+        return ,$out
+    }
+
+    $initQ = & $getQueueTexts $listEl4q
+    if (($initQ -join '|') -ne '1. beta.mp4|2. gamma.mp4|3. delta.mp4') {
+        throw "[S4q] Unexpected initial queue order: $($initQ -join '|')"
+    }
+
+    [void][UiaWin32Helper]::SetForegroundWindow($dlgWin4q.Hwnd)
+    $listEl4q.SetFocus()
+    Start-Sleep -Milliseconds 80
+    # Move delta (index 2) to index 0: Down, Down, Alt+Up, Alt+Up.
+    [UiaWin32Helper]::SendKey(0x28); Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendKey(0x28); Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendAltKey(0x26); Start-Sleep -Milliseconds 120
+    [UiaWin32Helper]::SendAltKey(0x26); Start-Sleep -Milliseconds 120
+    # Now [delta, beta, gamma] with delta (0) selected; move gamma (2) to index 1: Down, Down, Alt+Up.
+    [UiaWin32Helper]::SendKey(0x28); Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendKey(0x28); Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendAltKey(0x26); Start-Sleep -Milliseconds 120
+
+    $reorderedQ = & $getQueueTexts $listEl4q
+    if (($reorderedQ -join '|') -ne '1. delta.mp4|2. gamma.mp4|3. beta.mp4') {
+        throw "[S4q] Unexpected reordered queue: $($reorderedQ -join '|')"
+    }
+
+    [UiaWin32Helper]::SendKey(0x1B) # Esc closes dialog
+    Start-Sleep -Milliseconds 200
+    Close-Cleanly -Proc $p4q1 -Hwnd $hwnd4q1
+
+    $savedSettings1 = Get-Content -LiteralPath $s4qSettingsPath -Raw | ConvertFrom-Json
+    $savedNames1 = @($savedSettings1.PlayNextQueue | ForEach-Object { [System.IO.Path]::GetFileName($_) })
+    if (($savedNames1 -join ',') -ne 'delta.mp4,gamma.mp4,beta.mp4') {
+        throw "[S4q] settings.json PlayNextQueue mismatch after close: $($savedNames1 -join ',')"
+    }
+
+    # Restart (Launch #2) after deleting stale app.log.
+    if (Test-Path -LiteralPath $s4qLog) { Remove-Item -LiteralPath $s4qLog -Force }
+    $p4q2 = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4q2)
+    $hwnd4q2 = Wait-UntilReady -Proc $p4q2 -ProfileDir $s4qProfile -TimeoutSeconds 60
+    $main4q2 = Get-MainAutomationElement -Hwnd $hwnd4q2 -ProcessId $p4q2.Id
+    $plEl4q2 = $main4q2.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $plCond4q)
+    if (-not $plEl4q2) { throw "[S4q] Missing Playlist control after restart." }
+
+    $waitTitleContains4q = {
+        param([string]$Needle, [string]$Label)
+        $dl = [DateTime]::UtcNow.AddSeconds(12)
+        $last = ''
+        while ([DateTime]::UtcNow -lt $dl) {
+            $sb = New-Object System.Text.StringBuilder 512
+            [void][UiaWin32Helper]::GetWindowText($hwnd4q2, $sb, $sb.Capacity)
+            $last = $sb.ToString()
+            if ($last.IndexOf($Needle, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return }
+            Start-Sleep -Milliseconds 120
+        }
+        throw "[S4q][$Label] Window title did not contain '$Needle'. Last: '$last'"
+    }
+
+    $playedAfterRestart = @()
+    foreach ($expectedFile in @('delta.mp4', 'gamma.mp4', 'beta.mp4')) {
+        [void][UiaWin32Helper]::SetForegroundWindow($hwnd4q2)
+        $plEl4q2.SetFocus()
+        Start-Sleep -Milliseconds 80
+        [UiaWin32Helper]::SendKey(0x4E) # N
+        & $waitTitleContains4q $expectedFile "PlayNext_$expectedFile"
+        $playedAfterRestart += $expectedFile
+        Start-Sleep -Milliseconds 150
+    }
+
+    Close-Cleanly -Proc $p4q2 -Hwnd $hwnd4q2
+    $savedSettings2 = Get-Content -LiteralPath $s4qSettingsPath -Raw | ConvertFrom-Json
+    if (@($savedSettings2.PlayNextQueue).Count -ne 0) {
+        throw "[S4q] Expected empty PlayNextQueue after draining, found $(@($savedSettings2.PlayNextQueue).Count)."
+    }
+
+    Write-UiaLog "PLAY_NEXT_PERSIST_UIA_OK=True QUEUED=3 REORDERED=delta.mp4,gamma.mp4,beta.mp4 PLAYED_AFTER_RESTART=$($playedAfterRestart -join ',') QUEUE_EMPTY_AFTER_DRAIN=True"
+    } # session 4q
+
+    if ($OnlySession) {
+        if (-not $script:selectedSessionRan) { throw "There is no session '$OnlySession'." }
+        Write-UiaLog "SESSION$($OnlySession.ToUpperInvariant())_ONLY_PASS=True"
         return
     }
-    } # end if (-not $Session4mOnly -and -not $Session4iOnly -and -not $Session4hOnly)
-
     if (-not [string]::IsNullOrWhiteSpace($PseudoLocaleExePath)) {
         Invoke-PseudoLocaleSession -PseudoExe $PseudoLocaleExePath -WorkRoot $workRoot -InteractiveTypes $interactiveTypes -Walker $walker -SpawnedProcs $spawnedProcs -SampleVideoPath $sampleVideo
     }

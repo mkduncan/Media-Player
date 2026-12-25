@@ -22,6 +22,7 @@ namespace MediaPlayer
 			{
 				_shuffleMode = settings.ShuffleMode;
 				_loopMode = settings.LoopMode;
+				_playNextQueue.Load(settings.PlayNextQueue);
 			}
 			_playbackRate = float.IsFinite(settings.PlaybackRate)
 				? Math.Clamp(settings.PlaybackRate, 0.25f, 4.0f)
@@ -84,6 +85,7 @@ namespace MediaPlayer
 			}
 
 			SetTheme(settings.Theme);
+			SetTextSizePercent(settings.TextSizePercent, save: false);
 			_volumeBar.Value = Math.Max(_volumeBar.Minimum, Math.Min(_volumeBar.Maximum, settings.VolumePercent));
 			if (settings.IsMuted)
 			{
@@ -173,6 +175,7 @@ namespace MediaPlayer
 			ShuffleMode shuffleMode;
 			LoopMode loopMode;
 			List<PlaylistSortEntryDto> sortEntries;
+			List<string> playNextQueue;
 			lock (_stateLock)
 			{
 				shuffleMode = _shuffleMode;
@@ -182,12 +185,14 @@ namespace MediaPlayer
 					ColumnKey = e.ColumnKey,
 					Order = e.Order == SortOrder.Descending ? "Descending" : "Ascending"
 				}).ToList();
+				playNextQueue = _playNextQueue.Snapshot().ToList();
 			}
 
 			return new UserSettings
 			{
 				SettingsVersion = _preservedHigherSettingsVersion ?? UserSettings.CurrentSettingsVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
 				Theme = _currentTheme,
+				TextSizePercent = _textSizePercent,
 				VolumePercent = _isMuted ? _volumeBeforeMute : _volumeBar.Value,
 				IsMuted = _isMuted,
 				WindowX = bounds.X,
@@ -228,7 +233,8 @@ namespace MediaPlayer
 				PlaylistColumnOrderKeys = _columnLayout.GetColumnOrderKeysForSave(_showExtendedPlaylistColumns).ToList(),
 				HiddenPlaylistColumnKeys = _columnLayout.HiddenKeys.ToList(),
 				PlaylistColumnWidths = _columnLayout.GetColumnWidthsForSave(),
-				PlaylistSortStack = sortEntries
+				PlaylistSortStack = sortEntries,
+				PlayNextQueue = playNextQueue
 			};
 		}
 

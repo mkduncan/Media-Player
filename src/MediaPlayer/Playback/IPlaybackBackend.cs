@@ -199,7 +199,27 @@ namespace MediaPlayer
 			set { if (!_disposed) _player.SetAudioDelay(value); }
 		}
 
-		public float Fps => _disposed ? 0f : _player.Fps;
+		/// <summary>
+		/// Read from the media this class holds, not with VLC's own get_fps: that call raises and lowers the media's
+		/// reference count, a plain int in VLC 3, which VLC's thread also changes at every change of state. A lost count
+		/// frees the media while it plays, and the process dies.
+		/// </summary>
+		public float Fps
+		{
+			get
+			{
+				lock (_mediaLock)
+				{
+					if (_disposed || _currentMedia == null) return 0f;
+					foreach (var track in _currentMedia.Tracks)
+					{
+						var video = track.Data.Video;
+						if (track.TrackType == TrackType.Video && video.FrameRateDen > 0) return (float)video.FrameRateNum / video.FrameRateDen;
+					}
+					return 0f;
+				}
+			}
+		}
 
 		public int ChapterCount => _disposed ? 0 : Math.Max(0, _player.ChapterCount);
 

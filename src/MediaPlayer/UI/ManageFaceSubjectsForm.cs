@@ -93,7 +93,8 @@ namespace MediaPlayer
 			AccessibleName = title;
 			Icon = AppIcon.Get();
 			HandleCreated += (_, __) => WindowTheming.ApplyTitleBar(this, _theme);
-			Size = new Size(920, 520);
+			UiTextScale.ApplyToDialog(this);
+			Size = UiTextScale.DialogSize(920, 520);
 			MinimumSize = new Size(680, 380);
 			StartPosition = FormStartPosition.CenterParent;
 			KeyPreview = true;
@@ -102,11 +103,12 @@ namespace MediaPlayer
 			{
 				Dock = DockStyle.Top,
 				AutoSize = true,
-				MaximumSize = new Size(880, 0),
+				MaximumSize = new Size(Math.Max(200, ClientSize.Width - 24), 0),
 				Padding = new Padding(12, 10, 12, 6),
 				Text = UiStrings.Get("Subjects_Instructions"),
 				AccessibleName = UiStrings.Get("Subjects_InstructionsAcc")
 			};
+			SizeChanged += (_, __) => introLabel.MaximumSize = new Size(Math.Max(200, ClientSize.Width - 24), 0);
 
 			_listView = new ListView
 			{
@@ -118,12 +120,12 @@ namespace MediaPlayer
 				BorderStyle = BorderStyle.FixedSingle,
 				AccessibleName = UiStrings.Get("Subjects_ListAcc")
 			};
-			_listView.Columns.Add(UiStrings.Get("Subjects_ColName"), 180);
-			_listView.Columns.Add(UiStrings.Get("Subjects_ColAttributes"), 220);
-			_listView.Columns.Add(UiStrings.Get("Subjects_ColVideos"), 75);
-			_listView.Columns.Add(UiStrings.Get("Subjects_ColFrames"), 75);
-			_listView.Columns.Add(UiStrings.Get("Subjects_ColScreenTime"), 105);
-			_listView.Columns.Add(UiStrings.Get("Subjects_ColSampleVideo"), 200);
+			_listView.Columns.Add(UiStrings.Get("Subjects_ColName"), UiTextScale.Scale(180));
+			_listView.Columns.Add(UiStrings.Get("Subjects_ColAttributes"), UiTextScale.Scale(220));
+			_listView.Columns.Add(UiStrings.Get("Subjects_ColVideos"), UiTextScale.Scale(75));
+			_listView.Columns.Add(UiStrings.Get("Subjects_ColFrames"), UiTextScale.Scale(75));
+			_listView.Columns.Add(UiStrings.Get("Subjects_ColScreenTime"), UiTextScale.Scale(105));
+			_listView.Columns.Add(UiStrings.Get("Subjects_ColSampleVideo"), UiTextScale.Scale(200));
 			_listView.SelectedIndexChanged += (_, __) => UpdateActionStates();
 
 			var bottomPanel = new TableLayoutPanel

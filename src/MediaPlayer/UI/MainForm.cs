@@ -25,7 +25,6 @@ namespace MediaPlayer
 		private readonly List<VideoFileInfo> _playlist = new();
 		private readonly ConcurrentDictionary<string, Image> _loadedThumbnails = new(StringComparer.OrdinalIgnoreCase);
 		private readonly LinkedList<string> _thumbnailLruOrder = new();
-		private readonly Dictionary<string, ListViewItem> _filePathToListViewItem = new(StringComparer.OrdinalIgnoreCase);
 		private readonly Dictionary<string, int> _playlistPathIndex = new(StringComparer.OrdinalIgnoreCase);
 		private readonly HashSet<string> _scanPendingRowPaths = new(StringComparer.OrdinalIgnoreCase);
 		private readonly object _scanPendingRowLock = new();
@@ -182,6 +181,8 @@ namespace MediaPlayer
 		private ProgressBar _progressBar = null!;
 		private System.Windows.Forms.Timer _uiTimer = null!;
 		private CancellationTokenSource? _searchDebounceCts;
+		private CancellationTokenSource? _chapterExportCts;
+		private Task? _chapterExportTask;
 		private readonly PlaylistColumnLayout _columnLayout = new();
 		private bool _isConfiguringPlaylistColumns;
 		private readonly PlaylistSortStack _sortStack = new();
@@ -227,6 +228,10 @@ namespace MediaPlayer
 		private ToolStripMenuItem _rotation180Item = null!;
 		private ToolStripMenuItem _rotation270Item = null!;
 		private readonly Dictionary<UITheme, ToolStripMenuItem> _themeMenuItems = new();
+		private readonly Dictionary<int, ToolStripMenuItem> _textSizeMenuItems = new();
+		private int _textSizePercent = UiTextScale.DefaultPercent;
+		private float _playlistBaseFontSize;
+		private Font? _playlistScaledFont;
 		private readonly Dictionary<float, ToolStripMenuItem> _speedMenuItems = new();
 		private static readonly float[] PlaybackSpeedPresets = { 0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f };
 
@@ -259,6 +264,8 @@ namespace MediaPlayer
 					_userPreferenceSubscribed = false;
 				}
 				_nowPlayingFont?.Dispose();
+				_playlistScaledFont?.Dispose();
+				_playlistScaledFont = null;
 				_filterFieldBorder?.Dispose();
 			};
 		}
@@ -595,6 +602,11 @@ namespace MediaPlayer
 			_playNextQueueMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_PlayNextEmpty")) { Enabled = false });
 			_playNextQueueMenu.DropDownOpening += (_, __) => PopulatePlayNextQueueMenu();
 			playbackMenu.DropDownItems.Add(_playNextQueueMenu);
+			playbackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ManagePlayNextQueue"), null, (_, __) => ShowManagePlayNextQueueDialog())
+			{
+				ShortcutKeys = Keys.Control | Keys.Shift | Keys.Q,
+				AccessibleName = UiStrings.Get("Menu_Playback_ManagePlayNextQueueAcc")
+			});
 			_frameStepMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_FrameStep"), null, async (_, __) => await StepFrameAsync())
 			{
 				ShortcutKeyDisplayString = "E",
@@ -836,6 +848,24 @@ namespace MediaPlayer
 			viewMenu.DropDownItems.Add(_faceAnalysisLinkAcrossVideosMenuItem);
 			viewMenu.DropDownItems.Add(new ToolStripSeparator());
 			viewMenu.DropDownItems.Add(themeMenu);
+			var textSizeMenu = new ToolStripMenuItem(UiStrings.Get("Menu_View_TextSize"))
+			{
+				AccessibleName = UiStrings.Get("Menu_View_TextSizeAcc")
+			};
+			foreach (int pct in UiTextScale.Presets)
+			{
+				int capturedPct = pct;
+				string label = pct == UiTextScale.DefaultPercent
+					? UiStrings.Format("Menu_View_TextSizePercentDefault", pct)
+					: UiStrings.Format("Menu_View_TextSizePercent", pct);
+				var item = new ToolStripMenuItem(label, null, (_, __) => SetTextSizePercent(capturedPct, save: true))
+				{
+					AccessibleName = UiStrings.Format("Menu_View_TextSizePercentAcc", pct)
+				};
+				_textSizeMenuItems[pct] = item;
+				textSizeMenu.DropDownItems.Add(item);
+			}
+			viewMenu.DropDownItems.Add(textSizeMenu);
 
 			var toolsMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Tools"));
 			_rescanMenuItem = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Tools_RescanLastFolder"), null, async (_, __) => await RescanLastDirectoryAsync()), IconType.Refresh);
@@ -1028,7 +1058,7 @@ namespace MediaPlayer
 
 			_progressBar = new ProgressBar { Dock = DockStyle.Fill, Height = 14, Visible = false, Margin = Padding.Empty, AccessibleName = UiStrings.Get("Control_ProgressBar") };
 
-			_playlistView = new PlaylistListView
+			_playlistView = new PlaylistListView(virtualMode: true)
 			{
 				Dock = DockStyle.Fill,
 				Margin = Padding.Empty,
@@ -1062,6 +1092,7 @@ namespace MediaPlayer
 
 			_thumbnailImageList = new ImageList { ImageSize = new Size(Constants.ThumbnailWidth, Constants.ThumbnailHeight), ColorDepth = ColorDepth.Depth32Bit };
 			_playlistView.LargeImageList = _thumbnailImageList;
+			_playlistView.SetThumbnailImageIndexResolver(key => _thumbnailImageList.Images.IndexOfKey(key));
 
 			_playlistLayout.Controls.Add(_playlistView, 0, 0);
 			_playlistLayout.Controls.Add(_progressBar, 0, 1);
@@ -1647,10 +1678,13 @@ namespace MediaPlayer
 			ApplyMenuStripFilterTheme();
 			_controlPanel.BackColor = _themeColors.ControlBackground;
 			_playlistView.ApplyTheme(_themeColors);
-			foreach (ListViewItem listItem in _playlistView.Items)
+			if (!_playlistView.VirtualMode)
 			{
-				listItem.BackColor = _playlistView.BackColor;
-				listItem.ForeColor = _playlistView.ForeColor;
+				foreach (ListViewItem listItem in _playlistView.Items)
+				{
+					listItem.BackColor = _playlistView.BackColor;
+					listItem.ForeColor = _playlistView.ForeColor;
+				}
 			}
 			RefreshDefaultThumbnail();
 			HighlightCurrentPlayingItem();
@@ -1725,8 +1759,12 @@ namespace MediaPlayer
 			_filterClearStrip.ForeColor = _themeColors.Foreground;
 		}
 
-		private int DeviceToLogicalUnits(int devicePixels) =>
-			(int)Math.Round(devicePixels * 96.0 / Math.Max(96, DeviceDpi));
+		// Column widths are saved as they are at 100% text size and 96 DPI.
+		private int ColumnWidthToDevice(int logicalWidth) =>
+			LogicalToDeviceUnits(logicalWidth * _textSizePercent / 100);
+
+		private int ColumnWidthFromDevice(int devicePixels) =>
+			(int)Math.Round(devicePixels * 96.0 / Math.Max(96, DeviceDpi) * 100 / _textSizePercent);
 
 		private void ConfigurePlaylistColumns()
 		{
@@ -1736,8 +1774,9 @@ namespace MediaPlayer
 				_playlistView.Columns.Clear();
 				foreach (var spec in _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns))
 				{
-					_playlistView.Columns.Add(spec.Header, LogicalToDeviceUnits(_columnLayout.GetColumnWidth(spec)));
+					_playlistView.Columns.Add(spec.Header, ColumnWidthToDevice(_columnLayout.GetColumnWidth(spec)));
 				}
+				_playlistView.InvalidateVirtualCache();
 				UpdateSortIndicator();
 			}
 			finally
@@ -1753,7 +1792,7 @@ namespace MediaPlayer
 			var visibleSpecs = _columnLayout.GetVisibleSpecs(_showExtendedPlaylistColumns);
 			if (e.ColumnIndex >= visibleSpecs.Count) return;
 
-			var logicalWidth = DeviceToLogicalUnits(_playlistView.Columns[e.ColumnIndex].Width);
+			var logicalWidth = ColumnWidthFromDevice(_playlistView.Columns[e.ColumnIndex].Width);
 			if (_columnLayout.SetColumnWidth(visibleSpecs[e.ColumnIndex].Key, logicalWidth))
 			{
 				RequestSaveUserSettings();
@@ -1771,11 +1810,11 @@ namespace MediaPlayer
 
 			for (int i = 0; i < visibleSpecs.Count; i++)
 			{
-				var expectedDeviceWidth = LogicalToDeviceUnits(_columnLayout.GetColumnWidth(visibleSpecs[i]));
+				var expectedDeviceWidth = ColumnWidthToDevice(_columnLayout.GetColumnWidth(visibleSpecs[i]));
 				var actualDeviceWidth = _playlistView.Columns[i].Width;
 				if (actualDeviceWidth != expectedDeviceWidth)
 				{
-					_columnLayout.SetColumnWidth(visibleSpecs[i].Key, DeviceToLogicalUnits(actualDeviceWidth));
+					_columnLayout.SetColumnWidth(visibleSpecs[i].Key, ColumnWidthFromDevice(actualDeviceWidth));
 				}
 			}
 		}
@@ -1841,6 +1880,8 @@ namespace MediaPlayer
 		{
 			foreach (var pair in _themeMenuItems)
 				pair.Value.Checked = pair.Key == _currentTheme;
+			foreach (var pair in _textSizeMenuItems)
+				pair.Value.Checked = pair.Key == _textSizePercent;
 			_playlistViewDetailsItem.Checked = _playlistViewMode == PlaylistViewMode.Details;
 			_playlistViewThumbnailsItem.Checked = _playlistViewMode == PlaylistViewMode.Thumbnails;
 			_playlistViewHiddenItem.Checked = _playlistViewMode == PlaylistViewMode.Hidden;
@@ -1874,6 +1915,48 @@ namespace MediaPlayer
 			}
 		}
 
+		internal int TextSizePercentForTests => _textSizePercent;
+		internal void SetTextSizePercentForTests(int percent) => SetTextSizePercent(percent, save: true);
+
+		private void SetTextSizePercent(int percent, bool save = true)
+		{
+			int clamped = UiTextScale.ClampPercent(percent);
+			// When settings are being loaded, the caller lays out the columns with the loaded widths.
+			if (save) SyncPlaylistColumnWidthsFromView();
+			_textSizePercent = clamped;
+			UiTextScale.SetCurrentPercent(clamped);
+
+			if (_playlistView != null && !_playlistView.IsDisposed)
+			{
+				if (_playlistBaseFontSize <= 0f)
+				{
+					_playlistBaseFontSize = _playlistView.Font.Size;
+				}
+				var nextFont = new Font(
+					_playlistView.Font.FontFamily,
+					_playlistBaseFontSize * (clamped / 100f),
+					_playlistView.Font.Style,
+					_playlistView.Font.Unit);
+				var previousFont = _playlistScaledFont;
+				_playlistScaledFont = nextFont;
+				_playlistView.Font = nextFont;
+				previousFont?.Dispose();
+
+				if (save) ConfigurePlaylistColumns();
+				_playlistView.InvalidateVirtualCache();
+				HighlightCurrentPlayingItem();
+			}
+
+			SyncMenuCheckedStates();
+			if (save)
+			{
+				RequestSaveUserSettings();
+				var msg = UiStrings.Format("Status_TextSizeChanged", clamped);
+				SetStatus(msg);
+				AnnouncePlaylistAction(msg);
+			}
+		}
+
 		private void SetStatus(string message)
 		{
 			if (_statusLabel == null) return;
@@ -1888,6 +1971,11 @@ namespace MediaPlayer
 			SaveUserSettings();
 			_formCts.Cancel();
 			_backgroundWork?.CancelAll();
+			if (_chapterExportTask != null)
+			{
+				// Lets the canceled export delete its unfinished file before the process ends.
+				Task.WaitAny(new[] { _chapterExportTask }, TimeSpan.FromSeconds(3));
+			}
 			// The face-analysis worker snapshots the player, so it has to stop before the player is disposed.
 			DisposeFaceAnalysisResources();
 			_backgroundWork?.WaitForIdle(TimeSpan.FromSeconds(2));

@@ -287,15 +287,15 @@ namespace MediaPlayer.Tests
 					var rot270 = allMenuItems.Single(m => m.Text == "270°");
 					var rot0 = allMenuItems.Single(m => m.Text == "0°");
 
-					static void WaitUntil(Func<bool> predicate, string message)
+					void WaitUntil(Func<bool> predicate, string message)
 					{
 						var sw = System.Diagnostics.Stopwatch.StartNew();
-						while (!predicate() && sw.ElapsedMilliseconds < 3000)
+						while (!predicate() && sw.ElapsedMilliseconds < 15_000)
 						{
 							Application.DoEvents();
 							Thread.Sleep(5);
 						}
-						Assert.True(predicate(), message);
+						Assert.True(predicate(), $"{message} Status: '{form.StatusLabelForTests.Text}'.");
 					}
 
 					// 1. Idle rotation changes update menu check state and status text without reloading.

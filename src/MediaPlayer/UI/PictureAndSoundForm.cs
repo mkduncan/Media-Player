@@ -68,6 +68,7 @@ namespace MediaPlayer
 			StartPosition = FormStartPosition.CenterParent;
 			KeyPreview = true;
 			Padding = new Padding(12);
+			UiTextScale.ApplyToDialog(this);
 
 			var rootLayout = new TableLayoutPanel
 			{
@@ -117,7 +118,7 @@ namespace MediaPlayer
 			{
 				Dock = DockStyle.Fill,
 				FlowDirection = FlowDirection.LeftToRight,
-				WrapContents = false,
+				WrapContents = true,
 				AutoSize = true,
 				AutoSizeMode = AutoSizeMode.GrowAndShrink,
 				Margin = new Padding(0, 6, 0, 2)
@@ -193,6 +194,8 @@ namespace MediaPlayer
 				Text = UiStrings.Get("PicSound_EqGroup"),
 				AccessibleName = UiStrings.Get("PicSound_EqGroup"),
 				Dock = DockStyle.Fill,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
 				Padding = new Padding(10, 6, 10, 10),
 				Margin = new Padding(0, 0, 0, 8)
 			};
@@ -200,6 +203,8 @@ namespace MediaPlayer
 			var eqRoot = new TableLayoutPanel
 			{
 				Dock = DockStyle.Fill,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
 				ColumnCount = 1,
 				RowCount = 2,
 				Margin = Padding.Empty
@@ -212,7 +217,7 @@ namespace MediaPlayer
 			{
 				Dock = DockStyle.Fill,
 				FlowDirection = FlowDirection.LeftToRight,
-				WrapContents = false,
+				WrapContents = true,
 				AutoSize = true,
 				AutoSizeMode = AutoSizeMode.GrowAndShrink,
 				Margin = new Padding(0, 2, 0, 8)
@@ -284,7 +289,7 @@ namespace MediaPlayer
 			_preampValueLabel = new Label
 			{
 				AutoSize = false,
-				Size = new Size(70, 22),
+				Size = new Size(Math.Max(70, TextRenderer.MeasureText("-20.0 dB", Font).Width + 10), Math.Max(22, Font.Height + 6)),
 				TextAlign = ContentAlignment.MiddleRight,
 				Anchor = AnchorStyles.Left,
 				Margin = new Padding(0, 4, 0, 2)
@@ -292,11 +297,16 @@ namespace MediaPlayer
 
 			eqTopRow.Controls.AddRange(new Control[] { _eqEnabledCheckBox, presetLabel, _presetComboBox, preampTitle, _preampBar, _preampValueLabel });
 
+			int bandLabelH = Math.Max(20, Font.Height + 6);
+			int barMinH = 84;
 			var bandsTable = new TableLayoutPanel
 			{
 				Dock = DockStyle.Fill,
+				AutoSize = true,
+				AutoSizeMode = AutoSizeMode.GrowAndShrink,
 				ColumnCount = EqualizerSettings.BandCount,
 				RowCount = 3,
+				MinimumSize = new Size(0, (bandLabelH * 2) + barMinH + 16),
 				Margin = Padding.Empty
 			};
 			bandsTable.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -313,7 +323,7 @@ namespace MediaPlayer
 					Text = freqLabel,
 					Dock = DockStyle.Fill,
 					AutoSize = false,
-					Height = 20,
+					Height = bandLabelH,
 					TextAlign = ContentAlignment.MiddleCenter,
 					Margin = Padding.Empty
 				};
@@ -330,7 +340,8 @@ namespace MediaPlayer
 					SmallChange = 5,
 					LargeChange = 20,
 					AutoSize = false,
-					Size = new Size(34, 150),
+					Size = new Size(34, 120),
+					MinimumSize = new Size(34, 72),
 					Anchor = AnchorStyles.Top | AnchorStyles.Bottom,
 					AccessibleName = UiStrings.Format("PicSound_EqBandAcc", freqLabel),
 					TabStop = true,
@@ -344,7 +355,7 @@ namespace MediaPlayer
 				{
 					Dock = DockStyle.Fill,
 					AutoSize = false,
-					Height = 20,
+					Height = bandLabelH,
 					TextAlign = ContentAlignment.MiddleCenter,
 					Margin = Padding.Empty
 				};
@@ -419,19 +430,32 @@ namespace MediaPlayer
 			SyncControlsFromModels();
 			ApplyTheme(theme);
 
+			int maxWorkingWidth = Math.Max(780, (Screen.PrimaryScreen?.WorkingArea.Width ?? 1280) - 48);
+			int maxWorkingHeight = Math.Max(560, (Screen.PrimaryScreen?.WorkingArea.Height ?? 768) - 48);
+			int minEqBandsWidth = EqualizerSettings.BandCount *
+				(Math.Max(TextRenderer.MeasureText("-20.0 dB", Font).Width, TextRenderer.MeasureText("16 kHz", Font).Width) + 10) + 64;
 			int requiredWidth = Math.Max(
 				780,
-				Math.Max(cropRow.GetPreferredSize(Size.Empty).Width, eqTopRow.GetPreferredSize(Size.Empty).Width) + 64);
-			int maxWorkingWidth = Math.Max(780, (Screen.PrimaryScreen?.WorkingArea.Width ?? 1280) - 48);
-			ClientSize = new Size(Math.Min(requiredWidth, maxWorkingWidth), 560);
-			// Re-ensure group header titles themselves fit
+				Math.Max(
+					minEqBandsWidth,
+					Math.Max(cropRow.GetPreferredSize(Size.Empty).Width, eqTopRow.GetPreferredSize(Size.Empty).Width) + 64));
 			int titleMin = Math.Max(
 				TextRenderer.MeasureText(_pictureGroup.Text, _pictureGroup.Font).Width + 48,
 				TextRenderer.MeasureText(_equalizerGroup.Text, _equalizerGroup.Font).Width + 48);
-			if (ClientSize.Width < titleMin)
+			int targetWidth = Math.Min(Math.Max(requiredWidth, titleMin), maxWorkingWidth);
+			ClientSize = new Size(targetWidth, 560);
+			PerformLayout();
+			int preferredHeight = rootLayout.GetPreferredSize(new Size(Math.Max(1, targetWidth - Padding.Horizontal), 0)).Height + Padding.Vertical;
+			if (preferredHeight > maxWorkingHeight)
 			{
-				ClientSize = new Size(Math.Min(titleMin, maxWorkingWidth), ClientSize.Height);
+				// Prevent TableLayoutPanel from crushing equalizer sliders into the bottom button row on short screens.
+				rootLayout.Dock = DockStyle.Top;
+				rootLayout.AutoSize = true;
+				rootLayout.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+				rootLayout.RowStyles[1] = new RowStyle(SizeType.AutoSize);
+				AutoScroll = true;
 			}
+			ClientSize = new Size(targetWidth, Math.Clamp(Math.Max(560, preferredHeight), 560, maxWorkingHeight));
 		}
 
 		private int MeasureComboWidth(ComboBox combo, int minWidth)
@@ -507,7 +531,7 @@ namespace MediaPlayer
 			var valueLabel = new Label
 			{
 				AutoSize = false,
-				Size = new Size(58, 22),
+				Size = new Size(Math.Max(58, TextRenderer.MeasureText("300%", Font).Width + 10), Math.Max(22, Font.Height + 6)),
 				TextAlign = ContentAlignment.MiddleRight,
 				Anchor = AnchorStyles.Right,
 				Margin = new Padding(0, 6, 0, 4)

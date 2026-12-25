@@ -105,8 +105,9 @@ namespace MediaPlayer
 			HandleCreated += (_, __) => WindowTheming.ApplyTitleBar(this, _theme);
 			FormBorderStyle = FormBorderStyle.Sizable;
 			StartPosition = FormStartPosition.CenterParent;
-			MinimumSize = new Size(620, 260);
-			Size = new Size(700, 280);
+			UiTextScale.ApplyToDialog(this);
+			MinimumSize = new Size(620, UiTextScale.Scale(260));
+			Size = UiTextScale.DialogSize(700, 280);
 			KeyPreview = true;
 
 			var layout = new TableLayoutPanel
@@ -201,7 +202,7 @@ namespace MediaPlayer
 			_previewLabel = new Label
 			{
 				AutoSize = true,
-				MaximumSize = new Size(650, 0),
+				MaximumSize = new Size(ClientSize.Width - 34, 0),
 				Margin = new Padding(0, 4, 0, 10),
 				Text = loadingText,
 				AccessibleName = loadingText

@@ -25,7 +25,7 @@ namespace MediaPlayer
 			ReloadVisibleThumbnailsAsync(ct);
 
 		internal string? GetThumbnailImageKeyForTests(string filePath) =>
-			_filePathToListViewItem.TryGetValue(filePath, out var item) ? item.ImageKey : null;
+			_playlistView.GetVirtualThumbnailKey(filePath);
 		internal List<string> GetVisibleThumbnailPathsForTests() => GetVisibleThumbnailPaths();
 		internal void ApplyPlaceholderToAllThumbnailItemsForTests() => ApplyPlaceholderToAllThumbnailItems();
 		internal void AddThumbnailToLruCacheForTests(string key, Image image, HashSet<string>? protectedVisiblePaths = null) =>
@@ -48,23 +48,18 @@ namespace MediaPlayer
 			}
 			_playlistViewMode = PlaylistViewMode.Thumbnails;
 			_playlistView.View = View.LargeIcon;
-			_playlistView.BeginUpdate();
-			try
+			EnsureDefaultThumbnail();
+			var rows = new List<PlaylistVirtualRow>(files.Count);
+			foreach (var file in files)
 			{
-				_playlistView.Items.Clear();
-				_filePathToListViewItem.Clear();
-				EnsureDefaultThumbnail();
-				foreach (var file in files)
+				rows.Add(new PlaylistVirtualRow
 				{
-					var item = new ListViewItem(file.Filename) { Tag = file, ImageKey = "default" };
-					_playlistView.Items.Add(item);
-					_filePathToListViewItem[file.FilePath] = item;
-				}
+					File = file,
+					Columns = new[] { file.Filename },
+					ImageKey = "default"
+				});
 			}
-			finally
-			{
-				_playlistView.EndUpdate();
-			}
+			_playlistView.SetVirtualRows(rows, announceReorderOnEnd: false);
 		}
 
 		private void ScheduleVisibleThumbnailReload()
@@ -91,49 +86,17 @@ namespace MediaPlayer
 			}
 
 			var visible = new List<string>();
-			if (_playlistView == null || _playlistView.IsDisposed || _playlistView.View != View.LargeIcon || _playlistView.Items.Count == 0)
+			if (_playlistView == null || _playlistView.IsDisposed || _playlistView.View != View.LargeIcon || _playlistView.VirtualRowCount == 0)
 			{
 				return visible;
 			}
 
 			var client = _playlistView.ClientRectangle;
-			if (client.Width <= 0 || client.Height <= 0)
-			{
-				int cap = Math.Min(_playlistView.Items.Count, Constants.MaxThumbnailCacheEntries);
-				for (int i = 0; i < cap; i++)
-				{
-					if (_playlistView.Items[i].Tag is VideoFileInfo info) visible.Add(info.FilePath);
-				}
-				return visible;
-			}
-
 			// Include one viewport height above and below so fast scrolling feels seamless.
-			var padded = Rectangle.Inflate(client, 0, Math.Max(120, client.Height));
-			foreach (ListViewItem item in _playlistView.Items)
-			{
-				if (item.Tag is not VideoFileInfo info) continue;
-				try
-				{
-					if (item.Bounds.IntersectsWith(padded))
-					{
-						visible.Add(info.FilePath);
-					}
-				}
-				catch (ArgumentException)
-				{
-					// Bounds may not be computed yet before first layout pass.
-				}
-			}
-
-			if (visible.Count == 0)
-			{
-				int cap = Math.Min(_playlistView.Items.Count, Constants.MaxThumbnailCacheEntries);
-				for (int i = 0; i < cap; i++)
-				{
-					if (_playlistView.Items[i].Tag is VideoFileInfo info) visible.Add(info.FilePath);
-				}
-			}
-			return visible;
+			var padded = client.Width > 0 && client.Height > 0
+				? Rectangle.Inflate(client, 0, Math.Max(120, client.Height))
+				: client;
+			return _playlistView.GetVisibleVirtualFilePaths(padded);
 		}
 
 		private async Task ReloadVisibleThumbnailsAsync(CancellationToken outerCt)
@@ -245,13 +208,7 @@ namespace MediaPlayer
 			UiHelpers.SafeInvoke(this, () =>
 			{
 				EnsureDefaultThumbnail();
-				foreach (var pair in _filePathToListViewItem)
-				{
-					if (!_loadedThumbnails.ContainsKey(pair.Key))
-					{
-						pair.Value.ImageKey = "default";
-					}
-				}
+				_playlistView.ResetMissingThumbnailKeys(path => _loadedThumbnails.ContainsKey(path));
 			}, "ApplyPlaceholderToAllThumbnailItems");
 		}
 
@@ -388,6 +345,7 @@ namespace MediaPlayer
 			if (index < 0) return;
 			_thumbnailImageList!.Images.RemoveAt(index);
 			EnsureDefaultThumbnail();
+			_playlistView.InvalidateVirtualCache();
 			_playlistView.Invalidate();
 		}
 
@@ -407,6 +365,8 @@ namespace MediaPlayer
 					MoveThumbnailToEnd(key);
 					_thumbnailImageList.Images.Add(key, image);
 					UpdateListViewItemImage(key);
+					// Removing an earlier image shifts subsequent ImageList indices.
+					_playlistView.InvalidateVirtualCache();
 					return;
 				}
 
@@ -462,6 +422,7 @@ namespace MediaPlayer
 			if (index >= 0)
 			{
 				_thumbnailImageList.Images.RemoveAt(index);
+				_playlistView.InvalidateVirtualCache();
 			}
 			_loadedThumbnails.TryRemove(key, out _);
 			try { image.Dispose(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to dispose thumbnail image: {ex.Message}"); }
@@ -469,10 +430,7 @@ namespace MediaPlayer
 
 		private void UpdateListViewItemImage(string key, string imageKeyOverride = "")
 		{
-			if (_filePathToListViewItem.TryGetValue(key, out var item))
-			{
-				item.ImageKey = string.IsNullOrEmpty(imageKeyOverride) ? key : imageKeyOverride;
-			}
+			_playlistView.SetVirtualThumbnailKey(key, string.IsNullOrEmpty(imageKeyOverride) ? key : imageKeyOverride);
 		}
 
 		private void ClearThumbnailCache()
@@ -490,6 +448,7 @@ namespace MediaPlayer
 			}
 			try { _thumbnailImageList.Images.Clear(); } catch (Exception ex) { Logger.Log(Logger.Level.Warning, $"Failed to clear thumbnail images: {ex.Message}"); }
 			EnsureDefaultThumbnail();
+			_playlistView.InvalidateVirtualCache();
 		}
 	}
 }

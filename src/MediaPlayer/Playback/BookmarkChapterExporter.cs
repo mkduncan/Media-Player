@@ -32,6 +32,9 @@ namespace MediaPlayer
 			".mp4", ".m4v", ".m4a", ".mov"
 		};
 
+		/// <summary>An export has no time limit as a whole; it stops when FFmpeg makes no progress for this long.</summary>
+		private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(60);
+
 		private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
 		internal static bool IsQuickTimeContainer(string filePath) =>
@@ -150,7 +153,8 @@ namespace MediaPlayer
 			string destinationFilePath,
 			IReadOnlyList<VideoBookmark> bookmarks,
 			long knownDurationMs,
-			CancellationToken cancellationToken)
+			CancellationToken cancellationToken,
+			IProgress<int>? percentProgress = null)
 		{
 			if (bookmarks == null || bookmarks.Count == 0)
 			{
@@ -218,6 +222,9 @@ namespace MediaPlayer
 					"-y",
 					"-hide_banner",
 					"-loglevel", "error",
+					"-nostdin",
+					"-nostats",
+					"-progress", "pipe:1",
 					"-i", normSource,
 					"-i", metaTempPath,
 					"-map", "0",
@@ -230,10 +237,12 @@ namespace MediaPlayer
 					tempOutPath
 				};
 
-				var result = await FfmpegProcessRunner.RunAsync(
+				var progress = new FfmpegProgressReader(durationMs, percentProgress);
+				var result = await FfmpegProcessRunner.RunWithProgressAsync(
 					ffmpegPath,
 					args,
-					TimeSpan.FromMinutes(2),
+					StallTimeout,
+					progress.ReadLine,
 					cancellationToken).ConfigureAwait(false);
 
 				if (result.ExitCode != 0)
@@ -285,17 +294,65 @@ namespace MediaPlayer
 
 		private static void TryDeleteFile(string path)
 		{
-			try
+			// A process that was just stopped can hold its output file open for a moment.
+			for (int attemptsLeft = 10; ; attemptsLeft--)
 			{
-				if (File.Exists(path))
+				try
 				{
 					File.Delete(path);
+					return;
+				}
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				{
+					if (attemptsLeft == 1)
+					{
+						Logger.Log(Logger.Level.Warning, $"Could not delete temporary file {path}: {ex.Message}");
+						return;
+					}
+					Thread.Sleep(50);
 				}
 			}
-			catch
+		}
+	}
+
+	/// <summary>Reads the <c>key=value</c> lines of FFmpeg's <c>-progress</c> output and reports whole percent.</summary>
+	internal sealed class FfmpegProgressReader(long durationMs, IProgress<int>? percentProgress)
+	{
+		private long _outTimeUs = -1;
+		private long _totalSize = -1;
+		private int _percent = -1;
+
+		/// <summary>Returns true when the line shows that FFmpeg has got further since the last such line.</summary>
+		internal bool ReadLine(string line)
+		{
+			if (TryReadValue(line, "total_size=", out long totalSize))
 			{
-				// Best-effort cleanup of temp files.
+				bool grew = totalSize > _totalSize;
+				_totalSize = totalSize;
+				return grew;
 			}
+			if (!TryReadValue(line, "out_time_us=", out long outTimeUs) || outTimeUs <= _outTimeUs)
+			{
+				return false;
+			}
+			_outTimeUs = outTimeUs;
+			if (durationMs > 0)
+			{
+				int percent = (int)Math.Min(100.0, outTimeUs / 10.0 / durationMs);
+				if (percent > _percent)
+				{
+					_percent = percent;
+					percentProgress?.Report(percent);
+				}
+			}
+			return true;
+		}
+
+		private static bool TryReadValue(string line, string key, out long value)
+		{
+			value = 0;
+			return line.StartsWith(key, StringComparison.Ordinal) &&
+				long.TryParse(line.AsSpan(key.Length), NumberStyles.None, CultureInfo.InvariantCulture, out value);
 		}
 	}
 }

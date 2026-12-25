@@ -514,7 +514,7 @@ namespace MediaPlayer.Tests
 						theme,
 						_ => Task.CompletedTask,
 						onBookmarksChanged: null,
-						onExportChapters: bms =>
+						onExportChapters: (bms, _) =>
 						{
 							exported = bms;
 							return Task.FromResult<BookmarkChapterExportResult?>(
