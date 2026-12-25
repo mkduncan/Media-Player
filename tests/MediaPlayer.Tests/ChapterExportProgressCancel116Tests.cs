@@ -157,22 +157,18 @@ namespace MediaPlayer.Tests
 				File.WriteAllText(destination, "an earlier export");
 
 				using var cts = new CancellationTokenSource();
-				long partialSize = 0;
 				var export = BookmarkChapterExporter.ExportAsync(source, destination, TwoBookmarks(source), 0, cts.Token);
+				// Only looks for the file. On CI machines, opening it waited until FFmpeg had finished.
 				var deadline = Stopwatch.StartNew();
-				while (partialSize == 0 && !export.IsCompleted && deadline.Elapsed < TimeSpan.FromSeconds(30))
+				while (Directory.GetFiles(dir, "out.tmp.*").Length == 0 && !export.IsCompleted && deadline.Elapsed < TimeSpan.FromSeconds(30))
 				{
-					partialSize = new DirectoryInfo(dir).GetFiles("out.tmp.*").Select(f =>
-					{
-						using var stream = new FileStream(f.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-						return stream.Length;
-					}).FirstOrDefault();
 					await Task.Delay(5);
 				}
+				Assert.False(export.IsCompleted, "The export ended before it could be canceled.");
+				Assert.Single(Directory.GetFiles(dir, "out.tmp.*"));
 				cts.Cancel();
 				var result = await export;
 
-				Assert.True(partialSize > 0, "The export was canceled before it had written anything.");
 				Assert.False(result.Succeeded);
 				Assert.Equal(UiStrings.Get("Status_ExportChaptersCanceled"), result.Message);
 				Assert.Equal("an earlier export", File.ReadAllText(destination));

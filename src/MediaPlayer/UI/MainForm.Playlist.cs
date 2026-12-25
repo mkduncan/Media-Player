@@ -1944,7 +1944,7 @@ namespace MediaPlayer
 
 				if (_playlistDatabase != null)
 				{
-					await _playlistDatabase.ReplaceAllMediaFilesAsync(restoredPlaylist).ConfigureAwait(true);
+					await _playlistDatabase.ReplaceAllMediaFilesAsync(restoredPlaylist, loadedPaths).ConfigureAwait(true);
 				}
 
 				var visible = GetVisiblePlaylistSnapshot();
@@ -2111,7 +2111,7 @@ namespace MediaPlayer
 
 				if (_playlistDatabase != null)
 				{
-					await _playlistDatabase.ReplaceAllMediaFilesAsync(restoredPlaylist).ConfigureAwait(true);
+					await _playlistDatabase.ReplaceAllMediaFilesAsync(restoredPlaylist, loadedPaths).ConfigureAwait(true);
 				}
 
 				var visible = GetVisiblePlaylistSnapshot();
