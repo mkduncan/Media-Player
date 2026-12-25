@@ -307,6 +307,31 @@ namespace MediaPlayer.Tests
 						StaTestHelper.WaitPumping(form3.PlayQueuedEntryForTestsAsync(0));
 						Assert.Equal(new[] { files[2].FilePath }, form3.PlayNextQueueSnapshotForTests);
 						Assert.Equal(UiStrings.Get("Status_FileMissing"), form3.StatusLabelForTests.Text);
+
+						// Undo and redo of that removal leave the entry of the missing file in the queue and in the saved playlist.
+						string[] SavedNames() => StaTestHelper.WaitPumping(db3.GetAllFilesAsync()).Select(f => f.Filename).ToArray();
+						Assert.Equal(new[] { "alpha.mp4", "gamma.mp4", "delta.mp4" }, SavedNames());
+						StaTestHelper.WaitPumping(form3.UndoPlaylistEditForTestsAsync());
+						Assert.Equal(new[] { "alpha.mp4", "beta.mp4", "delta.mp4" }, form3.GetPlaylistSnapshotForTests().Select(f => f.Filename));
+						Assert.Equal(new[] { files[2].FilePath }, form3.PlayNextQueueSnapshotForTests);
+						Assert.Equal(new[] { "alpha.mp4", "gamma.mp4", "beta.mp4", "delta.mp4" }, SavedNames());
+						form3.PlaylistViewForTests.SelectedIndices.Clear();
+						form3.PlaylistViewForTests.Items[1].Selected = true;
+						Assert.Equal(1, form3.QueueSelectedToPlayNextForTests());
+						StaTestHelper.WaitPumping(form3.RedoPlaylistEditForTestsAsync());
+						Assert.Equal(new[] { files[2].FilePath }, form3.PlayNextQueueSnapshotForTests);
+						Assert.Equal(new[] { "alpha.mp4", "gamma.mp4", "delta.mp4" }, SavedNames());
+
+						// A clearing takes everything away, also when it is redone.
+						StaTestHelper.WaitPumping(form3.ClearPlaylistForTestsAsync());
+						StaTestHelper.WaitPumping(form3.UndoPlaylistEditForTestsAsync());
+						Assert.Equal(new[] { "alpha.mp4", "delta.mp4" }, SavedNames());
+						form3.PlaylistViewForTests.SelectedIndices.Clear();
+						form3.PlaylistViewForTests.Items[0].Selected = true;
+						Assert.Equal(1, form3.QueueSelectedToPlayNextForTests());
+						StaTestHelper.WaitPumping(form3.RedoPlaylistEditForTestsAsync());
+						Assert.Empty(form3.PlayNextQueueSnapshotForTests);
+						Assert.Empty(SavedNames());
 						form3.Close();
 						Application.DoEvents();
 					}

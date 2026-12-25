@@ -54,7 +54,7 @@ namespace MediaPlayer.Tests
 			Assert.False(q.TryRemoveAt(-1, out _));
 			Assert.False(q.TryRemoveAt(5, out _));
 			Assert.True(q.Enqueue(@"C:\v\gone.mkv"));
-			Assert.Equal(1, q.PruneMissing(pathIndex));
+			Assert.Equal(1, q.RemoveAllExcept(new HashSet<string>(pathIndex.Keys, StringComparer.OrdinalIgnoreCase)));
 			Assert.Equal(new[] { @"C:\v\three.mkv" }, q.Snapshot());
 
 			Assert.True(q.TryRemoveAt(0, out var removed));

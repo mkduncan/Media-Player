@@ -1868,7 +1868,7 @@ namespace MediaPlayer
 
 				PlaylistUndoEntry? entry;
 				List<VideoFileInfo>? restoredPlaylist = null;
-				bool queueChanged = false;
+				var loadedPaths = new List<string>();
 				lock (_stateLock)
 				{
 					if (!_playlistUndoHistory.TryPop(out entry) || entry == null)
@@ -1910,10 +1910,10 @@ namespace MediaPlayer
 							}
 						}
 
+						loadedPaths.AddRange(_playlist.Select(f => f.FilePath));
 						_playlist.Clear();
 						_playlist.AddRange(restoredPlaylist);
 						RebuildPlaylistPathIndexLocked();
-						if (_playNextQueue.PruneMissing(_playlistPathIndex) > 0) queueChanged = true;
 						if (!string.IsNullOrWhiteSpace(_activeMediaFilePath) &&
 							TryGetPlaylistIndexLocked(_activeMediaFilePath, out var activeIdx))
 						{
@@ -1934,7 +1934,6 @@ namespace MediaPlayer
 							BuildShuffledPlaylistLocked();
 					}
 				}
-				if (queueChanged) RequestSaveUserSettings();
 
 				if (entry == null || restoredPlaylist == null)
 				{
@@ -1945,7 +1944,7 @@ namespace MediaPlayer
 
 				if (_playlistDatabase != null)
 				{
-					await _playlistDatabase.ReplaceAllMediaFilesAsync(restoredPlaylist).ConfigureAwait(true);
+					await _playlistDatabase.ReplaceAllMediaFilesAsync(restoredPlaylist, loadedPaths).ConfigureAwait(true);
 				}
 
 				var visible = GetVisiblePlaylistSnapshot();
@@ -2014,6 +2013,7 @@ namespace MediaPlayer
 				PlaylistUndoEntry? entry;
 				List<VideoFileInfo>? restoredPlaylist = null;
 				bool queueChanged = false;
+				List<string>? loadedPaths = null;
 				lock (_stateLock)
 				{
 					if (!_playlistUndoHistory.TryPopRedo(out entry) || entry == null)
@@ -2049,7 +2049,18 @@ namespace MediaPlayer
 						_playlist.Clear();
 						_playlist.AddRange(restoredPlaylist);
 						RebuildPlaylistPathIndexLocked();
-						if (_playNextQueue.PruneMissing(_playlistPathIndex) > 0) queueChanged = true;
+						if (entry.Kind == PlaylistUndoKind.ClearPlaylist)
+						{
+							queueChanged = _playNextQueue.Clear() > 0;
+						}
+						else
+						{
+							var removed = new HashSet<string>(preRedoSnapshot.Select(f => f.FilePath), StringComparer.OrdinalIgnoreCase);
+							removed.ExceptWith(_playlistPathIndex.Keys);
+							queueChanged = _playNextQueue.RemoveAll(removed) > 0;
+						}
+						// A clearing takes every saved entry away, a removal only entries that were in the list.
+						loadedPaths = entry.Kind == PlaylistUndoKind.ClearPlaylist ? null : preRedoSnapshot.Select(f => f.FilePath).ToList();
 						if (!string.IsNullOrWhiteSpace(_activeMediaFilePath) &&
 							TryGetPlaylistIndexLocked(_activeMediaFilePath, out var activeIdx))
 						{
@@ -2100,7 +2111,7 @@ namespace MediaPlayer
 
 				if (_playlistDatabase != null)
 				{
-					await _playlistDatabase.ReplaceAllMediaFilesAsync(restoredPlaylist).ConfigureAwait(true);
+					await _playlistDatabase.ReplaceAllMediaFilesAsync(restoredPlaylist, loadedPaths).ConfigureAwait(true);
 				}
 
 				var visible = GetVisiblePlaylistSnapshot();

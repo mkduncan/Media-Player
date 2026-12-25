@@ -76,9 +76,6 @@ namespace MediaPlayer
 			return true;
 		}
 
-		public int PruneMissing(IReadOnlyDictionary<string, int> pathIndex) =>
-			_entries.RemoveAll(entry => !pathIndex.ContainsKey(entry));
-
 		public int RemoveAll(ISet<string> filePaths) => _entries.RemoveAll(filePaths.Contains);
 
 		public int RemoveAllExcept(ISet<string> filePaths) => _entries.RemoveAll(entry => !filePaths.Contains(entry));

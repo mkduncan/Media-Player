@@ -94,6 +94,36 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public async Task ReplaceAllMediaFiles_KeepsRowsThatWereNotLoaded_BehindTheEntryTheyFollowed()
+		{
+			var tempDir = Path.Combine(Path.GetTempPath(), "MpKeepRows_" + Guid.NewGuid().ToString("N"));
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				VideoFileInfo Make(string name) => new() { FilePath = @"C:\v\" + name, Filename = name, Directory = @"C:\v", DurationMs = 1000 };
+				using var db = new PlaylistDatabase(Path.Combine(tempDir, "playlist.db"));
+				async Task<string> Saved() => string.Join(" ", (await db.GetAllFilesAsync()).Select(f => f.Filename));
+
+				await db.ReplaceAllMediaFilesAsync("x1 a x2 x3 b c x4".Split(' ').Select(Make).ToList());
+				var loaded = new[] { @"C:\V\A", @"C:\v\b", @"C:\v\c" };
+
+				// c is taken away, d comes in, and a and b change places.
+				Assert.Equal(3, await db.ReplaceAllMediaFilesAsync("b d a".Split(' ').Select(Make).ToList(), loaded));
+				Assert.Equal("x1 b x4 d a x2 x3", await Saved());
+
+				Assert.Equal(0, await db.ReplaceAllMediaFilesAsync(Array.Empty<VideoFileInfo>(), new[] { @"C:\v\a", @"C:\v\b", @"C:\v\d" }));
+				Assert.Equal("x1 x4 x2 x3", await Saved());
+
+				Assert.Equal(1, await db.ReplaceAllMediaFilesAsync(new[] { Make("a") }));
+				Assert.Equal("a", await Saved());
+			}
+			finally
+			{
+				Directory.Delete(tempDir, recursive: true);
+			}
+		}
+
+		[Fact]
 		public async Task PlaylistDatabase_DeleteMediaFilesAndReplaceAll_PreserveOrderBookmarksPositionsAndFaces()
 		{
 			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_undo_db_{Guid.NewGuid():N}");
