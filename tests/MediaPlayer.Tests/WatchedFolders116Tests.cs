@@ -61,12 +61,12 @@ namespace MediaPlayer.Tests
 				WaitUntil(() => Missing(form).Count == 2, "the marks of the deleted files");
 				Assert.Equal(new[] { "one.mp4", "two.mkv" }, Missing(form));
 				Assert.Equal(3, Names(form).Count);
-				Assert.Contains(UiStrings.Format("Playlist_MissingDisplayName", "one.mp4"), RowTexts(form));
+				WaitUntil(() => RowTexts(form).Contains(UiStrings.Format("Playlist_MissingDisplayName", "one.mp4")), "the text of the marked row");
 
 				Directory.CreateDirectory(movedIn);
 				MakeVideo(Path.Combine(movedIn, "one.mp4"));
 				WaitUntil(() => Missing(form).Count == 1, "the file that is back");
-				Assert.Contains("one.mp4", RowTexts(form));
+				WaitUntil(() => RowTexts(form).Contains("one.mp4"), "the text of the row without the mark");
 			});
 		}
 

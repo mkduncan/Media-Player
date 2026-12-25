@@ -10,12 +10,26 @@ using Microsoft.Win32;
 
 namespace MediaPlayer
 {
-	/// <summary>
-	/// Accessible, themed dialog for a list of local folders. The names of its texts begin with <c>textPrefix</c>.
-	/// </summary>
+	/// <summary>What a <see cref="FolderListForm"/> says. Added and Removed take the folder.</summary>
+	internal sealed record FolderListTexts(
+		string Title,
+		string Instruction,
+		string ListAcc,
+		string AddFolder,
+		string AddAcc,
+		string RemoveAcc,
+		string SaveAcc,
+		string BrowseDesc,
+		string LocalOnly,
+		string InvalidPath,
+		string Duplicate,
+		string Added,
+		string Removed);
+
+	/// <summary>Accessible, themed dialog for a list of local folders.</summary>
 	internal abstract class FolderListForm : Form, IThemeAwareForm
 	{
-		private readonly string _textPrefix;
+		private readonly FolderListTexts _texts;
 		private readonly CheckBox? _option;
 		private ThemeColors _theme;
 		private ThemeColors _baseCustomTheme;
@@ -29,9 +43,9 @@ namespace MediaPlayer
 		private Button _okButton = null!;
 		private Button _cancelButton = null!;
 
-		protected FolderListForm(string textPrefix, IEnumerable<string>? existingFolders, ThemeColors theme, CheckBox? option = null)
+		protected FolderListForm(FolderListTexts texts, IEnumerable<string>? existingFolders, ThemeColors theme, CheckBox? option = null)
 		{
-			_textPrefix = textPrefix;
+			_texts = texts;
 			_option = option;
 			_baseCustomTheme = !theme.IsHighContrast ? theme : ThemeManager.GetThemeColors(UITheme.ModernDark);
 			_theme = theme;
@@ -94,7 +108,7 @@ namespace MediaPlayer
 
 		private void InitializeComponent()
 		{
-			var title = UiStrings.Get(_textPrefix + "Title");
+			var title = _texts.Title;
 			Text = title;
 			AccessibleName = title;
 			Icon = AppIcon.Get();
@@ -116,7 +130,7 @@ namespace MediaPlayer
 				AutoSize = true,
 				MaximumSize = new Size(Math.Max(200, ClientSize.Width - Padding.Horizontal), 0),
 				Padding = new Padding(0, 0, 0, 8),
-				Text = UiStrings.Get(_textPrefix + "Instruction")
+				Text = _texts.Instruction
 			};
 			SizeChanged += (_, __) => _instructionLabel.MaximumSize = new Size(Math.Max(200, ClientSize.Width - Padding.Horizontal), 0);
 
@@ -125,7 +139,7 @@ namespace MediaPlayer
 				Dock = DockStyle.Fill,
 				IntegralHeight = false,
 				BorderStyle = BorderStyle.FixedSingle,
-				AccessibleName = UiStrings.Get(_textPrefix + "ListAcc"),
+				AccessibleName = _texts.ListAcc,
 				TabStop = true
 			};
 			_foldersList.SelectedIndexChanged += (_, __) => UpdateActionStates();
@@ -163,13 +177,13 @@ namespace MediaPlayer
 
 			_addButton = new Button
 			{
-				Text = UiStrings.Get(_textPrefix + "AddFolder"),
+				Text = _texts.AddFolder,
 				AutoSize = true,
 				AutoSizeMode = AutoSizeMode.GrowAndShrink,
 				MinimumSize = new Size(108, 30),
 				Padding = new Padding(8, 0, 8, 0),
 				FlatStyle = FlatStyle.Flat,
-				AccessibleName = UiStrings.Get(_textPrefix + "AddAcc"),
+				AccessibleName = _texts.AddAcc,
 				TabStop = true
 			};
 			_addButton.Click += (_, __) => PromptAddFolder();
@@ -182,7 +196,7 @@ namespace MediaPlayer
 				MinimumSize = new Size(92, 30),
 				Padding = new Padding(8, 0, 8, 0),
 				FlatStyle = FlatStyle.Flat,
-				AccessibleName = UiStrings.Get(_textPrefix + "RemoveAcc"),
+				AccessibleName = _texts.RemoveAcc,
 				TabStop = true
 			};
 			_removeButton.Click += (_, __) => RemoveSelected();
@@ -196,7 +210,7 @@ namespace MediaPlayer
 				MinimumSize = new Size(84, 30),
 				Padding = new Padding(8, 0, 8, 0),
 				FlatStyle = FlatStyle.Flat,
-				AccessibleName = UiStrings.Get(_textPrefix + "SaveAcc"),
+				AccessibleName = _texts.SaveAcc,
 				Margin = new Padding(24, 3, 6, 3),
 				TabStop = true
 			};
@@ -231,7 +245,7 @@ namespace MediaPlayer
 		{
 			using var dialog = new FolderBrowserDialog
 			{
-				Description = UiStrings.Get(_textPrefix + "BrowseDesc"),
+				Description = _texts.BrowseDesc,
 				UseDescriptionForTitle = true,
 				ShowNewFolderButton = false
 			};
@@ -243,20 +257,20 @@ namespace MediaPlayer
 		{
 			if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path.Trim()) || !PathValidator.TryGetLocalFilePath(path, out var normalized))
 			{
-				_statusLabel.Text = UiStrings.Get(_textPrefix + "LocalOnly");
+				_statusLabel.Text = _texts.LocalOnly;
 				return false;
 			}
 			var trimmed = Path.TrimEndingDirectorySeparator(normalized);
 			if (string.IsNullOrWhiteSpace(trimmed))
 			{
-				_statusLabel.Text = UiStrings.Get(_textPrefix + "InvalidPath");
+				_statusLabel.Text = _texts.InvalidPath;
 				return false;
 			}
 			foreach (var item in _foldersList.Items)
 			{
 				if (string.Equals(item?.ToString(), trimmed, StringComparison.OrdinalIgnoreCase))
 				{
-					_statusLabel.Text = UiStrings.Get(_textPrefix + "Duplicate");
+					_statusLabel.Text = _texts.Duplicate;
 					return false;
 				}
 			}
@@ -267,7 +281,7 @@ namespace MediaPlayer
 			}
 			_foldersList.Items.Add(trimmed);
 			_foldersList.SelectedIndex = _foldersList.Items.Count - 1;
-			_statusLabel.Text = string.Format(CultureInfo.CurrentCulture, UiStrings.Get(_textPrefix + "Added"), trimmed);
+			_statusLabel.Text = string.Format(CultureInfo.CurrentCulture, _texts.Added, trimmed);
 			UpdateActionStates();
 			return true;
 		}
@@ -282,7 +296,7 @@ namespace MediaPlayer
 			{
 				_foldersList.SelectedIndex = Math.Min(idx, _foldersList.Items.Count - 1);
 			}
-			_statusLabel.Text = string.IsNullOrWhiteSpace(removed) ? string.Empty : string.Format(CultureInfo.CurrentCulture, UiStrings.Get(_textPrefix + "Removed"), removed);
+			_statusLabel.Text = string.IsNullOrWhiteSpace(removed) ? string.Empty : string.Format(CultureInfo.CurrentCulture, _texts.Removed, removed);
 			UpdateActionStates();
 			return true;
 		}
