@@ -12,6 +12,7 @@ namespace MediaPlayer
 	public sealed partial class MainForm
 	{
 		private static readonly TimeSpan UnfinishedFileDelay = TimeSpan.FromSeconds(5);
+		private static readonly TimeSpan FailedComparisonDelay = TimeSpan.FromMinutes(1);
 
 		private readonly WatchedFolderService _watchedFolderService = new();
 		private readonly SemaphoreSlim _watchedFolderGate = new(1, 1);
@@ -105,7 +106,19 @@ namespace MediaPlayer
 				await _watchedFolderGate.WaitAsync(_formCts.Token).ConfigureAwait(true);
 				try
 				{
-					foreach (var folder in folders) await CompareWatchedFolderAsync(folder, _formCts.Token).ConfigureAwait(true);
+					foreach (var folder in folders)
+					{
+						try
+						{
+							await CompareWatchedFolderAsync(folder, _formCts.Token).ConfigureAwait(true);
+						}
+						catch (Exception ex) when (ex is not (OperationCanceledException or ObjectDisposedException))
+						{
+							// The other folders are compared all the same, and this one again later.
+							Logger.Log(Logger.Level.Warning, $"Comparing the watched folder '{folder}' failed: {ex.Message}");
+							_watchedFolderService.Hint(folder, FailedComparisonDelay);
+						}
+					}
 				}
 				finally
 				{
@@ -115,10 +128,6 @@ namespace MediaPlayer
 			catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
 			{
 				// The program is closing.
-			}
-			catch (Exception ex)
-			{
-				Logger.Log(Logger.Level.Warning, $"Comparing a watched folder failed: {ex.Message}");
 			}
 		}
 
