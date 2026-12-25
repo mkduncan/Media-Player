@@ -55,6 +55,11 @@ namespace MediaPlayer.Tests
 		[DllImport("kernel32.dll")]
 		private static extern uint GetCurrentThreadId();
 
+		private const int WM_CHAR = 0x0102;
+
+		[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+		private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
 		private static List<VideoFileInfo> MakePlaylist(string dir, int count)
 		{
 			var list = new List<VideoFileInfo>(count);
@@ -334,6 +339,38 @@ namespace MediaPlayer.Tests
 				{
 					try { Directory.Delete(tempDir, recursive: true); } catch { }
 				}
+			});
+		}
+
+		[Fact]
+		public void PlaylistListView_VirtualMode_TypingANameSelectsTheNextEntryThatStartsWithIt()
+		{
+			StaTestHelper.Run(() =>
+			{
+				string[] names = { "Alpha.mp4", "Beta.mp4", "Bravo.mp4", "Übung.mp4", "beta 2.mp4" };
+
+				// A new list each time: Windows joins letters that are typed in quick succession in one list.
+				int TypeFrom(int focused, string text)
+				{
+					using var form = new Form();
+					using var list = new PlaylistListView { Dock = DockStyle.Fill, View = View.Details, VirtualMode = true };
+					list.Columns.Add("Name", 200);
+					form.Controls.Add(list);
+					form.Show();
+					list.SetVirtualRows(names.Select(n => new PlaylistVirtualRow
+					{
+						File = new VideoFileInfo { FilePath = @"C:\media\" + n, Filename = n },
+						Columns = new[] { n }
+					}).ToArray());
+					list.Items[focused].Focused = true;
+					foreach (char c in text) SendMessage(list.Handle, WM_CHAR, (IntPtr)c, IntPtr.Zero);
+					return Assert.Single(list.SelectedIndices.Cast<int>());
+				}
+
+				Assert.Equal(2, TypeFrom(0, "br"));
+				Assert.Equal(3, TypeFrom(0, "ü"));
+				Assert.Equal(4, TypeFrom(2, "be")); // the next one after the focus, in any case
+				Assert.Equal(0, TypeFrom(4, "a")); // from the end on to the start
 			});
 		}
 

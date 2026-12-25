@@ -529,6 +529,28 @@ namespace MediaPlayer
 			return visible;
 		}
 
+		/// <summary>
+		/// Finds the next row whose name starts with the typed letters; Windows leaves this to a virtual list, and
+		/// does not set <see cref="SearchForVirtualItemEventArgs.IsPrefixSearch"/> for typed letters.
+		/// </summary>
+		protected override void OnSearchForVirtualItem(SearchForVirtualItemEventArgs e)
+		{
+			base.OnSearchForVirtualItem(e);
+			if (!e.IsTextSearch || string.IsNullOrEmpty(e.Text)) return;
+			int count = _virtualRows.Count;
+			int start = e.StartIndex >= 0 && e.StartIndex < count ? e.StartIndex : 0;
+			for (int n = 0; n < count; n++)
+			{
+				int idx = (start + n) % count;
+				string text = _virtualRows[idx].Columns is { Length: > 0 } columns ? columns[0] : string.Empty;
+				if (text.StartsWith(e.Text, StringComparison.CurrentCultureIgnoreCase))
+				{
+					e.Index = idx;
+					return;
+				}
+			}
+		}
+
 		protected override void OnRetrieveVirtualItem(RetrieveVirtualItemEventArgs e)
 		{
 			if (e.ItemIndex < 0 || e.ItemIndex >= _virtualRows.Count)
