@@ -783,6 +783,20 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-24 | `f904351` | CI (PR #136 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51666756923 | 4/4 | `843/843`, `83.16%` lines, `71.44%` branches; contains PR #135 |
 | 2026-12-24 | `f904351` | CodeQL (PR #136 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51666756924 | 2/2 | `0` open alerts |
 | 2026-12-24 | `9e4e198` | CI + CodeQL (PR #137 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51670118744, https://github.com/mkduncan/Media-Player/actions/runs/51670118690 | 4/4, 2/2 | Release 1.15.0 prepared; `0` open alerts |
+| 2026-12-24 | (PR #138) | CI, 11 mutation jobs | https://github.com/mkduncan/Media-Player/actions/runs/51683632415 | 4/4 | `843/843` tests |
+| 2026-12-24 | (PR #138) | Mutation, 11 jobs | https://github.com/mkduncan/Media-Player/actions/runs/51682624223 | 11/11 | Every job ended within its hour |
+| 2026-12-25 | `fb6a4f3` | Release dry run, 1.15.0 | https://github.com/mkduncan/Media-Player/actions/runs/51713115266 | pass | Nothing published |
+| 2026-12-25 | `v1.15.0` | Release | https://github.com/mkduncan/Media-Player/actions/runs/51715409282 | pass | Published 03:31:53 UTC |
+| 2026-12-25 | (PR #140, never merged) | CI, fix reverted: chapter export | https://github.com/mkduncan/Media-Player/actions/runs/51718413686 | fails as intended | 1 of 866 tests |
+| 2026-12-25 | (PR #140, never merged) | CI, fix reverted: undo with a missing drive | https://github.com/mkduncan/Media-Player/actions/runs/51719726031 | fails as intended | 1 of 867 tests: the entry on the drive is lost |
+| 2026-12-25 | (proof, never merged) | UI session, fix reverted: removal with a screen reader | https://github.com/mkduncan/Media-Player/actions/runs/51719724623 | fails as intended | Session 4p: removing 500 of 1,000 entries took about 33 s |
+| 2026-12-25 | `8753d63` | CI (PR #139) | https://github.com/mkduncan/Media-Player/actions/runs/51719238388 | crash | `0xC0000005` when the player was released, after 712 passed tests |
+| 2026-12-25 | (loop, never merged) | 200 engine starts, before the fix | https://github.com/mkduncan/Media-Player/actions/runs/51721240613 | fails as intended | VLC aborts at start 67; with one engine kept, 200 pass |
+| 2026-12-25 | (loop, never merged) | The same with a process dump | https://github.com/mkduncan/Media-Player/actions/runs/51722012626 | fails as intended | `abort()` while `librtp_plugin.dll` is loaded again |
+| 2026-12-25 | (loop, never merged) | 200 engine starts, plugins kept loaded | https://github.com/mkduncan/Media-Player/actions/runs/51723371290 | 2/2 | With 0 and 8 frame steps each |
+| 2026-12-25 | `8753d63`, `b10d161` | 40 full test runs | https://github.com/mkduncan/Media-Player/actions/runs/51724174989 | 1 crash | In `get_fps`: the media was freed too early (dump). The export test failed 4 times (repaired), the rotation test once, at its 3 s limit (cause unknown) |
+| 2026-12-25 | (PR #140, never merged) | CI, fix reverted: frame rate | https://github.com/mkduncan/Media-Player/actions/runs/51731553855 | fails as intended | `0xC0000005` in `get_fps`, in the new test |
+| 2026-12-25 | `fd698b1` | 20 full test runs | https://github.com/mkduncan/Media-Player/actions/runs/51731553316 | 4/4 | `869/869` each time, no crash |
 | 2026-12-24 | `561d711` | Mutation testing (`main`) | https://github.com/mkduncan/Media-Player/actions/runs/51673672364 | 8/10 | Two jobs ran into their time limits: bookmarks (40 min, now with `PlaylistDatabase.Relink.cs`) and recovery (60 min); no score. Repaired by an 11th job |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
@@ -932,6 +946,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `ci/mutation-jobs-in-time` | `f634406` | #138 | 11th mutation job, so that the release gate gets a complete run; merged to `main`; remote branch deleted |
 | `feat/play-next-queue-persisted`, `feat/text-size-setting`, `feat/chapters-to-bookmarks` | see merge commits | none | Merged through `fix/fast-removal-screen-reader`; deleted |
 | `feat/chapter-export-progress-cancel` | see `34b3f00` | none | Written anew on the existing FFmpeg runner in `fix/fast-removal-screen-reader`; deleted unmerged |
+| `proof/116-without-fixes` | `25d14fb` | #140 | Closed unmerged: each run has one fix reverted and fails as intended |
+| `proof/115-screen-reader`, `exp/close-stress` | `3932e67`, `b72a054` | none | Deleted unmerged: temporary workflows for the runs named in the ledger |
 | `feat/daily-db-backup` | `67e15a1` | none | Deleted unmerged: copies would keep cleared history and bring removed entries back; 1.15.0 already recovers a damaged database |
 | `feat/watched-folders-live-sync` | `93b9561` | none | Deleted unmerged: entries of an unplugged drive were removed |
 | `feat/exact-frame-goto` | `cdcdfbc` | none | Deleted unmerged: would have to be written again on the frame clock of #133 |
