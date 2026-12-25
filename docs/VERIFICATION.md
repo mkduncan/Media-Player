@@ -803,6 +803,11 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-25 | `94f1da7` | CodeQL (PR #139 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51737404513 | 1/1 | `0` open alerts |
 | 2026-12-25 | `d11d249` | CI (`main`, #139 merged) | https://github.com/mkduncan/Media-Player/actions/runs/51741031457 | 1/1 | Same tree as `94f1da7`, so its full run counts and the other jobs were skipped |
 | 2026-12-25 | `d11d249` | CodeQL (`main`) | https://github.com/mkduncan/Media-Player/actions/runs/51741031450 | 1/1 | `0` open alerts |
+| 2026-12-25 | `1da5729` | CI (PR #141, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51811815597 | fails | 879 of 880 tests: stills no longer had the colours that the user chose. Repaired in `00407a7` |
+| 2026-12-25 | `11e9c20` | CI (PR #141, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51814416233 | fails | 883 of 885 tests: both read black bars in stills whose black is grey at the chosen colours. The tests were repaired |
+| 2026-12-25 | `bb0ef58` | CI (PR #141, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51815609269 | 1/1 | `885/885` |
+| 2026-12-25 | `4fc979f` | Interface session 4r alone, twice | https://github.com/mkduncan/Media-Player/actions/runs/51815425944 | fails | Round 1 passed; in round 2 the drive letter of the ejected virtual drive was still taken. The script now uses a fresh letter |
+| 2026-12-25 | `71addff` | Interface session 4r alone, twice | https://github.com/mkduncan/Media-Player/actions/runs/51815877385 | pass | The program let go of the ejected drive both times; an ordinary watching program made Windows refuse |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
