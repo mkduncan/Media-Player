@@ -90,10 +90,15 @@ namespace MediaPlayer
 			return search;
 		}
 
-		/// <summary>Lets a search that is still running finish first, so that a step or a still picture starts from its frame.</summary>
+		/// <summary>Lets a search that is still running finish first, so that a step starts from its frame. A step ends a slow one.</summary>
 		private Task WaitForExactFrameAsync() =>
 			_exactFrameSearch.IsCompleted ? Task.CompletedTask : Task.WhenAny(_exactFrameSearch, Task.Delay(2_000));
 
+		/// <summary>Waits as long as the search takes, because a still picture carries the time of the jump in its name.</summary>
+		private async Task WaitForEndOfExactFrameSearchAsync()
+		{
+			while (!_exactFrameSearch.IsCompleted) await Task.WhenAny(_exactFrameSearch).ConfigureAwait(true);
+		}
 
 		private async Task<bool> SearchExactFrameAsync(long targetMs)
 		{

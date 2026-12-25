@@ -153,6 +153,39 @@ namespace MediaPlayer.Tests
 			});
 		}
 
+		[Fact]
+		public void StillDuringASlowSearch_ShowsTheFrameOfTheJump()
+		{
+			var clip = MakeClip("slow.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
+			WithPausedVideo(clip, (form, backend) =>
+			{
+				var vlc = Assert.IsType<LibVlcPlaybackBackend>(backend);
+				form.ApplyPictureAdjustmentsForTests(new PictureAdjustments { Brightness = 1.3f });
+				var jump = form.GoToTimeMsForTestsAsync(12_345, null, form.ActiveMediaGenerationForTests);
+				Assert.True(WaitUntil(() => !vlc.IsPictureAdjustEnabledForTests, 3_000));
+				Assert.True(WaitUntil(() => form.PlaybackSemaphoreForTests.Wait(0), 3_000));
+				form.SnapshotDirectoryForTests = Path.Combine(_dir, "stills");
+				int saved;
+				Task<string?> still;
+				try
+				{
+					// The search needs the player for each step, so it takes longer than the two seconds that a frame step waits.
+					still = form.SaveStillFrameForTestsAsync();
+					Pump(2_500);
+					Assert.False(still.IsCompleted);
+				}
+				finally
+				{
+					form.PlaybackSemaphoreForTests.Release();
+				}
+				var path = StaTestHelper.WaitPumping(still);
+				Assert.NotNull(path);
+				using (var picture = new Bitmap(path)) saved = ReadBars(picture, Side.Top);
+				Assert.True(StaTestHelper.WaitPumping(jump));
+				Assert.Equal(FfmpegFrame(clip, 12_345), saved);
+			});
+		}
+
 		[Theory]
 		[InlineData(0.2f, 1f, 1f, 1f, 17, 0)] // -203 + 255 * 235 / 256 = 31, and black is cut off at 0.
 		[InlineData(1f, 0.5f, 1f, 1f, 192, 65)] // 65 + 127 * 235 / 256 = 181 and 65 + 127 * 16 / 256 = 72

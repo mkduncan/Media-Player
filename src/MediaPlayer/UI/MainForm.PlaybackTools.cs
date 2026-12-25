@@ -159,7 +159,7 @@ namespace MediaPlayer
 		private async Task<string?> SaveStillFrameAsync()
 		{
 			string? savedPath = null;
-			await WaitForExactFrameAsync();
+			await WaitForEndOfExactFrameSearchAsync();
 			await RunPlaybackActionAsync(async () =>
 			{
 				var backend = _playbackBackend;
