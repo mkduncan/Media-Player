@@ -797,6 +797,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-25 | `8753d63`, `b10d161` | 40 full test runs | https://github.com/mkduncan/Media-Player/actions/runs/51724174989 | 1 crash | In `get_fps`: the media was freed too early (dump). The export test failed 4 times (repaired), the rotation test once, at its 3 s limit (cause unknown) |
 | 2026-12-25 | (PR #140, never merged) | CI, fix reverted: frame rate | https://github.com/mkduncan/Media-Player/actions/runs/51731553855 | fails as intended | `0xC0000005` in `get_fps`, in the new test |
 | 2026-12-25 | `fd698b1` | 20 full test runs | https://github.com/mkduncan/Media-Player/actions/runs/51731553316 | 4/4 | `869/869` each time, no crash |
+| 2026-12-25 | `b3d44d1` | CI (PR #139 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51734744187 | 3/4 | `869/869`; the packaged-program check still expected 47 shortcuts, and the program has 48 |
 | 2026-12-24 | `561d711` | Mutation testing (`main`) | https://github.com/mkduncan/Media-Player/actions/runs/51673672364 | 8/10 | Two jobs ran into their time limits: bookmarks (40 min, now with `PlaylistDatabase.Relink.cs`) and recovery (60 min); no score. Repaired by an 11th job |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
