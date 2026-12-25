@@ -291,6 +291,7 @@ namespace MediaPlayer
 			SetStatus(UiStrings.Get("MainForm_StatusInitializing"));
 			var settings = await Task.Run(UserSettings.Load).ConfigureAwait(true);
 			_audioNormalization = settings.AudioNormalization;
+			_videoRotation = settings.VideoRotation;
 
 			SetStatus(UiStrings.Get("MainForm_StatusInitializingVlc"));
 			var vlcInitialized = await InitializeVlcAsync(settings.AudioNormalization);
@@ -368,7 +369,7 @@ namespace MediaPlayer
 					}
 				}
 
-				return await Task.Run(() => CreateLibVlcEngine(normalizationMode)).ConfigureAwait(true);
+				return await Task.Run(() => CreateLibVlcEngine(normalizationMode, _videoRotation)).ConfigureAwait(true);
 			}
 			catch (Exception ex)
 			{

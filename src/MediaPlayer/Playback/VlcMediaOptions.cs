@@ -31,7 +31,7 @@ namespace MediaPlayer
 			};
 		}
 
-		public static string[] BuildLibVlcStartupArguments(AudioNormalizationMode normalizationMode)
+		public static string[] BuildLibVlcStartupArguments(AudioNormalizationMode normalizationMode, VideoRotation rotation = VideoRotation.Rotate0)
 		{
 			var args = new List<string>
 			{
@@ -44,6 +44,7 @@ namespace MediaPlayer
 				"--deinterlace-mode=auto"
 			};
 			args.AddRange(GetLibVlcInstanceArguments(normalizationMode));
+			args.AddRange(GetVideoRotationArguments(rotation));
 			return args.ToArray();
 		}
 
@@ -54,7 +55,11 @@ namespace MediaPlayer
 			_ => UiStrings.Get("Common_None")
 		};
 
-		public static string[] GetVideoRotationOptions(VideoRotation rotation)
+		/// <summary>
+		/// LibVLC instance arguments. LibVLC 3 ignores a video filter that is given with media.AddOption: its video
+		/// output takes the filter from the player, not from the media.
+		/// </summary>
+		public static string[] GetVideoRotationArguments(VideoRotation rotation)
 		{
 			if (rotation == VideoRotation.Rotate0)
 			{
@@ -63,8 +68,8 @@ namespace MediaPlayer
 
 			return new[]
 			{
-				":video-filter=transform",
-				$":transform-type={GetTransformType(rotation)}"
+				"--video-filter=transform",
+				$"--transform-type={GetTransformType(rotation)}"
 			};
 		}
 

@@ -799,6 +799,10 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-25 | `fd698b1` | 20 full test runs | https://github.com/mkduncan/Media-Player/actions/runs/51731553316 | 4/4 | `869/869` each time, no crash |
 | 2026-12-25 | `b3d44d1` | CI (PR #139 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51734744187 | 3/4 | `869/869`; the packaged-program check still expected 47 shortcuts, and the program has 48 |
 | 2026-12-24 | `561d711` | Mutation testing (`main`) | https://github.com/mkduncan/Media-Player/actions/runs/51673672364 | 8/10 | Two jobs ran into their time limits: bookmarks (40 min, now with `PlaylistDatabase.Relink.cs`) and recovery (60 min); no score. Repaired by an 11th job |
+| 2026-12-25 | `94f1da7` | CI (PR #139 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51737404498 | 4/4 | `869/869`; packaged program checked by keyboard and screen reader |
+| 2026-12-25 | `94f1da7` | CodeQL (PR #139 ready) | https://github.com/mkduncan/Media-Player/actions/runs/51737404513 | 1/1 | `0` open alerts |
+| 2026-12-25 | `d11d249` | CI (`main`, #139 merged) | https://github.com/mkduncan/Media-Player/actions/runs/51741031457 | 1/1 | Same tree as `94f1da7`, so its full run counts and the other jobs were skipped |
+| 2026-12-25 | `d11d249` | CodeQL (`main`) | https://github.com/mkduncan/Media-Player/actions/runs/51741031450 | 1/1 | `0` open alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 

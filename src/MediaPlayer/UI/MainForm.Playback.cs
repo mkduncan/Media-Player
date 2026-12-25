@@ -414,6 +414,7 @@ namespace MediaPlayer
 			{
 				var backend = _playbackBackend;
 				if (backend == null || !backend.HasMedia || backend.ChapterCount <= 0) return;
+				if (TrySeekToChapterWhilePaused(backend, GetNextChapterIndex)) return;
 				if (backend.NextChapter())
 				{
 					ClearPausedFrameStepOffset();
@@ -429,6 +430,7 @@ namespace MediaPlayer
 			{
 				var backend = _playbackBackend;
 				if (backend == null || !backend.HasMedia || backend.ChapterCount <= 0) return;
+				if (TrySeekToChapterWhilePaused(backend, GetPreviousChapterIndex)) return;
 				if (backend.PreviousChapter())
 				{
 					ClearPausedFrameStepOffset();
@@ -446,6 +448,7 @@ namespace MediaPlayer
 				if (backend == null || !backend.HasMedia) return;
 				var count = backend.ChapterCount;
 				if (chapterIndex < 0 || chapterIndex >= count) return;
+				if (TrySeekToChapterWhilePaused(backend, (_, _) => chapterIndex)) return;
 				ClearPausedFrameStepOffset();
 				backend.Chapter = chapterIndex;
 				SyncChaptersMenuVisibility();
@@ -453,6 +456,44 @@ namespace MediaPlayer
 				SetStatus(UiStrings.Format("Status_Chapter", chapterIndex + 1, count));
 				await Task.CompletedTask;
 			});
+
+		/// <summary>
+		/// While paused VLC's time and chapter stay behind after a jump, so the chapter is found from the shown time.
+		/// Returns false when VLC has to do it: during playback, or without chapter times.
+		/// </summary>
+		private bool TrySeekToChapterWhilePaused(IPlaybackBackend backend, Func<IReadOnlyList<MediaChapterInfo>, long, int> choose)
+		{
+			if (!IsPausedOnMedia(backend) || backend.IsPlaying) return false;
+			var chapters = backend.GetChapters();
+			if (chapters.Count == 0 || (chapters.Count > 1 && chapters[^1].TimeOffsetMs == 0)) return false;
+			int index = choose(chapters, GetPlaybackTimeMs());
+			if (index < 0 || index >= chapters.Count) return true;
+
+			long targetMs = chapters[index].TimeOffsetMs;
+			SeekToTime(backend, targetMs);
+			_ = ShowExactFrameAsync(targetMs);
+			SyncChaptersMenuVisibility();
+			UpdatePlaybackUi();
+			SetStatus(UiStrings.Format("Status_Chapter", index + 1, chapters.Count));
+			return true;
+		}
+
+		internal static int GetNextChapterIndex(IReadOnlyList<MediaChapterInfo> chapters, long timeMs)
+		{
+			for (int i = 0; i < chapters.Count; i++)
+			{
+				if (chapters[i].TimeOffsetMs > timeMs) return i;
+			}
+			return -1;
+		}
+
+		/// <summary>The start of this chapter, or of the one before it during the first three seconds, as VLC does.</summary>
+		internal static int GetPreviousChapterIndex(IReadOnlyList<MediaChapterInfo> chapters, long timeMs)
+		{
+			int current = 0;
+			for (int i = 1; i < chapters.Count && chapters[i].TimeOffsetMs <= timeMs; i++) current = i;
+			return current > 0 && timeMs - chapters[current].TimeOffsetMs < 3_000 ? current - 1 : current;
+		}
 
 		private PictureAndSoundForm CreatePictureAndSoundDialog()
 		{
@@ -602,7 +643,7 @@ namespace MediaPlayer
 			return indices;
 		}
 
-		private async Task<bool> PlayCurrentInternalAsync(int? forcedIndex = null, bool allowResume = true, bool preferPlayNextQueue = false, long? startPositionMs = null, bool allowFallbackToNext = true)
+		private async Task<bool> PlayCurrentInternalAsync(int? forcedIndex = null, bool allowResume = true, bool preferPlayNextQueue = false, long? startPositionMs = null, bool allowFallbackToNext = true, bool startSilently = false)
 		{
 			if (_playbackBackend == null) return false;
 			int index;
@@ -640,7 +681,7 @@ namespace MediaPlayer
 					index = visibleIndices[0];
 				}
 				long? attemptStartMs = attempts == 0 ? startPositionMs : null;
-				if (await TryPlayIndexAsync(index, allowResume, attemptStartMs).ConfigureAwait(true))
+				if (await TryPlayIndexAsync(index, allowResume, attemptStartMs, startSilently && attempts == 0).ConfigureAwait(true))
 				{
 					return true;
 				}
@@ -969,7 +1010,7 @@ namespace MediaPlayer
 			}
 		}
 
-		private async Task<bool> TryPlayIndexAsync(int index, bool allowResume = true, long? startPositionMs = null)
+		private async Task<bool> TryPlayIndexAsync(int index, bool allowResume = true, long? startPositionMs = null, bool startSilently = false)
 		{
 			if (_playbackBackend == null) return false;
 			VideoFileInfo? file;
@@ -1028,7 +1069,7 @@ namespace MediaPlayer
 					UpdatePlaybackToolsStatusIndicator();
 				}
 
-				var options = VlcMediaOptions.GetVideoRotationOptions(_videoRotation).ToList();
+				var options = new List<string>();
 				// Always disable LibVLC's automatic sidecar scanner so only PathValidator-checked local
 				// sidecars (including language suffixes, Subs/Subtitles subfolders, and supported formats)
 				// are loaded once via SubtitleFileDiscovery when AutoLoadSidecarSubtitles is enabled.
@@ -1043,7 +1084,7 @@ namespace MediaPlayer
 					options.Add($":start-time={(resumeMs / 1000.0).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}");
 				}
 				options.AddRange(VlcMediaOptions.GetDeinterlaceOptions(_pictureAdjustments.DeinterlaceMode));
-				var volume = _isMuted ? 0 : _volumeBar.Value;
+				var volume = _isMuted || startSilently ? 0 : _volumeBar.Value;
 				var rate = _playbackRate;
 				if (_pictureAdjustments.DeinterlaceMode == VideoDeinterlaceMode.Auto
 					&& _playbackBackend is LibVlcPlaybackBackend pinnedVlc
@@ -1190,8 +1231,7 @@ namespace MediaPlayer
 			var path = _activeMediaFilePath;
 			if (string.IsNullOrWhiteSpace(path) || _playlistDatabase == null) return;
 			var backend = _playbackBackend;
-			long backendTime = backend != null && backend.HasMedia ? backend.Time : -1;
-			long pos = backendTime > 0 ? backendTime : _lastKnownPositionMs;
+			long pos = GetPositionToKeepMs(backend);
 			long backendLength = backend != null && backend.HasMedia ? GetPlaybackLengthMs() : 0;
 			long dur = backendLength > 0 ? backendLength : _lastKnownDurationMs;
 			_playlistDatabase.SavePlaybackPositionSync(path, pos, dur, _activeMediaFingerprint);
@@ -1591,8 +1631,7 @@ namespace MediaPlayer
 			var outgoingFingerprint = _activeMediaFingerprint;
 			var outgoingTrackPref = _activeTrackPreference;
 			bool outgoingTrackPrefDirty = _hasActiveTrackPreferenceChanges;
-			long backendTime = hadMedia ? backend.Time : -1;
-			long outgoingPos = backendTime > 0 ? backendTime : _lastKnownPositionMs;
+			long outgoingPos = GetPositionToKeepMs(backend);
 			long backendLength = hadMedia ? GetPlaybackLengthMs() : 0;
 			long outgoingDur = backendLength > 0 ? backendLength : _lastKnownDurationMs;
 			_activeMediaFilePath = null;
@@ -1764,7 +1803,7 @@ namespace MediaPlayer
 
 				long target = Interlocked.Read(ref _pausedFrameStepTargetMs);
 				var len = GetPlaybackLengthMs();
-				long effective = Math.Max(clamped, target);
+				long effective = Volatile.Read(ref _pausedTargetIsSeek) ? target : Math.Max(clamped, target);
 				return len > 0 ? Math.Min(len, effective) : effective;
 			}
 			return clamped;
@@ -1993,8 +2032,7 @@ namespace MediaPlayer
 			RunPlaybackActionAsync(async () =>
 			{
 				if (_playbackBackend == null) return;
-				ClearPausedFrameStepOffset();
-				_playbackBackend.Position = Math.Clamp(percent, 0f, 1f);
+				SeekToFraction(_playbackBackend, Math.Clamp(percent, 0f, 1f));
 				UpdatePlaybackUi();
 				await Task.CompletedTask;
 			});
@@ -2046,8 +2084,7 @@ namespace MediaPlayer
 			try
 			{
 				_lastSeekApplyTick = now;
-				ClearPausedFrameStepOffset();
-				backend.Position = percent;
+				SeekToFraction(backend, percent);
 				return true;
 			}
 			finally
@@ -2566,22 +2603,7 @@ namespace MediaPlayer
 				{
 					return;
 				}
-				var wasPlaying = vlc.IsPlaying;
-				var position = vlc.Position;
-				var hadMedia = vlc.HasMedia;
-				int index;
-				lock (_stateLock) index = _currentIndex;
-
-				await ReinitializeLibVlcEngineAsync().ConfigureAwait(true);
-				if (index >= 0 && hadMedia)
-				{
-					await PlayCurrentInternalAsync(index, allowResume: false).ConfigureAwait(true);
-					if (_playbackBackend != null)
-					{
-						_playbackBackend.Position = position;
-						if (!wasPlaying) _playbackBackend.Pause();
-					}
-				}
+				await RestartEngineKeepingPlaceAsync().ConfigureAwait(true);
 			}).ConfigureAwait(true);
 		}
 
@@ -2784,7 +2806,7 @@ namespace MediaPlayer
 			if (!GoToTimeHelper.TryValidateTargetTime(input, durationMs, out var targetMs, out var errorKey))
 			{
 				var message = errorKey == "GoToTime_PastEnd"
-					? UiStrings.Format(errorKey, VideoFileInfo.FormatTime(targetMs), VideoFileInfo.FormatTime(durationMs))
+					? UiStrings.Format(errorKey, GoToTimeHelper.FormatTime(targetMs), GoToTimeHelper.FormatTime(durationMs))
 					: UiStrings.Get(errorKey);
 				SetStatus(message);
 				return Task.FromResult(false);
@@ -2820,14 +2842,13 @@ namespace MediaPlayer
 				long length = backend.Length;
 				if (length > 0 && targetMs > length)
 				{
-					SetStatus(UiStrings.Format("GoToTime_PastEnd", VideoFileInfo.FormatTime(targetMs), VideoFileInfo.FormatTime(length)));
+					SetStatus(UiStrings.Format("GoToTime_PastEnd", GoToTimeHelper.FormatTime(targetMs), GoToTimeHelper.FormatTime(length)));
 					return;
 				}
-				ClearPausedFrameStepOffset();
-				backend.Time = targetMs;
+				SeekToTime(backend, targetMs);
 				_lastKnownPositionMs = targetMs;
 				UpdatePlaybackUi();
-				var message = UiStrings.Format("Status_JumpedToTime", VideoFileInfo.FormatTime(targetMs));
+				var message = UiStrings.Format("Status_JumpedToTime", GoToTimeHelper.FormatTime(targetMs));
 				long announceLength = length > 0 ? length : _lastKnownDurationMs;
 				UiHelpers.SafeInvoke(this, () =>
 				{
@@ -2838,6 +2859,7 @@ namespace MediaPlayer
 				jumped = true;
 				await Task.CompletedTask;
 			}).ConfigureAwait(true);
+			if (jumped) await ShowExactFrameAsync(targetMs).ConfigureAwait(true);
 			return jumped;
 		}
 
@@ -3167,16 +3189,17 @@ namespace MediaPlayer
 			return result;
 		}
 
-		private Task JumpToBookmarkAsync(VideoBookmark bookmark) =>
-			RunPlaybackActionAsync(async () =>
+		private async Task JumpToBookmarkAsync(VideoBookmark bookmark)
+		{
+			long? jumpedToMs = null;
+			await RunPlaybackActionAsync(async () =>
 			{
 				var backend = _playbackBackend;
 				if (backend == null || !backend.HasMedia) return;
 				long targetMs = Math.Max(0L, bookmark.PositionMs);
 				var length = backend.Length;
 				if (length > 0 && targetMs > length) targetMs = length;
-				ClearPausedFrameStepOffset();
-				backend.Time = targetMs;
+				SeekToTime(backend, targetMs);
 				_lastKnownPositionMs = targetMs;
 				UpdatePlaybackUi();
 				long announceLength = length > 0 ? length : _lastKnownDurationMs;
@@ -3187,8 +3210,11 @@ namespace MediaPlayer
 					_seekBar.AnnounceAccessibilityMessage(announceText);
 				});
 				SetStatus(UiStrings.Format("Status_JumpedBookmark", bookmark.Name, VideoFileInfo.FormatTime(targetMs)));
+				jumpedToMs = targetMs;
 				await Task.CompletedTask;
-			});
+			}).ConfigureAwait(true);
+			if (jumpedToMs.HasValue) await ShowExactFrameAsync(jumpedToMs.Value).ConfigureAwait(true);
+		}
 
 		private async Task JumpToAdjacentBookmarkAsync(bool forward)
 		{
@@ -3541,11 +3567,10 @@ namespace MediaPlayer
 			{
 				if (_playbackBackend == null || !_playbackBackend.IsSeekable) return;
 				var length = _playbackBackend.Length;
-				var newTime = Math.Max(0, _playbackBackend.Time + seconds * 1000L);
+				var newTime = Math.Max(0, GetPlaybackTimeMs() + seconds * 1000L);
 				// An unknown length (0 or -1) must not clamp every seek back to the start.
 				if (length > 0) newTime = Math.Min(length, newTime);
-				ClearPausedFrameStepOffset();
-				_playbackBackend.Time = newTime;
+				SeekToTime(_playbackBackend, newTime);
 				UpdatePlaybackUi();
 				await Task.CompletedTask;
 			});

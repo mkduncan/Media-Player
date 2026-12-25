@@ -857,11 +857,11 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Menu_Playback_GoToTimeAcc" xml:space="preserve"><value>Go to Time</value></data>
   <data name="Shortcut_GoToTime" xml:space="preserve"><value>Go to time</value></data>
   <data name="GoToTime_Title" xml:space="preserve"><value>Go to Time</value></data>
-  <data name="GoToTime_Prompt" xml:space="preserve"><value>Enter time (MM:SS or HH:MM:SS, max {0}):</value></data>
-  <data name="GoToTime_PromptNoDuration" xml:space="preserve"><value>Enter time (MM:SS or HH:MM:SS):</value></data>
+  <data name="GoToTime_Prompt" xml:space="preserve"><value>Enter time (MM:SS.mmm or HH:MM:SS.mmm, max {0}):</value></data>
+  <data name="GoToTime_PromptNoDuration" xml:space="preserve"><value>Enter time (MM:SS.mmm or HH:MM:SS.mmm):</value></data>
   <data name="GoToTime_InputAcc" xml:space="preserve"><value>Target time</value></data>
   <data name="GoToTime_ErrorAcc" xml:space="preserve"><value>Validation message</value></data>
-  <data name="GoToTime_InvalidFormat" xml:space="preserve"><value>Enter a valid time such as 01:30 or 01:02:03</value></data>
+  <data name="GoToTime_InvalidFormat" xml:space="preserve"><value>Enter a valid time such as 01:30, 01:30.250 or 01:02:03</value></data>
   <data name="GoToTime_PastEnd" xml:space="preserve"><value>Time {0} is past the end of the video ({1})</value></data>
   <data name="Status_OpenVideoBeforeGoToTime" xml:space="preserve"><value>Open a video before jumping to a time</value></data>
   <data name="Status_CannotSeekMedia" xml:space="preserve"><value>Current media cannot be seeked</value></data>

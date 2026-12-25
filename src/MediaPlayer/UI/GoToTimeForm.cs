@@ -34,7 +34,7 @@ namespace MediaPlayer
 			WindowTheming.ApplyTitleBar(this, theme);
 
 			string promptText = durationMs > 0
-				? UiStrings.Format("GoToTime_Prompt", VideoFileInfo.FormatTime(durationMs))
+				? UiStrings.Format("GoToTime_Prompt", GoToTimeHelper.FormatTime(durationMs))
 				: UiStrings.Get("GoToTime_PromptNoDuration");
 			int maxWorkingWidth = Math.Max(420, (Screen.PrimaryScreen?.WorkingArea.Width ?? 1280) - 48);
 			int targetWidth = Math.Min(
@@ -55,7 +55,7 @@ namespace MediaPlayer
 			_timeTextBox = new TextBox
 			{
 				Dock = DockStyle.Top,
-				Text = VideoFileInfo.FormatTime(Math.Max(0L, currentMs)),
+				Text = GoToTimeHelper.FormatTime(Math.Max(0L, currentMs)),
 				AccessibleName = UiStrings.Get("GoToTime_InputAcc"),
 				BackColor = theme.InputBackground,
 				ForeColor = theme.Foreground,
@@ -148,7 +148,7 @@ namespace MediaPlayer
 			if (!GoToTimeHelper.TryValidateTargetTime(_timeTextBox.Text, _durationMs, out var targetMs, out var errorKey))
 			{
 				var message = errorKey == "GoToTime_PastEnd"
-					? UiStrings.Format(errorKey, VideoFileInfo.FormatTime(targetMs), VideoFileInfo.FormatTime(_durationMs))
+					? UiStrings.Format(errorKey, GoToTimeHelper.FormatTime(targetMs), GoToTimeHelper.FormatTime(_durationMs))
 					: UiStrings.Get(errorKey);
 				_errorLabel.Text = message;
 				if (IsHandleCreated)

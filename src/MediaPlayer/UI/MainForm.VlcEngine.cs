@@ -62,9 +62,9 @@ namespace MediaPlayer
 			() => new LibVLC(VlcMediaOptions.BuildLibVlcStartupArguments(AudioNormalizationMode.None)),
 			LazyThreadSafetyMode.PublicationOnly);
 
-		private bool CreateLibVlcEngine(AudioNormalizationMode normalizationMode)
+		private bool CreateLibVlcEngine(AudioNormalizationMode normalizationMode, VideoRotation rotation)
 		{
-			_libVLC = new LibVLC(VlcMediaOptions.BuildLibVlcStartupArguments(normalizationMode));
+			_libVLC = new LibVLC(VlcMediaOptions.BuildLibVlcStartupArguments(normalizationMode, rotation));
 			_ = VlcPluginHolder.Value;
 			_playbackBackend = new LibVlcPlaybackBackend(_libVLC, () => Volatile.Read(ref _videoViewHandle));
 			_playbackBackend.ApplyPictureAdjustments(_pictureAdjustments);
@@ -82,6 +82,8 @@ namespace MediaPlayer
 
 			var oldBackend = _playbackBackend;
 			var oldLib = _libVLC;
+			// A test's own backend has no engine that could be started again.
+			if (oldLib == null) return;
 
 			_playbackBackend = null;
 			_mediaPlayer = null;
@@ -94,16 +96,53 @@ namespace MediaPlayer
 			}).ConfigureAwait(false);
 
 			var mode = _audioNormalization;
+			var rotation = _videoRotation;
 			// Awaited, so callers can play on the new engine as soon as this returns.
 			await UiHelpers.RunOnUiThreadAsync(this, () =>
 			{
-				CreateLibVlcEngine(mode);
+				CreateLibVlcEngine(mode, rotation);
 				if (_videoView != null)
 				{
 					_videoView.MediaPlayer = _mediaPlayer;
 				}
 				ApplyVideoScaling();
 			}, "ReinitializeLibVlcEngine").ConfigureAwait(false);
+		}
+
+		/// <summary>Starts VLC again, for a setting that it reads only then, and comes back to the same place in the video.</summary>
+		private async Task RestartEngineKeepingPlaceAsync()
+		{
+			var backend = _playbackBackend;
+			bool hadMedia = backend?.HasMedia == true;
+			bool wasPlaying = backend?.IsPlaying == true;
+			long positionMs = hadMedia ? GetPositionToKeepMs(backend) : 0L;
+			int index;
+			lock (_stateLock) index = _currentIndex;
+
+			await ReinitializeLibVlcEngineAsync().ConfigureAwait(true);
+			if (index < 0 || !hadMedia) return;
+			bool started = await PlayCurrentInternalAsync(index, allowResume: false, startPositionMs: positionMs, startSilently: !wasPlaying).ConfigureAwait(true);
+			if (started && !wasPlaying && _playbackBackend is { } restarted) await PauseAtFirstPictureAsync(restarted, positionMs).ConfigureAwait(true);
+		}
+
+		/// <summary>VLC shows nothing for a video that is paused before its first picture, so it plays that long without sound.</summary>
+		private async Task PauseAtFirstPictureAsync(IPlaybackBackend backend, long positionMs)
+		{
+			var deadline = Environment.TickCount64 + 3_000;
+			while (Environment.TickCount64 < deadline && !_isClosing && !(backend.IsPlaying && backend.Time > 0))
+			{
+				await Task.Delay(20).ConfigureAwait(true);
+			}
+			await Task.Delay(60).ConfigureAwait(true);
+			backend.Pause();
+			while (Environment.TickCount64 < deadline && !_isClosing && backend.IsPlaying)
+			{
+				await Task.Delay(20).ConfigureAwait(true);
+			}
+			backend.Volume = _isMuted ? 0 : _volumeBar.Value;
+			UpdatePlayerState(PlayerState.Paused);
+			SeekToTime(backend, positionMs);
+			_ = ShowExactFrameAsync(positionMs);
 		}
 	}
 }

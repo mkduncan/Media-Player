@@ -100,12 +100,12 @@ namespace MediaPlayer.Tests
 			var degreeString = VlcMediaOptions.GetTransformType(mode);
 
 			// Act
-			var options = VlcMediaOptions.GetVideoRotationOptions(mode);
+			var options = VlcMediaOptions.GetVideoRotationArguments(mode);
 
 			// Assert
 			Assert.Equal(2, options.Length);
-			Assert.Contains(":video-filter=transform", options);
-			Assert.Contains($":transform-type={degreeString}", options);
+			Assert.Contains("--video-filter=transform", options);
+			Assert.Contains($"--transform-type={degreeString}", options);
 		}
 
 		/// <summary>
@@ -152,8 +152,8 @@ namespace MediaPlayer.Tests
 			var withRotation = VideoRotation.Rotate90;
 
 			// Act
-			var noRotationApplies = VlcMediaOptions.GetVideoRotationOptions(noRotation).Length > 0;
-			var withRotationApplies = VlcMediaOptions.GetVideoRotationOptions(withRotation).Length > 0;
+			var noRotationApplies = VlcMediaOptions.GetVideoRotationArguments(noRotation).Length > 0;
+			var withRotationApplies = VlcMediaOptions.GetVideoRotationArguments(withRotation).Length > 0;
 
 			// Assert
 			Assert.False(noRotationApplies);
@@ -168,14 +168,14 @@ namespace MediaPlayer.Tests
 		public void RotationFilterOptionFormatIsValidForVlc()
 		{
 			// Arrange & Act
-			var option90 = VlcMediaOptions.GetVideoRotationOptions(VideoRotation.Rotate90);
-			var option180 = VlcMediaOptions.GetVideoRotationOptions(VideoRotation.Rotate180);
-			var option270 = VlcMediaOptions.GetVideoRotationOptions(VideoRotation.Rotate270);
+			var option90 = VlcMediaOptions.GetVideoRotationArguments(VideoRotation.Rotate90);
+			var option180 = VlcMediaOptions.GetVideoRotationArguments(VideoRotation.Rotate180);
+			var option270 = VlcMediaOptions.GetVideoRotationArguments(VideoRotation.Rotate270);
 
 			// Assert - All should follow the pattern of enabling the transform filter and providing a degree value.
-			Assert.Equal(new[] { ":video-filter=transform", ":transform-type=90" }, option90);
-			Assert.Equal(new[] { ":video-filter=transform", ":transform-type=180" }, option180);
-			Assert.Equal(new[] { ":video-filter=transform", ":transform-type=270" }, option270);
+			Assert.Equal(new[] { "--video-filter=transform", "--transform-type=90" }, option90);
+			Assert.Equal(new[] { "--video-filter=transform", "--transform-type=180" }, option180);
+			Assert.Equal(new[] { "--video-filter=transform", "--transform-type=270" }, option270);
 		}
 
 		/// <summary>
