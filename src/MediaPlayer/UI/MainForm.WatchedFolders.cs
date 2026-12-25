@@ -45,7 +45,9 @@ namespace MediaPlayer
 			_watchedFolders = UserSettings.SanitizeWatchedFolders(folders);
 			RequestSaveUserSettings();
 			if (!_watchingFolders) return;
+			// A folder that is watched again later starts afresh, so its files are new then.
 			_watchedFolderMemory!.KeepFolders(_watchedFolders);
+			_settledWatchedFiles.RemoveWhere(path => !IsInWatchedFolder(path));
 			_watchedFolderService.SetFolders(_watchedFolders);
 		}
 
@@ -62,6 +64,8 @@ namespace MediaPlayer
 		{
 			if (_watchAddedFolders) SetWatchedFolders(_watchedFolders.Append(folder));
 		}
+
+		private bool IsWatched(string folder) => _watchedFolders.Contains(folder, StringComparer.OrdinalIgnoreCase);
 
 		private bool IsInWatchedFolder(string path) => _watchedFolders.Any(folder => PathValidator.IsSameOrUnder(path, folder));
 
@@ -124,7 +128,7 @@ namespace MediaPlayer
 		/// </summary>
 		private async Task CompareWatchedFolderAsync(string folder, CancellationToken cancellationToken)
 		{
-			if (_isClosing || !_watchedFolders.Contains(folder, StringComparer.OrdinalIgnoreCase)) return;
+			if (_isClosing || !IsWatched(folder)) return;
 			if (IsAddingToPlaylist())
 			{
 				_watchedFolderService.Hint(folder);
@@ -180,14 +184,18 @@ namespace MediaPlayer
 					}
 					var wanted = unlisted.Where(path => !known.Contains(path) || saved.ContainsKey(path)).ToList();
 					unfinished = await Task.Run(() => wanted.Where(WatchedFolderContents.IsBeingWritten).ToList(), cancellationToken).ConfigureAwait(true);
-					_settledWatchedFiles.UnionWith(unlisted.Except(unfinished, StringComparer.OrdinalIgnoreCase));
-					foreach (var path in wanted.Except(unfinished, StringComparer.OrdinalIgnoreCase))
+					// The user can take the folder off the list while it is compared.
+					if (IsWatched(folder))
 					{
-						add.Add(new PlaylistEntry { FilePath = path, DurationMs = saved.TryGetValue(path, out var file) ? file.DurationMs : 0 });
-						newFiles++;
+						_settledWatchedFiles.UnionWith(unlisted.Except(unfinished, StringComparer.OrdinalIgnoreCase));
+						foreach (var path in wanted.Except(unfinished, StringComparer.OrdinalIgnoreCase))
+						{
+							add.Add(new PlaylistEntry { FilePath = path, DurationMs = saved.TryGetValue(path, out var file) ? file.DurationMs : 0 });
+							newFiles++;
+						}
+						_watchedFolderMemory!.Remember(folder, there);
+						await Task.Run(_watchedFolderMemory.Save, cancellationToken).ConfigureAwait(true);
 					}
-					_watchedFolderMemory!.Remember(folder, there);
-					await Task.Run(_watchedFolderMemory.Save, cancellationToken).ConfigureAwait(true);
 				}
 			}
 			finally

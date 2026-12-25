@@ -126,6 +126,25 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public void FolderThatIsWatchedAgain_BringsItsFilesBack()
+		{
+			MakeVideo(Path.Combine(_watched, "one.mp4"));
+			WithProgram(form =>
+			{
+				Compare(form);
+				Select(form, "one.mp4");
+				StaTestHelper.WaitPumping(form.RemoveSelectedFromPlaylistForTestsAsync());
+				Compare(form);
+				Assert.Empty(Names(form));
+
+				form.SetWatchedFoldersForTests();
+				form.SetWatchedFoldersForTests(_watched);
+				Compare(form);
+				Assert.Equal(new[] { "one.mp4" }, Names(form));
+			});
+		}
+
+		[Fact]
 		public void LostEvents_LeadToAnotherLookAtTheWholeFolder()
 		{
 			using var changed = new BlockingFolders();
