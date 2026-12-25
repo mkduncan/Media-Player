@@ -8255,7 +8255,10 @@ public static class DriveEject {
 }
 '@
         $disk4rFile = Join-Path $workRoot 's4r_drive.vhdx'
-        $letter4r = @('R', 'S', 'T', 'U', 'V', 'W') | Where-Object { -not (Test-Path "${_}:\") } | Select-Object -First 1
+        # Windows can keep the letter of an ejected drive for a while, so this takes one that was never used here.
+        $usedLetters4r = (Get-Item 'HKLM:\SYSTEM\MountedDevices').Property
+        $letter4r = @('R', 'S', 'T', 'U', 'V', 'W') | Where-Object { -not (Test-Path "${_}:\") -and "\DosDevices\${_}:" -notin $usedLetters4r } | Select-Object -First 1
+        if (-not $letter4r) { throw "[S4r] No drive letter is free." }
         $diskpart4r = Join-Path $workRoot 's4r_diskpart.txt'
         [System.IO.File]::WriteAllLines($diskpart4r, @("create vdisk file=`"$disk4rFile`" maximum=64 type=expandable", 'attach vdisk', 'create partition primary', 'format fs=ntfs quick label=watched', "assign letter=$letter4r"))
         $made4r = & diskpart.exe /s $diskpart4r 2>&1
