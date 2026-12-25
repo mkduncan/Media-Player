@@ -55,9 +55,17 @@ namespace MediaPlayer
 			UiHelpers.SafeInvoke(this, () => UpdatePlayerState(state), "PlayerStateCallback");
 		}
 
+		// VLC unloads its plugins when its last instance is released and loads them again for the next one, and
+		// loading them for the 67th time in one process ends in abort(). This idle instance, kept until the process
+		// ends, keeps them loaded, so that the engine can be started again any number of times.
+		private static readonly Lazy<LibVLC> VlcPluginHolder = new(
+			() => new LibVLC(VlcMediaOptions.BuildLibVlcStartupArguments(AudioNormalizationMode.None)),
+			LazyThreadSafetyMode.PublicationOnly);
+
 		private bool CreateLibVlcEngine(AudioNormalizationMode normalizationMode)
 		{
 			_libVLC = new LibVLC(VlcMediaOptions.BuildLibVlcStartupArguments(normalizationMode));
+			_ = VlcPluginHolder.Value;
 			_playbackBackend = new LibVlcPlaybackBackend(_libVLC, () => Volatile.Read(ref _videoViewHandle));
 			_playbackBackend.ApplyPictureAdjustments(_pictureAdjustments);
 			_playbackBackend.ApplyEqualizer(_equalizerSettings);
