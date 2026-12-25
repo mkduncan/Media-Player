@@ -2684,7 +2684,7 @@ namespace MediaPlayer
 				ShortcutKeyDisplayString = "Shift+F2",
 				AccessibleName = UiStrings.Get("Menu_Playback_PreviousBookmark")
 			});
-			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ImportChaptersAsBookmarks"), null, async (_, __) => await ImportChaptersAsBookmarksAsync())
+			_bookmarksMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ImportChaptersAsBookmarks"), null, async (_, __) => await ImportChaptersAsBookmarksAsync(filePathOverride: null, _formCts.Token))
 			{
 				Enabled = hasMedia,
 				AccessibleName = UiStrings.Get("Menu_Playback_ImportChaptersAsBookmarks")
@@ -3131,8 +3131,8 @@ namespace MediaPlayer
 			ImportChaptersAsBookmarksAsync(filePathOverride, cancellationToken);
 
 		private async Task<ChapterBookmarkImportResult> ImportChaptersAsBookmarksAsync(
-			string? filePathOverride = null,
-			System.Threading.CancellationToken cancellationToken = default)
+			string? filePathOverride,
+			System.Threading.CancellationToken cancellationToken)
 		{
 			var sourcePath = filePathOverride ?? _activeMediaFilePath;
 			if (string.IsNullOrWhiteSpace(sourcePath) || _playlistDatabase == null)
