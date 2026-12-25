@@ -157,7 +157,8 @@ namespace MediaPlayer
 
 		/// <summary>
 		/// Each step takes the playback lock for itself, so that playing or seeking goes first and ends the search.
-		/// VLC sometimes passes a frame without showing it; then the search starts again a little earlier.
+		/// VLC sometimes passes a frame without showing it, or shows a damaged picture; then the search starts again a
+		/// little earlier.
 		/// </summary>
 		private async Task<bool> StepToReferenceAsync(
 			IPlaybackBackend backend, FramePixels? shown, ExactFrameReferences references, int wanted, int version, CancellationToken cancellationToken)

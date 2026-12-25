@@ -277,6 +277,51 @@ namespace MediaPlayer.Tests
 			});
 		}
 
+		/// <summary>After the first jump the player shows the grey of a decoder that lacks the pictures before.</summary>
+		[Fact]
+		public void PausedJump_ThatShowsTheDecodersGreyFirst_JumpsAgainAndFindsTheFrame()
+		{
+			var clip = MakeClip("grey.mp4", "-c:v", "libx264", "-bf", "0", "-g", "250");
+			var png = Path.Combine(_dir, "wanted.png");
+			Ffmpeg("-ss", "12.345", "-i", clip, "-frames:v", "1", "-vf", "scale=256:192", png);
+			using var scope = AppPaths.OverrideDataDirectoryForTests(Path.Combine(_dir, "data"));
+			StaTestHelper.Run(() =>
+			{
+				using var backend = new FakePlaybackBackend();
+				bool jumpedAgain = false;
+				backend.SnapshotOverride = () =>
+				{
+					jumpedAgain |= backend.Time is > 11_000 and < 12_345;
+					if (jumpedAgain) return new Bitmap(png);
+					var picture = new Bitmap(256, 192);
+					using var graphics = Graphics.FromImage(picture);
+					graphics.Clear(Color.FromArgb(130, 130, 130));
+					return picture;
+				};
+				using var form = new MainForm();
+				form.InitializeForTestsWithBackend(backend);
+				form.Show();
+				try
+				{
+					form.SetPlaylistForTests(new[]
+					{
+						new VideoFileInfo { FilePath = clip, Filename = Path.GetFileName(clip), Directory = _dir, DurationMs = DurationMs, FrameRate = 30 }
+					});
+					StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0, allowResume: false));
+					StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
+					StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(12_345, null, form.ActiveMediaGenerationForTests));
+					Assert.True(jumpedAgain, "The grey picture was taken for the frame.");
+					Assert.True(form.IsPausedPictureAlignedForTests);
+					Assert.Equal(12_345, form.ReportedPlaybackTimeMsForTests);
+				}
+				finally
+				{
+					form.Close();
+					Application.DoEvents();
+				}
+			});
+		}
+
 		[Fact]
 		public void PausedSeeks_KeepTheClockWhereTheyWent()
 		{
@@ -364,6 +409,21 @@ namespace MediaPlayer.Tests
 			Assert.Equal(2, references.FindShown(new FramePixels(2, 2, Flat(41)), 2));
 			Assert.Equal(3, references.FindShown(new FramePixels(2, 2, Flat(85)), 1));
 			Assert.Equal(-1, references.FindShown(new FramePixels(2, 1, Flat(41)), 2));
+		}
+
+		[Fact]
+		public void References_TakeNoFrameForAPictureWithTheDecodersGrey()
+		{
+			static byte[] Pixels(int grey, byte other) =>
+				Enumerable.Range(0, 32 * 3).Select(i => i / 3 < grey ? (byte)130 : other).ToArray();
+			var references = new ExactFrameReferences(8, 4, new[] { new ReferenceFrame(0, Pixels(0, 16)), new ReferenceFrame(33, Pixels(0, 235)) });
+			Assert.Equal(-1, references.FindShown(new FramePixels(8, 4, Pixels(32, 0)), 1));
+			Assert.Equal(-1, references.FindShown(new FramePixels(8, 4, Pixels(5, 235)), 1));
+			Assert.Equal(1, references.FindShown(new FramePixels(8, 4, Pixels(4, 235)), 1)); // An eighth can be a caption.
+			Assert.Equal(0, references.FindShown(new FramePixels(8, 4, Pixels(0, 16)), 1));
+
+			var greyVideo = new ExactFrameReferences(8, 4, new[] { new ReferenceFrame(0, Pixels(32, 0)) });
+			Assert.Equal(0, greyVideo.FindShown(new FramePixels(8, 4, Pixels(32, 0)), 0));
 		}
 
 		[Fact]

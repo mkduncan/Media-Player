@@ -55,6 +55,8 @@ namespace MediaPlayer
 		private const int MaxFrames = 240;
 		// Differences above this are something that only one of the two pictures has, such as a subtitle.
 		private const int MaxPixelDifference = 48;
+		// A decoder that lacks the pictures a frame is built on starts from this grey: a luma and chroma of 128, as RGB.
+		private const int DecoderGrey = 130;
 
 		public ExactFrameReferences(int width, int height, IReadOnlyList<ReferenceFrame> frames)
 		{
@@ -79,7 +81,8 @@ namespace MediaPlayer
 
 		/// <summary>
 		/// Finds the frame that <paramref name="shown"/> is a picture of. When it looks the same as
-		/// <paramref name="wanted"/>, that index is returned, also when other frames look the same.
+		/// <paramref name="wanted"/>, that index is returned, also when other frames look the same. A damaged picture is
+		/// none of them, although one is always the most similar.
 		/// </summary>
 		public int FindShown(FramePixels shown, int wanted)
 		{
@@ -97,7 +100,26 @@ namespace MediaPlayer
 					best = i;
 				}
 			}
-			return wantedDistance <= bestDistance ? wanted : best;
+			int found = wantedDistance <= bestDistance ? wanted : best;
+			return found >= 0 && IsDamaged(shown.Rgb, Frames[found].Rgb) ? -1 : found;
+		}
+
+		/// <summary>Whether more than an eighth of the picture is the decoder's grey where the frame has something else.</summary>
+		private static bool IsDamaged(byte[] shown, byte[] frame)
+		{
+			int grey = 0;
+			for (int i = 0; i < shown.Length; i += 3)
+			{
+				bool isGrey = true;
+				bool belongs = true;
+				for (int c = i; c < i + 3; c++)
+				{
+					isGrey &= Math.Abs(shown[c] - DecoderGrey) <= 4;
+					belongs &= Math.Abs(shown[c] - frame[c]) <= 16;
+				}
+				if (isGrey && !belongs) grey++;
+			}
+			return grey * 8 > shown.Length / 3;
 		}
 
 		private static double Distance(byte[] a, byte[] b)
