@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using MediaPlayer.Resources;
 using Xunit;
 
 namespace MediaPlayer.Tests
@@ -120,8 +121,35 @@ namespace MediaPlayer.Tests
 					Assert.True(StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(7_345, null, form.ActiveMediaGenerationForTests)));
 					StaTestHelper.WaitPumping(first);
 					Assert.True(form.IsPausedPictureAlignedForTests, $"The jump after {pause} ms did not find its frame.");
+					Assert.NotEqual(UiStrings.Get("Status_PlaybackError"), form.StatusLabelForTests.Text);
 					Assert.Equal(expected, SavedStillFrame(form, new Size(160, 120)));
 				}
+			});
+		}
+
+		[Fact]
+		public void EndedSearch_SwitchesTheColoursOnOnlyWhenNothingElseUsesThePlayer()
+		{
+			var clip = MakeClip("turns.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
+			WithPausedVideo(clip, (form, backend) =>
+			{
+				var vlc = Assert.IsType<LibVlcPlaybackBackend>(backend);
+				form.ApplyPictureAdjustmentsForTests(new PictureAdjustments { Brightness = 1.3f });
+				var jump = form.GoToTimeMsForTestsAsync(12_345, null, form.ActiveMediaGenerationForTests);
+				Assert.True(WaitUntil(() => !vlc.IsPictureAdjustEnabledForTests, 3_000));
+				Assert.True(WaitUntil(() => form.PlaybackSemaphoreForTests.Wait(0), 3_000));
+				try
+				{
+					form.CancelExactFrameSearchForTests();
+					Pump(300);
+					Assert.False(vlc.IsPictureAdjustEnabledForTests);
+				}
+				finally
+				{
+					form.PlaybackSemaphoreForTests.Release();
+				}
+				StaTestHelper.WaitPumping(jump);
+				Assert.True(vlc.IsPictureAdjustEnabledForTests);
 			});
 		}
 

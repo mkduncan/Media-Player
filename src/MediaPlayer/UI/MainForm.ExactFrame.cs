@@ -27,6 +27,7 @@ namespace MediaPlayer
 		private IPlaybackBackend? _colorsOffBackend;
 
 		internal bool IsPausedPictureAlignedForTests => _shownReferences != null;
+		internal void CancelExactFrameSearchForTests() => _alignCts?.Cancel();
 		internal Task ApplyRotationForTestsAsync(VideoRotation rotation) => ApplyRotationAsync(rotation);
 
 		/// <summary>Seeks, and while paused keeps the wanted time as the clock.</summary>
@@ -104,11 +105,15 @@ namespace MediaPlayer
 			int version = Volatile.Read(ref _pausedSeekVersion);
 			using var cts = CancellationTokenSource.CreateLinkedTokenSource(_formCts.Token);
 			Interlocked.Exchange(ref _alignCts, cts)?.Cancel();
-			bool colorsOff = SwitchColorsOffForCapture(backend);
+			bool colorsOff = false;
 			try
 			{
 				FramePixels? shown = null;
-				await RunWhilePausedAsync(version, async () => shown = await CaptureAfterSeekAsync(backend, cts.Token).ConfigureAwait(true)).ConfigureAwait(true);
+				await RunWhilePausedAsync(version, async () =>
+				{
+					colorsOff = SwitchColorsOffForCapture(backend);
+					shown = await CaptureAfterSeekAsync(backend, cts.Token).ConfigureAwait(true);
+				}).ConfigureAwait(true);
 				if (shown == null) return false;
 
 				var references = await ExactFrameReferences.LoadAsync(
@@ -132,8 +137,16 @@ namespace MediaPlayer
 			}
 			finally
 			{
-				if (colorsOff) SwitchColorsOnAfterCapture();
 				Interlocked.CompareExchange(ref _alignCts, null, cts);
+				if (colorsOff)
+				{
+					// VLC can hang when it gets a setting while another thread stops the media, so this waits for its turn too.
+					await RunPlaybackActionAsync(() =>
+					{
+						SwitchColorsOnAfterCapture();
+						return Task.CompletedTask;
+					}).ConfigureAwait(true);
+				}
 			}
 		}
 
@@ -245,7 +258,15 @@ namespace MediaPlayer
 			await RunPlaybackActionAsync(async () =>
 			{
 				if (_isStoppingMedia || Volatile.Read(ref _pausedSeekVersion) != version || !Volatile.Read(ref _hasPausedFrameStepTarget)) return;
-				await action().ConfigureAwait(true);
+				try
+				{
+					await action().ConfigureAwait(true);
+				}
+				catch (OperationCanceledException)
+				{
+					// Another jump took over, which is no playback error.
+					return;
+				}
 				ran = Volatile.Read(ref _pausedSeekVersion) == version;
 			}).ConfigureAwait(true);
 			return ran;
