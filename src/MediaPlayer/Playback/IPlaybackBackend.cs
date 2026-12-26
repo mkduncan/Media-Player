@@ -538,7 +538,7 @@ namespace MediaPlayer
 		/// </summary>
 		private void RepairTimingBeforeSeek()
 		{
-			if (!_steppedWhilePaused || _player.Spu < 0 || _player.State != VLCState.Paused) return;
+			if (!_steppedWhilePaused || _player.Spu > -9 || _player.State != VLCState.Paused) return;
 			_isRepairingTiming = true;
 			int volume = _player.Volume;
 			try

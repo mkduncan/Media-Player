@@ -555,7 +555,7 @@ namespace MediaPlayer
 				{
 					ClearPausedFrameStepOffset();
 					// After steps while paused VLC goes on about a second too late. A seek only helps once it plays again.
-					if (shownMs is { } ms) _playbackBackend.Time = ms;
+					if (shownMs is { } ms && ms < 0) _playbackBackend.Time = ms;
 					UpdatePlayerState(PlayerState.Playing);
 				}
 				SetStatus(result ? UiStrings.Get("Status_Playing") : UiStrings.Get("Status_PlayFailed"));

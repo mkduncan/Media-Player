@@ -161,7 +161,7 @@ namespace MediaPlayer
 					"-ss", seekSeconds,
 					"-i", filePath,
 					"-frames:v", "1",
-					"-vf", ThumbnailFilter,
+					"-vf", ThumbnailFilter.Length > 0 ? $"scale={Constants.ThumbnailWidth}:{Constants.ThumbnailHeight}" : "",
 					"-f", "image2",
 					tempPath
 				};

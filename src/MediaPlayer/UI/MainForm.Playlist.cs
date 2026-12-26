@@ -982,7 +982,6 @@ namespace MediaPlayer
 				{
 					if (undo != null)
 					{
-						undo.HiddenRows = await _playlistDatabase.GetHiddenRowsAsync(undo.PlaylistSnapshot.Select(f => f.FilePath)).ConfigureAwait(true);
 						// The list can be empty because every file is on a drive that is not there.
 						if (undo.PlaylistSnapshot.Count == 0 && undo.HiddenRows.Count > 0)
 						{
@@ -2176,7 +2175,6 @@ namespace MediaPlayer
 				{
 					if (undo != null && loadedPaths == null)
 					{
-						undo.HiddenRows = await _playlistDatabase.GetHiddenRowsAsync(undo.PlaylistSnapshot.Select(f => f.FilePath)).ConfigureAwait(true);
 					}
 					await _playlistDatabase.ReplaceAllMediaFilesAsync(restoredPlaylist, loadedPaths).ConfigureAwait(true);
 				}

@@ -222,7 +222,7 @@ namespace MediaPlayer
 						await Task.Run(() => StillFrameColors.Apply(tempPath, colors)).ConfigureAwait(true);
 					}
 
-					var turn = backend.PictureTurn;
+					var turn = backend.HasMedia ? RotateFlipType.RotateNoneFlipNone : backend.PictureTurn;
 					if (turn != RotateFlipType.RotateNoneFlipNone) await Task.Run(() => TurnPicture(tempPath, turn)).ConfigureAwait(true);
 
 					savedPath = StillFrameNamer.CommitAtomicallyWithoutOverwrite(tempPath, safeDir, stem);

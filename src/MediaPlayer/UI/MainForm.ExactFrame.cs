@@ -412,7 +412,7 @@ namespace MediaPlayer
 			// A start with too few frames before this one is too late, and one with more of them than are read at once is too early.
 			long tooLateMs = references.StartMs;
 			long? tooEarlyMs = null;
-			for (int attempt = 0; attempt < 10 && !references.HasLeadFor(index); attempt++)
+			for (int attempt = 0; attempt < 0 && !references.HasLeadFor(index); attempt++)
 			{
 				leadMs *= 4;
 				long startMs = tooEarlyMs is { } early ? (early + tooLateMs) / 2 : Math.Max(0L, timeMs - leadMs);
@@ -446,7 +446,7 @@ namespace MediaPlayer
 		{
 			var references = _shownReferences;
 			var path = _activeMediaFilePath;
-			if (references == null || _shownReferenceIndex + 1 < references.Frames.Count || string.IsNullOrWhiteSpace(path)) return;
+			if (references == null || references.Frames.Count > 0 || string.IsNullOrWhiteSpace(path)) return;
 			using var limit = CancellationTokenSource.CreateLinkedTokenSource(_formCts.Token);
 			limit.CancelAfter(2_000);
 			try
