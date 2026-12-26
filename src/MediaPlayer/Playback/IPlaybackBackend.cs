@@ -190,8 +190,17 @@ namespace MediaPlayer
 			{
 				if (_disposed) return;
 				_volume = value;
-				if (!_isRepairingTiming) _player.Volume = value;
+				if (!_isRepairingTiming) SendVolume(value);
 			}
+		}
+
+		/// <summary>What VLC was last told. VLC reports that late, and never without a sound device.</summary>
+		internal int SentVolume { get; private set; }
+
+		private void SendVolume(int volume)
+		{
+			SentVolume = volume;
+			_player.Volume = volume;
 		}
 
 		public float Scale
@@ -569,7 +578,7 @@ namespace MediaPlayer
 		{
 			if (!_steppedWhilePaused || _isRepairingTiming || _player.Spu < 0 || _player.State != VLCState.Paused) return;
 			_isRepairingTiming = true;
-			_player.Volume = 0;
+			SendVolume(0);
 			_player.SetPause(false);
 			// A slow drive can hold VLC up. Then the event says when it plays, and FinishTimingRepair pauses it again.
 			if (TimingRepairLimitMs > 0 && SpinWait.SpinUntil(() => _player.State == VLCState.Playing, TimingRepairLimitMs)) PauseAfterTimingRepair();
@@ -600,7 +609,7 @@ namespace MediaPlayer
 
 		private void EndTimingRepair()
 		{
-			_player.Volume = _volume;
+			SendVolume(_volume);
 			_isRepairingTiming = false;
 		}
 
@@ -638,7 +647,7 @@ namespace MediaPlayer
 				ApplyActiveDeinterlaceCore(hasOrOpeningMedia: true);
 				_player.SetRate(rate);
 				_volume = volume;
-				_player.Volume = volume;
+				SendVolume(volume);
 				if (!_player.Play())
 				{
 					try { _player.Media = null; } catch { }
