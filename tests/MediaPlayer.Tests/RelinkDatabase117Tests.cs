@@ -53,11 +53,12 @@ namespace MediaPlayer.Tests
 		public async Task WhenBothPathsHaveRows_OneOfEachKindIsKept()
 		{
 			using var db = new PlaylistDatabase(_path);
-			// a: the old entry is the first one. b: the new one is. c: the new row is no entry. d: neither is the old one.
+			// a: the old entry is the first one. b: the new one is. c: the new row is no entry. d: the old one is none. e: neither is one, and it must not come back.
 			AddFile("old/a"); AddFile("new/a");
 			AddFile("new/b"); AddFile("old/b");
 			AddFile("new/c", inPlaylist: 0); AddFile("old/c");
 			AddFile("old/d", inPlaylist: 0); AddFile("new/d");
+			AddFile("old/e", inPlaylist: 0); AddFile("new/e", inPlaylist: 0);
 			AddBookmark("old/a", "One", 1); AddBookmark("old/a", "One", 2); AddBookmark("old/a", "Two", 1); AddBookmark("new/a", "One", 1);
 			AddPosition("old/a", 10, "2026-01-02"); AddPosition("new/a", 11, "2026-01-01");
 			AddPosition("old/b", 20, "2026-01-01"); AddPosition("new/b", 21, "2026-01-02");
@@ -67,15 +68,33 @@ namespace MediaPlayer.Tests
 			AddTracks("old/c", "x", "2026-01-01"); AddTracks("new/c", "y", "2026-01-01");
 			AddFace("old/a", 1); AddFace("old/a", 2); AddFace("new/a", 7); AddFace("old/b", 3);
 
-			var result = await db.RelinkPathsAsync(Map("a", "b", "c", "d"));
+			var result = await db.RelinkPathsAsync(Map("a", "b", "c", "d", "e"));
 
-			Assert.Equal(new FolderRelinkResult(4, 2, 1, 1, 1), result);
-			Assert.Equal(new[] { "new/a in new, 1", "new/b in new, 1", "new/c in new, 1", "new/d in new, 1" }, Files());
-			Assert.Equal(new[] { "1", "3", "6", "8" }, Read("SELECT DurationMs FROM MediaFiles ORDER BY rowid;"));
+			Assert.Equal(new FolderRelinkResult(5, 2, 1, 1, 1), result);
+			Assert.Equal(new[] { "new/a in new, 1", "new/b in new, 1", "new/c in new, 1", "new/d in new, 1", "new/e in new, 0" }, Files());
+			Assert.Equal(new[] { "1", "3", "6", "8", "10" }, Read("SELECT DurationMs FROM MediaFiles ORDER BY rowid;"));
 			Assert.Equal(new[] { "new/a One 2", "new/a Two 1", "new/a One 1" }, Read("SELECT FilePath || ' ' || Name || ' ' || PositionMs FROM Bookmarks ORDER BY Id;"));
 			Assert.Equal(new[] { "new/a 10", "new/b 21", "new/c 31" }, Positions());
 			Assert.Equal(new[] { "new/a x", "new/b y", "new/c y" }, Tracks());
 			Assert.Equal(new[] { "new/a 7", "new/b 3" }, Faces());
+		}
+
+		[Fact]
+		public async Task EverySpellingOfAPath_IsFoundAndMoved()
+		{
+			File.WriteAllText(Full("new/a"), "1");
+			using var db = new PlaylistDatabase(_path);
+			AddFile("old/a"); AddBookmark("old/a", "One", 1);
+			// As another program may have written it.
+			AddBookmark("OLD/A", "Two", 2); AddPosition("OLD/A", 10, "2026-01-01");
+
+			var tracked = await db.GetAllTrackedFilePathsAsync();
+			Assert.Equal(new[] { "OLD/A", "old/a" }, tracked.Select(Short).Order(StringComparer.Ordinal));
+			var mappings = FolderRelinkPlanner.BuildRelinkMappings(tracked, Path.Combine(_root, "old"), Path.Combine(_root, "new"));
+			Assert.Equal(new FolderRelinkResult(1, 2, 1, 0, 0), await db.RelinkPathsAsync(mappings));
+
+			Assert.All(await db.GetAllTrackedFilePathsAsync(), path => Assert.StartsWith(Path.Combine(_root, "new"), path, StringComparison.Ordinal));
+			Assert.Equal(new[] { "One", "Two" }, (await db.GetBookmarksAsync(Full("new/a"))).Select(bookmark => bookmark.Name));
 		}
 
 		[Fact]

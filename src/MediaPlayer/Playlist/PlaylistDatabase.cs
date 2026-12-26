@@ -717,16 +717,30 @@ namespace MediaPlayer
 			return keptAfter;
 		}
 
-		/// <summary>Groups the rows that <paramref name="orderedFiles"/> does not have by the file that they follow. Without that file they go first.</summary>
+		/// <summary>
+		/// Groups the rows that <paramref name="orderedFiles"/> does not have by the file that they follow. That is the row
+		/// before them when it is there again, or else the file that was shown before them. Without either they go first.
+		/// </summary>
 		private static Dictionary<string, List<HiddenPlaylistRow>> GroupHiddenRows(
 			IReadOnlyList<VideoFileInfo>? orderedFiles, IReadOnlyList<HiddenPlaylistRow>? hiddenRows)
 		{
 			var ordered = new HashSet<string>(orderedFiles?.Select(f => f.FilePath) ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
 			var groups = new Dictionary<string, List<HiddenPlaylistRow>>(StringComparer.OrdinalIgnoreCase);
+			string shownBefore = string.Empty;
+			string? backAgain = null;
 			foreach (var row in hiddenRows ?? Array.Empty<HiddenPlaylistRow>())
 			{
-				if (ordered.Contains(row.File.FilePath)) continue;
-				var after = ordered.Contains(row.After) ? row.After : string.Empty;
+				if (!string.Equals(row.After, shownBefore, StringComparison.OrdinalIgnoreCase))
+				{
+					shownBefore = row.After;
+					backAgain = null;
+				}
+				if (ordered.Contains(row.File.FilePath))
+				{
+					backAgain = row.File.FilePath;
+					continue;
+				}
+				var after = backAgain ?? (ordered.Contains(row.After) ? row.After : string.Empty);
 				if (!groups.TryGetValue(after, out var rows)) groups[after] = rows = new List<HiddenPlaylistRow>();
 				rows.Add(row);
 			}

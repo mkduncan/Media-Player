@@ -133,6 +133,11 @@ namespace MediaPlayer.Tests
 				Assert.Equal(before.Single(row => row.Contains($"|{name}|")), Rows(path).Single(row => row.Contains($"|{name}|")));
 			}
 
+			// Some of them are there again, so the others follow those.
+			await db.ClearAllMediaFilesAsync();
+			await db.ReplaceAllMediaFilesAsync("x1 a x2 b".Split(' ').Select(Make).ToList(), Array.Empty<string>(), hidden);
+			Assert.Equal("x1 a x2 x3 b x4", string.Join(' ', Rows(path).Select(row => row.Split('|')[1])));
+
 			// Without the file that they followed they go first, and are not lost.
 			await db.ClearAllMediaFilesAsync();
 			await db.ReplaceAllMediaFilesAsync(new[] { Make("n") }, Array.Empty<string>(), hidden);
