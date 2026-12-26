@@ -129,8 +129,8 @@ namespace MediaPlayer.Tests
 		private string MakePhoneVideo(string turn, string pixelShape = "1/1")
 		{
 			var plain = Path.Combine(_dir, "sensor.mp4");
-			// VLC cuts a turned picture when its height is not a multiple of 16.
-			Ffmpeg("-f", "lavfi", "-i", $"color=c=black:s=160x112:r=30000/1001:d={DurationMs / 1000}", "-vf", $"{Picture},setsar={pixelShape}",
+			// VLC cuts a turned picture where the decoder's own picture is higher, which has a multiple of 16 or 32 rows.
+			Ffmpeg("-f", "lavfi", "-i", $"color=c=black:s=160x128:r=30000/1001:d={DurationMs / 1000}", "-vf", $"{Picture},setsar={pixelShape}",
 				"-c:v", "libx264", "-bf", "2", "-g", "120", "-pix_fmt", "yuv420p", plain);
 			var phone = Path.Combine(_dir, "phone.mp4");
 			Ffmpeg(turn.Split(' ').Concat(new[] { "-i", plain, "-c", "copy", phone }).ToArray());
