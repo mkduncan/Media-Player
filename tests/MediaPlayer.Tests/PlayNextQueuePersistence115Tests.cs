@@ -322,10 +322,11 @@ namespace MediaPlayer.Tests
 						Assert.Equal(new[] { files[2].FilePath }, form3.PlayNextQueueSnapshotForTests);
 						Assert.Equal(new[] { "alpha.mp4", "gamma.mp4", "delta.mp4" }, SavedNames());
 
-						// A clearing takes everything away, also when it is redone.
+						// A clearing takes everything away, also when it is redone. Undoing it brings the missing file back too.
 						StaTestHelper.WaitPumping(form3.ClearPlaylistForTestsAsync());
+						Assert.Empty(SavedNames());
 						StaTestHelper.WaitPumping(form3.UndoPlaylistEditForTestsAsync());
-						Assert.Equal(new[] { "alpha.mp4", "delta.mp4" }, SavedNames());
+						Assert.Equal(new[] { "alpha.mp4", "gamma.mp4", "delta.mp4" }, SavedNames());
 						form3.PlaylistViewForTests.SelectedIndices.Clear();
 						form3.PlaylistViewForTests.Items[0].Selected = true;
 						Assert.Equal(1, form3.QueueSelectedToPlayNextForTests());

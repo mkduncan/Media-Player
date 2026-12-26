@@ -218,9 +218,10 @@ namespace MediaPlayer.Tests
 			var clip = MakeNumberedClip("end.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
 			WithPausedVideo(clip, (form, backend) =>
 			{
-				var watch = System.Diagnostics.Stopwatch.StartNew();
+				MainForm.ShownFrameCapturesForTests = 0;
 				Assert.True(StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(15_960, null, form.ActiveMediaGenerationForTests)));
-				Assert.True(watch.ElapsedMilliseconds < 5_000, $"The search took {watch.ElapsedMilliseconds} ms.");
+				// Counted, not timed, because a busy computer takes twice as long. It is 25 here, and more than 60 when the search does not give up.
+				Assert.InRange(MainForm.ShownFrameCapturesForTests, 1, 40);
 				Assert.Equal(15_960, form.ReportedPlaybackTimeMsForTests);
 			});
 		}
