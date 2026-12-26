@@ -84,6 +84,7 @@ namespace MediaPlayer
 					backend.Pause();
 					UpdatePlayerState(PlayerState.Paused);
 				}
+				await ReadFurtherReferencesAsync(backend);
 				if (!afterSeek || !await StepFirstFrameAfterSeekAsync(backend))
 				{
 					backend.NextFrame();

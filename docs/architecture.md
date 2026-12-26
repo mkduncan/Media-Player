@@ -50,6 +50,8 @@ LibVLC 3 stops up to five frames before the time of a seek and, while it stays p
 
 - **The program keeps the clock.** Every seek goes through `SeekToTime` or `SeekToFraction`, which hold the requested time until playback goes on. `GetPlaybackTimeMs` returns that time, so relative seeks, bookmarks, A–B marks and saved positions start from it.
 - **The picture is compared, not trusted.** After an exact jump `SearchExactFrameAsync` reads the frames around the target with FFmpeg, takes a 256-pixel snapshot of what VLC shows, and steps forward until both are the same frame. `next_frame` sometimes passes a frame without showing it; then VLC seeks again a little earlier. Each step takes the playback lock for itself, so any other command goes first and ends the search.
+- **A step while paused spoils VLC's timing.** After `next_frame`, playback goes on about a second too late, and later seeks while paused show no subtitle. So `TogglePlayPauseAsync` seeks to the shown time once more after it has started playback, and the backend lets VLC play for a moment before such a seek when a subtitle track is on (`RepairTimingBeforeSeek`).
+- **Stepping back is a jump.** VLC has no step backwards. `StepFrameBackAsync` looks up the time of the frame before in FFmpeg's list and jumps there.
 - **Snapshots need the colour filter off.** With VLC's `adjust` filter on the graphics card a snapshot is garbled although the screen is right. `SwitchColorsOffForCapture` turns the filter off while a picture is taken.
 - **Rotation is an engine setting.** The video output reads `video-filter` from the player, not from the media, so rotation, like audio normalization, restarts the engine (`RestartEngineKeepingPlaceAsync`).
 

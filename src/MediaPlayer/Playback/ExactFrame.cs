@@ -69,6 +69,15 @@ namespace MediaPlayer
 		public int Height { get; }
 		public IReadOnlyList<ReferenceFrame> Frames { get; }
 
+		/// <summary>Where FFmpeg began to read. At 0 there is no frame before the first one.</summary>
+		public long StartMs { get; init; }
+
+		/// <summary>
+		/// Whether there are enough frames before this one to recognize where VLC lands after a seek to it, which is up to
+		/// five frames too early, and earlier still when the search has to start again.
+		/// </summary>
+		public bool HasLeadFor(int index) => index >= 10 || StartMs == 0;
+
 		/// <summary>The first frame at or after <paramref name="targetMs"/>, which is the one <c>ffmpeg -ss</c> gives, or the last frame.</summary>
 		public int IndexFor(long targetMs)
 		{
@@ -174,17 +183,18 @@ namespace MediaPlayer
 		/// <summary>Returns null when FFmpeg is missing or cannot decode this part of the file.</summary>
 		public static async Task<ExactFrameReferences?> LoadAsync(
 			string filePath, long targetMs, float framesPerSecond, int width, int height,
-			VideoRotation rotation, string? cropRatio, CancellationToken cancellationToken)
+			VideoRotation rotation, string? cropRatio, CancellationToken cancellationToken, long? leadMs = null, long? aheadMs = null)
 		{
 			var ffmpegPath = FfmpegBinaryResolver.GetFfmpegPath();
 			if (string.IsNullOrWhiteSpace(ffmpegPath) || !PathValidator.TryGetLocalFilePath(filePath, out var localPath)) return null;
 
-			long lead = GetLeadMs(framesPerSecond);
+			long lead = leadMs ?? GetLeadMs(framesPerSecond);
+			long ahead = aheadMs ?? GetLeadMs(framesPerSecond) / 2;
 			long startMs = Math.Max(0L, targetMs - lead);
 			int frameBytes = width * height * 3;
 			var result = await FfmpegProcessRunner.RunForBytesAsync(
 				ffmpegPath,
-				BuildArguments(localPath, startMs, targetMs - startMs + lead / 2, width, height, rotation, cropRatio),
+				BuildArguments(localPath, startMs, targetMs - startMs + ahead, width, height, rotation, cropRatio),
 				maxOutputBytes: (long)frameBytes * MaxFrames,
 				TimeSpan.FromSeconds(10),
 				cancellationToken).ConfigureAwait(false);
@@ -202,7 +212,7 @@ namespace MediaPlayer
 			{
 				frames[i] = new ReferenceFrame(startMs + times[i], result.StandardOutput.AsSpan(i * frameBytes, frameBytes).ToArray());
 			}
-			return new ExactFrameReferences(width, height, frames);
+			return new ExactFrameReferences(width, height, frames) { StartMs = startMs };
 		}
 	}
 }

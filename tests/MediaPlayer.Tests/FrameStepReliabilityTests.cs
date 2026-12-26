@@ -282,10 +282,12 @@ namespace MediaPlayer.Tests
 						StaTestHelper.WaitPumping(form.SeekRelativeForTestsAsync(-2));
 						Assert.Equal(8_400, form.ReportedPlaybackTimeMsForTests);
 
-						// Toggle play/pause resume clears stepped target.
+						// Playback goes on from the shown frame, and then VLC's time counts again.
 						StaTestHelper.WaitPumping(form.StepFrameForTestsAsync());
 						Assert.Equal(8_600, form.ReportedPlaybackTimeMsForTests);
 						StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
+						Assert.Equal(8_600, backend.RawTime);
+						backend.RawTime = 8_400;
 						Assert.Equal(8_400, form.ReportedPlaybackTimeMsForTests);
 
 						// The next chapter after the shown frame starts at 12,000 ms.

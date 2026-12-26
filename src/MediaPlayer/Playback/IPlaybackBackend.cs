@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Threading;
 using LibVLCSharp.Shared;
 using VlcMediaPlayer = LibVLCSharp.Shared.MediaPlayer;
 
@@ -106,6 +107,8 @@ namespace MediaPlayer
 		private bool _lastEqualizerApplySucceeded;
 		private IReadOnlyList<EqualizerPresetInfo>? _cachedEqualizerPresets;
 		private bool _disposed;
+		private bool _steppedWhilePaused;
+		private volatile bool _isRepairingTiming;
 
 		internal bool IsPictureAdjustEnabledForTests => !_activePicture.IsDefault;
 		internal Equalizer? ActiveEqualizerForTests => _activeEqualizer;
@@ -120,11 +123,15 @@ namespace MediaPlayer
 			_player.EndReached += (_, _) => EndReached?.Invoke(this, EventArgs.Empty);
 			_player.Playing += (_, _) =>
 			{
+				if (_isRepairingTiming) return;
 				ApplyActivePictureCore();
 				ApplyActiveEqualizerCore();
 				Playing?.Invoke(this, EventArgs.Empty);
 			};
-			_player.Paused += (_, _) => Paused?.Invoke(this, EventArgs.Empty);
+			_player.Paused += (_, _) =>
+			{
+				if (!_isRepairingTiming) Paused?.Invoke(this, EventArgs.Empty);
+			};
 			_player.Stopped += (_, _) => Stopped?.Invoke(this, EventArgs.Empty);
 			_player.EncounteredError += (_, _) => EncounteredError?.Invoke(this, EventArgs.Empty);
 			_player.Buffering += (_, _) => Buffering?.Invoke(this, EventArgs.Empty);
@@ -134,7 +141,7 @@ namespace MediaPlayer
 		}
 
 		public VlcMediaPlayer? NativePlayer => _player;
-		public bool IsPlaying => !_disposed && _player.IsPlaying;
+		public bool IsPlaying => !_disposed && !_isRepairingTiming && _player.IsPlaying;
 		public bool IsActive => !_disposed && _player.State is VLCState.Playing or VLCState.Paused or VLCState.Opening or VLCState.Buffering;
 		public bool IsSeekable => !_disposed && _player.IsSeekable;
 		public bool HasMedia { get { lock (_mediaLock) { return _currentMedia != null; } } }
@@ -144,13 +151,23 @@ namespace MediaPlayer
 		public long Time
 		{
 			get => _disposed ? 0 : _player.Time;
-			set { if (!_disposed) _player.Time = value; }
+			set
+			{
+				if (_disposed) return;
+				RepairTimingBeforeSeek();
+				_player.Time = value;
+			}
 		}
 
 		public float Position
 		{
 			get => _disposed ? 0f : _player.Position;
-			set { if (!_disposed) _player.Position = value; }
+			set
+			{
+				if (_disposed) return;
+				RepairTimingBeforeSeek();
+				_player.Position = value;
+			}
 		}
 
 		public int Volume
@@ -499,10 +516,47 @@ namespace MediaPlayer
 			return list;
 		}
 
-		public bool Play() => !_disposed && _player.Play();
+		public bool Play()
+		{
+			_steppedWhilePaused = false;
+			return !_disposed && _player.Play();
+		}
+
 		public void Pause() { if (!_disposed) _player.SetPause(true); }
 		public void Stop() { if (!_disposed) _player.Stop(); }
-		public void NextFrame() { if (!_disposed) _player.NextFrame(); }
+
+		public void NextFrame()
+		{
+			if (_disposed) return;
+			_player.NextFrame();
+			_steppedWhilePaused = true;
+		}
+
+		/// <summary>
+		/// A step while paused spoils the times that LibVLC 3 gives to subtitles after the next seeks, so that it shows none
+		/// until playback goes on. Playing for a moment repairs that. Nobody else gets to see that moment.
+		/// </summary>
+		private void RepairTimingBeforeSeek()
+		{
+			if (!_steppedWhilePaused || _player.Spu < 0 || _player.State != VLCState.Paused) return;
+			_isRepairingTiming = true;
+			int volume = _player.Volume;
+			try
+			{
+				if (volume > 0) _player.Volume = 0;
+				_player.SetPause(false);
+				if (!SpinWait.SpinUntil(() => _player.State == VLCState.Playing, 500)) return;
+				// VLC's decoders have to notice it as well. Ten milliseconds were enough in every try, none were not.
+				Thread.Sleep(40);
+				_player.SetPause(true);
+				_steppedWhilePaused = !SpinWait.SpinUntil(() => _player.State == VLCState.Paused, 500);
+			}
+			finally
+			{
+				if (volume > 0) _player.Volume = volume;
+				_isRepairingTiming = false;
+			}
+		}
 
 		public bool AddSubtitleFile(string filePath, bool select = true)
 		{

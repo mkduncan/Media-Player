@@ -42,7 +42,7 @@ A keyboard-friendly Windows (x64) desktop video player and media library browser
 - **Bookmarks** (**Playback > Bookmarks**): add named per-file bookmarks at the current playback time (`Ctrl+D`), see bookmark tick markers along the seek bar without hovering with name-and-time hover tooltips (contrast-checked at `>= 3:1` across every theme and high contrast; toggle via **Playback > Bookmarks > Show Seek Bar Bookmark Ticks**), read the nearest bookmark from the `Seek` slider's accessible description / UIA `HelpText`, step between them with **Next Bookmark** (`F2`) and **Previous Bookmark** (`Shift+F2`) with UIA navigation announcements, list and jump to them from **Playback > Bookmarks**, jump/rename/delete them in the accessible **Manage Bookmarks...** dialog (`Ctrl+Shift+B`), fill them from the file's own chapters (**Import Chapters as Bookmarks**), or export them as embedded chapters via **Export Chapters...** (FFmpeg `-c copy` to a new file copy, leaving the original untouched; the progress is shown, and **Cancel Export** stops it without leaving a partial file). Bookmarks, resume positions, and remembered track preferences are stored in `playlist.db` (`user_version = 9`) keyed by both file path and a lightweight version 2 content fingerprint (file size plus SHA-256 of 64 KiB samples at the start, 25%, 50%, 75%, and end; legacy `v1:` rows re-key on next open without loss) so they automatically reattach when a video is moved or renamed (and copy independently when a duplicate file exists alongside the original, so neither file takes the other's bookmarks), are recovered when a damaged `playlist.db` is rebuilt, and are cleared via **Tools > Clean Cache...** (with a checkbox to keep remembered track preferences).
 - **Phone videos the right way up:** the rotation that a phone writes into a video is used on the screen, in still pictures and in thumbnails.
 - **Exact jumps:** while paused, **Go to Time** (`Ctrl+G`, to the millisecond), a bookmark and a chapter show the first frame at or after that time, checked against FFmpeg. Without FFmpeg, or in the last few frames of a file, VLC may stop a few frames beside it.
-- **Playback tools:** single-frame stepping while paused (**Playback > Frame Step**, `E`), atomic non-overwriting PNG still-frame capture into a configurable folder (**Playback > Save Still Frame**, `Shift+S`, **Set Still Frame Folder...**), **A–B repeat** (**Playback > A-B Repeat**, `Shift+A` / `Shift+B` / `Shift+C`, survives seeks inside the loop and clears on file change), and subtitle/audio delay in 50 ms steps (**Playback > Timing & Delay**, `G`/`H`, `J`/`K`, `Shift+D`, shown in the status bar, remembered per file in `playlist.db` across file changes and restarts, and reset to 0 ms with `Shift+D`).
+- **Playback tools:** single-frame stepping while paused, forward (**Playback > Frame Step**, `E`) and, with FFmpeg on `PATH`, back (**Playback > Frame Step Back**, `Shift+E`), atomic non-overwriting PNG still-frame capture into a configurable folder (**Playback > Save Still Frame**, `Shift+S`, **Set Still Frame Folder...**), **A–B repeat** (**Playback > A-B Repeat**, `Shift+A` / `Shift+B` / `Shift+C`, survives seeks inside the loop and clears on file change), and subtitle/audio delay in 50 ms steps (**Playback > Timing & Delay**, `G`/`H`, `J`/`K`, `Shift+D`, shown in the status bar, remembered per file in `playlist.db` across file changes and restarts, and reset to 0 ms with `Shift+D`).
 - **Larger text** (**View > Text Size**): the playlist and every dialog at up to 150%; the choice is saved.
 - Fit-to-window, stretch-to-fill, original-size, and borderless full-screen display modes.
 - Shuffle all, random, repeat one, and repeat all modes with right-click and keyboard (`Shift+F10` / `Apps`) mode pickers, plus a FIFO **Play Next Queue** (`Q`, playlist context menu, and **Playback > Play Next Queue**) that plays queued entries next without changing the visible playlist order or filter.
@@ -112,7 +112,7 @@ Press `Ctrl+F` to focus the filter input and choose a target column (or **All fi
 ![Media Player in Light theme showing themed title bar, crisp input borders, metadata columns, and live playback](docs/images/light-theme.png)
 
 ### Keyboard Shortcuts Reference (`F1`)
-![Keyboard Shortcuts dialog captured when 19 grouped keyboard bindings existed; the app dialog and table below list all 48](docs/images/keyboard-shortcuts.png)
+![Keyboard Shortcuts dialog captured when 19 grouped keyboard bindings existed; the app dialog and table below list all 49](docs/images/keyboard-shortcuts.png)
 
 ## Keyboard Shortcuts
 
@@ -136,6 +136,7 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playback | `Z` | Toggle zoom to fill |
 | Playback | `D` | Cycle deinterlace mode |
 | Playback | `E` | Step forward one frame (while paused) |
+| Playback | `Shift+E` | Step back one frame (while paused, needs FFmpeg) |
 | Playback | `Shift+S` | Save still frame (PNG) |
 | Playback | `Shift+A` | Mark A-B repeat start (A) |
 | Playback | `Shift+B` | Mark A-B repeat end (B) |

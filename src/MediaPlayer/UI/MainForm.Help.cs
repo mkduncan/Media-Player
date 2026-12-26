@@ -43,6 +43,7 @@ namespace MediaPlayer
 				new(grpPlayback, "Z", UiStrings.Get("Shortcut_ZoomToFill")),
 				new(grpPlayback, "D", UiStrings.Get("Shortcut_CycleDeinterlace")),
 				new(grpPlayback, "E", UiStrings.Get("Shortcut_FrameStep")),
+				new(grpPlayback, "Shift+E", UiStrings.Get("Shortcut_FrameStepBack")),
 				new(grpPlayback, "Shift+S", UiStrings.Get("Shortcut_SaveStillFrame")),
 				new(grpPlayback, "Shift+A", UiStrings.Get("Shortcut_MarkAbA")),
 				new(grpPlayback, "Shift+B", UiStrings.Get("Shortcut_MarkAbB")),
