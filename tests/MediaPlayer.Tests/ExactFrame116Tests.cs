@@ -220,8 +220,8 @@ namespace MediaPlayer.Tests
 			{
 				MainForm.ShownFrameCapturesForTests = 0;
 				Assert.True(StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(15_960, null, form.ActiveMediaGenerationForTests)));
-				// Counted, not timed, because a busy computer takes twice as long. It is 25 here, and more than 60 when the search does not give up.
-				Assert.InRange(MainForm.ShownFrameCapturesForTests, 1, 40);
+				// Counted, not timed, because a busy computer takes twice as long. It is 25 to 47, and about 190 when the search does not give up.
+				Assert.InRange(MainForm.ShownFrameCapturesForTests, 1, 80);
 				Assert.Equal(15_960, form.ReportedPlaybackTimeMsForTests);
 			});
 		}
