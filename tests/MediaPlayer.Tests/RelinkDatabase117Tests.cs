@@ -93,8 +93,10 @@ namespace MediaPlayer.Tests
 			var mappings = FolderRelinkPlanner.BuildRelinkMappings(tracked, Path.Combine(_root, "old"), Path.Combine(_root, "new"));
 			Assert.Equal(new FolderRelinkResult(1, 2, 1, 0, 0), await db.RelinkPathsAsync(mappings));
 
-			Assert.All(await db.GetAllTrackedFilePathsAsync(), path => Assert.StartsWith(Path.Combine(_root, "new"), path, StringComparison.Ordinal));
-			Assert.Equal(new[] { "One", "Two" }, (await db.GetBookmarksAsync(Full("new/a"))).Select(bookmark => bookmark.Name));
+			// One spelling is left, so that both bookmarks belong to the file.
+			var moved = Assert.Single(await db.GetAllTrackedFilePathsAsync());
+			Assert.Equal(Full("new/a"), moved, ignoreCase: true);
+			Assert.Equal(new[] { "One", "Two" }, (await db.GetBookmarksAsync(moved)).Select(bookmark => bookmark.Name));
 		}
 
 		[Fact]
