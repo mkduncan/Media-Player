@@ -136,7 +136,7 @@ namespace MediaPlayer
 				{
 					(references, wanted) = await LoadWithLeadAsync(backend, path, references, wanted, cts.Token).ConfigureAwait(true);
 				}
-				bool reached = await StepToReferenceAsync(backend, shown, references, wanted, version, cts.Token).ConfigureAwait(true);
+				bool reached = await StepToReferenceAsync(backend, shown, targetMs, references, wanted, version, cts.Token).ConfigureAwait(true);
 				if (!reached) Logger.Log(Logger.Level.Info, $"The exact frame at {targetMs} ms was not reached.");
 				return reached;
 			}
@@ -170,7 +170,7 @@ namespace MediaPlayer
 		/// little earlier.
 		/// </summary>
 		private async Task<bool> StepToReferenceAsync(
-			IPlaybackBackend backend, FramePixels? shown, ExactFrameReferences references, int wanted, int version, CancellationToken cancellationToken)
+			IPlaybackBackend backend, FramePixels? shown, long seekMs, ExactFrameReferences references, int wanted, int version, CancellationToken cancellationToken)
 		{
 			bool reached = false;
 			for (int attempt = 0; attempt < MaxAlignAttempts && !reached; attempt++)
@@ -188,6 +188,13 @@ namespace MediaPlayer
 				{
 					int index = references.FindShown(shown, wanted);
 					reached = index == wanted;
+					// Now and then VLC shows the right picture and leaves its clock at the key frame. The subtitle is
+					// missing then, and another seek brings it.
+					if (reached && attempt == 0 && backend.SubtitleTrackId >= 0 && backend.Time < seekMs - 100)
+					{
+						reached = false;
+						break;
+					}
 					if (reached || index < 0 || index > wanted) break;
 					// VLC cannot step into the last frames of a file: it shows them only when it plays to the end.
 					if (unchanged > wanted - index + 2) return false;

@@ -54,7 +54,8 @@ namespace MediaPlayer.Tests
 			WithPausedVideo(MakeClip("-i", sup, "-c:s", "copy"), (form, backend) =>
 			{
 				Assert.True(backend.SubtitleTrackId >= 0);
-				foreach (long target in new long[] { 4_500, 2_500, 5_500, 6_150 })
+				// Some versions of FFmpeg begin such a file with 21 ms of sound, so these times give the same frame with and without them.
+				foreach (long target in new long[] { 4_500, 2_500, 5_500, 6_160 })
 				{
 					StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(target, null, form.ActiveMediaGenerationForTests));
 					Assert.True(form.IsPausedPictureAlignedForTests);
@@ -118,6 +119,48 @@ namespace MediaPlayer.Tests
 					Assert.True(form.IsPausedPictureAlignedForTests);
 					Assert.Equal(FrameAt(target), Frame(backend));
 					Assert.All(Colours().Zip(playback), pair => Assert.InRange(pair.First, pair.Second - 6, pair.Second + 6));
+				}
+			});
+		}
+
+		[Fact]
+		public void Jump_WhenVlcTakesLongToPlayForTheRepair_StaysPausedWithTheSound()
+		{
+			var srt = Path.Combine(_dir, "texts.srt");
+			File.WriteAllText(srt, "1\n00:00:00,100 --> 00:00:09,900\nWWWW\n\n");
+			WithPausedVideo(MakeClip("-i", srt, "-c:s", "srt"), (form, backend) =>
+			{
+				backend.Volume = 30;
+				var playing = new List<string>();
+				backend.Playing += (_, _) => playing.Add("Playing");
+				LibVlcPlaybackBackend.TimingRepairLimitMs = 0;
+				try
+				{
+					foreach (long target in new long[] { 4_500, 2_500, 6_300, 5_500 })
+					{
+						backend.NextFrame();
+						Pump(100);
+						backend.Time = target;
+						Assert.False(backend.IsPlaying);
+						// Until the event has paused it again.
+						Assert.True(WaitUntil(() => backend.Volume == 30, 3_000), $"{target} ms: the volume is {backend.Volume}");
+						long after = backend.Time;
+						Pump(700);
+						Assert.False(backend.IsPlaying);
+						Assert.InRange(backend.Time, after - 1, after + 1);
+					}
+					Assert.Empty(playing);
+
+					// Playing comes first, also while the repair still waits.
+					backend.NextFrame();
+					Pump(100);
+					backend.Time = 3_000;
+					StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
+					Assert.True(WaitUntil(() => backend.IsPlaying && backend.Time > 3_500 && backend.Volume == 30, 5_000), $"{backend.IsPlaying} {backend.Time} {backend.Volume}");
+				}
+				finally
+				{
+					LibVlcPlaybackBackend.TimingRepairLimitMs = 500;
 				}
 			});
 		}

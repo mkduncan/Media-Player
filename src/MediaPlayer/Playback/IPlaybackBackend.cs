@@ -108,7 +108,14 @@ namespace MediaPlayer
 		private IReadOnlyList<EqualizerPresetInfo>? _cachedEqualizerPresets;
 		private bool _disposed;
 		private bool _steppedWhilePaused;
-		private volatile bool _isRepairingTiming;
+		private const int RepairNone = 0;
+		private const int RepairStarting = 1;
+		private const int RepairLate = 2;
+		private const int RepairPausing = 3;
+		private int _timingRepair;
+		private int _volumeBeforeRepair;
+		internal static int TimingRepairLimitMs { get; set; } = 500;
+		private bool IsRepairingTiming => Volatile.Read(ref _timingRepair) != RepairNone;
 
 		internal bool IsPictureAdjustEnabledForTests => !_activePicture.IsDefault;
 		internal Equalizer? ActiveEqualizerForTests => _activeEqualizer;
@@ -123,14 +130,19 @@ namespace MediaPlayer
 			_player.EndReached += (_, _) => EndReached?.Invoke(this, EventArgs.Empty);
 			_player.Playing += (_, _) =>
 			{
-				if (_isRepairingTiming) return;
+				if (IsRepairingTiming)
+				{
+					// VLC must not be called from its own event.
+					ThreadPool.QueueUserWorkItem(_ => PauseAfterTimingRepair(RepairLate));
+					return;
+				}
 				ApplyActivePictureCore();
 				ApplyActiveEqualizerCore();
 				Playing?.Invoke(this, EventArgs.Empty);
 			};
 			_player.Paused += (_, _) =>
 			{
-				if (!_isRepairingTiming) Paused?.Invoke(this, EventArgs.Empty);
+				if (!IsRepairingTiming) Paused?.Invoke(this, EventArgs.Empty);
 			};
 			_player.Stopped += (_, _) => Stopped?.Invoke(this, EventArgs.Empty);
 			_player.EncounteredError += (_, _) => EncounteredError?.Invoke(this, EventArgs.Empty);
@@ -141,7 +153,7 @@ namespace MediaPlayer
 		}
 
 		public VlcMediaPlayer? NativePlayer => _player;
-		public bool IsPlaying => !_disposed && !_isRepairingTiming && _player.IsPlaying;
+		public bool IsPlaying => !_disposed && !IsRepairingTiming && _player.IsPlaying;
 		public bool IsActive => !_disposed && _player.State is VLCState.Playing or VLCState.Paused or VLCState.Opening or VLCState.Buffering;
 		public bool IsSeekable => !_disposed && _player.IsSeekable;
 		public bool HasMedia { get { lock (_mediaLock) { return _currentMedia != null; } } }
@@ -518,12 +530,19 @@ namespace MediaPlayer
 
 		public bool Play()
 		{
-			_steppedWhilePaused = false;
-			return !_disposed && _player.Play();
+			if (_disposed) return false;
+			GiveUpTimingRepair();
+			return _player.Play();
 		}
 
 		public void Pause() { if (!_disposed) _player.SetPause(true); }
-		public void Stop() { if (!_disposed) _player.Stop(); }
+
+		public void Stop()
+		{
+			if (_disposed) return;
+			GiveUpTimingRepair();
+			_player.Stop();
+		}
 
 		public void NextFrame()
 		{
@@ -534,28 +553,49 @@ namespace MediaPlayer
 
 		/// <summary>
 		/// A step while paused spoils the times that LibVLC 3 gives to subtitles after the next seeks, so that it shows none
-		/// until playback goes on. Playing for a moment repairs that. Nobody else gets to see that moment.
+		/// until playback goes on. Playing for a moment, without sound, repairs that. Nobody else gets to see that moment.
 		/// </summary>
 		private void RepairTimingBeforeSeek()
 		{
 			if (!_steppedWhilePaused || _player.Spu < 0 || _player.State != VLCState.Paused) return;
-			_isRepairingTiming = true;
-			int volume = _player.Volume;
-			try
+			if (Interlocked.CompareExchange(ref _timingRepair, RepairStarting, RepairNone) != RepairNone) return;
+			_volumeBeforeRepair = _player.Volume;
+			if (_volumeBeforeRepair > 0) _player.Volume = 0;
+			_player.SetPause(false);
+			if (SpinWait.SpinUntil(() => _player.State == VLCState.Playing, TimingRepairLimitMs))
 			{
-				if (volume > 0) _player.Volume = 0;
-				_player.SetPause(false);
-				if (!SpinWait.SpinUntil(() => _player.State == VLCState.Playing, 500)) return;
 				// VLC's decoders have to notice it as well. Ten milliseconds were enough in every try, none were not.
 				Thread.Sleep(40);
-				_player.SetPause(true);
-				_steppedWhilePaused = !SpinWait.SpinUntil(() => _player.State == VLCState.Paused, 500);
+				PauseAfterTimingRepair(RepairStarting);
+				return;
 			}
-			finally
+			// A slow drive can hold VLC up. Then the event says when it plays, and it is paused again there.
+			Volatile.Write(ref _timingRepair, RepairLate);
+			if (_player.State == VLCState.Playing) PauseAfterTimingRepair(RepairLate);
+		}
+
+		private void PauseAfterTimingRepair(int from)
+		{
+			if (Interlocked.CompareExchange(ref _timingRepair, RepairPausing, from) != from) return;
+			_player.SetPause(true);
+			SpinWait.SpinUntil(() => _player.State == VLCState.Paused, 500);
+			if (_volumeBeforeRepair > 0) _player.Volume = _volumeBeforeRepair;
+			_steppedWhilePaused = false;
+			Volatile.Write(ref _timingRepair, RepairNone);
+		}
+
+		/// <summary>Playing, stopping and closing come first: a repair that still waits for VLC is given up.</summary>
+		private void GiveUpTimingRepair()
+		{
+			if (Interlocked.CompareExchange(ref _timingRepair, RepairNone, RepairLate) == RepairLate)
 			{
-				if (volume > 0) _player.Volume = volume;
-				_isRepairingTiming = false;
+				if (_volumeBeforeRepair > 0) _player.Volume = _volumeBeforeRepair;
 			}
+			else
+			{
+				SpinWait.SpinUntil(() => Volatile.Read(ref _timingRepair) == RepairNone, 1_000);
+			}
+			_steppedWhilePaused = false;
 		}
 
 		public bool AddSubtitleFile(string filePath, bool select = true)
@@ -571,6 +611,7 @@ namespace MediaPlayer
 		public bool OpenAndPlay(string filePath, IEnumerable<string> mediaOptions, float rate, int volume)
 		{
 			if (_disposed) return false;
+			GiveUpTimingRepair();
 			Media media = PathValidator.TryCreateFileUri(filePath, out var uri) && uri != null
 				? new Media(_libVlc, uri)
 				: new Media(_libVlc, filePath, FromType.FromPath);
@@ -725,6 +766,7 @@ namespace MediaPlayer
 		public void Dispose()
 		{
 			if (_disposed) return;
+			GiveUpTimingRepair();
 			_disposed = true;
 			DetachAndDisposeMedia();
 			try { _activeEqualizer?.Dispose(); } catch { }
