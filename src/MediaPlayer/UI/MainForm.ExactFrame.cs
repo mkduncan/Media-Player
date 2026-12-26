@@ -27,6 +27,7 @@ namespace MediaPlayer
 		private IPlaybackBackend? _colorsOffBackend;
 
 		internal bool IsPausedPictureAlignedForTests => _shownReferences != null;
+		internal static int ShownFrameCapturesForTests { get; set; }
 		internal void CancelExactFrameSearchForTests() => _alignCts?.Cancel();
 		internal Task ApplyRotationForTestsAsync(VideoRotation rotation) => ApplyRotationAsync(rotation);
 
@@ -342,6 +343,7 @@ namespace MediaPlayer
 		/// <summary>A small copy of the picture that VLC shows now. It passes through a temporary file, which is deleted at once.</summary>
 		private static async Task<FramePixels?> CaptureShownFrameAsync(IPlaybackBackend backend, CancellationToken cancellationToken)
 		{
+			ShownFrameCapturesForTests++;
 			var path = Path.Combine(Path.GetTempPath(), $"mediaplayer_frame_{Guid.NewGuid():N}.png");
 			try
 			{

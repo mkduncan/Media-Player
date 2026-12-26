@@ -17,19 +17,8 @@ namespace MediaPlayer.Tests
 	/// so a picture tells which frame it is.
 	/// </summary>
 	[Collection("DiskDatabase")]
-	public sealed class ExactFrame116Tests : IDisposable
+	public sealed class ExactFrame116Tests : PausedVideoTests
 	{
-		private const string Bars = "geq=lum='if(gt(mod(floor(N/pow(2,floor(X/16))),2),0),235,16)':cb=128:cr=128";
-		private const int DurationMs = 16_000;
-
-		private readonly string _dir = Path.Combine(Path.GetTempPath(), $"mp_exact_{Guid.NewGuid():N}");
-
-		public ExactFrame116Tests() => Directory.CreateDirectory(Path.Combine(_dir, "data"));
-
-		public void Dispose()
-		{
-			try { Directory.Delete(_dir, true); } catch (IOException) { }
-		}
 
 		private static readonly long[] Targets = { 12_345, 1_000, 14_017, 3_333, 9_999, 40, 7_500, 6_789, 14_300, 11_111 };
 
@@ -43,11 +32,11 @@ namespace MediaPlayer.Tests
 
 		[Fact]
 		public void PausedJump_VariableFrameRate_ShowsTheFrameThatFfmpegGives() =>
-			CheckTenJumps("vfr.mp4", "-vf", Bars + ",select='if(lt(mod(t,4),2),1,not(mod(n,5)))'", "-fps_mode", "vfr", "-c:v", "libx264", "-bf", "2", "-g", "90");
+			CheckTenJumps("vfr.mp4", "-vf", NumberBars + ",select='if(lt(mod(t,4),2),1,not(mod(n,5)))'", "-fps_mode", "vfr", "-c:v", "libx264", "-bf", "2", "-g", "90");
 
 		private void CheckTenJumps(string name, params string[] encoder)
 		{
-			var clip = MakeClip(name, encoder);
+			var clip = MakeNumberedClip(name, encoder);
 			var expected = Targets.Select(t => FfmpegFrame(clip, t)).ToArray();
 			var afterwards = Targets.Select((_, i) => FfmpegFrame(clip, FrameTimeMs(clip, expected[i]) + 1)).ToArray();
 			WithPausedVideo(clip, (form, backend) =>
@@ -75,7 +64,7 @@ namespace MediaPlayer.Tests
 		[Fact]
 		public void PausedJump_CroppedRotatedAndRecoloured_ShowsTheFrameThatFfmpegGives()
 		{
-			var clip = MakeClip("looks.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
+			var clip = MakeNumberedClip("looks.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
 			int expected = FfmpegFrame(clip, 7_345);
 			int other = FfmpegFrame(clip, 3_210);
 			WithPausedVideo(clip, (form, backend) =>
@@ -109,7 +98,7 @@ namespace MediaPlayer.Tests
 		[Fact]
 		public void PausedJump_WhileAnotherSearchRunsWithColours_ShowsTheFrameThatFfmpegGives()
 		{
-			var clip = MakeClip("overlap.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
+			var clip = MakeNumberedClip("overlap.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
 			int expected = FfmpegFrame(clip, 7_345);
 			WithPausedVideo(clip, (form, backend) =>
 			{
@@ -130,7 +119,7 @@ namespace MediaPlayer.Tests
 		[Fact]
 		public void EndedSearch_SwitchesTheColoursOnOnlyWhenNothingElseUsesThePlayer()
 		{
-			var clip = MakeClip("turns.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
+			var clip = MakeNumberedClip("turns.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
 			WithPausedVideo(clip, (form, backend) =>
 			{
 				var vlc = Assert.IsType<LibVlcPlaybackBackend>(backend);
@@ -156,7 +145,7 @@ namespace MediaPlayer.Tests
 		[Fact]
 		public void StillDuringASlowSearch_ShowsTheFrameOfTheJump()
 		{
-			var clip = MakeClip("slow.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
+			var clip = MakeNumberedClip("slow.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
 			WithPausedVideo(clip, (form, backend) =>
 			{
 				var vlc = Assert.IsType<LibVlcPlaybackBackend>(backend);
@@ -211,7 +200,7 @@ namespace MediaPlayer.Tests
 		[Fact]
 		public void PausedJump_PhoneVideoWithRotationInItsMetadata_ShowsTheFrameThatFfmpegGives()
 		{
-			var clip = MakeClip("landscape.mp4", "-c:v", "libx264", "-bf", "2", "-g", "120");
+			var clip = MakeNumberedClip("landscape.mp4", "-c:v", "libx264", "-bf", "2", "-g", "120");
 			var phone = Path.Combine(_dir, "phone.mp4");
 			Ffmpeg("-display_rotation", "90", "-i", clip, "-c", "copy", phone);
 			int expected = FfmpegFrame(clip, 5_210);
@@ -226,12 +215,13 @@ namespace MediaPlayer.Tests
 		[Fact]
 		public void PausedJump_IntoTheLastFrames_EndsSoonAndKeepsTheClock()
 		{
-			var clip = MakeClip("end.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
+			var clip = MakeNumberedClip("end.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
 			WithPausedVideo(clip, (form, backend) =>
 			{
-				var watch = System.Diagnostics.Stopwatch.StartNew();
+				MainForm.ShownFrameCapturesForTests = 0;
 				Assert.True(StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(15_960, null, form.ActiveMediaGenerationForTests)));
-				Assert.True(watch.ElapsedMilliseconds < 5_000, $"The search took {watch.ElapsedMilliseconds} ms.");
+				// Counted, not timed, because a busy computer takes twice as long. It is 25 here, and more than 60 when the search does not give up.
+				Assert.InRange(MainForm.ShownFrameCapturesForTests, 1, 40);
 				Assert.Equal(15_960, form.ReportedPlaybackTimeMsForTests);
 			});
 		}
@@ -240,7 +230,7 @@ namespace MediaPlayer.Tests
 		[Fact]
 		public void PausedJump_ToAFrameThatThePlayerNeverShows_EndsAfterAFewSteps()
 		{
-			var clip = MakeClip("skipped.mp4", "-vf", "geq=lum='if(eq(N,372),235,if(mod(N,2),60,40))':cb=128:cr=128", "-c:v", "libx264");
+			var clip = MakeNumberedClip("skipped.mp4", "-vf", "geq=lum='if(eq(N,372),235,if(mod(N,2),60,40))':cb=128:cr=128", "-c:v", "libx264");
 			using var scope = AppPaths.OverrideDataDirectoryForTests(Path.Combine(_dir, "data"));
 			StaTestHelper.Run(() =>
 			{
@@ -281,7 +271,7 @@ namespace MediaPlayer.Tests
 		[Fact]
 		public void PausedJump_ThatShowsTheDecodersGreyFirst_JumpsAgainAndFindsTheFrame()
 		{
-			var clip = MakeClip("grey.mp4", "-c:v", "libx264", "-bf", "0", "-g", "250");
+			var clip = MakeNumberedClip("grey.mp4", "-c:v", "libx264", "-bf", "0", "-g", "250");
 			var png = Path.Combine(_dir, "wanted.png");
 			Ffmpeg("-ss", "12.345", "-i", clip, "-frames:v", "1", "-vf", "scale=256:192", png);
 			using var scope = AppPaths.OverrideDataDirectoryForTests(Path.Combine(_dir, "data"));
@@ -363,7 +353,7 @@ namespace MediaPlayer.Tests
 		[Fact]
 		public void PausedSeeks_KeepTheClockWhereTheyWent()
 		{
-			var clip = MakeClip("clock.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
+			var clip = MakeNumberedClip("clock.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
 			WithPausedVideo(clip, (form, backend) =>
 			{
 				StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(12_000, null, form.ActiveMediaGenerationForTests));
@@ -384,7 +374,7 @@ namespace MediaPlayer.Tests
 		[Fact]
 		public void PausedChapterJumps_KeepTheClockAndShowTheFirstFrameOfTheChapter()
 		{
-			var clip = MakeClip("plain.mkv", "-c:v", "libx264", "-bf", "3", "-g", "120");
+			var clip = MakeNumberedClip("plain.mkv", "-c:v", "libx264", "-bf", "3", "-g", "120");
 			var metadata = Path.Combine(_dir, "chapters.txt");
 			File.WriteAllText(metadata, ";FFMETADATA1\n" + string.Concat(new[] { (0, 4_000), (4_000, 9_500), (9_500, 16_000) }
 				.Select(c => $"[CHAPTER]\nTIMEBASE=1/1000\nSTART={c.Item1}\nEND={c.Item2}\ntitle=From {c.Item1}\n")));
@@ -414,7 +404,7 @@ namespace MediaPlayer.Tests
 		[Fact]
 		public void PlayingDuringTheSearch_EndsIt()
 		{
-			var clip = MakeClip("busy.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
+			var clip = MakeNumberedClip("busy.mp4", "-c:v", "libx264", "-bf", "3", "-g", "120");
 			WithPausedVideo(clip, (form, backend) =>
 			{
 				var jump = form.GoToTimeMsForTestsAsync(6_345, null, form.ActiveMediaGenerationForTests);
@@ -477,52 +467,12 @@ namespace MediaPlayer.Tests
 			}
 		}
 
-		private enum Side { Top, Left, Right }
-
 		private static void CheckJump(MainForm form, IPlaybackBackend backend, long target, int expected, string what, Side side = Side.Top)
 		{
 			Assert.True(StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(target, null, form.ActiveMediaGenerationForTests)));
 			using var picture = Snapshot(backend);
 			int shown = ReadBars(picture, side);
 			Assert.True(shown == expected, $"{what}: frame {shown} instead of {expected}");
-		}
-
-		private void WithPausedVideo(string clip, Action<MainForm, IPlaybackBackend> check)
-		{
-			using var scope = AppPaths.OverrideDataDirectoryForTests(Path.Combine(_dir, "data"));
-			StaTestHelper.Run(() =>
-			{
-				using var form = new MainForm();
-				form.Show();
-				try
-				{
-					Assert.True(WaitUntil(() => form.IsReady, 60_000));
-					form.SetPlaylistForTests(new[]
-					{
-						new VideoFileInfo { FilePath = clip, Filename = Path.GetFileName(clip), Directory = _dir, DurationMs = DurationMs, FrameRate = 30 }
-					});
-					StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0, allowResume: false));
-					var backend = form.PlaybackBackendForTests!;
-					backend.Volume = 0;
-					Assert.True(WaitUntil(() => backend.IsPlaying && backend.Length > 0 && backend.Time > 100, 15_000));
-					StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
-					Assert.True(WaitUntil(() => !backend.IsPlaying, 5_000));
-					check(form, backend);
-				}
-				finally
-				{
-					form.Close();
-					Application.DoEvents();
-				}
-			});
-		}
-
-		private string MakeClip(string name, params string[] encoder)
-		{
-			var clip = Path.Combine(_dir, name);
-			var filter = encoder.Contains("-vf") ? Array.Empty<string>() : new[] { "-vf", Bars };
-			Ffmpeg(new[] { "-f", "lavfi", "-i", $"color=c=black:s=160x120:r=30000/1001:d={DurationMs / 1000}" }.Concat(filter).Concat(encoder).Append("-pix_fmt").Append("yuv420p").Append(clip).ToArray());
-			return clip;
 		}
 
 		private int FfmpegFrame(string clip, long timeMs)
@@ -544,88 +494,6 @@ namespace MediaPlayer.Tests
 			using var picture = new Bitmap(path);
 			Assert.Equal(size, picture.Size);
 			return ReadBars(picture, side);
-		}
-
-		private static int ShownFrame(IPlaybackBackend backend)
-		{
-			using var picture = Snapshot(backend);
-			return ReadBars(picture, Side.Top);
-		}
-
-		private static Bitmap Snapshot(IPlaybackBackend backend)
-		{
-			var png = Path.Combine(Path.GetTempPath(), $"mp_exact_{Guid.NewGuid():N}.png");
-			try
-			{
-				Pump(120);
-				Assert.True(backend.TakeSnapshot(png, 0, 0));
-				Assert.True(WaitUntil(() => IsComplete(png), 3_000), "VLC wrote no picture.");
-				using var picture = new Bitmap(png);
-				return new Bitmap(picture);
-			}
-			finally
-			{
-				File.Delete(png);
-			}
-		}
-
-		private static bool IsComplete(string path)
-		{
-			try
-			{
-				using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
-				return stream.Length > 0;
-			}
-			catch (IOException)
-			{
-				return false;
-			}
-		}
-
-		/// <summary>Reads the number from the bars; <paramref name="start"/> is the side where the top of the picture went.</summary>
-		private static int ReadBars(Bitmap picture, Side start)
-		{
-			float low = 255, high = 0;
-			var levels = new float[10];
-			for (int bit = 0; bit < 10; bit++)
-			{
-				double along = (bit * 16 + 8) / 160.0;
-				var pixel = start switch
-				{
-					Side.Top => picture.GetPixel((int)(picture.Width * along), picture.Height / 2),
-					Side.Right => picture.GetPixel(picture.Width / 2, (int)(picture.Height * along)),
-					_ => picture.GetPixel(picture.Width / 2, (int)(picture.Height * (1 - along)))
-				};
-				levels[bit] = pixel.G;
-				low = Math.Min(low, pixel.G);
-				high = Math.Max(high, pixel.G);
-			}
-			if (high < 60) return 0;
-			// With changed colours the bars are grey and white, about 127 apart.
-			Assert.True(high - low > 100, $"The picture shows no dark and light bars: {string.Join(' ', levels)}.");
-			int number = 0;
-			for (int bit = 0; bit < 10; bit++)
-			{
-				if (levels[bit] > (low + high) / 2) number |= 1 << bit;
-			}
-			return number;
-		}
-
-		private static void Ffmpeg(params string[] arguments) =>
-			FfmpegProcessRunner.RunFfmpegAsync(new[] { "-y", "-hide_banner", "-loglevel", "error" }.Concat(arguments), TimeSpan.FromSeconds(60), CancellationToken.None).GetAwaiter().GetResult();
-
-		private static void Pump(int milliseconds) => WaitUntil(() => false, milliseconds);
-
-		private static bool WaitUntil(Func<bool> condition, int timeoutMs)
-		{
-			var deadline = Environment.TickCount64 + timeoutMs;
-			while (Environment.TickCount64 < deadline)
-			{
-				Application.DoEvents();
-				if (condition()) return true;
-				Thread.Sleep(10);
-			}
-			return condition();
 		}
 	}
 }
