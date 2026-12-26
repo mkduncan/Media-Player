@@ -115,7 +115,8 @@ namespace MediaPlayer
 		private bool _steppedWhilePaused;
 		// Changed only with the other playback commands, and read by VLC's events.
 		private volatile bool _isRepairingTiming;
-		private int _volumeAfterRepair;
+		// The volume that was asked for. VLC reports a new one late, so its own value can still be the silence of a repair.
+		private int _volume;
 		internal static int TimingRepairLimitMs { get; set; } = 500;
 
 		internal bool IsPictureAdjustEnabledForTests => !_activePicture.IsDefault;
@@ -184,12 +185,12 @@ namespace MediaPlayer
 
 		public int Volume
 		{
-			get => _disposed ? 0 : _isRepairingTiming ? _volumeAfterRepair : _player.Volume;
+			get => _disposed ? 0 : _isRepairingTiming ? _volume : _player.Volume;
 			set
 			{
 				if (_disposed) return;
-				if (_isRepairingTiming) _volumeAfterRepair = value;
-				else _player.Volume = value;
+				_volume = value;
+				if (!_isRepairingTiming) _player.Volume = value;
 			}
 		}
 
@@ -567,9 +568,8 @@ namespace MediaPlayer
 		private void RepairTimingBeforeSeek()
 		{
 			if (!_steppedWhilePaused || _isRepairingTiming || _player.Spu < 0 || _player.State != VLCState.Paused) return;
-			_volumeAfterRepair = _player.Volume;
 			_isRepairingTiming = true;
-			if (_volumeAfterRepair > 0) _player.Volume = 0;
+			_player.Volume = 0;
 			_player.SetPause(false);
 			// A slow drive can hold VLC up. Then the event says when it plays, and FinishTimingRepair pauses it again.
 			if (TimingRepairLimitMs > 0 && SpinWait.SpinUntil(() => _player.State == VLCState.Playing, TimingRepairLimitMs)) PauseAfterTimingRepair();
@@ -600,7 +600,7 @@ namespace MediaPlayer
 
 		private void EndTimingRepair()
 		{
-			if (_volumeAfterRepair >= 0) _player.Volume = _volumeAfterRepair;
+			_player.Volume = _volume;
 			_isRepairingTiming = false;
 		}
 
@@ -637,6 +637,7 @@ namespace MediaPlayer
 				_player.Media = media;
 				ApplyActiveDeinterlaceCore(hasOrOpeningMedia: true);
 				_player.SetRate(rate);
+				_volume = volume;
 				_player.Volume = volume;
 				if (!_player.Play())
 				{

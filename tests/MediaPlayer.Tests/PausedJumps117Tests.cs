@@ -174,6 +174,28 @@ namespace MediaPlayer.Tests
 			});
 		}
 
+		[Fact]
+		public void Jump_RightAfterAnother_KeepsTheVolume()
+		{
+			var srt = Path.Combine(_dir, "texts.srt");
+			File.WriteAllText(srt, "1\n00:00:00,100 --> 00:00:09,900\nWWWW\n\n");
+			WithPausedVideo(MakeClip("-i", srt, "-c:s", "srt"), (_, backend) =>
+			{
+				var vlc = ((LibVlcPlaybackBackend)backend).NativePlayer!;
+				backend.Volume = 30;
+				Assert.True(WaitUntil(() => vlc.Volume == 30, 5_000));
+				// VLC reports a new volume a little later, so here it can still report the silence of the jump before.
+				foreach (long target in new long[] { 4_500, 2_500, 6_300, 5_500, 8_400, 1_500 })
+				{
+					backend.NextFrame();
+					backend.Time = target;
+				}
+				Assert.True(WaitUntil(() => vlc.Volume == 30, 5_000), $"volume {vlc.Volume}");
+				Pump(500);
+				Assert.Equal(30, vlc.Volume);
+			});
+		}
+
 		private static int FrameAt(long timeMs) => (int)Math.Ceiling(timeMs * FramesPerSecond / 1000.0 - 0.001);
 
 		private string MakeClip(params string[] subtitles)
