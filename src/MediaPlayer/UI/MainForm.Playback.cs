@@ -549,10 +549,13 @@ namespace MediaPlayer
 					return;
 				}
 
+				long? shownMs = Volatile.Read(ref _hasPausedFrameStepTarget) ? GetPlaybackTimeMs() : null;
 				var result = _playbackBackend.Play();
 				if (result)
 				{
 					ClearPausedFrameStepOffset();
+					// After steps while paused VLC goes on about a second too late. A seek only helps once it plays again.
+					if (shownMs is { } ms) _playbackBackend.Time = ms;
 					UpdatePlayerState(PlayerState.Playing);
 				}
 				SetStatus(result ? UiStrings.Get("Status_Playing") : UiStrings.Get("Status_PlayFailed"));
@@ -2487,6 +2490,7 @@ namespace MediaPlayer
 			bool hasViewSize = _videoView != null && _videoView.Width > 0 && _videoView.Height > 0;
 			var cropPreset = _pictureAdjustments.CropPreset;
 			var zoomToFill = _pictureAdjustments.ZoomToFill;
+			var cropBefore = backend.CropGeometry;
 
 			if (cropPreset != VideoCropPreset.None)
 			{
@@ -2500,6 +2504,8 @@ namespace MediaPlayer
 			{
 				backend.CropGeometry = null;
 			}
+			// The frames to compare with were cut like the picture before.
+			if (backend.CropGeometry != cropBefore) _shownReferences = null;
 
 			switch (_displayMode)
 			{
@@ -3504,6 +3510,9 @@ namespace MediaPlayer
 					break;
 				case Keys.E:
 					_ = StepFrameAsync();
+					break;
+				case Keys.Shift | Keys.E:
+					_ = StepFrameBackAsync();
 					break;
 				case Keys.Shift | Keys.S:
 					_ = SaveStillFrameAsync();

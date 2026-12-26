@@ -571,6 +571,37 @@ namespace MediaPlayer
 				return deleted;
 			}, CorruptionHandling.Recover);
 
+		// The first five are those that ReadVideoFileInfo expects.
+		private const string AllMediaFileColumns =
+			"FilePath, Filename, Directory, DurationMs, Metadata, LastPlayed, FaceScanHash, FaceSubjectsSummary, InPlaylist";
+
+		/// <summary>
+		/// The saved rows that the list does not show, such as those of files on an unplugged drive, each with the shown
+		/// file that it follows.
+		/// </summary>
+		internal Task<List<HiddenPlaylistRow>> GetHiddenRowsAsync(IEnumerable<string> shownPaths) =>
+			RunLockedAsync("GetHiddenRows", new List<HiddenPlaylistRow>(), conn =>
+			{
+				var shown = new HashSet<string>(shownPaths, StringComparer.OrdinalIgnoreCase);
+				var hidden = new List<HiddenPlaylistRow>();
+				string after = string.Empty;
+				using var cmd = new SqliteCommand($"SELECT {AllMediaFileColumns} FROM MediaFiles ORDER BY rowid;", conn);
+				using var reader = cmd.ExecuteReader();
+				while (reader.Read())
+				{
+					var path = reader.GetString(0);
+					if (shown.Contains(path))
+					{
+						after = path;
+						continue;
+					}
+					var values = new object[reader.FieldCount];
+					reader.GetValues(values);
+					hidden.Add(new HiddenPlaylistRow(after, ReadVideoFileInfo(reader), values));
+				}
+				return hidden;
+			}, CorruptionHandling.RecoverAndRetry);
+
 		/// <summary>
 		/// Deletes multiple entries from <c>MediaFiles</c> in one transaction without touching
 		/// bookmarks, playback positions, or face subject records.
@@ -602,9 +633,10 @@ namespace MediaPlayer
 		/// playback positions, or face subject records.
 		/// With <paramref name="loadedPaths"/>, only rows of these files and of <paramref name="orderedFiles"/>
 		/// are replaced. Other rows, such as those of files on an unplugged drive, stay behind the entry that
-		/// they followed.
+		/// they followed. <paramref name="hiddenRows"/> are put back behind the file that they followed.
 		/// </summary>
-		public Task<int> ReplaceAllMediaFilesAsync(IReadOnlyList<VideoFileInfo> orderedFiles, IEnumerable<string>? loadedPaths = null) =>
+		public Task<int> ReplaceAllMediaFilesAsync(
+			IReadOnlyList<VideoFileInfo> orderedFiles, IEnumerable<string>? loadedPaths = null, IReadOnlyList<HiddenPlaylistRow>? hiddenRows = null) =>
 			RunLockedAsync("ReplaceAllMediaFiles", 0, conn =>
 			{
 				int inserted = 0;
@@ -616,6 +648,8 @@ namespace MediaPlayer
 				DeleteRowsExcept(conn, txn, kept);
 				// Rows are read back in rowid order, and an inserted row gets the highest rowid.
 				MoveRowsToEnd(conn, txn, keptAfter, string.Empty);
+				var hiddenAfter = GroupHiddenRows(orderedFiles, hiddenRows);
+				InsertHiddenRows(conn, txn, hiddenAfter, string.Empty);
 				if (orderedFiles != null && orderedFiles.Count > 0)
 				{
 					const string sql = @"
@@ -647,6 +681,7 @@ namespace MediaPlayer
 						cmd.ExecuteNonQuery();
 						inserted++;
 						MoveRowsToEnd(conn, txn, keptAfter, info.FilePath);
+						InsertHiddenRows(conn, txn, hiddenAfter, info.FilePath);
 					}
 				}
 				txn.Commit();
@@ -680,6 +715,35 @@ namespace MediaPlayer
 				}
 			}
 			return keptAfter;
+		}
+
+		/// <summary>Groups the rows that <paramref name="orderedFiles"/> does not have by the file that they follow. Without that file they go first.</summary>
+		private static Dictionary<string, List<HiddenPlaylistRow>> GroupHiddenRows(
+			IReadOnlyList<VideoFileInfo>? orderedFiles, IReadOnlyList<HiddenPlaylistRow>? hiddenRows)
+		{
+			var ordered = new HashSet<string>(orderedFiles?.Select(f => f.FilePath) ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+			var groups = new Dictionary<string, List<HiddenPlaylistRow>>(StringComparer.OrdinalIgnoreCase);
+			foreach (var row in hiddenRows ?? Array.Empty<HiddenPlaylistRow>())
+			{
+				if (ordered.Contains(row.File.FilePath)) continue;
+				var after = ordered.Contains(row.After) ? row.After : string.Empty;
+				if (!groups.TryGetValue(after, out var rows)) groups[after] = rows = new List<HiddenPlaylistRow>();
+				rows.Add(row);
+			}
+			return groups;
+		}
+
+		private static void InsertHiddenRows(SqliteConnection conn, SqliteTransaction txn, Dictionary<string, List<HiddenPlaylistRow>> hiddenAfter, string anchor)
+		{
+			if (!hiddenAfter.TryGetValue(anchor, out var rows)) return;
+			using var cmd = new SqliteCommand(
+				$"INSERT OR IGNORE INTO MediaFiles ({AllMediaFileColumns}) VALUES (@0, @1, @2, @3, @4, @5, @6, @7, @8);", conn, txn);
+			foreach (var row in rows)
+			{
+				cmd.Parameters.Clear();
+				for (int i = 0; i < row.Values.Length; i++) cmd.Parameters.AddWithValue("@" + i.ToString(System.Globalization.CultureInfo.InvariantCulture), row.Values[i]);
+				cmd.ExecuteNonQuery();
+			}
 		}
 
 		private static void DeleteRowsExcept(SqliteConnection conn, SqliteTransaction txn, HashSet<string> kept)

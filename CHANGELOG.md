@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **One frame back (`Shift+E`):** **Playback > Frame Step Back** shows the frame before the shown one while a video is paused, and the clock shows its time. VLC cannot step backwards, so FFmpeg finds the frame and the player jumps to it, which takes about half a second. Presses that come faster go back together. This needs FFmpeg on `PATH`.
+
+### Changed
+- **The clock stays exact in every forward step after a jump:** with FFmpeg on `PATH` it shows each frame's own time, however far you step. Before, it counted with the average frame rate from the ninth step on, which is wrong in files with a variable frame rate.
+
+### Fixed
+- **Play goes on from the shown frame:** after a jump to an exact frame while paused, or after **Frame Step**, playback skipped about a second. Jumps did this in `1.16.1`, frame steps in every version that has them.
+- **The subtitle is right after a jump while paused:** after the first jump or frame step, no further jump showed its subtitle until playback went on. **Known limit:** VLC does not show a picture subtitle (Blu-ray or DVD) when you jump into the middle of it; the next one appears as usual.
+- **Exact jumps in slide shows and screen recordings:** where one picture stays for half a second or longer, a jump often ended beside the wanted frame. **Known limit:** the last frame before a picture that stays for about 8 to 12 seconds may not be reached; the status bar then says so.
+- **Still pictures of phone videos are the right way up:** a phone held upright writes a rotation into the file. **Save Still Frame** left it out, so the picture lay on its side.
+- **Thumbnails keep the shape of the picture:** every thumbnail was stretched to 16:9, most visibly for upright phone videos. They are made again once, the next time that they are shown.
+- **Undoing "Clear Playlist" brings back the entries of an unplugged drive:** only the entries that were shown came back. The others now return too, in their place and with their bookmarks and positions, and are shown at once when the drive is back.
+
 ## [1.16.1] - 2026-12-25
 
 **Jumps to the exact frame, folders that keep the playlist up to date, larger text, and a Play Next queue that survives a restart.** No new dependencies. The database format is the one of `1.14.0`.

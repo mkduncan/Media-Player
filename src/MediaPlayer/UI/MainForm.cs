@@ -127,6 +127,7 @@ namespace MediaPlayer
 		private ToolStripStatusLabel _statusLabel = null!;
 		private ToolStripStatusLabel _playbackToolsStatusLabel = null!;
 		private ToolStripMenuItem _frameStepMenuItem = null!;
+		private ToolStripMenuItem _frameStepBackMenuItem = null!;
 		private ToolStripMenuItem _saveStillFrameMenuItem = null!;
 		private ToolStripMenuItem _setSnapshotFolderMenuItem = null!;
 		private ToolStripMenuItem _abRepeatMenu = null!;
@@ -615,6 +616,11 @@ namespace MediaPlayer
 				ShortcutKeyDisplayString = "E",
 				AccessibleName = UiStrings.Get("Menu_Playback_FrameStep")
 			};
+			_frameStepBackMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_FrameStepBack"), null, async (_, __) => await StepFrameBackAsync())
+			{
+				ShortcutKeyDisplayString = "Shift+E",
+				AccessibleName = UiStrings.Get("Menu_Playback_FrameStepBack")
+			};
 			_saveStillFrameMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_SaveStillFrame"), null, async (_, __) => await SaveStillFrameAsync())
 			{
 				ShortcutKeyDisplayString = "Shift+S",
@@ -713,6 +719,7 @@ namespace MediaPlayer
 			rotationMenu.DropDownItems.AddRange(new ToolStripItem[] { _rotation0Item, _rotation90Item, _rotation180Item, _rotation270Item });
 			playbackMenu.DropDownItems.Add(new ToolStripSeparator());
 			playbackMenu.DropDownItems.Add(_frameStepMenuItem);
+			playbackMenu.DropDownItems.Add(_frameStepBackMenuItem);
 			playbackMenu.DropDownItems.Add(_saveStillFrameMenuItem);
 			playbackMenu.DropDownItems.Add(_setSnapshotFolderMenuItem);
 			playbackMenu.DropDownItems.Add(_abRepeatMenu);

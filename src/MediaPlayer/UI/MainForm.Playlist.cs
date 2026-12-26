@@ -803,6 +803,85 @@ namespace MediaPlayer
 			};
 		}
 
+		/// <summary>The saved entries that the list shows: those whose file is there, and in a watched folder also the others, marked.</summary>
+		private List<VideoFileInfo> FindShownEntries(IReadOnlyList<VideoFileInfo> saved)
+		{
+			var candidates = new List<(string FullPath, VideoFileInfo Entry, string Dir)>(saved.Count);
+			var countPerDir = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+			foreach (var entry in saved)
+			{
+				if (!PathValidator.TryGetLocalFilePath(entry.FilePath, out var fullPath)) continue;
+				if (!PathValidator.IsVideoFile(Path.GetExtension(fullPath))) continue;
+				var dir = Path.GetDirectoryName(fullPath) ?? string.Empty;
+				if (!string.IsNullOrEmpty(dir))
+				{
+					countPerDir.TryGetValue(dir, out int n);
+					countPerDir[dir] = n + 1;
+				}
+				candidates.Add((fullPath, entry, dir));
+			}
+
+			var batchedDirs = new HashSet<string>(
+				countPerDir.Where(kv => kv.Value >= 4).Select(kv => kv.Key),
+				StringComparer.OrdinalIgnoreCase);
+			var stats = batchedDirs.Count > 0
+				? MediaScanner.EnumerateDirectoryFileStats(batchedDirs)
+				: new Dictionary<string, MediaScanner.FastFileStat>(StringComparer.OrdinalIgnoreCase);
+
+			var list = new List<VideoFileInfo>(candidates.Count);
+			foreach (var (fullPath, entry, dir) in candidates)
+			{
+				if (stats.TryGetValue(fullPath, out var stat))
+				{
+					list.Add(new VideoFileInfo
+					{
+						FilePath = stat.FullPath,
+						Filename = stat.Name,
+						Extension = stat.Extension,
+						Directory = stat.Directory,
+						FileSize = stat.Length,
+						LastModified = stat.LastWriteTimeUtc,
+						LastAccessed = stat.LastAccessTimeUtc,
+						CreationDate = stat.CreationTimeUtc,
+						DurationMs = Math.Clamp(entry.DurationMs, 0, VideoFileInfo.MaxSafeDurationMs),
+						Metadata = entry.Metadata.Count > 0 ? new Dictionary<string, string>(entry.Metadata) : new Dictionary<string, string>()
+					});
+					continue;
+				}
+				if ((!string.IsNullOrEmpty(dir) && batchedDirs.Contains(dir)) || !File.Exists(fullPath))
+				{
+					// Files that are gone stay hidden, except in a watched folder, which marks them.
+					if (!IsInWatchedFolder(fullPath)) continue;
+					list.Add(new VideoFileInfo
+					{
+						FilePath = fullPath,
+						Filename = Path.GetFileName(fullPath),
+						Extension = Path.GetExtension(fullPath),
+						Directory = dir,
+						DurationMs = Math.Clamp(entry.DurationMs, 0, VideoFileInfo.MaxSafeDurationMs),
+						Metadata = new Dictionary<string, string>(entry.Metadata),
+						IsMissing = true
+					});
+					continue;
+				}
+				var info = new FileInfo(fullPath);
+				list.Add(new VideoFileInfo
+				{
+					FilePath = fullPath,
+					Filename = info.Name,
+					Extension = info.Extension,
+					Directory = info.DirectoryName ?? string.Empty,
+					FileSize = info.Length,
+					LastModified = info.LastWriteTimeUtc,
+					LastAccessed = info.LastAccessTimeUtc,
+					CreationDate = info.CreationTimeUtc,
+					DurationMs = Math.Clamp(entry.DurationMs, 0, VideoFileInfo.MaxSafeDurationMs),
+					Metadata = entry.Metadata.Count > 0 ? new Dictionary<string, string>(entry.Metadata) : new Dictionary<string, string>()
+				});
+			}
+			return list;
+		}
+
 		private async Task RestoreSavedPlaylistAsync()
 		{
 			if (_playlistDatabase == null) return;
@@ -820,83 +899,7 @@ namespace MediaPlayer
 					return;
 				}
 
-				var valid = await Task.Run(() =>
-				{
-					var candidates = new List<(string FullPath, VideoFileInfo Entry, string Dir)>(saved.Count);
-					var countPerDir = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-					foreach (var entry in saved)
-					{
-						if (!PathValidator.TryGetLocalFilePath(entry.FilePath, out var fullPath)) continue;
-						if (!PathValidator.IsVideoFile(Path.GetExtension(fullPath))) continue;
-						var dir = Path.GetDirectoryName(fullPath) ?? string.Empty;
-						if (!string.IsNullOrEmpty(dir))
-						{
-							countPerDir.TryGetValue(dir, out int n);
-							countPerDir[dir] = n + 1;
-						}
-						candidates.Add((fullPath, entry, dir));
-					}
-
-					var batchedDirs = new HashSet<string>(
-						countPerDir.Where(kv => kv.Value >= 4).Select(kv => kv.Key),
-						StringComparer.OrdinalIgnoreCase);
-					var stats = batchedDirs.Count > 0
-						? MediaScanner.EnumerateDirectoryFileStats(batchedDirs)
-						: new Dictionary<string, MediaScanner.FastFileStat>(StringComparer.OrdinalIgnoreCase);
-
-					var list = new List<VideoFileInfo>(candidates.Count);
-					foreach (var (fullPath, entry, dir) in candidates)
-					{
-						if (stats.TryGetValue(fullPath, out var stat))
-						{
-							list.Add(new VideoFileInfo
-							{
-								FilePath = stat.FullPath,
-								Filename = stat.Name,
-								Extension = stat.Extension,
-								Directory = stat.Directory,
-								FileSize = stat.Length,
-								LastModified = stat.LastWriteTimeUtc,
-								LastAccessed = stat.LastAccessTimeUtc,
-								CreationDate = stat.CreationTimeUtc,
-								DurationMs = Math.Clamp(entry.DurationMs, 0, VideoFileInfo.MaxSafeDurationMs),
-								Metadata = entry.Metadata.Count > 0 ? new Dictionary<string, string>(entry.Metadata) : new Dictionary<string, string>()
-							});
-							continue;
-						}
-						if ((!string.IsNullOrEmpty(dir) && batchedDirs.Contains(dir)) || !File.Exists(fullPath))
-						{
-							// Files that are gone stay hidden, except in a watched folder, which marks them.
-							if (!IsInWatchedFolder(fullPath)) continue;
-							list.Add(new VideoFileInfo
-							{
-								FilePath = fullPath,
-								Filename = Path.GetFileName(fullPath),
-								Extension = Path.GetExtension(fullPath),
-								Directory = dir,
-								DurationMs = Math.Clamp(entry.DurationMs, 0, VideoFileInfo.MaxSafeDurationMs),
-								Metadata = new Dictionary<string, string>(entry.Metadata),
-								IsMissing = true
-							});
-							continue;
-						}
-						var info = new FileInfo(fullPath);
-						list.Add(new VideoFileInfo
-						{
-							FilePath = fullPath,
-							Filename = info.Name,
-							Extension = info.Extension,
-							Directory = info.DirectoryName ?? string.Empty,
-							FileSize = info.Length,
-							LastModified = info.LastWriteTimeUtc,
-							LastAccessed = info.LastAccessTimeUtc,
-							CreationDate = info.CreationTimeUtc,
-							DurationMs = Math.Clamp(entry.DurationMs, 0, VideoFileInfo.MaxSafeDurationMs),
-							Metadata = entry.Metadata.Count > 0 ? new Dictionary<string, string>(entry.Metadata) : new Dictionary<string, string>()
-						});
-					}
-					return list;
-				}, _formCts.Token).ConfigureAwait(true);
+				var valid = await Task.Run(() => FindShownEntries(saved), _formCts.Token).ConfigureAwait(true);
 
 				// A queued file that is saved but not there now, such as one on an unplugged drive, stays in the queue.
 				var queueable = new HashSet<string>(saved.Select(f => f.FilePath), StringComparer.OrdinalIgnoreCase);
@@ -942,21 +945,23 @@ namespace MediaPlayer
 					}, "CaptureSelectionBeforeClear").ConfigureAwait(true);
 				}
 
+				PlaylistUndoEntry? undo = null;
 				lock (_stateLock)
 				{
-					if (recordUndo && _playlist.Count > 0)
+					if (recordUndo)
 					{
 						var snapshot = _playlist.ToList();
 						var currentPlayingPath = _currentIndex >= 0 && _currentIndex < _playlist.Count
 							? _playlist[_currentIndex].FilePath
 							: null;
-						_playlistUndoHistory.Push(new PlaylistUndoEntry(
+						undo = new PlaylistUndoEntry(
 							PlaylistUndoKind.ClearPlaylist,
 							snapshot,
 							selectedPaths,
 							focusedPath,
 							currentPlayingPath,
-							snapshot.Count));
+							snapshot.Count);
+						if (snapshot.Count > 0) _playlistUndoHistory.Push(undo);
 					}
 				}
 
@@ -975,6 +980,15 @@ namespace MediaPlayer
 				await RunPlaybackActionAsync(async () => await StopAndDisposeCurrentMediaAsync());
 				if (_playlistDatabase != null)
 				{
+					if (undo != null)
+					{
+						undo.HiddenRows = await _playlistDatabase.GetHiddenRowsAsync(undo.PlaylistSnapshot.Select(f => f.FilePath)).ConfigureAwait(true);
+						// The list can be empty because every file is on a drive that is not there.
+						if (undo.PlaylistSnapshot.Count == 0 && undo.HiddenRows.Count > 0)
+						{
+							lock (_stateLock) _playlistUndoHistory.Push(undo);
+						}
+					}
 					await _playlistDatabase.ClearAllMediaFilesAsync().ConfigureAwait(true);
 				}
 				bool clearedQueue;
@@ -1892,6 +1906,14 @@ namespace MediaPlayer
 				}
 
 				PlaylistUndoEntry? entry;
+				lock (_stateLock) entry = _playlistUndoHistory.Peek();
+				// Entries that were hidden at the clearing are shown now if their drive is back.
+				var hiddenRows = entry?.HiddenRows ?? Array.Empty<HiddenPlaylistRow>();
+				var shownAgain = hiddenRows.Count == 0
+					? new Dictionary<string, VideoFileInfo>()
+					: (await Task.Run(() => FindShownEntries(hiddenRows.Where(row => row.InPlaylist).Select(row => row.File).ToList())).ConfigureAwait(true))
+						.DistinctBy(f => f.FilePath, StringComparer.OrdinalIgnoreCase)
+						.ToDictionary(f => f.FilePath, StringComparer.OrdinalIgnoreCase);
 				List<VideoFileInfo>? restoredPlaylist = null;
 				var loadedPaths = new List<string>();
 				lock (_stateLock)
@@ -1921,11 +1943,24 @@ namespace MediaPlayer
 							currentByPath[existing.FilePath] = existing;
 						}
 						var snapshotPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-						restoredPlaylist = new List<VideoFileInfo>(entry.PlaylistSnapshot.Count + _playlist.Count);
+						restoredPlaylist = new List<VideoFileInfo>(entry.PlaylistSnapshot.Count + shownAgain.Count + _playlist.Count);
+						var hiddenAfter = hiddenRows.ToLookup(row => row.After, row => row.File.FilePath, StringComparer.OrdinalIgnoreCase);
+						void Restore(VideoFileInfo file)
+						{
+							if (snapshotPaths.Add(file.FilePath)) restoredPlaylist.Add(currentByPath.TryGetValue(file.FilePath, out var currentFile) ? currentFile : file);
+						}
+						void RestoreHidden(string after)
+						{
+							foreach (var path in hiddenAfter[after])
+							{
+								if (shownAgain.TryGetValue(path, out var file)) Restore(file);
+							}
+						}
+						RestoreHidden(string.Empty);
 						foreach (var snapFile in entry.PlaylistSnapshot)
 						{
-							snapshotPaths.Add(snapFile.FilePath);
-							restoredPlaylist.Add(currentByPath.TryGetValue(snapFile.FilePath, out var currentFile) ? currentFile : snapFile);
+							Restore(snapFile);
+							RestoreHidden(snapFile.FilePath);
 						}
 						foreach (var existing in _playlist)
 						{
@@ -1969,7 +2004,7 @@ namespace MediaPlayer
 
 				if (_playlistDatabase != null)
 				{
-					await _playlistDatabase.ReplaceAllMediaFilesAsync(restoredPlaylist, loadedPaths).ConfigureAwait(true);
+					await _playlistDatabase.ReplaceAllMediaFilesAsync(restoredPlaylist, loadedPaths, hiddenRows).ConfigureAwait(true);
 				}
 
 				var visible = GetVisiblePlaylistSnapshot();
@@ -2037,6 +2072,7 @@ namespace MediaPlayer
 				}
 
 				PlaylistUndoEntry? entry;
+				PlaylistUndoEntry? undo = null;
 				List<VideoFileInfo>? restoredPlaylist = null;
 				bool queueChanged = false;
 				List<string>? loadedPaths = null;
@@ -2052,13 +2088,14 @@ namespace MediaPlayer
 						var preRedoPlayingPath = _currentIndex >= 0 && _currentIndex < _playlist.Count
 							? _playlist[_currentIndex].FilePath
 							: null;
-						_playlistUndoHistory.PushUndoFromRedo(new PlaylistUndoEntry(
+						undo = new PlaylistUndoEntry(
 							entry.Kind,
 							preRedoSnapshot,
 							preRedoSelectedPaths,
 							preRedoFocusedPath,
 							preRedoPlayingPath,
-							entry.AffectedCount));
+							entry.AffectedCount);
+						_playlistUndoHistory.PushUndoFromRedo(undo);
 
 						Interlocked.Increment(ref _playlistGeneration);
 						var currentByPath = new Dictionary<string, VideoFileInfo>(StringComparer.OrdinalIgnoreCase);
@@ -2137,6 +2174,10 @@ namespace MediaPlayer
 
 				if (_playlistDatabase != null)
 				{
+					if (undo != null && loadedPaths == null)
+					{
+						undo.HiddenRows = await _playlistDatabase.GetHiddenRowsAsync(undo.PlaylistSnapshot.Select(f => f.FilePath)).ConfigureAwait(true);
+					}
 					await _playlistDatabase.ReplaceAllMediaFilesAsync(restoredPlaylist, loadedPaths).ConfigureAwait(true);
 				}
 

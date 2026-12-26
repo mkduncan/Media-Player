@@ -2249,13 +2249,13 @@ function Invoke-PseudoLocaleSession {
         if ($groupsPseudoOk -ne 5) {
             throw "[S5] Expected 5 pseudo-localized shortcut group headers, found $groupsPseudoOk (rows=$rowCount)."
         }
-        if ($shortcutsPseudoOk -ne 48) {
-            throw "[S5] Expected 48 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
+        if ($shortcutsPseudoOk -ne 49) {
+            throw "[S5] Expected 49 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
         }
         [void][UiaWin32Helper]::SetForegroundWindow($scWin.Hwnd)
         [UiaWin32Helper]::SendKey(0x1B)
         Start-Sleep -Milliseconds 200
-        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/48 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
+        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/49 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
 
         if ($clippedAll.Count -gt 0) {
             throw "[S5] Found $($clippedAll.Count) clipped text control(s): $($clippedAll -join '; ')"
@@ -3135,7 +3135,7 @@ try {
     if (-not $picSoundMenuItem -or -not $picSoundMenuItem.Current.IsEnabled -or -not $picSoundMenuItem.Current.IsKeyboardFocusable) {
         throw "Playback > 'Picture & Sound...' missing, disabled, or not keyboard focusable."
     }
-    foreach ($toolMenuName in @('Frame Step', 'Save Still Frame', 'Set Still Frame Folder...', 'A-B Repeat', 'Timing & Delay', 'Bookmarks', 'Subtitles', 'Deinterlace')) {
+    foreach ($toolMenuName in @('Frame Step', 'Frame Step Back', 'Save Still Frame', 'Set Still Frame Folder...', 'A-B Repeat', 'Timing & Delay', 'Bookmarks', 'Subtitles', 'Deinterlace')) {
         $tm = Find-MenuItemInProcess -MainEl $main1 -TopMenuItem $playbackTop -MainHwnd $hwnd1 -ProcessId $p1.Id -TargetName $toolMenuName
         if (-not $tm -or -not $tm.Current.IsEnabled -or -not $tm.Current.IsKeyboardFocusable) {
             throw "Playback > '$toolMenuName' missing, disabled, or not keyboard focusable."

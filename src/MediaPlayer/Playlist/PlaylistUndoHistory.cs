@@ -34,6 +34,8 @@ namespace MediaPlayer
 		public string? FocusedFilePath { get; }
 		public string? CurrentPlayingFilePath { get; }
 		public int AffectedCount { get; }
+		/// <summary>What else was saved when the playlist was cleared, so that taking it back restores that too.</summary>
+		public IReadOnlyList<HiddenPlaylistRow> HiddenRows { get; set; } = Array.Empty<HiddenPlaylistRow>();
 	}
 
 	/// <summary>
@@ -75,6 +77,8 @@ namespace MediaPlayer
 			if (entry == null) return;
 			PushBounded(_redoEntries, entry);
 		}
+
+		public PlaylistUndoEntry? Peek() => _entries.Last?.Value;
 
 		public bool TryPop(out PlaylistUndoEntry? entry) => TryPopLast(_entries, out entry);
 
