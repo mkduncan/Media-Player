@@ -9,7 +9,7 @@
       "**/Playlist/PlaylistDatabase.FaceSubjects.cs",
       "**/Playlist/PlaylistDatabase.Relink.cs"
     ],
-    "test-case-filter": "Category!=FaceModels&Category!=Scale&Category!=Smoke",
+    "test-case-filter": "Category!=FaceModels&Category!=Scale&Category!=Smoke&Category!=Program",
     "reporters": [
       "progress",
       "cleartext",

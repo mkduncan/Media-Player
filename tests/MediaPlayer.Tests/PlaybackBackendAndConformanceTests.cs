@@ -248,6 +248,8 @@ namespace MediaPlayer.Tests
 			return true;
 		}
 
+		public RotateFlipType PictureTurn { get; set; }
+
 		public Bitmap? CaptureFrameInMemory()
 		{
 			CaptureFrameInMemoryCalls++;

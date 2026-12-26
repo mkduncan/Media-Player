@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- **Still pictures of phone videos are the right way up:** a phone held upright writes a rotation into the file. **Save Still Frame** left it out, so the picture lay on its side.
+- **Thumbnails keep the shape of the picture:** every thumbnail was stretched to 16:9, most visibly for upright phone videos. They are made again once, the next time that they are shown.
+- **Undoing "Clear Playlist" brings back the entries of an unplugged drive:** only the entries that were shown came back. The others now return too, in their place and with their bookmarks and positions, and are shown at once when the drive is back.
+
 ## [1.16.1] - 2026-12-25
 
 **Jumps to the exact frame, folders that keep the playlist up to date, larger text, and a Play Next queue that survives a restart.** No new dependencies. The database format is the one of `1.14.0`.

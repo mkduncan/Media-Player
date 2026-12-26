@@ -86,6 +86,7 @@ namespace MediaPlayer.Tests
 			}
 			public void DetachAndDisposeMedia() => _inner.DetachAndDisposeMedia();
 			public bool TakeSnapshot(string filePath, uint width, uint height) => _inner.TakeSnapshot(filePath, width, height);
+			public System.Drawing.RotateFlipType PictureTurn => _inner.PictureTurn;
 			public System.Drawing.Bitmap? CaptureFrameInMemory() => _inner.CaptureFrameInMemory();
 			public bool NextChapter() => _inner.NextChapter();
 			public bool PreviousChapter() => _inner.PreviousChapter();

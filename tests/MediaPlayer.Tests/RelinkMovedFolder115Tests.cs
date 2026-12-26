@@ -92,6 +92,7 @@ namespace MediaPlayer.Tests
 			Assert.Empty(noMatches);
 		}
 
+		[Trait("Category", "Program")]
 		[Fact]
 		public async Task RelinkMovedFolder_500FilesMovedAcrossFolders_RestoresEveryEntryBookmarkPositionAndTrackPref()
 		{
@@ -208,6 +209,7 @@ namespace MediaPlayer.Tests
 			}
 		}
 
+		[Trait("Category", "Program")]
 		[Fact]
 		public async Task RelinkMovedFolder_FileAlreadyListedAtItsNewPlace_KeepsOneEntryAndTheCurrentFile()
 		{
@@ -276,6 +278,7 @@ namespace MediaPlayer.Tests
 			}
 		}
 
+		[Trait("Category", "Program")]
 		[Theory]
 		[InlineData(false)] // a delay was changed before relinking, and is saved again when playback stops
 		[InlineData(true)] // a delay is changed after relinking
@@ -339,6 +342,7 @@ namespace MediaPlayer.Tests
 			}
 		}
 
+		[Trait("Category", "Program")]
 		[Fact]
 		public async Task RelinkMovedFolder_WhenTheLibraryCannotBeUpdated_ChangesNothing_AndWorksAfterwards()
 		{
@@ -401,6 +405,7 @@ namespace MediaPlayer.Tests
 			}
 		}
 
+		[Trait("Category", "Program")]
 		[Fact]
 		public async Task RelinkMovedFolderForm_AutoDetectsMissingFolder_PreviewsAndExecutesRelink_WithContrast()
 		{

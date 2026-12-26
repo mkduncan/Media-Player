@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -220,6 +221,9 @@ namespace MediaPlayer
 						await Task.Run(() => StillFrameColors.Apply(tempPath, colors)).ConfigureAwait(true);
 					}
 
+					var turn = backend.PictureTurn;
+					if (turn != RotateFlipType.RotateNoneFlipNone) await Task.Run(() => TurnPicture(tempPath, turn)).ConfigureAwait(true);
+
 					savedPath = StillFrameNamer.CommitAtomicallyWithoutOverwrite(tempPath, safeDir, stem);
 					SetStatus(UiStrings.Format("Status_StillSaved", Path.GetFileName(savedPath)));
 				}
@@ -242,6 +246,14 @@ namespace MediaPlayer
 				}
 			});
 			return savedPath;
+		}
+
+		private static void TurnPicture(string pngPath, RotateFlipType turn)
+		{
+			using var stream = new MemoryStream(File.ReadAllBytes(pngPath));
+			using var picture = new Bitmap(stream);
+			picture.RotateFlip(turn);
+			picture.Save(pngPath, System.Drawing.Imaging.ImageFormat.Png);
 		}
 
 		/// <summary>

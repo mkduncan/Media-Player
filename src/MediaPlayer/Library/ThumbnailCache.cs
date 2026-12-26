@@ -20,6 +20,13 @@ namespace MediaPlayer
 		private bool _disposed;
 		private int _ffmpegMissingNotified;
 
+		// The whole picture in its own shape, with black beside or above it. The key names this shape, so that a
+		// thumbnail that an older version stretched is made again.
+		private const string KeyPrefix = "fit";
+		private static readonly string ThumbnailFilter = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+			$"scale=w='max(2,min({Constants.ThumbnailWidth},{Constants.ThumbnailHeight}*dar))':h='max(2,min({Constants.ThumbnailHeight},{Constants.ThumbnailWidth}/dar))'," +
+			$"setsar=1,pad={Constants.ThumbnailWidth}:{Constants.ThumbnailHeight}:(ow-iw)/2:(oh-ih)/2");
+
 		/// <summary>Raised at most once per cache instance when <c>ffmpeg</c> cannot be started.</summary>
 		public event Action? FfmpegMissing;
 
@@ -154,7 +161,7 @@ namespace MediaPlayer
 					"-ss", seekSeconds,
 					"-i", filePath,
 					"-frames:v", "1",
-					"-vf", $"scale={Constants.ThumbnailWidth}:{Constants.ThumbnailHeight}",
+					"-vf", ThumbnailFilter,
 					"-f", "image2",
 					tempPath
 				};
@@ -246,7 +253,7 @@ namespace MediaPlayer
 		private static string ComputeFileHash(string filePath, DateTime lastWrite)
 		{
 			using var sha = SHA256.Create();
-			var data = Encoding.UTF8.GetBytes($"{filePath}|{lastWrite.Ticks}");
+			var data = Encoding.UTF8.GetBytes($"{KeyPrefix}|{filePath}|{lastWrite.Ticks}");
 			return Convert.ToHexString(sha.ComputeHash(data));
 		}
 

@@ -57,6 +57,8 @@ namespace MediaPlayer
 		void DetachAndDisposeMedia();
 		bool TryGetVideoSize(out uint width, out uint height);
 		bool TakeSnapshot(string filePath, uint width, uint height);
+		/// <summary>The turn that the file asks for, as a phone writes it: the screen shows it, and <see cref="TakeSnapshot"/> leaves it out.</summary>
+		RotateFlipType PictureTurn { get; }
 		Bitmap? CaptureFrameInMemory();
 
 		event EventHandler? EndReached;
@@ -576,6 +578,40 @@ namespace MediaPlayer
 
 		public bool TakeSnapshot(string filePath, uint width, uint height) =>
 			!_disposed && _player.TakeSnapshot(0u, filePath, width, height);
+
+		/// <summary>Read from the media this class holds, for the reason given at <see cref="Fps"/>.</summary>
+		public RotateFlipType PictureTurn
+		{
+			get
+			{
+				lock (_mediaLock)
+				{
+					if (_disposed || _currentMedia == null) return RotateFlipType.RotateNoneFlipNone;
+					int playing = _player.VideoTrack;
+					VideoOrientation? first = null;
+					foreach (var track in _currentMedia.Tracks)
+					{
+						if (track.TrackType != TrackType.Video) continue;
+						if (track.Id == playing) return ToTurn(track.Data.Video.Orientation);
+						first ??= track.Data.Video.Orientation;
+					}
+					return ToTurn(first ?? VideoOrientation.TopLeft);
+				}
+			}
+		}
+
+		/// <summary>The names say where the first row and the first column of the stored picture belong on the screen.</summary>
+		internal static RotateFlipType ToTurn(VideoOrientation orientation) => orientation switch
+		{
+			VideoOrientation.TopRight => RotateFlipType.RotateNoneFlipX,
+			VideoOrientation.BottomLeft => RotateFlipType.RotateNoneFlipY,
+			VideoOrientation.BottomRight => RotateFlipType.Rotate180FlipNone,
+			VideoOrientation.LeftTop => RotateFlipType.Rotate90FlipX,
+			VideoOrientation.LeftBottom => RotateFlipType.Rotate270FlipNone,
+			VideoOrientation.RightTop => RotateFlipType.Rotate90FlipNone,
+			VideoOrientation.RightBottom => RotateFlipType.Rotate270FlipX,
+			_ => RotateFlipType.RotateNoneFlipNone
+		};
 
 		/// <summary>
 		/// Captures the live video surface directly into an in-memory <see cref="Bitmap"/> via Win32
