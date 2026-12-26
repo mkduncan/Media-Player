@@ -22,6 +22,7 @@ namespace MediaPlayer
 			_playbackBackend.Playing += (_, __) => PostPlayerStateFromCallback(PlayerState.Playing);
 			_playbackBackend.Paused += (_, __) => PostPlayerStateFromCallback(PlayerState.Paused);
 			_playbackBackend.Stopped += (_, __) => PostPlayerStateFromCallback(PlayerState.Stopped);
+			_playbackBackend.TimingRepairPlays += (sender, __) => UiHelpers.SafeInvoke(this, () => _ = FinishTimingRepairAsync((IPlaybackBackend)sender!), "TimingRepairPlays");
 			_playbackBackend.EncounteredError += (_, __) =>
 			{
 				PostPlayerStateFromCallback(PlayerState.Error);

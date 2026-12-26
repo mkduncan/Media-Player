@@ -124,39 +124,48 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void Jump_WhenVlcTakesLongToPlayForTheRepair_StaysPausedWithTheSound()
+		public void Jump_WhenVlcTakesLongToPlayForTheRepair_StaysPausedAtTheFrameWithTheSound()
 		{
 			var srt = Path.Combine(_dir, "texts.srt");
 			File.WriteAllText(srt, "1\n00:00:00,100 --> 00:00:09,900\nWWWW\n\n");
 			WithPausedVideo(MakeClip("-i", srt, "-c:s", "srt"), (form, backend) =>
 			{
+				var vlc = ((LibVlcPlaybackBackend)backend).NativePlayer!;
 				backend.Volume = 30;
-				var playing = new List<string>();
-				backend.Playing += (_, _) => playing.Add("Playing");
+				int playing = 0, late = 0;
+				backend.Playing += (_, _) => Interlocked.Increment(ref playing);
+				backend.TimingRepairPlays += (_, _) => Interlocked.Increment(ref late);
 				LibVlcPlaybackBackend.TimingRepairLimitMs = 0;
 				try
 				{
+					int volume = 30;
 					foreach (long target in new long[] { 4_500, 2_500, 6_300, 5_500 })
 					{
 						backend.NextFrame();
 						Pump(100);
+						int before = Volatile.Read(ref late);
 						backend.Time = target;
 						Assert.False(backend.IsPlaying);
-						// Until the event has paused it again.
-						Assert.True(WaitUntil(() => backend.Volume == 30, 3_000), $"{target} ms: the volume is {backend.Volume}");
-						long after = backend.Time;
+						// Nothing is pumped here, so the repair still waits. A change of the volume counts, and is not heard yet.
+						Assert.True(SpinWait.SpinUntil(() => vlc.Volume == 0, 1_000));
+						backend.Volume = ++volume;
+						Assert.Equal(volume, backend.Volume);
+						Assert.False(SpinWait.SpinUntil(() => vlc.Volume != 0, 100));
+						StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(target, null, form.ActiveMediaGenerationForTests));
+						Assert.True(WaitUntil(() => vlc.State == LibVLCSharp.Shared.VLCState.Paused && vlc.Volume == volume && form.IsPausedPictureAlignedForTests, 5_000), $"{target} ms: {vlc.State}, volume {vlc.Volume}");
+						Assert.True(Volatile.Read(ref late) > before);
 						Pump(700);
-						Assert.False(backend.IsPlaying);
-						Assert.InRange(backend.Time, after - 1, after + 1);
+						Assert.Equal(LibVLCSharp.Shared.VLCState.Paused, vlc.State);
+						Assert.Equal(FrameAt(target), Frame(backend));
 					}
-					Assert.Empty(playing);
+					Assert.Equal(0, Volatile.Read(ref playing));
 
 					// Playing comes first, also while the repair still waits.
 					backend.NextFrame();
 					Pump(100);
 					backend.Time = 3_000;
 					StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
-					Assert.True(WaitUntil(() => backend.IsPlaying && backend.Time > 3_500 && backend.Volume == 30, 5_000), $"{backend.IsPlaying} {backend.Time} {backend.Volume}");
+					Assert.True(WaitUntil(() => backend.IsPlaying && backend.Time > 3_500 && vlc.Volume == volume && Volatile.Read(ref playing) > 0, 5_000), $"{vlc.State} {backend.Time} {vlc.Volume} {playing}");
 				}
 				finally
 				{

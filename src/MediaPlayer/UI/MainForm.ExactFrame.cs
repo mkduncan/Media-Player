@@ -42,6 +42,21 @@ namespace MediaPlayer
 			HoldPausedClock(backend, targetMs);
 		}
 
+		/// <summary>VLC was too slow for the repair before a seek, and has played on from there. Pauses it and shows the wanted frame again.</summary>
+		private async Task FinishTimingRepairAsync(IPlaybackBackend backend)
+		{
+			long targetMs = -1;
+			await RunPlaybackActionAsync(() =>
+			{
+				if (!ReferenceEquals(backend, _playbackBackend) || !backend.FinishTimingRepair()) return Task.CompletedTask;
+				if (!IsPausedOnMedia(backend) || !Volatile.Read(ref _hasPausedFrameStepTarget)) return Task.CompletedTask;
+				targetMs = Interlocked.Read(ref _pausedFrameStepTargetMs);
+				SeekToTime(backend, targetMs);
+				return Task.CompletedTask;
+			}).ConfigureAwait(true);
+			if (targetMs >= 0) await ShowExactFrameAsync(targetMs).ConfigureAwait(true);
+		}
+
 		private void SeekToFraction(IPlaybackBackend backend, float fraction)
 		{
 			ClearPausedFrameStepOffset();
