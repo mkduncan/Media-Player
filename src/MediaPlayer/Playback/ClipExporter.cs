@@ -1,0 +1,883 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using MediaPlayer.Resources;
+
+namespace MediaPlayer
+{
+	internal enum ClipVideoEncoderChoice
+	{
+		None,
+		Libx264,
+		Libx265,
+		H264Mf
+	}
+
+	internal sealed record ClipKeyframePlan(
+		string SourceFilePath,
+		long RequestedStartMs,
+		long RequestedEndMs,
+		long ActualStartMs,
+		double ActualStartSeconds,
+		double FrameDurationMs,
+		bool HasExactKeyframeInfo,
+		string OutputExtension,
+		bool ContainerChanged,
+		MediaProbeResult? Probe);
+
+	internal sealed record ClipExportResult(
+		bool Succeeded,
+		string? OutputPath,
+		long ActualStartMs,
+		long EndMs,
+		bool Reencoded,
+		string Message);
+
+	/// <summary>
+	/// Saves the marked A-B portion of a video as its own file via FFmpeg stream copy (default)
+	/// or video re-encoding with exact start while copying audio and subtitle streams.
+	/// Never modifies the original file and leaves no partial output on cancel or failure.
+	/// </summary>
+	internal static class ClipExporter
+	{
+		private static readonly HashSet<string> PreservedContainerExtensions = new(StringComparer.OrdinalIgnoreCase)
+		{
+			".mp4", ".m4v", ".mov", ".mkv"
+		};
+
+		private static readonly HashSet<string> RefusedExtensions = new(StringComparer.OrdinalIgnoreCase)
+		{
+			// Raw elementary video streams
+			".yuv", ".y4m", ".mjpeg", ".h264", ".h265", ".hevc", ".265", ".264",
+			".vc1", ".av1", ".vp8", ".vp9", ".m1v", ".m2v", ".raw", ".ivf",
+			// Picture and animated-image formats
+			".webp", ".gif", ".apng", ".heif", ".heic", ".avif",
+			".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"
+		};
+
+		private static readonly HashSet<string> RefusedFormatTokens = new(StringComparer.OrdinalIgnoreCase)
+		{
+			"gif", "webp_pipe", "png_pipe", "jpeg_pipe", "bmp_pipe", "tiff_pipe",
+			"image2", "image2pipe", "apng", "mjpeg", "rawvideo", "yuv4mpegpipe",
+			"h264", "hevc", "vc1", "ivf", "mpegvideo", "m4v"
+		};
+
+		private static readonly HashSet<string> RefusedVideoCodecs = new(StringComparer.OrdinalIgnoreCase)
+		{
+			"gif", "webp", "apng", "png", "bmp", "tiff"
+		};
+
+		private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(60);
+		private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(20);
+		private static readonly ConcurrentDictionary<string, IReadOnlySet<string>> EncoderCache = new(StringComparer.OrdinalIgnoreCase);
+
+		/// <summary>Optional test hook to supply available FFmpeg video encoders without invoking ffmpeg.exe.</summary>
+		internal static Func<string, CancellationToken, Task<IReadOnlySet<string>>>? EncoderProbeOverrideForTests { get; set; }
+
+		internal static bool IsPreservedContainer(string filePath) =>
+			PreservedContainerExtensions.Contains(Path.GetExtension(filePath));
+
+		internal static bool IsUnsupportedExtension(string filePath)
+		{
+			var ext = Path.GetExtension(filePath);
+			return string.IsNullOrWhiteSpace(ext) || RefusedExtensions.Contains(ext);
+		}
+
+		internal static bool IsUnsupportedProbe(MediaProbeResult? probe)
+		{
+			if (probe == null) return false;
+			if (!string.IsNullOrWhiteSpace(probe.VideoCodec) && RefusedVideoCodecs.Contains(probe.VideoCodec.Trim()))
+			{
+				return true;
+			}
+			if (!string.IsNullOrWhiteSpace(probe.FormatName))
+			{
+				var tokens = probe.FormatName
+					.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+				if (tokens.Length > 0 && tokens.All(t => RefusedFormatTokens.Contains(t)))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		internal static string ResolveOutputExtension(string sourceFilePath)
+		{
+			var ext = Path.GetExtension(sourceFilePath);
+			return PreservedContainerExtensions.Contains(ext) ? ext.ToLowerInvariant() : ".mkv";
+		}
+
+		internal static string BuildDefaultOutputPath(string sourceFilePath)
+		{
+			var dir = Path.GetDirectoryName(sourceFilePath) ?? string.Empty;
+			var stem = Path.GetFileNameWithoutExtension(sourceFilePath);
+			var outputExt = ResolveOutputExtension(sourceFilePath);
+			return Path.Combine(dir, $"{stem}_clip{outputExt}");
+		}
+
+		internal static string BuildSaveDialogFilter(string outputExtension)
+		{
+			return outputExtension.ToLowerInvariant() switch
+			{
+				".mp4" => UiStrings.Get("SaveClip_FilterMp4"),
+				".m4v" => UiStrings.Get("SaveClip_FilterM4v"),
+				".mov" => UiStrings.Get("SaveClip_FilterMov"),
+				_ => UiStrings.Get("SaveClip_FilterMkv")
+			};
+		}
+
+		internal static bool IsTenBitVideo(MediaProbeResult? probe)
+		{
+			if (probe == null) return false;
+			if (probe.IsHdr) return true;
+			var pixFmt = probe.PixelFormat;
+			if (string.IsNullOrWhiteSpace(pixFmt)) return false;
+			return pixFmt.Contains("10le", StringComparison.OrdinalIgnoreCase) ||
+				pixFmt.Contains("10be", StringComparison.OrdinalIgnoreCase) ||
+				pixFmt.Contains("p010", StringComparison.OrdinalIgnoreCase) ||
+				pixFmt.Contains("12le", StringComparison.OrdinalIgnoreCase) ||
+				pixFmt.Contains("12be", StringComparison.OrdinalIgnoreCase) ||
+				pixFmt.Contains("16le", StringComparison.OrdinalIgnoreCase) ||
+				pixFmt.Contains("16be", StringComparison.OrdinalIgnoreCase);
+		}
+
+		internal static ClipVideoEncoderChoice SelectVideoEncoder(
+			MediaProbeResult? probe,
+			IReadOnlySet<string> availableEncoders)
+		{
+			ArgumentNullException.ThrowIfNull(availableEncoders);
+			if (IsTenBitVideo(probe))
+			{
+				if (availableEncoders.Contains("libx265")) return ClipVideoEncoderChoice.Libx265;
+				if (availableEncoders.Contains("libx264")) return ClipVideoEncoderChoice.Libx264;
+				if (availableEncoders.Contains("h264_mf")) return ClipVideoEncoderChoice.H264Mf;
+				return ClipVideoEncoderChoice.None;
+			}
+
+			if (availableEncoders.Contains("libx264")) return ClipVideoEncoderChoice.Libx264;
+			if (availableEncoders.Contains("h264_mf")) return ClipVideoEncoderChoice.H264Mf;
+			return ClipVideoEncoderChoice.None;
+		}
+
+		internal static IReadOnlySet<string> ParseAvailableVideoEncoders(string ffmpegEncodersOutput)
+		{
+			var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			if (string.IsNullOrWhiteSpace(ffmpegEncodersOutput)) return set;
+
+			using var reader = new StringReader(ffmpegEncodersOutput);
+			while (reader.ReadLine() is { } line)
+			{
+				var trimmed = line.TrimStart();
+				// FFmpeg encoder rows start with 6 flags beginning with 'V' for video, followed by whitespace and name.
+				if (trimmed.Length < 8 || trimmed[0] != 'V') continue;
+				int spaceIdx = trimmed.IndexOf(' ');
+				if (spaceIdx < 6) continue;
+				var rest = trimmed.AsSpan(spaceIdx).TrimStart();
+				int nameEnd = rest.IndexOf(' ');
+				var name = (nameEnd > 0 ? rest[..nameEnd] : rest).ToString();
+				if (!string.IsNullOrEmpty(name))
+				{
+					set.Add(name);
+				}
+			}
+			return set;
+		}
+
+		internal static async Task<IReadOnlySet<string>> GetAvailableVideoEncodersAsync(
+			string ffmpegPath,
+			CancellationToken cancellationToken)
+		{
+			if (EncoderProbeOverrideForTests is { } hook)
+			{
+				return await hook(ffmpegPath, cancellationToken).ConfigureAwait(false);
+			}
+
+			if (EncoderCache.TryGetValue(ffmpegPath, out var cached))
+			{
+				return cached;
+			}
+
+			var result = await FfmpegProcessRunner.RunAsync(
+				ffmpegPath,
+				new[] { "-hide_banner", "-encoders" },
+				ProbeTimeout,
+				cancellationToken).ConfigureAwait(false);
+
+			if (result.ExitCode != 0)
+			{
+				return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			}
+
+			var parsed = ParseAvailableVideoEncoders(result.StandardOutput);
+			EncoderCache[ffmpegPath] = parsed;
+			return parsed;
+		}
+
+		/// <summary>
+		/// Probes the source file and locates the video keyframe at or before <paramref name="pointAMs"/>
+		/// so the user is shown where a stream-copied clip will actually begin before saving.
+		/// </summary>
+		internal static async Task<(ClipKeyframePlan? Plan, string? ErrorMessage)> PlanClipAsync(
+			string sourceFilePath,
+			long pointAMs,
+			long pointBMs,
+			CancellationToken cancellationToken)
+		{
+			if (pointAMs < 0 || pointBMs <= pointAMs)
+			{
+				return (null, UiStrings.Get("Status_SaveClipRequiresAbRange"));
+			}
+			if (!PathValidator.TryGetLocalFilePath(sourceFilePath, out var normSource) || !File.Exists(normSource))
+			{
+				return (null, UiStrings.Get("Status_SaveClipSourceMissing"));
+			}
+			if (IsUnsupportedExtension(normSource))
+			{
+				return (null, UiStrings.Get("Status_SaveClipUnsupportedFormat"));
+			}
+
+			var ffmpegPath = FfmpegBinaryResolver.GetFfmpegPath();
+			if (string.IsNullOrWhiteSpace(ffmpegPath) || !File.Exists(ffmpegPath))
+			{
+				return (null, UiStrings.Get("Status_SaveClipMissingFfmpeg"));
+			}
+
+			MediaProbeResult? probe = null;
+			var ffprobePath = FfmpegBinaryResolver.GetFfprobePath();
+			if (!string.IsNullOrWhiteSpace(ffprobePath) && File.Exists(ffprobePath))
+			{
+				try
+				{
+					probe = await FfmpegProcessRunner.AnalyseMediaAsync(normSource, cancellationToken).ConfigureAwait(false);
+				}
+				catch (OperationCanceledException)
+				{
+					throw;
+				}
+				catch (Exception ex)
+				{
+					Logger.Log(Logger.Level.Debug, $"Clip probe failed for {normSource}: {ex.Message}");
+				}
+			}
+
+			if (IsUnsupportedProbe(probe))
+			{
+				return (null, UiStrings.Get("Status_SaveClipUnsupportedFormat"));
+			}
+
+			double frameDurationMs = probe is { FrameRate: > 0.1 and <= 240.0 }
+				? 1000.0 / probe.FrameRate
+				: 40.0;
+
+			double requestedStartSec = pointAMs / 1000.0;
+			double actualStartSec = requestedStartSec;
+			bool hasExactKeyframeInfo = false;
+
+			if (!string.IsNullOrWhiteSpace(ffprobePath) && File.Exists(ffprobePath))
+			{
+				var keyframeSec = await FindPrecedingKeyframeSecondsAsync(
+					ffprobePath,
+					normSource,
+					requestedStartSec,
+					cancellationToken).ConfigureAwait(false);
+				if (keyframeSec.HasValue)
+				{
+					actualStartSec = Math.Max(0.0, keyframeSec.Value);
+					hasExactKeyframeInfo = true;
+				}
+			}
+
+			var outputExt = ResolveOutputExtension(normSource);
+			var sourceExt = Path.GetExtension(normSource);
+			bool containerChanged = !string.Equals(sourceExt, outputExt, StringComparison.OrdinalIgnoreCase);
+
+			var plan = new ClipKeyframePlan(
+				SourceFilePath: normSource,
+				RequestedStartMs: pointAMs,
+				RequestedEndMs: pointBMs,
+				ActualStartMs: (long)Math.Round(actualStartSec * 1000.0),
+				ActualStartSeconds: actualStartSec,
+				FrameDurationMs: frameDurationMs,
+				HasExactKeyframeInfo: hasExactKeyframeInfo,
+				OutputExtension: outputExt,
+				ContainerChanged: containerChanged,
+				Probe: probe);
+			return (plan, null);
+		}
+
+		internal static async Task<double?> FindPrecedingKeyframeSecondsAsync(
+			string ffprobePath,
+			string normSource,
+			double targetSeconds,
+			CancellationToken cancellationToken)
+		{
+			double windowStart = Math.Max(0.0, targetSeconds - 30.0);
+			var found = await QueryPrecedingKeyframeInWindowAsync(
+				ffprobePath,
+				normSource,
+				windowStart,
+				targetSeconds,
+				cancellationToken).ConfigureAwait(false);
+			if (found.HasValue || windowStart <= 0.0)
+			{
+				return found;
+			}
+
+			// Fallback for unusually long GOPs (> 30 s): inspect from 0 through target.
+			return await QueryPrecedingKeyframeInWindowAsync(
+				ffprobePath,
+				normSource,
+				0.0,
+				targetSeconds,
+				cancellationToken).ConfigureAwait(false);
+		}
+
+		private static async Task<double?> QueryPrecedingKeyframeInWindowAsync(
+			string ffprobePath,
+			string normSource,
+			double windowStartSeconds,
+			double targetSeconds,
+			CancellationToken cancellationToken)
+		{
+			double span = Math.Max(1.0, (targetSeconds - windowStartSeconds) + 1.0);
+			var interval = string.Create(
+				CultureInfo.InvariantCulture,
+				$"{windowStartSeconds:F3}%+{span:F3}");
+
+			var args = new[]
+			{
+				"-v", "error",
+				"-select_streams", "v:0",
+				"-read_intervals", interval,
+				"-show_entries", "packet=pts_time,dts_time,flags",
+				"-of", "json",
+				normSource
+			};
+
+			var result = await FfmpegProcessRunner.RunAsync(
+				ffprobePath,
+				args,
+				ProbeTimeout,
+				cancellationToken).ConfigureAwait(false);
+			if (result.ExitCode != 0 || string.IsNullOrWhiteSpace(result.StandardOutput))
+			{
+				return null;
+			}
+
+			return ParsePrecedingKeyframeFromJson(result.StandardOutput, targetSeconds);
+		}
+
+		internal static double? ParsePrecedingKeyframeFromJson(string json, double targetSeconds)
+		{
+			using var doc = JsonDocument.Parse(json);
+			if (!doc.RootElement.TryGetProperty("packets", out var packets) || packets.ValueKind != JsonValueKind.Array)
+			{
+				return null;
+			}
+
+			double? bestAtOrBefore = null;
+			double? earliestKeyframe = null;
+			const double toleranceSec = 0.0005;
+
+			foreach (var pkt in packets.EnumerateArray())
+			{
+				if (pkt.ValueKind != JsonValueKind.Object) continue;
+				if (!pkt.TryGetProperty("flags", out var flagsProp)) continue;
+				var flags = flagsProp.GetString();
+				if (string.IsNullOrEmpty(flags) || !flags.Contains('K', StringComparison.Ordinal)) continue;
+
+				if (!TryReadPacketTimeSeconds(pkt, out var timeSec)) continue;
+				if (!earliestKeyframe.HasValue || timeSec < earliestKeyframe.Value)
+				{
+					earliestKeyframe = timeSec;
+				}
+				if (timeSec <= targetSeconds + toleranceSec &&
+					(!bestAtOrBefore.HasValue || timeSec > bestAtOrBefore.Value))
+				{
+					bestAtOrBefore = timeSec;
+				}
+			}
+
+			return bestAtOrBefore ?? earliestKeyframe;
+		}
+
+		private static bool TryReadPacketTimeSeconds(JsonElement packet, out double seconds)
+		{
+			foreach (var propName in new[] { "pts_time", "dts_time" })
+			{
+				if (packet.TryGetProperty(propName, out var prop))
+				{
+					var text = prop.ValueKind == JsonValueKind.String ? prop.GetString() : prop.GetRawText();
+					if (!string.IsNullOrWhiteSpace(text) &&
+						double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) &&
+						double.IsFinite(parsed))
+					{
+						seconds = parsed;
+						return true;
+					}
+				}
+			}
+			seconds = 0;
+			return false;
+		}
+
+		internal static IReadOnlyList<string> BuildStreamCopyArguments(
+			ClipKeyframePlan plan,
+			string tempOutPath)
+		{
+			// Adding +0.5 ms when ActualStartSeconds > 0 avoids decimal truncation undershooting the keyframe
+			// (which would make FFmpeg jump back an entire GOP) while staying well inside the keyframe's own frame.
+			double cutStartSec = plan.ActualStartSeconds > 0.0005
+				? plan.ActualStartSeconds + 0.0005
+				: 0.0;
+			double endSec = plan.RequestedEndMs / 1000.0;
+			double durationSec = Math.Max(0.05, endSec - cutStartSec);
+
+			var args = new List<string>
+			{
+				"-y",
+				"-hide_banner",
+				"-loglevel", "error",
+				"-nostdin",
+				"-nostats",
+				"-progress", "pipe:1",
+				"-noaccurate_seek",
+				"-ss", cutStartSec.ToString("F6", CultureInfo.InvariantCulture),
+				"-i", plan.SourceFilePath,
+				"-t", durationSec.ToString("F6", CultureInfo.InvariantCulture),
+				"-map", "0",
+				"-map", "-0:d",
+				"-map_metadata", "0",
+				"-c", "copy",
+				"-avoid_negative_ts", "make_zero",
+				tempOutPath
+			};
+			return args;
+		}
+
+		internal static IReadOnlyList<string> BuildExactStartArguments(
+			ClipKeyframePlan plan,
+			ClipVideoEncoderChoice encoder,
+			string tempOutPath)
+		{
+			double startSec = plan.RequestedStartMs / 1000.0;
+			double durationSec = Math.Max(0.05, (plan.RequestedEndMs - plan.RequestedStartMs) / 1000.0);
+			bool isQuickTime = BookmarkChapterExporter.IsQuickTimeContainer(tempOutPath);
+
+			var args = new List<string>
+			{
+				"-y",
+				"-hide_banner",
+				"-loglevel", "error",
+				"-nostdin",
+				"-nostats",
+				"-progress", "pipe:1",
+				"-ss", startSec.ToString("F6", CultureInfo.InvariantCulture),
+				"-i", plan.SourceFilePath,
+				"-t", durationSec.ToString("F6", CultureInfo.InvariantCulture),
+				"-map", "0",
+				"-map", "-0:d",
+				"-map_metadata", "0",
+				"-fps_mode", "passthrough"
+			};
+
+			switch (encoder)
+			{
+				case ClipVideoEncoderChoice.Libx264:
+					args.Add("-c:v");
+					args.Add("libx264");
+					args.Add("-crf");
+					args.Add("18");
+					args.Add("-preset");
+					args.Add("fast");
+					args.Add("-pix_fmt");
+					args.Add("yuv420p");
+					AppendColorTags(args, plan.Probe);
+					break;
+
+				case ClipVideoEncoderChoice.Libx265:
+					args.Add("-c:v");
+					args.Add("libx265");
+					args.Add("-crf");
+					args.Add("18");
+					args.Add("-preset");
+					args.Add("fast");
+					args.Add("-x265-params");
+					args.Add("log-level=error");
+					args.Add("-pix_fmt");
+					args.Add(string.IsNullOrWhiteSpace(plan.Probe?.PixelFormat) ? "yuv420p10le" : plan.Probe.PixelFormat);
+					if (isQuickTime)
+					{
+						args.Add("-tag:v");
+						args.Add("hvc1");
+					}
+					AppendColorTags(args, plan.Probe);
+					break;
+
+				case ClipVideoEncoderChoice.H264Mf:
+					args.Add("-c:v");
+					args.Add("h264_mf");
+					args.Add("-pix_fmt");
+					args.Add("yuv420p");
+					AppendColorTags(args, plan.Probe);
+					break;
+
+				default:
+					throw new InvalidOperationException($"Unsupported encoder choice: {encoder}");
+			}
+
+			args.Add("-c:a");
+			args.Add("copy");
+			args.Add("-c:s");
+			args.Add("copy");
+			args.Add("-avoid_negative_ts");
+			args.Add("make_zero");
+			args.Add(tempOutPath);
+			return args;
+		}
+
+		private static void AppendColorTags(List<string> args, MediaProbeResult? probe)
+		{
+			if (probe == null) return;
+			if (!string.IsNullOrWhiteSpace(probe.ColorPrimaries) &&
+				!string.Equals(probe.ColorPrimaries, "unknown", StringComparison.OrdinalIgnoreCase))
+			{
+				args.Add("-color_primaries");
+				args.Add(probe.ColorPrimaries);
+			}
+			if (!string.IsNullOrWhiteSpace(probe.ColorTransfer) &&
+				!string.Equals(probe.ColorTransfer, "unknown", StringComparison.OrdinalIgnoreCase))
+			{
+				args.Add("-color_trc");
+				args.Add(probe.ColorTransfer);
+			}
+			if (!string.IsNullOrWhiteSpace(probe.ColorSpace) &&
+				!string.Equals(probe.ColorSpace, "unknown", StringComparison.OrdinalIgnoreCase))
+			{
+				args.Add("-colorspace");
+				args.Add(probe.ColorSpace);
+			}
+			if (!string.IsNullOrWhiteSpace(probe.ColorRange) &&
+				!string.Equals(probe.ColorRange, "unknown", StringComparison.OrdinalIgnoreCase))
+			{
+				args.Add("-color_range");
+				args.Add(probe.ColorRange);
+			}
+		}
+
+		internal static async Task<ClipExportResult> ExportAsync(
+			string sourceFilePath,
+			string destinationFilePath,
+			long pointAMs,
+			long pointBMs,
+			bool exactStart,
+			CancellationToken cancellationToken,
+			IProgress<int>? percentProgress = null,
+			ClipKeyframePlan? existingPlan = null)
+		{
+			if (pointAMs < 0 || pointBMs <= pointAMs)
+			{
+				return new ClipExportResult(false, null, 0, 0, exactStart, UiStrings.Get("Status_SaveClipRequiresAbRange"));
+			}
+			if (!PathValidator.TryGetLocalFilePath(sourceFilePath, out var normSource) || !File.Exists(normSource))
+			{
+				return new ClipExportResult(false, null, 0, 0, exactStart, UiStrings.Get("Status_SaveClipSourceMissing"));
+			}
+			if (IsUnsupportedExtension(normSource))
+			{
+				return new ClipExportResult(false, null, 0, 0, exactStart, UiStrings.Get("Status_SaveClipUnsupportedFormat"));
+			}
+			if (!PathValidator.TryGetLocalFilePath(destinationFilePath, out var normDest))
+			{
+				return new ClipExportResult(false, null, 0, 0, exactStart, UiStrings.Get("Status_SaveClipInvalidPath"));
+			}
+			if (BookmarkChapterExporter.PathsReferToSameFile(normSource, normDest))
+			{
+				return new ClipExportResult(false, null, 0, 0, exactStart, UiStrings.Get("Status_SaveClipSameFile"));
+			}
+
+			var destDir = Path.GetDirectoryName(normDest);
+			if (string.IsNullOrWhiteSpace(destDir) || !Directory.Exists(destDir))
+			{
+				return new ClipExportResult(false, null, 0, 0, exactStart, UiStrings.Get("Status_SaveClipInvalidPath"));
+			}
+
+			var ffmpegPath = FfmpegBinaryResolver.GetFfmpegPath();
+			if (string.IsNullOrWhiteSpace(ffmpegPath) || !File.Exists(ffmpegPath))
+			{
+				return new ClipExportResult(false, null, 0, 0, exactStart, UiStrings.Get("Status_SaveClipMissingFfmpeg"));
+			}
+
+			ClipKeyframePlan plan;
+			if (existingPlan != null &&
+				string.Equals(existingPlan.SourceFilePath, normSource, StringComparison.OrdinalIgnoreCase) &&
+				existingPlan.RequestedStartMs == pointAMs &&
+				existingPlan.RequestedEndMs == pointBMs)
+			{
+				plan = existingPlan;
+			}
+			else
+			{
+				var (computedPlan, planError) = await PlanClipAsync(normSource, pointAMs, pointBMs, cancellationToken).ConfigureAwait(false);
+				if (computedPlan == null)
+				{
+					return new ClipExportResult(false, null, 0, 0, exactStart, planError ?? UiStrings.Get("Status_SaveClipFailed"));
+				}
+				plan = computedPlan;
+			}
+
+			if (IsUnsupportedProbe(plan.Probe))
+			{
+				return new ClipExportResult(false, null, 0, 0, exactStart, UiStrings.Get("Status_SaveClipUnsupportedFormat"));
+			}
+
+			ClipVideoEncoderChoice encoderChoice = ClipVideoEncoderChoice.None;
+			if (exactStart)
+			{
+				var encoders = await GetAvailableVideoEncodersAsync(ffmpegPath, cancellationToken).ConfigureAwait(false);
+				encoderChoice = SelectVideoEncoder(plan.Probe, encoders);
+				if (encoderChoice == ClipVideoEncoderChoice.None)
+				{
+					return new ClipExportResult(false, null, 0, 0, true, UiStrings.Get("Status_SaveClipNoEncoder"));
+				}
+			}
+
+			var destStem = Path.GetFileNameWithoutExtension(normDest);
+			var destExt = Path.GetExtension(normDest);
+			if (string.IsNullOrWhiteSpace(destExt))
+			{
+				destExt = plan.OutputExtension;
+				normDest += destExt;
+			}
+			var tempOutPath = Path.Combine(destDir, $"{destStem}.tmp.{Guid.NewGuid():N}{destExt}");
+			long expectedStartMs = exactStart ? plan.RequestedStartMs : plan.ActualStartMs;
+			long expectedDurationMs = Math.Max(50L, plan.RequestedEndMs - expectedStartMs);
+
+			try
+			{
+				var args = exactStart
+					? BuildExactStartArguments(plan, encoderChoice, tempOutPath)
+					: BuildStreamCopyArguments(plan, tempOutPath);
+
+				var progress = new FfmpegProgressReader(expectedDurationMs, percentProgress);
+				var result = await FfmpegProcessRunner.RunWithProgressAsync(
+					ffmpegPath,
+					args,
+					StallTimeout,
+					progress.ReadLine,
+					cancellationToken).ConfigureAwait(false);
+
+				if (result.ExitCode != 0)
+				{
+					var stderr = string.IsNullOrWhiteSpace(result.StandardError)
+						? "(no stderr)"
+						: result.StandardError.Trim();
+					Logger.Log(Logger.Level.Warning, $"Clip export failed for {normDest} (ffmpeg exit {result.ExitCode}): {stderr}");
+					return new ClipExportResult(false, null, expectedStartMs, plan.RequestedEndMs, exactStart, UiStrings.Get("Status_SaveClipFailed"));
+				}
+
+				if (!File.Exists(tempOutPath) || new FileInfo(tempOutPath).Length == 0)
+				{
+					Logger.Log(Logger.Level.Warning, $"Clip export produced no output file for {normDest}.");
+					return new ClipExportResult(false, null, expectedStartMs, plan.RequestedEndMs, exactStart, UiStrings.Get("Status_SaveClipFailed"));
+				}
+
+				// Verify the finished clip's first picture matches the source within one frame of what was promised.
+				bool hasVideo = plan.Probe == null || !string.IsNullOrWhiteSpace(plan.Probe.VideoCodec);
+				if (hasVideo && (exactStart || plan.HasExactKeyframeInfo))
+				{
+					var (verified, verifyReason) = await VerifyFirstPictureAsync(
+						ffmpegPath,
+						normSource,
+						tempOutPath,
+						expectedStartMs,
+						plan.FrameDurationMs,
+						cancellationToken).ConfigureAwait(false);
+					if (!verified)
+					{
+						Logger.Log(Logger.Level.Warning, $"Clip start verification failed for {normDest}: {verifyReason}");
+						return new ClipExportResult(false, null, expectedStartMs, plan.RequestedEndMs, exactStart, UiStrings.Get("Status_SaveClipStartMismatch"));
+					}
+				}
+
+				File.Move(tempOutPath, normDest, overwrite: true);
+				var message = UiStrings.Format("Status_SaveClipSaved", Path.GetFileName(normDest));
+				return new ClipExportResult(true, normDest, expectedStartMs, plan.RequestedEndMs, exactStart, message);
+			}
+			catch (OperationCanceledException)
+			{
+				return new ClipExportResult(false, null, expectedStartMs, plan.RequestedEndMs, exactStart, UiStrings.Get("Status_SaveClipCanceled"));
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or TimeoutException)
+			{
+				Logger.Log(Logger.Level.Warning, $"Clip export failed for {normDest}: {ex.Message}");
+				return new ClipExportResult(false, null, expectedStartMs, plan.RequestedEndMs, exactStart, UiStrings.Get("Status_SaveClipFailed"));
+			}
+			finally
+			{
+				TryDeleteFile(tempOutPath);
+			}
+		}
+
+		/// <summary>
+		/// Decodes the first picture of the exported clip and compares it against source frames within one frame
+		/// of <paramref name="expectedStartMs"/> (auto-rotated identically on both inputs).
+		/// </summary>
+		internal static async Task<(bool Matched, string Details)> VerifyFirstPictureAsync(
+			string ffmpegPath,
+			string normSource,
+			string clipPath,
+			long expectedStartMs,
+			double frameDurationMs,
+			CancellationToken cancellationToken)
+		{
+			const int size = 64;
+			const int frameBytes = size * size;
+			const double maxAllowedMad = 18.0;
+
+			var clipRes = await FfmpegProcessRunner.RunForBytesAsync(
+				ffmpegPath,
+				new[]
+				{
+					"-hide_banner", "-nostdin", "-loglevel", "error",
+					"-i", clipPath,
+					"-map", "0:V:0", "-an", "-sn", "-dn",
+					"-frames:v", "1",
+					"-vf", $"scale={size}:{size}:flags=area,format=gray",
+					"-f", "rawvideo", "pipe:1"
+				},
+				maxOutputBytes: frameBytes * 4L,
+				ProbeTimeout,
+				cancellationToken).ConfigureAwait(false);
+
+			if (clipRes.ExitCode != 0 || clipRes.StandardOutput.Length < frameBytes)
+			{
+				return (false, $"Could not decode first picture of clip (exit {clipRes.ExitCode}, bytes={clipRes.StandardOutput.Length}).");
+			}
+
+			double safeFrameMs = Math.Clamp(frameDurationMs, 10.0, 250.0);
+			long padBeforeMs = Math.Max(300L, (long)Math.Ceiling(safeFrameMs * 5.0));
+			long padAfterMs = Math.Max(350L, (long)Math.Ceiling(safeFrameMs * 5.0));
+			long windowStartMs = Math.Max(0L, expectedStartMs - padBeforeMs);
+			long windowLenMs = (expectedStartMs - windowStartMs) + padAfterMs;
+
+			var srcRes = await FfmpegProcessRunner.RunForBytesAsync(
+				ffmpegPath,
+				new[]
+				{
+					"-hide_banner", "-nostdin", "-nostats", "-loglevel", "info",
+					"-ss", (windowStartMs / 1000.0).ToString("F3", CultureInfo.InvariantCulture),
+					"-i", normSource,
+					"-t", (windowLenMs / 1000.0).ToString("F3", CultureInfo.InvariantCulture),
+					"-map", "0:V:0", "-an", "-sn", "-dn",
+					"-fps_mode", "passthrough",
+					"-frames:v", "60",
+					"-vf", $"scale={size}:{size}:flags=area,format=gray,showinfo=checksum=0",
+					"-f", "rawvideo", "pipe:1"
+				},
+				maxOutputBytes: frameBytes * 64L,
+				ProbeTimeout,
+				cancellationToken).ConfigureAwait(false);
+
+			if (srcRes.ExitCode != 0)
+			{
+				return (false, $"Could not decode source reference window around {expectedStartMs} ms (exit {srcRes.ExitCode}).");
+			}
+
+			var clipFirst = clipRes.StandardOutput.AsSpan(0, frameBytes);
+
+			var relTimes = FfmpegProcessRunner.ParseShowInfoTimesMs(srcRes.StandardError);
+			int count = Math.Min(relTimes.Count, srcRes.StandardOutput.Length / frameBytes);
+			if (count == 0)
+			{
+				return (false, $"No reference video frames decoded around {expectedStartMs} ms.");
+			}
+
+			// Find the source frame closest to expectedStartMs (and also the first frame at or after expectedStartMs).
+			int closestIdx = 0;
+			double closestDelta = double.MaxValue;
+			int firstAtOrAfterIdx = count - 1;
+			for (int i = 0; i < count; i++)
+			{
+				double absTimeMs = windowStartMs + relTimes[i];
+				double delta = Math.Abs(absTimeMs - expectedStartMs);
+				if (delta < closestDelta)
+				{
+					closestDelta = delta;
+					closestIdx = i;
+				}
+				if (absTimeMs >= expectedStartMs - 0.5 && firstAtOrAfterIdx == count - 1)
+				{
+					firstAtOrAfterIdx = i;
+				}
+			}
+
+			int minIdx = Math.Max(0, Math.Min(closestIdx, firstAtOrAfterIdx) - 1);
+			int maxIdx = Math.Min(count - 1, Math.Max(closestIdx, firstAtOrAfterIdx) + 1);
+			double bestAllowedMad = double.MaxValue;
+			double bestOverallMad = double.MaxValue;
+			int bestOverallIdx = -1;
+
+			for (int i = 0; i < count; i++)
+			{
+				var candidate = srcRes.StandardOutput.AsSpan(i * frameBytes, frameBytes);
+				double mad = MeanAbsoluteDifference(clipFirst, candidate);
+				if (mad < bestOverallMad)
+				{
+					bestOverallMad = mad;
+					bestOverallIdx = i;
+				}
+				if (i >= minIdx && i <= maxIdx && mad < bestAllowedMad)
+				{
+					bestAllowedMad = mad;
+				}
+			}
+
+			if (bestAllowedMad <= maxAllowedMad)
+			{
+				return (true, $"Matched within 1 frame of {expectedStartMs} ms (MAD={bestAllowedMad:F2}).");
+			}
+
+			double bestTimeMs = bestOverallIdx >= 0 ? windowStartMs + relTimes[bestOverallIdx] : -1;
+			return (false, $"First frame did not match within 1 frame of {expectedStartMs} ms (allowedMAD={bestAllowedMad:F2}, bestOverallMAD={bestOverallMad:F2} at {bestTimeMs:F1} ms).");
+		}
+
+		private static double MeanAbsoluteDifference(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
+		{
+			long sum = 0;
+			for (int i = 0; i < a.Length; i++)
+			{
+				sum += Math.Abs(a[i] - b[i]);
+			}
+			return sum / (double)a.Length;
+		}
+
+		private static void TryDeleteFile(string path)
+		{
+			for (int attemptsLeft = 10; ; attemptsLeft--)
+			{
+				try
+				{
+					File.Delete(path);
+					return;
+				}
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				{
+					if (attemptsLeft == 1)
+					{
+						Logger.Log(Logger.Level.Warning, $"Could not delete temporary clip file {path}: {ex.Message}");
+						return;
+					}
+					Thread.Sleep(50);
+				}
+			}
+		}
+	}
+}

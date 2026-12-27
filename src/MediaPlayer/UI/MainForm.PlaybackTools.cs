@@ -25,6 +25,22 @@ namespace MediaPlayer
 		[System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
 		internal string? SnapshotDirectoryForTests { get => _snapshotDirectory; set => _snapshotDirectory = value; }
 		internal ToolStripStatusLabel PlaybackToolsStatusLabelForTests => _playbackToolsStatusLabel;
+		internal ToolStripMenuItem SaveClipMenuItemForTests => _saveClipMenuItem;
+
+		internal void InvokeMarkAbRepeatForTests(bool markA, long timeMs)
+		{
+			if (markA)
+			{
+				_abRepeatLoop.MarkA(timeMs);
+			}
+			else
+			{
+				_abRepeatLoop.MarkB(timeMs);
+			}
+			UpdatePlaybackToolsStatusIndicator();
+		}
+
+		internal void InvokeClearAbRepeatForTests() => ClearAbRepeat();
 
 		internal Task StepFrameForTestsAsync() => StepFrameAsync();
 		internal Task<string?> SaveStillFrameForTestsAsync() => SaveStillFrameAsync();
@@ -515,10 +531,15 @@ namespace MediaPlayer
 		{
 			if (_playbackToolsStatusLabel == null || _statusStrip == null || _statusStrip.IsDisposed) return;
 			var text = PlaybackDelayPolicy.FormatStatus(_subtitleDelayMs, _audioDelayMs, _abRepeatLoop);
+			bool canSaveClip = _abRepeatLoop.IsActive && !string.IsNullOrWhiteSpace(_activeMediaFilePath);
 			UiHelpers.SafeInvoke(this, () =>
 			{
 				_playbackToolsStatusLabel.Text = text;
 				_playbackToolsStatusLabel.Visible = !string.IsNullOrEmpty(text);
+				if (_saveClipMenuItem != null && !_saveClipMenuItem.IsDisposed)
+				{
+					_saveClipMenuItem.Enabled = canSaveClip;
+				}
 			}, "UpdatePlaybackToolsStatusIndicator");
 		}
 	}
