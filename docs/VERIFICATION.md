@@ -847,6 +847,9 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-27 | `v1.17.0` | Release | https://github.com/mkduncan/Media-Player/actions/runs/52055937727 | pass | Published 04:39:14 UTC; the zip matches `SHA256SUMS.txt` |
 | 2026-12-27 | `cf6c67e` | CI + CodeQL (PR #148, docs-only) | https://github.com/mkduncan/Media-Player/actions/runs/52058069472, https://github.com/mkduncan/Media-Player/actions/runs/52058069517 | 1/1, 1/1 | Docs-only check passed (`Build and test`, `FaceEval`, `Publish`, and `Analyze` skipped) |
 | 2026-12-27 | `72ae7b5` | CI + CodeQL (`main`, #148 merged) | https://github.com/mkduncan/Media-Player/actions/runs/52058142304, https://github.com/mkduncan/Media-Player/actions/runs/52058142384 | 4/4, 2/2 | `941/941` passed (`0` skipped); lines `84.30%`, branches `72.17%`; `0` advisories; `0` CodeQL alerts |
+| 2026-12-27 | `ca4d26d` | CI (PR #149, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52179104749 | 3/3 | `942/942` passed (`0` skipped); lines `84.28%`, branches `72.12%`; `Media measurements` `2/2` (real FFmpeg, 4K HEVC in 26.1s) |
+| 2026-12-27 | `94f9e9a` | CI (PR #149, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52181745301 | 3/3 | `Push-Checked.ps1` ref check fix; `Build and test` + `Media measurements` pass |
+| 2026-12-27 | `94f9e9a` | CI + CodeQL (PR #149, ready) | https://github.com/mkduncan/Media-Player/actions/runs/52183557366, https://github.com/mkduncan/Media-Player/actions/runs/52183557294 | 5/5, 2/2 | `942/942` passed (`0` skipped); lines `84.30%`, branches `72.22%`; `Media measurements` `2/2`; `FaceEval` + `Publish` UIA pass; `0` CodeQL alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -1004,6 +1007,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `feat/frame-step-back` | `92b1a59` | #146 | One frame back, playback from the shown frame, release 1.17.0 prepared; merged to `main` (`ac84bf0`); remote branch deleted |
 | `proof/1.17.0-without-the-fixes` | `6afffbc` | #147 | The new tests without the changes; closed unmerged, remote branch deleted |
 | `docs/1.17.0-records` | `cf6c67e` | #148 | Record the runs of 1.17.0; merged to `main` (`72ae7b5`); remote branch deleted |
+| `chore/1.18-groundwork` | `94f9e9a` | #149 | 1.18.0 groundwork (`Push-Checked.ps1`, `AGENTS.md`, `MediaPlayer.Measurements` + CI job, mutation timeout); merged to `main` (`cf453e6`); remote branch deleted |
 | `proof/grey-picture` | `94b5da4` | none | Repeated jumps and stills for the two repairs; deleted unmerged |
 | `feat/daily-db-backup` | `67e15a1` | none | Deleted unmerged: copies would keep cleared history and bring removed entries back; 1.15.0 already recovers a damaged database |
 | `feat/watched-folders-live-sync` | `93b9561` | none | Deleted unmerged: entries of an unplugged drive were removed |
