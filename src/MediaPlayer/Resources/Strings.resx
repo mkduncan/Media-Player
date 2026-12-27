@@ -1036,14 +1036,14 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Menu_Playback_SaveClipAcc" xml:space="preserve"><value>Save Clip</value></data>
   <data name="SaveClip_Title" xml:space="preserve"><value>Save Clip</value></data>
   <data name="SaveClip_RangeSummary" xml:space="preserve"><value>Marked range: {0} to {1}</value></data>
-  <data name="SaveClip_StartCopyShifted" xml:space="preserve"><value>Fast copy (no re-encode): clip will begin at {0} (nearest key frame at or before {1}).</value></data>
-  <data name="SaveClip_StartCopyOnKeyframe" xml:space="preserve"><value>Fast copy (no re-encode): clip will begin at {0} (on a key frame).</value></data>
-  <data name="SaveClip_StartCopyUnknown" xml:space="preserve"><value>Fast copy (no re-encode): clip will begin at the nearest key frame at or before {0}.</value></data>
-  <data name="SaveClip_StartExact" xml:space="preserve"><value>Exact start (slower): video is re-encoded from {0}; audio and subtitles are copied.</value></data>
+  <data name="SaveClip_StartCopyShifted" xml:space="preserve"><value>Fast copy: starts at {0} (key frame before {1}).</value></data>
+  <data name="SaveClip_StartCopyOnKeyframe" xml:space="preserve"><value>Fast copy: starts at {0} (on a key frame).</value></data>
+  <data name="SaveClip_StartCopyUnknown" xml:space="preserve"><value>Fast copy: starts at the key frame before {0}.</value></data>
+  <data name="SaveClip_StartExact" xml:space="preserve"><value>Exact start: re-encodes video from {0}; audio and subtitles copy.</value></data>
   <data name="SaveClip_ExactStartCheckBox" xml:space="preserve"><value>&amp;Exact start (slower)</value></data>
   <data name="SaveClip_ExactStartAcc" xml:space="preserve"><value>Exact start (slower)</value></data>
-  <data name="SaveClip_SidecarNotice" xml:space="preserve"><value>Embedded audio and subtitle tracks are copied. External subtitle files beside the video are not included.</value></data>
-  <data name="SaveClip_ContainerMkvNotice" xml:space="preserve"><value>Embedded audio and subtitle tracks are copied. External subtitle files beside the video are not included. This file type will be saved as Matroska (.mkv).</value></data>
+  <data name="SaveClip_SidecarNotice" xml:space="preserve"><value>Embedded tracks are copied; external subtitle files are not.</value></data>
+  <data name="SaveClip_ContainerMkvNotice" xml:space="preserve"><value>Saved as Matroska (.mkv); external subtitle files are not included.</value></data>
   <data name="SaveClip_SaveAsMnemonic" xml:space="preserve"><value>&amp;Save As...</value></data>
   <data name="SaveClip_SaveAsAcc" xml:space="preserve"><value>Save clip as</value></data>
   <data name="SaveClip_CancelSaveMnemonic" xml:space="preserve"><value>Cancel &amp;Save</value></data>

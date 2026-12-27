@@ -850,6 +850,9 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-27 | `ca4d26d` | CI (PR #149, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52179104749 | 3/3 | `942/942` passed (`0` skipped); lines `84.28%`, branches `72.12%`; `Media measurements` `2/2` (real FFmpeg, 4K HEVC in 26.1s) |
 | 2026-12-27 | `94f9e9a` | CI (PR #149, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52181745301 | 3/3 | `Push-Checked.ps1` ref check fix; `Build and test` + `Media measurements` pass |
 | 2026-12-27 | `94f9e9a` | CI + CodeQL (PR #149, ready) | https://github.com/mkduncan/Media-Player/actions/runs/52183557366, https://github.com/mkduncan/Media-Player/actions/runs/52183557294 | 5/5, 2/2 | `942/942` passed (`0` skipped); lines `84.30%`, branches `72.22%`; `Media measurements` `2/2`; `FaceEval` + `Publish` UIA pass; `0` CodeQL alerts |
+| 2026-12-27 | `cf453e6` | CI + CodeQL (`main`, #149 merged) | https://github.com/mkduncan/Media-Player/actions/runs/52187727874, https://github.com/mkduncan/Media-Player/actions/runs/52187727870 | 1/1, 1/1 | Same-tree reuse pointing to PR #149 full runs (`52183557366`, `52183557294`) |
+| 2026-12-27 | `aa350e5` | UIA Session 4s (PR #150, standalone) | https://github.com/mkduncan/Media-Player/actions/runs/52187859055 | fail | `SaveClipForm` labels wrapped to 2 lines at 150% text size (`Test-NoCaptionClipping`); fixed with dynamic single-line width |
+| 2026-12-27 | `aa350e5` | CI (PR #150, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52187858925 | 1/2 fail | `949/950`: `ExportAsync_TwoAudioTracksAndSubtitles_CopiesStreamsAndPacketsAndPlays` failed first-picture verification because Matroska mid-cluster keyframes had no cue and B-frame DTS led PTS; fixed via two-stage DTS-anchored stream-copy seek |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 

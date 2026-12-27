@@ -63,9 +63,33 @@ namespace MediaPlayer
 			UiTextScale.ApplyToDialog(this);
 			WindowTheming.ApplyTitleBar(this, theme);
 
+			string rangeText = UiStrings.Format(
+				"SaveClip_RangeSummary",
+				GoToTimeHelper.FormatTime(plan.RequestedStartMs),
+				GoToTimeHelper.FormatTime(plan.RequestedEndMs));
+			string copyText = FormatCopyStartText(plan);
+			string exactText = FormatExactStartText(plan);
+			string checkText = UiStrings.Get("SaveClip_ExactStartCheckBox");
+			string sidecarText = plan.ContainerChanged
+				? UiStrings.Get("SaveClip_ContainerMkvNotice")
+				: UiStrings.Get("SaveClip_SidecarNotice");
+
+			const TextFormatFlags singleLineFlags = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+			int widestLabel = Math.Max(
+				Math.Max(
+					TextRenderer.MeasureText(rangeText, Font, Size.Empty, singleLineFlags).Width,
+					TextRenderer.MeasureText(copyText, Font, Size.Empty, singleLineFlags).Width),
+				Math.Max(
+					TextRenderer.MeasureText(exactText, Font, Size.Empty, singleLineFlags).Width,
+					Math.Max(
+						TextRenderer.MeasureText(sidecarText, Font, Size.Empty, singleLineFlags).Width,
+						TextRenderer.MeasureText(checkText, Font, Size.Empty, singleLineFlags).Width + 28)));
+
 			int maxWorkingWidth = Math.Max(460, (Screen.PrimaryScreen?.WorkingArea.Width ?? 1280) - 48);
-			int targetWidth = Math.Min(maxWorkingWidth, (int)Math.Round(500 * UiTextScale.ScaleFactor));
-			int contentWidth = Math.Max(260, targetWidth - Padding.Horizontal - 4);
+			int maxContentWidth = Math.Max(260, maxWorkingWidth - Padding.Horizontal - 8);
+			int baseContentWidth = (int)Math.Round(470 * UiTextScale.ScaleFactor);
+			int contentWidth = Math.Min(maxContentWidth, Math.Max(baseContentWidth, widestLabel + 16));
+			int targetWidth = Math.Min(maxWorkingWidth, contentWidth + Padding.Horizontal + 8);
 
 			var layout = new TableLayoutPanel
 			{
@@ -82,10 +106,7 @@ namespace MediaPlayer
 
 			_rangeLabel = new Label
 			{
-				Text = UiStrings.Format(
-					"SaveClip_RangeSummary",
-					GoToTimeHelper.FormatTime(plan.RequestedStartMs),
-					GoToTimeHelper.FormatTime(plan.RequestedEndMs)),
+				Text = rangeText,
 				AutoSize = true,
 				MaximumSize = new Size(contentWidth, 0),
 				BackColor = theme.Background,
@@ -93,8 +114,6 @@ namespace MediaPlayer
 				Margin = new Padding(0, 0, 0, 6)
 			};
 
-			string copyText = FormatCopyStartText(plan);
-			string exactText = FormatExactStartText(plan);
 			int copyHeight = TextRenderer.MeasureText(copyText, Font, new Size(contentWidth, int.MaxValue), TextFormatFlags.WordBreak).Height;
 			int exactHeight = TextRenderer.MeasureText(exactText, Font, new Size(contentWidth, int.MaxValue), TextFormatFlags.WordBreak).Height;
 
@@ -111,7 +130,7 @@ namespace MediaPlayer
 
 			_exactStartCheckBox = new CheckBox
 			{
-				Text = UiStrings.Get("SaveClip_ExactStartCheckBox"),
+				Text = checkText,
 				AccessibleName = UiStrings.Get("SaveClip_ExactStartAcc"),
 				AutoSize = true,
 				MaximumSize = new Size(contentWidth, 0),
@@ -124,9 +143,7 @@ namespace MediaPlayer
 
 			_sidecarNoticeLabel = new Label
 			{
-				Text = plan.ContainerChanged
-					? UiStrings.Get("SaveClip_ContainerMkvNotice")
-					: UiStrings.Get("SaveClip_SidecarNotice"),
+				Text = sidecarText,
 				AutoSize = true,
 				MaximumSize = new Size(contentWidth, 0),
 				BackColor = theme.Background,

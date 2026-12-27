@@ -29,7 +29,8 @@ namespace MediaPlayer
 		bool HasExactKeyframeInfo,
 		string OutputExtension,
 		bool ContainerChanged,
-		MediaProbeResult? Probe);
+		MediaProbeResult? Probe,
+		double? ActualStartDtsSeconds = null);
 
 	internal sealed record ClipExportResult(
 		bool Succeeded,
@@ -278,18 +279,20 @@ namespace MediaPlayer
 
 			double requestedStartSec = pointAMs / 1000.0;
 			double actualStartSec = requestedStartSec;
+			double? actualStartDtsSec = null;
 			bool hasExactKeyframeInfo = false;
 
 			if (!string.IsNullOrWhiteSpace(ffprobePath) && File.Exists(ffprobePath))
 			{
-				var keyframeSec = await FindPrecedingKeyframeSecondsAsync(
+				var keyframe = await FindPrecedingKeyframePacketAsync(
 					ffprobePath,
 					normSource,
 					requestedStartSec,
 					cancellationToken).ConfigureAwait(false);
-				if (keyframeSec.HasValue)
+				if (keyframe.HasValue)
 				{
-					actualStartSec = Math.Max(0.0, keyframeSec.Value);
+					actualStartSec = Math.Max(0.0, keyframe.Value.PtsSeconds);
+					actualStartDtsSec = keyframe.Value.DtsSeconds;
 					hasExactKeyframeInfo = true;
 				}
 			}
@@ -308,11 +311,26 @@ namespace MediaPlayer
 				HasExactKeyframeInfo: hasExactKeyframeInfo,
 				OutputExtension: outputExt,
 				ContainerChanged: containerChanged,
-				Probe: probe);
+				Probe: probe,
+				ActualStartDtsSeconds: actualStartDtsSec);
 			return (plan, null);
 		}
 
 		internal static async Task<double?> FindPrecedingKeyframeSecondsAsync(
+			string ffprobePath,
+			string normSource,
+			double targetSeconds,
+			CancellationToken cancellationToken)
+		{
+			var packet = await FindPrecedingKeyframePacketAsync(
+				ffprobePath,
+				normSource,
+				targetSeconds,
+				cancellationToken).ConfigureAwait(false);
+			return packet?.PtsSeconds;
+		}
+
+		private static async Task<(double PtsSeconds, double? DtsSeconds)?> FindPrecedingKeyframePacketAsync(
 			string ffprobePath,
 			string normSource,
 			double targetSeconds,
@@ -339,7 +357,7 @@ namespace MediaPlayer
 				cancellationToken).ConfigureAwait(false);
 		}
 
-		private static async Task<double?> QueryPrecedingKeyframeInWindowAsync(
+		private static async Task<(double PtsSeconds, double? DtsSeconds)?> QueryPrecedingKeyframeInWindowAsync(
 			string ffprobePath,
 			string normSource,
 			double windowStartSeconds,
@@ -371,10 +389,13 @@ namespace MediaPlayer
 				return null;
 			}
 
-			return ParsePrecedingKeyframeFromJson(result.StandardOutput, targetSeconds);
+			return ParsePrecedingKeyframePacketFromJson(result.StandardOutput, targetSeconds);
 		}
 
-		internal static double? ParsePrecedingKeyframeFromJson(string json, double targetSeconds)
+		internal static double? ParsePrecedingKeyframeFromJson(string json, double targetSeconds) =>
+			ParsePrecedingKeyframePacketFromJson(json, targetSeconds)?.PtsSeconds;
+
+		private static (double PtsSeconds, double? DtsSeconds)? ParsePrecedingKeyframePacketFromJson(string json, double targetSeconds)
 		{
 			using var doc = JsonDocument.Parse(json);
 			if (!doc.RootElement.TryGetProperty("packets", out var packets) || packets.ValueKind != JsonValueKind.Array)
@@ -382,8 +403,8 @@ namespace MediaPlayer
 				return null;
 			}
 
-			double? bestAtOrBefore = null;
-			double? earliestKeyframe = null;
+			(double PtsSeconds, double? DtsSeconds)? bestAtOrBefore = null;
+			(double PtsSeconds, double? DtsSeconds)? earliestKeyframe = null;
 			const double toleranceSec = 0.0005;
 
 			foreach (var pkt in packets.EnumerateArray())
@@ -393,35 +414,51 @@ namespace MediaPlayer
 				var flags = flagsProp.GetString();
 				if (string.IsNullOrEmpty(flags) || !flags.Contains('K', StringComparison.Ordinal)) continue;
 
-				if (!TryReadPacketTimeSeconds(pkt, out var timeSec)) continue;
-				if (!earliestKeyframe.HasValue || timeSec < earliestKeyframe.Value)
+				if (!TryReadPacketTimestampsSeconds(pkt, out var ptsSec, out var dtsSec)) continue;
+				if (!earliestKeyframe.HasValue || ptsSec < earliestKeyframe.Value.PtsSeconds)
 				{
-					earliestKeyframe = timeSec;
+					earliestKeyframe = (ptsSec, dtsSec);
 				}
-				if (timeSec <= targetSeconds + toleranceSec &&
-					(!bestAtOrBefore.HasValue || timeSec > bestAtOrBefore.Value))
+				if (ptsSec <= targetSeconds + toleranceSec &&
+					(!bestAtOrBefore.HasValue || ptsSec > bestAtOrBefore.Value.PtsSeconds))
 				{
-					bestAtOrBefore = timeSec;
+					bestAtOrBefore = (ptsSec, dtsSec);
 				}
 			}
 
 			return bestAtOrBefore ?? earliestKeyframe;
 		}
 
-		private static bool TryReadPacketTimeSeconds(JsonElement packet, out double seconds)
+		private static bool TryReadPacketTimestampsSeconds(JsonElement packet, out double ptsSeconds, out double? dtsSeconds)
 		{
-			foreach (var propName in new[] { "pts_time", "dts_time" })
+			bool hasPts = TryReadNumericProperty(packet, "pts_time", out var pts);
+			bool hasDts = TryReadNumericProperty(packet, "dts_time", out var dts);
+			dtsSeconds = hasDts ? dts : null;
+			if (hasPts)
 			{
-				if (packet.TryGetProperty(propName, out var prop))
+				ptsSeconds = pts;
+				return true;
+			}
+			if (hasDts)
+			{
+				ptsSeconds = dts;
+				return true;
+			}
+			ptsSeconds = 0;
+			return false;
+		}
+
+		private static bool TryReadNumericProperty(JsonElement packet, string propName, out double seconds)
+		{
+			if (packet.TryGetProperty(propName, out var prop))
+			{
+				var text = prop.ValueKind == JsonValueKind.String ? prop.GetString() : prop.GetRawText();
+				if (!string.IsNullOrWhiteSpace(text) &&
+					double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) &&
+					double.IsFinite(parsed))
 				{
-					var text = prop.ValueKind == JsonValueKind.String ? prop.GetString() : prop.GetRawText();
-					if (!string.IsNullOrWhiteSpace(text) &&
-						double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) &&
-						double.IsFinite(parsed))
-					{
-						seconds = parsed;
-						return true;
-					}
+					seconds = parsed;
+					return true;
 				}
 			}
 			seconds = 0;
@@ -432,11 +469,15 @@ namespace MediaPlayer
 			ClipKeyframePlan plan,
 			string tempOutPath)
 		{
-			// Adding +0.5 ms when ActualStartSeconds > 0 avoids decimal truncation undershooting the keyframe
-			// (which would make FFmpeg jump back an entire GOP) while staying well inside the keyframe's own frame.
-			double cutStartSec = plan.ActualStartSeconds > 0.0005
-				? plan.ActualStartSeconds + 0.0005
-				: 0.0;
+			// For stream copy, FFmpeg's output -ss filters by packet DTS (which for B-frame video leads PTS by
+			// 1-3 frames), and Matroska cue points may sit seconds before a mid-cluster keyframe. Combining fast
+			// input -ss with output -ss 0 anchored 2 ms before min(PTS, DTS) seeks fast and guarantees the clip
+			// starts on the exact promised keyframe without dropping it or copying earlier keyframes.
+			double anchorSec = plan.ActualStartDtsSeconds.HasValue
+				? Math.Min(plan.ActualStartSeconds, plan.ActualStartDtsSeconds.Value)
+				: plan.ActualStartSeconds;
+			double marginSec = Math.Min(0.002, Math.Max(0.0005, (plan.FrameDurationMs / 1000.0) * 0.25));
+			double cutStartSec = anchorSec > marginSec ? anchorSec - marginSec : 0.0;
 			double endSec = plan.RequestedEndMs / 1000.0;
 			double durationSec = Math.Max(0.05, endSec - cutStartSec);
 
@@ -447,18 +488,33 @@ namespace MediaPlayer
 				"-loglevel", "error",
 				"-nostdin",
 				"-nostats",
-				"-progress", "pipe:1",
-				"-noaccurate_seek",
-				"-ss", cutStartSec.ToString("F6", CultureInfo.InvariantCulture),
-				"-i", plan.SourceFilePath,
-				"-t", durationSec.ToString("F6", CultureInfo.InvariantCulture),
-				"-map", "0",
-				"-map", "-0:d",
-				"-map_metadata", "0",
-				"-c", "copy",
-				"-avoid_negative_ts", "make_zero",
-				tempOutPath
+				"-progress", "pipe:1"
 			};
+			if (cutStartSec > 0.0)
+			{
+				args.Add("-ss");
+				args.Add(cutStartSec.ToString("F6", CultureInfo.InvariantCulture));
+			}
+			args.Add("-i");
+			args.Add(plan.SourceFilePath);
+			if (cutStartSec > 0.0)
+			{
+				args.Add("-ss");
+				args.Add("0");
+			}
+			args.Add("-t");
+			args.Add(durationSec.ToString("F6", CultureInfo.InvariantCulture));
+			args.Add("-map");
+			args.Add("0");
+			args.Add("-map");
+			args.Add("-0:d");
+			args.Add("-map_metadata");
+			args.Add("0");
+			args.Add("-c");
+			args.Add("copy");
+			args.Add("-avoid_negative_ts");
+			args.Add("make_zero");
+			args.Add(tempOutPath);
 			return args;
 		}
 
