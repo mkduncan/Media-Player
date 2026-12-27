@@ -13,16 +13,20 @@ namespace MediaPlayer
 	public sealed class ThumbnailCache : IDisposable
 	{
 		private readonly string _cacheDirectory;
+		private readonly string _seekCacheDirectory;
 		private readonly SemaphoreSlim _semaphore;
 		private readonly ConcurrentDictionary<string, SemaphoreSlim> _pathLocks = new(StringComparer.OrdinalIgnoreCase);
 		private readonly Func<IEnumerable<string>, CancellationToken, Task> _runFfmpegAsync;
 		private readonly long _maxDiskBytes;
+		private readonly long _maxSeekDiskBytes;
+		private long _lastSeekPruneTick;
 		private bool _disposed;
 		private int _ffmpegMissingNotified;
 
 		// The whole picture in its own shape, with black beside or above it. The key names this shape, so that a
 		// thumbnail that an older version stretched is made again.
 		private const string KeyPrefix = "fit";
+		private const string SeekKeyPrefix = "seek";
 		private static readonly string ThumbnailFilter = string.Create(System.Globalization.CultureInfo.InvariantCulture,
 			$"scale=w='max(2,min({Constants.ThumbnailWidth},{Constants.ThumbnailHeight}*dar))':h='max(2,min({Constants.ThumbnailHeight},{Constants.ThumbnailWidth}/dar))'," +
 			$"setsar=1,pad={Constants.ThumbnailWidth}:{Constants.ThumbnailHeight}:(ow-iw)/2:(oh-ih)/2");
@@ -31,23 +35,31 @@ namespace MediaPlayer
 		public event Action? FfmpegMissing;
 
 		public ThumbnailCache(string cacheDirectory)
-			: this(cacheDirectory, FfmpegProcessRunner.RunFfmpegAsync, (long)Constants.MaxThumbnailDiskCacheMegabytes * 1024L * 1024L)
+			: this(
+				cacheDirectory,
+				FfmpegProcessRunner.RunFfmpegAsync,
+				(long)Constants.MaxThumbnailDiskCacheMegabytes * 1024L * 1024L,
+				(long)Constants.MaxSeekThumbnailDiskCacheMegabytes * 1024L * 1024L)
 		{
 		}
 
 		internal ThumbnailCache(
 			string cacheDirectory,
 			Func<IEnumerable<string>, CancellationToken, Task> runFfmpegAsync,
-			long? maxDiskBytes = null)
+			long? maxDiskBytes = null,
+			long? maxSeekDiskBytes = null)
 		{
 			_cacheDirectory = cacheDirectory;
+			_seekCacheDirectory = Path.Combine(_cacheDirectory, "seek");
 			Directory.CreateDirectory(_cacheDirectory);
 			_semaphore = new SemaphoreSlim(Math.Max(1, Constants.MaxConcurrentScans));
 			_runFfmpegAsync = runFfmpegAsync ?? FfmpegProcessRunner.RunFfmpegAsync;
 			_maxDiskBytes = maxDiskBytes ?? (long)Constants.MaxThumbnailDiskCacheMegabytes * 1024L * 1024L;
+			_maxSeekDiskBytes = maxSeekDiskBytes ?? (long)Constants.MaxSeekThumbnailDiskCacheMegabytes * 1024L * 1024L;
 		}
 
 		public string CacheDirectory => _cacheDirectory;
+		public string SeekCacheDirectory => _seekCacheDirectory;
 
 		/// <summary>
 		/// Gets the path to a cached thumbnail for the given video file.
@@ -86,35 +98,41 @@ namespace MediaPlayer
 			{
 				var count = 0;
 				long total = 0;
-				foreach (var file in new DirectoryInfo(_cacheDirectory).EnumerateFiles("*.png"))
+				foreach (var dir in EnumerateCacheFolders())
 				{
-					cancellationToken.ThrowIfCancellationRequested();
-					count++;
-					total += file.Length;
+					foreach (var file in new DirectoryInfo(dir).EnumerateFiles("*.png"))
+					{
+						cancellationToken.ThrowIfCancellationRequested();
+						count++;
+						total += file.Length;
+					}
 				}
 				return (count, total);
 			}, cancellationToken).ConfigureAwait(false);
 		}
 
-		/// <summary>Deletes every cached thumbnail. Returns how many files could not be deleted (for example,
-		/// one that is being written).</summary>
+		/// <summary>Deletes every cached thumbnail (including seek-bar preview pictures in <c>thumbnails\seek</c>).
+		/// Returns how many files could not be deleted (for example, one that is being written).</summary>
 		public async Task<int> DeleteAllAsync(CancellationToken cancellationToken = default)
 		{
 			if (_disposed || !Directory.Exists(_cacheDirectory)) return 0;
 			return await Task.Run(() =>
 			{
 				var failed = 0;
-				foreach (var file in Directory.GetFiles(_cacheDirectory))
+				foreach (var dir in EnumerateCacheFolders())
 				{
-					cancellationToken.ThrowIfCancellationRequested();
-					try
+					foreach (var file in Directory.GetFiles(dir))
 					{
-						File.Delete(file);
-					}
-					catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-					{
-						failed++;
-						Logger.Log(Logger.Level.Debug, $"Couldn't delete thumbnail {Path.GetFileName(file)}: {ex.Message}");
+						cancellationToken.ThrowIfCancellationRequested();
+						try
+						{
+							File.Delete(file);
+						}
+						catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+						{
+							failed++;
+							Logger.Log(Logger.Level.Debug, $"Couldn't delete thumbnail {Path.GetFileName(file)}: {ex.Message}");
+						}
 					}
 				}
 				return failed;
@@ -126,11 +144,88 @@ namespace MediaPlayer
 			if (_disposed || !Directory.Exists(_cacheDirectory)) return 0;
 			return await Task.Run(() =>
 			{
-				var before = Directory.EnumerateFiles(_cacheDirectory, "*.png").Count();
-				EnforceDiskCapCore();
-				var after = Directory.EnumerateFiles(_cacheDirectory, "*.png").Count();
-				return Math.Max(0, before - after);
+				int removed = EnforceDiskCapForDirectory(_cacheDirectory, _maxDiskBytes);
+				removed += EnforceDiskCapForDirectory(_seekCacheDirectory, _maxSeekDiskBytes);
+				return removed;
 			}, cancellationToken).ConfigureAwait(false);
+		}
+
+		internal string ComputeSeekPreviewCachePath(string filePath, DateTime lastWriteUtc, long timeMs)
+		{
+			long halfSecondBucket = Math.Max(0L, (long)Math.Round(timeMs / 500.0));
+			var name = ComputeSeekPreviewHash(filePath, lastWriteUtc, halfSecondBucket) + ".png";
+			return Path.Combine(_seekCacheDirectory, name);
+		}
+
+		internal static string ComputeSeekPreviewHash(string filePath, DateTime lastWriteUtc, long halfSecondBucket)
+		{
+			using var sha = SHA256.Create();
+			var data = Encoding.UTF8.GetBytes($"{SeekKeyPrefix}|{filePath}|{lastWriteUtc.Ticks}|{halfSecondBucket}");
+			return Convert.ToHexString(sha.ComputeHash(data));
+		}
+
+		internal System.Drawing.Bitmap? TryLoadSeekPreviewBitmap(string cachePath)
+		{
+			if (_disposed || string.IsNullOrWhiteSpace(cachePath) || !File.Exists(cachePath)) return null;
+			try
+			{
+				var bytes = File.ReadAllBytes(cachePath);
+				if (bytes.Length == 0) return null;
+				TouchThumbnailFile(cachePath);
+				using var ms = new MemoryStream(bytes, writable: false);
+				using var img = new System.Drawing.Bitmap(ms);
+				return new System.Drawing.Bitmap(img);
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+			{
+				return null;
+			}
+		}
+
+		internal async Task StoreSeekPreviewPngAsync(string cachePath, byte[] pngBytes, CancellationToken cancellationToken = default)
+		{
+			if (_disposed || pngBytes == null || pngBytes.Length == 0) return;
+			try
+			{
+				Directory.CreateDirectory(_seekCacheDirectory);
+				var tempPath = $"{cachePath}.{Guid.NewGuid():N}.partial.png";
+				try
+				{
+					await File.WriteAllBytesAsync(tempPath, pngBytes, cancellationToken).ConfigureAwait(false);
+					if (!_disposed && File.Exists(tempPath))
+					{
+						File.Move(tempPath, cachePath, overwrite: true);
+					}
+				}
+				finally
+				{
+					try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch (IOException) { }
+				}
+
+				long now = Environment.TickCount64;
+				long prev = Interlocked.Read(ref _lastSeekPruneTick);
+				if (now - prev >= 10_000 || _maxSeekDiskBytes < 10L * 1024 * 1024)
+				{
+					if (Interlocked.CompareExchange(ref _lastSeekPruneTick, now, prev) == prev)
+					{
+						EnforceDiskCapForDirectory(_seekCacheDirectory, _maxSeekDiskBytes);
+					}
+				}
+			}
+			catch (OperationCanceledException)
+			{
+				// Shutting down or canceled.
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				Logger.Log(Logger.Level.Debug, $"Seek preview cache write failed: {ex.Message}");
+			}
+		}
+
+		private IEnumerable<string> EnumerateCacheFolders()
+		{
+			if (Directory.Exists(_cacheDirectory)) yield return _cacheDirectory;
+			if (Directory.Exists(_seekCacheDirectory)) yield return _seekCacheDirectory;
 		}
 
 		private async Task GenerateAndCacheThumbnailAsync(string filePath, long durationMs, string outputPath, CancellationToken cancellationToken)
@@ -206,11 +301,12 @@ namespace MediaPlayer
 			await Task.Run(EnforceDiskCapCore, cancellationToken).ConfigureAwait(false);
 		}
 
-		private void EnforceDiskCapCore()
+		private void EnforceDiskCapCore() => EnforceDiskCapForDirectory(_cacheDirectory, _maxDiskBytes);
+
+		private static int EnforceDiskCapForDirectory(string directory, long maxBytes)
 		{
-			if (!Directory.Exists(_cacheDirectory)) return;
-			long maxBytes = _maxDiskBytes;
-			var files = Directory.EnumerateFiles(_cacheDirectory, "*.png")
+			if (!Directory.Exists(directory)) return 0;
+			var files = Directory.EnumerateFiles(directory, "*.png")
 				.Where(p => !p.EndsWith(".partial.png", StringComparison.OrdinalIgnoreCase))
 				.Select(path =>
 				{
@@ -228,8 +324,9 @@ namespace MediaPlayer
 				.ToList();
 
 			long total = files.Sum(f => f.Item2);
-			if (total <= maxBytes) return;
+			if (total <= maxBytes) return 0;
 
+			int removed = 0;
 			foreach (var file in files)
 			{
 				if (total <= maxBytes) break;
@@ -237,12 +334,14 @@ namespace MediaPlayer
 				{
 					File.Delete(file.path);
 					total -= file.Item2;
+					removed++;
 				}
 				catch (Exception ex)
 				{
 					Logger.Log(Logger.Level.Debug, $"Thumbnail eviction failed: {ex.Message}");
 				}
 			}
+			return removed;
 		}
 
 		private static void TouchThumbnailFile(string path)

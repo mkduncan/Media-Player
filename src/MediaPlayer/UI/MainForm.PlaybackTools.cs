@@ -495,6 +495,7 @@ namespace MediaPlayer
 
 		private void ResetPerFilePlaybackTools()
 		{
+			HideSeekPreview();
 			_abRepeatLoop.Clear();
 			_subtitleDelayMs = 0;
 			_audioDelayMs = 0;

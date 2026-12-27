@@ -1970,6 +1970,7 @@ namespace MediaPlayer
 		private void SeekBar_MouseDown(object? sender, MouseEventArgs e)
 		{
 			if (_playbackBackend == null) return;
+			HideSeekPreview();
 			_isSeekBarDragging = true;
 			_seekBar.Capture = true;
 			_lastSeekDragClientX = e.X;
@@ -1980,11 +1981,244 @@ namespace MediaPlayer
 
 		private void SeekBar_MouseMove(object? sender, MouseEventArgs e)
 		{
-			if (!_isSeekBarDragging) return;
-			_lastSeekDragClientX = e.X;
-			UpdateSeekBarValueFromMouse(e.X);
-			ApplySeekFromTrackBar(force: false);
-			ShowSeekDragTooltip(e.X);
+			if (_isSeekBarDragging)
+			{
+				_lastSeekDragClientX = e.X;
+				UpdateSeekBarValueFromMouse(e.X);
+				ApplySeekFromTrackBar(force: false);
+				ShowSeekDragTooltip(e.X);
+				return;
+			}
+
+			if ((e.Button & MouseButtons.Left) != 0)
+			{
+				HideSeekPreview();
+				return;
+			}
+
+			HandleSeekBarHoverMove(e.X);
+		}
+
+		private void SeekBar_MouseLeave(object? sender, EventArgs e)
+		{
+			_isMouseOverSeekBar = false;
+			if (!_keyboardSeekPreviewMs.HasValue)
+			{
+				HideSeekPreview();
+			}
+		}
+
+		private void SeekBar_LostFocus(object? sender, EventArgs e)
+		{
+			if (_keyboardSeekPreviewMs.HasValue)
+			{
+				HideSeekPreview();
+			}
+		}
+
+		internal SeekPreviewForm? SeekPreviewFormForTests => _seekPreviewForm;
+		internal SeekPreviewService? SeekPreviewServiceForTests => _seekPreviewService;
+		internal long? KeyboardSeekPreviewMsForTests => _keyboardSeekPreviewMs;
+
+		internal void SetSeekPreviewServiceForTests(SeekPreviewService? service)
+		{
+			_seekPreviewService?.Dispose();
+			_seekPreviewService = service;
+		}
+
+		internal void TriggerSeekHoverMoveForTests(int clientX) => HandleSeekBarHoverMove(clientX);
+
+		internal async Task TriggerSeekHoverAndWaitPictureForTestsAsync(int clientX)
+		{
+			HandleSeekBarHoverMove(clientX);
+			_seekHoverDwellTimer?.Stop();
+			await RequestSeekPreviewPictureAsync(_pendingHoverClientX, _pendingHoverTimeMs, _pendingHoverBookmarkName, isKeyboard: false).ConfigureAwait(true);
+		}
+
+		internal bool IsSeekPreviewVisible =>
+			(_seekPreviewForm != null && !_seekPreviewForm.IsDisposed && _seekPreviewForm.Visible) ||
+			_keyboardSeekPreviewMs.HasValue;
+
+		private void EnsureSeekPreviewComponents()
+		{
+			if (_seekPreviewService == null && _thumbnailCache != null)
+			{
+				_seekPreviewService = new SeekPreviewService(_thumbnailCache);
+			}
+			if (_seekPreviewForm == null || _seekPreviewForm.IsDisposed)
+			{
+				_seekPreviewForm = new SeekPreviewForm { Owner = this };
+				_seekPreviewForm.ApplyTheme(_themeColors);
+			}
+		}
+
+		private void HandleSeekBarHoverMove(int clientX)
+		{
+			if (_isClosing || _isSeekBarDragging || _playbackBackend == null || !_playbackBackend.HasMedia)
+			{
+				HideSeekPreview();
+				return;
+			}
+
+			long length = GetPlaybackLengthMs();
+			if (length <= 0)
+			{
+				HideSeekPreview();
+				return;
+			}
+
+			_isMouseOverSeekBar = true;
+			_keyboardSeekPreviewMs = null;
+			_seekBar.SetKeyboardPreviewMarker(null, 0);
+
+			long hoverTimeMs = _seekBar.ClientXToTimeMs(clientX, length);
+			string? bookmarkName = null;
+			int anchorX = clientX;
+			if (_seekBar.HitTestBookmarkMarker(clientX) is { } marker)
+			{
+				hoverTimeMs = marker.PositionMs;
+				bookmarkName = marker.Name;
+				anchorX = _seekBar.TimeMsToClientX(marker.PositionMs, length);
+			}
+
+			_pendingHoverClientX = anchorX;
+			_pendingHoverTimeMs = hoverTimeMs;
+			_pendingHoverBookmarkName = bookmarkName;
+
+			EnsureSeekPreviewComponents();
+			long bucket = Math.Max(0L, (long)Math.Round(hoverTimeMs / 500.0));
+			bool sameBucket = string.Equals(_lastPreviewPicturePath, _activeMediaFilePath, StringComparison.OrdinalIgnoreCase) &&
+				_lastPreviewPictureBucket == bucket &&
+				_seekPreviewForm!.HasPictureForTests;
+			bool hasFfmpeg = !string.IsNullOrWhiteSpace(FfmpegBinaryResolver.GetFfmpegPath());
+
+			_seekPreviewForm!.ShowPreview(
+				_seekBar,
+				anchorX,
+				hoverTimeMs,
+				picture: null,
+				bookmarkName,
+				replacePicture: !sameBucket || !hasFfmpeg);
+
+			if (!hasFfmpeg || string.IsNullOrWhiteSpace(_activeMediaFilePath))
+			{
+				_seekHoverDwellTimer?.Stop();
+				return;
+			}
+
+			if (!sameBucket)
+			{
+				_seekPreviewService?.CancelPending();
+				if (_seekHoverDwellTimer != null)
+				{
+					_seekHoverDwellTimer.Stop();
+					_seekHoverDwellTimer.Start();
+				}
+			}
+		}
+
+		private async void SeekHoverDwellTimer_Tick(object? sender, EventArgs e)
+		{
+			_seekHoverDwellTimer?.Stop();
+			if (_isClosing || _isSeekBarDragging || !_isMouseOverSeekBar || _keyboardSeekPreviewMs.HasValue) return;
+			await RequestSeekPreviewPictureAsync(_pendingHoverClientX, _pendingHoverTimeMs, _pendingHoverBookmarkName, isKeyboard: false).ConfigureAwait(true);
+		}
+
+		private void StepSeekPreviewMarker(int direction)
+		{
+			if (_isClosing || _isSeekBarDragging || _playbackBackend == null || !_playbackBackend.HasMedia) return;
+			long length = GetPlaybackLengthMs();
+			if (length <= 0) return;
+
+			long baseMs = _keyboardSeekPreviewMs ?? Math.Max(0L, GetPlaybackTimeMs());
+			long nextMs = SeekPreviewMath.StepMarkerMs(baseMs, length, direction);
+			_keyboardSeekPreviewMs = nextMs;
+			_seekBar.SetKeyboardPreviewMarker(nextMs, length);
+
+			int anchorX = _seekBar.TimeMsToClientX(nextMs, length);
+			string? bookmarkName = null;
+			if (_seekBar.HitTestBookmarkMarker(anchorX) is { } marker)
+			{
+				bookmarkName = marker.Name;
+			}
+
+			EnsureSeekPreviewComponents();
+			_seekHoverDwellTimer?.Stop();
+			bool hasFfmpeg = !string.IsNullOrWhiteSpace(FfmpegBinaryResolver.GetFfmpegPath());
+			_seekPreviewForm!.ShowPreview(
+				_seekBar,
+				anchorX,
+				nextMs,
+				picture: null,
+				bookmarkName,
+				replacePicture: !hasFfmpeg);
+
+			string announcement = string.IsNullOrWhiteSpace(bookmarkName)
+				? UiStrings.Format("SeekPreview_AnnounceTime", VideoFileInfo.FormatTime(nextMs), VideoFileInfo.FormatTime(length))
+				: UiStrings.Format("SeekPreview_AnnounceBookmark", VideoFileInfo.FormatTime(nextMs), bookmarkName);
+			_seekBar.AnnounceAccessibilityMessage(announcement);
+
+			if (hasFfmpeg && !string.IsNullOrWhiteSpace(_activeMediaFilePath))
+			{
+				_ = RequestSeekPreviewPictureAsync(anchorX, nextMs, bookmarkName, isKeyboard: true);
+			}
+		}
+
+		private async Task CommitSeekPreviewMarkerAsync()
+		{
+			if (!_keyboardSeekPreviewMs.HasValue || _playbackBackend == null || !_playbackBackend.IsSeekable) return;
+			long targetMs = _keyboardSeekPreviewMs.Value;
+			HideSeekPreview();
+			await GoToTimeMsAsync(targetMs, null, _activeMediaGeneration).ConfigureAwait(true);
+		}
+
+		private async Task RequestSeekPreviewPictureAsync(int anchorX, long timeMs, string? bookmarkName, bool isKeyboard)
+		{
+			var filePath = _activeMediaFilePath;
+			if (_isClosing || _isSeekBarDragging || string.IsNullOrWhiteSpace(filePath)) return;
+			EnsureSeekPreviewComponents();
+			if (_seekPreviewService == null)
+			{
+				_seekPreviewService = new SeekPreviewService(_thumbnailCache);
+			}
+
+			long gen = Interlocked.Increment(ref _seekPreviewRequestGen);
+			var bitmap = await _seekPreviewService.RequestPreviewAsync(filePath, timeMs, _formCts.Token).ConfigureAwait(true);
+			if (bitmap == null) return;
+
+			bool stillValid = !_isClosing &&
+				!_isSeekBarDragging &&
+				gen == Volatile.Read(ref _seekPreviewRequestGen) &&
+				string.Equals(filePath, _activeMediaFilePath, StringComparison.OrdinalIgnoreCase) &&
+				(isKeyboard ? _keyboardSeekPreviewMs.HasValue : _isMouseOverSeekBar);
+
+			if (!stillValid || _seekPreviewForm == null || _seekPreviewForm.IsDisposed)
+			{
+				bitmap.Dispose();
+				return;
+			}
+
+			_lastPreviewPicturePath = filePath;
+			_lastPreviewPictureBucket = Math.Max(0L, (long)Math.Round(timeMs / 500.0));
+			_seekPreviewForm.ShowPreview(_seekBar, anchorX, timeMs, bitmap, bookmarkName, replacePicture: true);
+		}
+
+		internal void HideSeekPreview()
+		{
+			Interlocked.Increment(ref _seekPreviewRequestGen);
+			_seekHoverDwellTimer?.Stop();
+			_seekPreviewService?.CancelPending();
+			_keyboardSeekPreviewMs = null;
+			_lastPreviewPictureBucket = -1;
+			_lastPreviewPicturePath = null;
+			if (_seekBar != null && !_seekBar.IsDisposed)
+			{
+				_seekBar.SetKeyboardPreviewMarker(null, 0);
+			}
+			if (_seekPreviewForm != null && !_seekPreviewForm.IsDisposed)
+			{
+				_seekPreviewForm.HidePreview();
+			}
 		}
 
 		private void SeekBar_MouseUp(object? sender, MouseEventArgs e)
@@ -2046,10 +2280,10 @@ namespace MediaPlayer
 
 		private void UpdateSeekBarValueFromMouse(int clientX)
 		{
-			int trackWidth = _seekBar.Width;
-			if (trackWidth <= 0) return;
-			float percent = Math.Clamp((float)clientX / trackWidth, 0f, 1f);
-			int value = (int)(percent * Constants.SeekBarMaxValue);
+			if (_seekBar.Width <= 0) return;
+			double percent = _seekBar.ClientXToFraction(clientX);
+			int value = (int)Math.Round(percent * Constants.SeekBarMaxValue);
+			value = Math.Clamp(value, _seekBar.Minimum, _seekBar.Maximum);
 			if (_seekBar.Value != value)
 			{
 				_seekBar.Value = value;
@@ -2104,8 +2338,7 @@ namespace MediaPlayer
 		{
 			if (_playbackBackend == null) return;
 			var length = GetPlaybackLengthMs();
-			var percent = _seekBar.Value / (float)Constants.SeekBarMaxValue;
-			var timeMs = length > 0 ? (long)(length * percent) : 0;
+			var timeMs = _seekBar.ClientXToTimeMs(clientX, length);
 			var text = length > 0
 				? $"{VideoFileInfo.FormatTime(timeMs)} / {VideoFileInfo.FormatTime(length)}"
 				: VideoFileInfo.FormatTime(timeMs);
@@ -3416,12 +3649,22 @@ namespace MediaPlayer
 			if (e.Alt) return;
 
 			var playlistFocused = _playlistView != null && _playlistView.Focused;
+			var seekBarFocused = _seekBar != null && _seekBar.Focused;
 			var thumbnailsFocused = playlistFocused && _playlistViewMode == PlaylistViewMode.Thumbnails;
 			bool handled = true;
 			switch (e.KeyData)
 			{
 				case Keys.Space when ActiveControl is not Button:
 					_ = TogglePlayPauseAsync();
+					break;
+				case Keys.Oemcomma when seekBarFocused:
+					StepSeekPreviewMarker(-1);
+					break;
+				case Keys.OemPeriod when seekBarFocused:
+					StepSeekPreviewMarker(1);
+					break;
+				case Keys.Enter when seekBarFocused && _keyboardSeekPreviewMs.HasValue:
+					_ = CommitSeekPreviewMarkerAsync();
 					break;
 				case Keys.Enter when playlistFocused:
 					_ = PlaySelectedAsync();
@@ -3465,7 +3708,8 @@ namespace MediaPlayer
 					ChangeVolume(-5);
 					break;
 				case Keys.Escape:
-					if (_isFullscreen) ExitFullscreen();
+					if (IsSeekPreviewVisible) HideSeekPreview();
+					else if (_isFullscreen) ExitFullscreen();
 					else handled = false;
 					break;
 				case Keys.F:

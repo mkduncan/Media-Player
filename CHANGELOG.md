@@ -4,6 +4,14 @@ All notable changes to Media Player are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/). The current version is defined in `Directory.Build.props`.
 
+## [Unreleased]
+
+### Changed behaviour
+- **One rule for places along the seek bar:** clicking or dragging the seek bar, the drag time tooltip, bookmark ticks, and seek-bar previews all map pixels to timestamps using the slider's track channel. Before, clicks and drags used the whole bar width while bookmark ticks used the channel, so they could disagree near the ends.
+
+### Added
+- **Pictures above the seek bar:** moving the mouse over the seek bar shows a small window above the bar with the time and, after a short pause (55 ms) with FFmpeg on `PATH`, an upright picture of that place (showing the bookmark's name and time over bookmark ticks instead of a separate tooltip, time-only without FFmpeg, and time-only while dragging). With the seek bar focused, `,` and `.` step a preview marker by 1% of the duration (at least 1 second, at most 1 minute) with screen-reader announcements, `Enter` jumps there, and `Esc` closes the preview without leaving full screen. Pictures are extracted on demand by at most one below-normal-priority FFmpeg process at a time and cached under `thumbnails\seek` (200 MB cap, cleared by **Tools > Clean Cache...**).
+
 ## [1.17.0] - 2026-12-27
 
 **Pictures of phone videos are the right way up, frames can be stepped back, and playback goes on from the frame that you see.** No new dependencies. The database format is the one of `1.14.0`.

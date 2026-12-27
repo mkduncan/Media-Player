@@ -1032,4 +1032,8 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="WatchedFolders_Removed" xml:space="preserve"><value>Removed: {0}</value></data>
   <data name="WatchedFolders_WatchAdded" xml:space="preserve"><value>Also &amp;watch folders that I add to the playlist</value></data>
   <data name="WatchedFolders_WatchAddedAcc" xml:space="preserve"><value>Also watch folders that I add to the playlist</value></data>
+  <data name="Shortcut_SeekBarPreview" xml:space="preserve"><value>Preview seek bar position (on Seek bar; Enter to jump, Esc to close)</value></data>
+  <data name="SeekPreview_WindowTitle" xml:space="preserve"><value>Seek preview</value></data>
+  <data name="SeekPreview_AnnounceTime" xml:space="preserve"><value>Preview {0} of {1}</value></data>
+  <data name="SeekPreview_AnnounceBookmark" xml:space="preserve"><value>Preview {0}, bookmark {1}</value></data>
 </root>

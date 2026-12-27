@@ -34,7 +34,7 @@ A keyboard-friendly Windows (x64) desktop video player and media library browser
 
 ### Playback
 - Plays local video and animated-image files across 47 supported extensions (including MP4, MKV, AVI, MOV, WebM, TS, MPEG, WMV, FLV, GIF, and WebP) via LibVLC.
-- Play/pause, stop, next/previous, live seek scrubbing with time preview tooltips, keyboard/UIA-operable `Seek` slider (native `Slider` role with formatted `"mm:ss / mm:ss"` accessible descriptions), and 5 s / 30 s keyboard jumps.
+- Play/pause, stop, next/previous, live seek scrubbing with time preview tooltips, hover and keyboard (`,` / `.` / `Enter` / `Esc`) preview pictures above the seek bar (with FFmpeg on `PATH`; time-only without FFmpeg, showing bookmark names over bookmark ticks and upright aspect-preserved frames for rotated phone videos), keyboard/UIA-operable `Seek` slider (native `Slider` role with formatted `"mm:ss / mm:ss"` accessible descriptions), and 5 s / 30 s keyboard jumps.
 - Automatic per-file playback-position resume (**Playback > Resume Playback**, enabled by default): saves playback positions in `playlist.db`, skips resume within the first 5 seconds or last 5% of a file, clears finished files on completion, and clears saved positions via **Tools > Clean Cache...** (with an option to keep remembered audio/subtitle tracks and delays).
 - Embedded chapter navigation (**Playback > Chapters**) with next (`Ctrl+Shift+N`), previous (`Ctrl+Shift+P`), and a chapter list; hidden automatically when the current media has no chapters.
 - **Picture & Sound...** (`Ctrl+E` / **Playback > Picture & Sound...**): live video adjustments (**Brightness**, **Contrast**, **Saturation**, and **Gamma** via LibVLC's adjust filter), **crop presets** (`None`, `16:9`, `4:3`, `1.85:1`, `2.35:1`; cycle with `C`), **zoom-to-fill** mode (`Z`), **deinterlace mode** (`Off`, `Auto`, `Blend`, `Bob`, `Yadif`, `Yadif 2x`; **Playback > Deinterlace** or cycle with `D`), and a **10-band equalizer** with LibVLC presets and **Reset**, persisted across restarts (`SettingsVersion = 11`).
@@ -112,7 +112,7 @@ Press `Ctrl+F` to focus the filter input and choose a target column (or **All fi
 ![Media Player in Light theme showing themed title bar, crisp input borders, metadata columns, and live playback](docs/images/light-theme.png)
 
 ### Keyboard Shortcuts Reference (`F1`)
-![Keyboard Shortcuts dialog captured when 19 grouped keyboard bindings existed; the app dialog and table below list all 49](docs/images/keyboard-shortcuts.png)
+![Keyboard Shortcuts dialog captured when 19 grouped keyboard bindings existed; the app dialog and table below list all 50](docs/images/keyboard-shortcuts.png)
 
 ## Keyboard Shortcuts
 
@@ -126,6 +126,7 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playback | `P` or `Ctrl+B` | Previous |
 | Playback | `Left` / `Right` | Seek 5 seconds |
 | Playback | `Shift+Left` / `Shift+Right` | Seek 30 seconds |
+| Playback | `, / .` | Preview seek bar position (on Seek bar; Enter to jump, Esc to close) |
 | Playback | `[` / `]` | Slower / faster |
 | Playback | `Up` / `Down` | Volume (`Ctrl+Up` / `Ctrl+Down` in the playlist) |
 | Playback | `M` | Mute |
@@ -205,7 +206,7 @@ All user data is stored per Windows user under `%LocalAppData%\MediaPlayer\` (wh
 | `watched-folders.json` | The files of the watched folders that have been in the playlist, so that a file you removed is not added again |
 | `playlist.db` | SQLite (`user_version = 9`) index of persistent playlist entries, `PlaybackPositions` resume timestamps, per-file `Bookmarks`, and `MediaTrackPreferences` (per-file audio/subtitle tracks and delays; all three keyed by file path plus a `v2` `ContentFingerprint` of file size and SHA-256 of 64 KiB samples at the start, 25%, 50%, 75%, and end for rename/move reattachment; legacy `v1:` rows re-key on next open; surviving bookmarks, resume positions, and track preferences are recovered when quarantining a corrupt database), indexed face-scan hashes/summaries, and `FaceSubjects` / `VideoFaceSubjects` tables storing DPAPI-encrypted embeddings (legacy plaintext blobs automatically re-encrypted on upgrade; subject names/summaries stored as plaintext for local search), subject names, merges, and structured attribute columns |
 | `DiskCache\*_cache.db` | Per-volume media probe, directory scan, and face-scan metadata cache (SQLite; WAL locally, TRUNCATE on network paths) |
-| `thumbnails\` | Cached PNG thumbnails, LRU-capped at 2 GB |
+| `thumbnails\` | Cached PNG thumbnails, LRU-capped at 2 GB, plus on-demand seek-bar preview PNGs under `thumbnails\seek\` (LRU-capped at 200 MB, cleaned by **Tools > Clean Cache...**) |
 | `Models\` | Optional face-analysis ONNX models (`face_detection_yunet_2023mar.onnx`, `face_recognition_sface_2021dec.onnx`, and on-demand `genderage.onnx`, `det_10g.onnx`, `w600k_r50.onnx`, `fairface_ethnicity.onnx`), downloaded only after explicit opt-in and consent |
 | `FaceAnalysisSnapshots\` | Temporary `scan_*` BMP frames streamed one at a time during offline playlist face scans (live analysis captures strictly in memory and writes zero files here); deleted immediately after processing each frame and swept unconditionally on startup |
 | `Logs\` | Rotating application logs (**Help > Open Log Folder**) |
