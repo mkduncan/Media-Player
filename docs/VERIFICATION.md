@@ -826,6 +826,25 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-25 | `5c53ca9` | CI + CodeQL (`main`, #143 merged) | https://github.com/mkduncan/Media-Player/actions/runs/51847283997, https://github.com/mkduncan/Media-Player/actions/runs/51847283920 | pass | Same tree as `0683889`, so its full run counts |
 | 2026-12-25 | `5c53ca9` | Release dry run, 1.16.1 | https://github.com/mkduncan/Media-Player/actions/runs/51848888117 | pass | `903/903`; nothing published |
 | 2026-12-25 | `v1.16.1` | Release | https://github.com/mkduncan/Media-Player/actions/runs/51851716823 | pass | Published 21:56:04 UTC; the zip matches `SHA256SUMS.txt` |
+| 2026-12-25 | `e9177e0` | CI (PR #144, records) | https://github.com/mkduncan/Media-Player/actions/runs/51853882661 | pass | Documents only |
+| 2026-12-25 | `086187d` | CI + CodeQL (`main`, #144 merged) | https://github.com/mkduncan/Media-Player/actions/runs/51854030283, https://github.com/mkduncan/Media-Player/actions/runs/51854030284 | pass | Records of 1.16.1 |
+| 2026-12-26 | `0b8039e` | CI (PR #145, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51993734329 | fails | A test double lacked the new member of the playback interface; not compiled |
+| 2026-12-26 | `dd99774` | CI (PR #145, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51994543477 | fails | 926 of 929: a turned picture was compared with a wrong field, a search at the end took 5.5 s, and the saved Play Next queue was read too early by a test. All repaired |
+| 2026-12-26 | `744d1fe` | CI (PR #145, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51996279036 | fails | 928 of 929: the clock after a jump into the last frames. Repaired |
+| 2026-12-26 | `6afffbc` | CI (PR #147, never merged) | https://github.com/mkduncan/Media-Player/actions/runs/51994653577 | fails | Intended: 19 of the new tests fail without the changes of #145 and #146 |
+| 2026-12-26 | `27a9885` | CI + CodeQL (PR #145 ready) | https://github.com/mkduncan/Media-Player/actions/runs/52008100843, https://github.com/mkduncan/Media-Player/actions/runs/52008100861 | 4/4, 2/2 | Phone videos upright in pictures and stills; packaged program checked by keyboard and screen reader |
+| 2026-12-26 | `f279560` | CI + CodeQL (`main`, #145 merged) | https://github.com/mkduncan/Media-Player/actions/runs/52011918289, https://github.com/mkduncan/Media-Player/actions/runs/52011918257 | pass | Same tree as the full run of #145 |
+| 2026-12-26 | `a2dd276` | CI (PR #146, draft) | https://github.com/mkduncan/Media-Player/actions/runs/51994620122 | fails | 935 of 938. Repaired |
+| 2026-12-26 | `080d8a4` | CI (PR #146, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52006470902 | fails | 939 of 940: the volume stayed 0 after a slow repair of the clock |
+| 2026-12-26 | `8fcf4db` | CI (PR #146, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52012465092 | fails | 939 of 940: the same. A second jump took VLC's late 0 for the chosen volume; repaired in `d4ee127` |
+| 2026-12-26 | `8fcf4db` | Mutation, 11 jobs | https://github.com/mkduncan/Media-Player/actions/runs/52012460717 | 11/11 | 90.71% killed (3378/3724), 176 timeouts; 95.44% with them. 1.16.1: 87.56% and 95.07% |
+| 2026-12-26 | `d4ee127` | CI (PR #146, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52018118866 | fails | 939 of 941: two tests read the volume that VLC reports, and without a sound device it reports none. They now check what VLC was told |
+| 2026-12-26 | `92b1a59` | CI (PR #146, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52020361340 | pass | `941/941`; lines 84.26%, branches 72.13% |
+| 2026-12-26 | `92b1a59` | CI + CodeQL (PR #146 ready) | https://github.com/mkduncan/Media-Player/actions/runs/52038041428, https://github.com/mkduncan/Media-Player/actions/runs/52038041423 | 4/4, 2/2 | Tree of the release; packaged program checked by keyboard and screen reader |
+| 2026-12-26 | `ac84bf0` | CI + CodeQL (`main`, #146 merged) | https://github.com/mkduncan/Media-Player/actions/runs/52041807725, https://github.com/mkduncan/Media-Player/actions/runs/52041807792 | pass | Same tree as the full run of #146 |
+| 2026-12-27 | `ac84bf0` | Mutation, 11 jobs, release commit | https://github.com/mkduncan/Media-Player/actions/runs/52041820376 | 11/11 | 91.41% killed (3404/3724), 146 timeouts; 95.33% with them. In the first attempt `columns-extended` reached its limit of 40 minutes on a slow machine (18 minutes in 52012460717); that part alone was run again |
+| 2026-12-27 | `ac84bf0` | Release dry run, 1.17.0 | https://github.com/mkduncan/Media-Player/actions/runs/52053458434 | pass | `941/941`; nothing published |
+| 2026-12-27 | `v1.17.0` | Release | https://github.com/mkduncan/Media-Player/actions/runs/52055937727 | pass | Published 04:39:14 UTC; the zip matches `SHA256SUMS.txt` |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -979,6 +998,9 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `feat/exact-frame-jump` | `bb0ef58` | #141 | Exact frame after a jump while paused, rotation; merged with #142; remote branch deleted |
 | `feat/watched-folders` | `eb93337` | #142 | Watched folders, release 1.16.0 prepared; merged to `main` (`1ed2309`); remote branch deleted |
 | `fix/grey-picture-after-jump` | `0683889` | #143 | Grey picture after a jump, dropped stills, release 1.16.1 prepared; merged to `main` (`5c53ca9`); remote branch deleted |
+| `feat/upright-phone-pictures` | `27a9885` | #145 | Phone videos upright in pictures and stills; merged to `main` (`f279560`); remote branch deleted |
+| `feat/frame-step-back` | `92b1a59` | #146 | One frame back, playback from the shown frame, release 1.17.0 prepared; merged to `main` (`ac84bf0`); remote branch deleted |
+| `proof/1.17.0-without-the-fixes` | `6afffbc` | #147 | The new tests without the changes; closed unmerged, remote branch deleted |
 | `proof/grey-picture` | `94b5da4` | none | Repeated jumps and stills for the two repairs; deleted unmerged |
 | `feat/daily-db-backup` | `67e15a1` | none | Deleted unmerged: copies would keep cleared history and bring removed entries back; 1.15.0 already recovers a damaged database |
 | `feat/watched-folders-live-sync` | `93b9561` | none | Deleted unmerged: entries of an unplugged drive were removed |
