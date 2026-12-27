@@ -30,8 +30,24 @@ try {
     }
 
     $targetRef = if ([string]::IsNullOrWhiteSpace($Ref)) { $currentBranch } else { $Ref.Trim() }
+    if ($targetRef -match '^[+-]' -or $targetRef.Contains(':')) {
+        throw "Refusing refspec or prefixed ref '$targetRef'. Pass a plain local branch or tag name that matches HEAD."
+    }
     if ($targetRef -eq 'main' -or $targetRef -eq 'refs/heads/main') {
         throw "Refusing to push directly to 'main'. Push a work branch or release tag instead."
+    }
+
+    $headSha = (& git rev-parse --verify HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or $headSha -notmatch '^[0-9a-fA-F]{40}$') {
+        throw "Failed to resolve checked-out HEAD commit."
+    }
+    $targetSha = (& git rev-parse --verify "${targetRef}^{commit}" 2>$null)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($targetSha)) {
+        throw "Failed to resolve ref '$targetRef' to a local commit."
+    }
+    $targetSha = $targetSha.Trim()
+    if (-not $targetSha.Equals($headSha, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Ref '$targetRef' points to $targetSha, which differs from checked-out HEAD ($headSha). Check out '$targetRef' before pushing."
     }
 
     if (-not $DryRun) {
@@ -122,10 +138,10 @@ try {
         $sdk11Dll = 'C:\Program Files\dotnet\sdk\11.0.101\dotnet.dll'
         $buildArgs = @()
         if (Test-Path -LiteralPath $sdk11Dll -PathType Leaf) {
-            $buildArgs = @('exec', $sdk11Dll, 'build', $projectPath, '-m:1', '--nologo')
+            $buildArgs = @('exec', $sdk11Dll, 'build', $projectPath, '-m:1', '--nologo', '--disable-build-servers')
         }
         else {
-            $buildArgs = @('build', $projectPath, '-m:1', '--nologo')
+            $buildArgs = @('build', $projectPath, '-m:1', '--nologo', '--disable-build-servers')
         }
 
         $prevEap = $ErrorActionPreference

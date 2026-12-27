@@ -2107,6 +2107,8 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			var script = File.ReadAllText(scriptPath);
 			Assert.Contains("Test-DocsParity.ps1", script, StringComparison.Ordinal);
 			Assert.Contains("src/MediaPlayer/MediaPlayer.csproj", script, StringComparison.Ordinal);
+			Assert.Contains("^{commit}", script, StringComparison.Ordinal);
+			Assert.Contains("--disable-build-servers", script, StringComparison.Ordinal);
 			Assert.DoesNotContain("dotnet test", script, StringComparison.OrdinalIgnoreCase);
 			Assert.DoesNotContain("dotnet build MediaPlayer.sln", script, StringComparison.OrdinalIgnoreCase);
 			Assert.DoesNotContain("--force", script, StringComparison.OrdinalIgnoreCase);
