@@ -81,7 +81,7 @@ jobs:
               -Repository '${{ github.repository }}' `
               -WorkflowPath '.github/workflows/ci.yml' `
               -TreeSha $treeSha `
-              -RequiredJobs @('Build and test', 'Face accuracy floor check', 'Publish and smoke-test win-x64') `
+              -RequiredJobs @('Build and test', 'Media measurements', 'Face accuracy floor check', 'Publish and smoke-test win-x64') `
               -ExcludeRunId '${{ github.run_id }}'
             if ($LASTEXITCODE -ne 0) { throw "Find-SameTreeRun.ps1 failed with exit $LASTEXITCODE." }
             $out | ForEach-Object { Write-Host $_ }
@@ -191,6 +191,99 @@ jobs:
         with:
           name: test-results
           path: TestResults
+          retention-days: 14
+
+  measurements:
+    name: Media measurements
+    needs: [gate, build-test]
+    if: needs.gate.outputs.skip_code_jobs != 'true'
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Ensure real FFmpeg binary first on PATH (not Chocolatey shim)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+          }
+          $realBinDir = $null
+          $chocoToolsRoot = 'C:\ProgramData\chocolatey\lib\ffmpeg\tools'
+          if (Test-Path $chocoToolsRoot) {
+            $realExe = Get-ChildItem -Path $chocoToolsRoot -Filter 'ffmpeg.exe' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($realExe) { $realBinDir = $realExe.DirectoryName }
+          }
+          if (-not $realBinDir -and (Test-Path 'C:\ProgramData\chocolatey\lib')) {
+            $realExe = Get-ChildItem -Path 'C:\ProgramData\chocolatey\lib' -Filter 'ffmpeg.exe' -Recurse -File -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -like '*\tools\*' } |
+              Select-Object -First 1
+            if ($realExe) { $realBinDir = $realExe.DirectoryName }
+          }
+          if (-not $realBinDir) {
+            $cmd = Get-Command ffmpeg -ErrorAction Stop
+            $realBinDir = Split-Path -Parent $cmd.Source
+          }
+          if ($realBinDir -ieq 'C:\ProgramData\chocolatey\bin') {
+            throw "Resolved FFmpeg directory '$realBinDir' is the Chocolatey shim folder; expected real binary under C:\ProgramData\chocolatey\lib\ffmpeg\tools."
+          }
+          Write-Host "REAL_FFMPEG_DIR=$realBinDir"
+          $realBinDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:PATH = "$realBinDir;$env:PATH"
+          Write-Host "FFMPEG_RESOLVED=$((Get-Command ffmpeg).Source)"
+          Write-Host "FFPROBE_RESOLVED=$((Get-Command ffprobe).Source)"
+          ffmpeg -version | Select-Object -First 1
+
+      - name: Generate 30-second numbered-frame measurement media
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $mediaDir = Join-Path $PWD 'artifacts/measurement-media'
+          pwsh -NonInteractive -NoProfile -File tools/New-MeasurementMedia.ps1 -OutputDirectory $mediaDir
+          "MEDIAPLAYER_MEASUREMENT_MEDIA_DIR=$mediaDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Restore measurements project
+        run: dotnet restore tests/MediaPlayer.Measurements/MediaPlayer.Measurements.csproj
+
+      - name: Build measurements project (warnings are errors)
+        run: dotnet build tests/MediaPlayer.Measurements/MediaPlayer.Measurements.csproj -c Release --no-restore
+
+      - name: Run media measurements (zero skipped, excluded from coverage)
+        run: >
+          dotnet test tests/MediaPlayer.Measurements/MediaPlayer.Measurements.csproj -c Release --no-build
+          --logger "trx;LogFileName=measurements.trx"
+          --results-directory MeasurementResults
+
+      - name: Verify zero skipped tests in measurements.trx
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $trxPath = 'MeasurementResults/measurements.trx'
+          if (-not (Test-Path $trxPath)) { throw "Missing $trxPath" }
+          [xml]$trx = Get-Content $trxPath
+          $counters = $trx.TestRun.ResultSummary.Counters
+          $total = [int]$counters.total
+          $passed = [int]$counters.passed
+          $failed = [int]$counters.failed
+          $skipped = $total - $passed - $failed
+          Write-Host "Measurements TRX summary: total=$total passed=$passed failed=$failed skipped=$skipped"
+          if ($total -le 0) { throw "No measurement tests executed in $trxPath." }
+          if ($failed -ne 0) { throw "$failed measurement test(s) failed." }
+          if ($skipped -ne 0) { throw "$skipped measurement test(s) were skipped; zero skipped tests are required." }
+
+      - name: Upload measurement test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: measurement-results
+          path: MeasurementResults
           retention-days: 14
 
   face-eval-floor:

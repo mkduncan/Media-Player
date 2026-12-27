@@ -845,6 +845,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-27 | `ac84bf0` | Mutation, 11 jobs, release commit | https://github.com/mkduncan/Media-Player/actions/runs/52041820376 | 11/11 | 91.41% killed (3404/3724), 146 timeouts; 95.33% with them. In the first attempt `columns-extended` reached its limit of 40 minutes on a slow machine (18 minutes in 52012460717); that part alone was run again |
 | 2026-12-27 | `ac84bf0` | Release dry run, 1.17.0 | https://github.com/mkduncan/Media-Player/actions/runs/52053458434 | pass | `941/941`; nothing published |
 | 2026-12-27 | `v1.17.0` | Release | https://github.com/mkduncan/Media-Player/actions/runs/52055937727 | pass | Published 04:39:14 UTC; the zip matches `SHA256SUMS.txt` |
+| 2026-12-27 | `cf6c67e` | CI + CodeQL (PR #148, docs-only) | https://github.com/mkduncan/Media-Player/actions/runs/52058069472, https://github.com/mkduncan/Media-Player/actions/runs/52058069517 | 1/1, 1/1 | Docs-only check passed (`Build and test`, `FaceEval`, `Publish`, and `Analyze` skipped) |
+| 2026-12-27 | `72ae7b5` | CI + CodeQL (`main`, #148 merged) | https://github.com/mkduncan/Media-Player/actions/runs/52058142304, https://github.com/mkduncan/Media-Player/actions/runs/52058142384 | 4/4, 2/2 | `941/941` passed (`0` skipped); lines `84.30%`, branches `72.17%`; `0` advisories; `0` CodeQL alerts |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -1001,6 +1003,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `feat/upright-phone-pictures` | `27a9885` | #145 | Phone videos upright in pictures and stills; merged to `main` (`f279560`); remote branch deleted |
 | `feat/frame-step-back` | `92b1a59` | #146 | One frame back, playback from the shown frame, release 1.17.0 prepared; merged to `main` (`ac84bf0`); remote branch deleted |
 | `proof/1.17.0-without-the-fixes` | `6afffbc` | #147 | The new tests without the changes; closed unmerged, remote branch deleted |
+| `docs/1.17.0-records` | `cf6c67e` | #148 | Record the runs of 1.17.0; merged to `main` (`72ae7b5`); remote branch deleted |
 | `proof/grey-picture` | `94b5da4` | none | Repeated jumps and stills for the two repairs; deleted unmerged |
 | `feat/daily-db-backup` | `67e15a1` | none | Deleted unmerged: copies would keep cleared history and bring removed entries back; 1.15.0 already recovers a damaged database |
 | `feat/watched-folders-live-sync` | `93b9561` | none | Deleted unmerged: entries of an unplugged drive were removed |

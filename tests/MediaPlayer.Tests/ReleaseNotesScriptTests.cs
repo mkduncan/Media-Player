@@ -1963,6 +1963,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 				  ],
 				  "1901": [
 				    { "name": "Build and test", "status": "completed", "conclusion": "success" },
+				    { "name": "Media measurements", "status": "completed", "conclusion": "success" },
 				    { "name": "Face accuracy floor check", "status": "completed", "conclusion": "success" },
 				    { "name": "Publish and smoke-test win-x64", "status": "completed", "conclusion": "success" }
 				  ],
@@ -1983,6 +1984,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 				  ],
 				  "1901": [
 				    { "name": "Build and test", "status": "completed", "conclusion": "success" },
+				    { "name": "Media measurements", "status": "completed", "conclusion": "skipped" },
 				    { "name": "Face accuracy floor check", "status": "completed", "conclusion": "skipped" },
 				    { "name": "Publish and smoke-test win-x64", "status": "completed", "conclusion": "skipped" }
 				  ],
@@ -2025,6 +2027,29 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 					return (p.ExitCode, o, e);
 				}
 
+				var jobsMissingMeasurementsPath = Path.Combine(tempDir, "jobs_missing_measurements.json");
+				File.WriteAllText(jobsMissingMeasurementsPath, """
+				{
+				  "2001": [
+				    { "name": "Check tree and changes", "status": "completed", "conclusion": "success" },
+				    { "name": "Build and test", "status": "completed", "conclusion": "skipped" }
+				  ],
+				  "2002": [
+				    { "name": "Check tree and changes", "status": "completed", "conclusion": "success" },
+				    { "name": "Analyze (C#)", "status": "completed", "conclusion": "skipped" }
+				  ],
+				  "1901": [
+				    { "name": "Build and test", "status": "completed", "conclusion": "success" },
+				    { "name": "Media measurements", "status": "completed", "conclusion": "skipped" },
+				    { "name": "Face accuracy floor check", "status": "completed", "conclusion": "success" },
+				    { "name": "Publish and smoke-test win-x64", "status": "completed", "conclusion": "success" }
+				  ],
+				  "1902": [
+				    { "name": "Analyze (C#)", "status": "completed", "conclusion": "success" }
+				  ]
+				}
+				""");
+
 				var ok = RunGate(jobsPassPath);
 				Assert.True(ok.Exit == 0, $"{ok.StdOut} {ok.StdErr}");
 				Assert.Contains("MAIN_CI_RUN_ID=1901", ok.StdOut, StringComparison.Ordinal);
@@ -2032,6 +2057,9 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 
 				var bad = RunGate(jobsSkipPath);
 				Assert.True(bad.Exit != 0, "Expected push gate to fail when only skipped runs exist on the tree.");
+
+				var badMeasurements = RunGate(jobsMissingMeasurementsPath);
+				Assert.True(badMeasurements.Exit != 0, "Expected push gate to fail when Media measurements was skipped.");
 			}
 			finally
 			{
@@ -2059,6 +2087,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			var ciYaml = File.ReadAllText(Path.Combine(wfDir, "ci.yml"));
 			Assert.Contains("types: [opened, synchronize, reopened, ready_for_review]", ciYaml, StringComparison.Ordinal);
 			Assert.Contains("name: Build and test", ciYaml, StringComparison.Ordinal);
+			Assert.Contains("name: Media measurements", ciYaml, StringComparison.Ordinal);
 			Assert.Contains("name: Face accuracy floor check", ciYaml, StringComparison.Ordinal);
 			Assert.Contains("name: Publish and smoke-test win-x64", ciYaml, StringComparison.Ordinal);
 			Assert.True(Regex.Matches(ciYaml, @"!github\.event\.pull_request\.draft").Count >= 2);
@@ -2067,6 +2096,22 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			Assert.Contains("types: [opened, synchronize, reopened, ready_for_review]", codeqlYaml, StringComparison.Ordinal);
 			Assert.Contains("name: Analyze (C#)", codeqlYaml, StringComparison.Ordinal);
 			Assert.Contains("!github.event.pull_request.draft", codeqlYaml, StringComparison.Ordinal);
+		}
+
+		[Fact]
+		public void PushCheckedScript_ExistsAndNeverBuildsSolutionOrRunsTests()
+		{
+			var repoRoot = FindRepoRoot();
+			var scriptPath = Path.Combine(repoRoot, "tools", "Push-Checked.ps1");
+			Assert.True(File.Exists(scriptPath), $"Missing {scriptPath}");
+			var script = File.ReadAllText(scriptPath);
+			Assert.Contains("Test-DocsParity.ps1", script, StringComparison.Ordinal);
+			Assert.Contains("src/MediaPlayer/MediaPlayer.csproj", script, StringComparison.Ordinal);
+			Assert.Contains("^{commit}", script, StringComparison.Ordinal);
+			Assert.Contains("--disable-build-servers", script, StringComparison.Ordinal);
+			Assert.DoesNotContain("dotnet test", script, StringComparison.OrdinalIgnoreCase);
+			Assert.DoesNotContain("dotnet build MediaPlayer.sln", script, StringComparison.OrdinalIgnoreCase);
+			Assert.DoesNotContain("--force", script, StringComparison.OrdinalIgnoreCase);
 		}
 
 		[Fact]
