@@ -77,7 +77,7 @@ if ($offlineMode) {
 }
 
 $requiredJobsByWorkflow = @{
-    '.github/workflows/ci.yml'     = @('Build and test', 'Face accuracy floor check', 'Publish and smoke-test win-x64')
+    '.github/workflows/ci.yml'     = @('Build and test', 'Media measurements', 'Face accuracy floor check', 'Publish and smoke-test win-x64')
     '.github/workflows/codeql.yml' = @('Analyze (C#)')
 }
 
