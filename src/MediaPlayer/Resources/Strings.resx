@@ -73,6 +73,7 @@
   <data name="Menu_Playback_Next" xml:space="preserve"><value>Next</value></data>
   <data name="Menu_Playback_Previous" xml:space="preserve"><value>Previous</value></data>
   <data name="Menu_Playback_FrameStep" xml:space="preserve"><value>Frame Step</value></data>
+  <data name="Menu_Playback_FrameStepBack" xml:space="preserve"><value>Frame Step Back</value></data>
   <data name="Menu_Playback_SaveStillFrame" xml:space="preserve"><value>Save Still Frame</value></data>
   <data name="Menu_Playback_SetStillFrameFolder" xml:space="preserve"><value>Set Still Frame Folder...</value></data>
   <data name="Menu_Playback_AbRepeat" xml:space="preserve"><value>A-B Repeat</value></data>
@@ -329,6 +330,10 @@
   <data name="Status_RemovedFromPlaylist" xml:space="preserve"><value>Removed from playlist</value></data>
   <data name="Status_HighContrastActive" xml:space="preserve"><value>Windows High Contrast is active; custom theme will apply when High Contrast is off</value></data>
   <data name="Status_SteppedFrame" xml:space="preserve"><value>Stepped forward one frame</value></data>
+  <data name="Status_SteppedFrameBack" xml:space="preserve"><value>Stepped back one frame</value></data>
+  <data name="Status_StepBackAtStart" xml:space="preserve"><value>This is the first frame</value></data>
+  <data name="Status_StepBackFailed" xml:space="preserve"><value>The frame before could not be shown</value></data>
+  <data name="Status_StepBackNeedsFfmpeg" xml:space="preserve"><value>Stepping back needs FFmpeg, which was not found on PATH</value></data>
   <data name="Status_NoActiveVideoStill" xml:space="preserve"><value>No active video to save a still frame</value></data>
   <data name="Status_StillFolderInvalid" xml:space="preserve"><value>Still frame folder is not a valid local path</value></data>
   <data name="Status_StillFolderLocalOnly" xml:space="preserve"><value>Still frame folder must be a local drive path</value></data>
@@ -621,6 +626,7 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Shortcut_ZoomToFill" xml:space="preserve"><value>Toggle zoom to fill</value></data>
   <data name="Shortcut_CycleDeinterlace" xml:space="preserve"><value>Cycle deinterlace mode</value></data>
   <data name="Shortcut_FrameStep" xml:space="preserve"><value>Step forward one frame (while paused)</value></data>
+  <data name="Shortcut_FrameStepBack" xml:space="preserve"><value>Step back one frame (while paused, needs FFmpeg)</value></data>
   <data name="Shortcut_SaveStillFrame" xml:space="preserve"><value>Save still frame (PNG)</value></data>
   <data name="Shortcut_MarkAbA" xml:space="preserve"><value>Mark A-B repeat start (A)</value></data>
   <data name="Shortcut_MarkAbB" xml:space="preserve"><value>Mark A-B repeat end (B)</value></data>
