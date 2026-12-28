@@ -862,6 +862,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-28 | `0527c68` | CI + CodeQL (PR #150, ready) | https://github.com/mkduncan/Media-Player/actions/runs/52206068412, https://github.com/mkduncan/Media-Player/actions/runs/52206068259 | 5/5, 2/2 | `951/951` passed (`0` skipped), `Media measurements` `5/5`, `FaceEval` pass, `Publish` UIA `ALL_UIA_CHECKS_PASSED=True`, `0` CodeQL alerts; 6/6 review threads resolved |
 | 2026-12-28 | `792c569` | CI + CodeQL (`main`, #150 merged) | https://github.com/mkduncan/Media-Player/actions/runs/52212971659, https://github.com/mkduncan/Media-Player/actions/runs/52212971655 | 1/1, 1/1 | Same-tree reuse pointing to PR #150 full runs (`52206068412`, `52206068259`) |
 | 2026-12-28 | `079460c` | CI + UIA Session 4t (PR #151, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52213393324, https://github.com/mkduncan/Media-Player/actions/runs/52213393387 | fail, fail | Test argument-order typo in `SeekBarPreview118Tests.cs` (`VideoBookmark` ctor) and standalone Session 4t called Session 4-scoped `Ensure-SessionPaused`; both fixed in next commit |
+| 2026-12-28 | `a03bab1` | UIA Session 4t (PR #151, standalone) | https://github.com/mkduncan/Media-Player/actions/runs/52213942969 | fail | Session 4t called `Snapshot()` instead of `DrainMessages()` on `UiaNotificationListener` (CI `52213942971` superseded by fix alongside `SeekBarPreviewMeasurementsTests` `OpenAndPlay` signature) |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 

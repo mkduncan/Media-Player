@@ -187,8 +187,8 @@ namespace MediaPlayer.Measurements
 
 					using var libVlc = new LibVLC("--no-video-title-show", "--no-audio", "--quiet");
 					using var backend = new LibVlcPlaybackBackend(libVlc, () => panel.Handle);
-					backend.SetVideoWindow(panel.Handle);
-					Assert.True(backend.OpenAndPlay(_media.H264_1080p, Array.Empty<string>()));
+					backend.NativePlayer!.Hwnd = panel.Handle;
+					Assert.True(backend.OpenAndPlay(_media.H264_1080p, Array.Empty<string>(), 1.0f, 0));
 
 					// Wait for playback to settle (~1.2 s) so startup jitter is excluded from both runs equally.
 					var settleDeadline = Environment.TickCount64 + 10_000;

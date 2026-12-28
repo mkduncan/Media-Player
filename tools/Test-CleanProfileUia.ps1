@@ -8557,14 +8557,16 @@ public static class DriveEject {
         # Verify screen-reader announcement was raised.
         $annDl4t = [DateTime]::UtcNow.AddSeconds(5)
         $previewAnn4t = $null
-        while ([DateTime]::UtcNow -lt $annDl4t) {
-            $msgs = $listener4t.Snapshot()
-            $previewAnn4t = $msgs | Where-Object { $_ -like 'Preview *' } | Select-Object -Last 1
-            if ($previewAnn4t) { break }
-            Start-Sleep -Milliseconds 100
+        $allNotifs4t = New-Object System.Collections.Generic.List[string]
+        while ([DateTime]::UtcNow -lt $annDl4t -and -not $previewAnn4t) {
+            foreach ($msg in $listener4t.DrainMessages()) {
+                $allNotifs4t.Add($msg)
+                if ($msg -like 'Preview *') { $previewAnn4t = $msg }
+            }
+            if (-not $previewAnn4t) { Start-Sleep -Milliseconds 100 }
         }
         if (-not $previewAnn4t) {
-            throw "[S4t] No 'Preview ...' UIA notification received after '.' steps (got: $($listener4t.Snapshot() -join ' | '))."
+            throw "[S4t] No 'Preview ...' UIA notification received after '.' steps (got: $($allNotifs4t -join ' | '))."
         }
 
         # Press Esc: preview disappears and MainForm remains open/focused.
