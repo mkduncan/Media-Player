@@ -209,6 +209,24 @@ namespace MediaPlayer.Tests
 			// 240-fps verification window (650 ms) must allocate enough frames to span well past the promised start.
 			Assert.True(ClipExporter.ComputeVerifyReferenceFrameCap(650, 1000.0 / 240.0) >= 180);
 			Assert.Equal(60, ClipExporter.ComputeVerifyReferenceFrameCap(650, 1000.0 / 30.0));
+
+			// When keyframe probing is unavailable, BuildStreamCopyArguments must use input -noaccurate_seek -ss
+			// without output -ss so the preceding keyframe is preserved rather than discarded.
+			var unknownKfPlan = new ClipKeyframePlan(@"C:\in.mp4", 5_200, 12_000, 5_200, 5.2, 33.33, false, ".mp4", false, null);
+			var unknownArgs = ClipExporter.BuildStreamCopyArguments(unknownKfPlan, @"C:\out.mp4");
+			int inputIdx = unknownArgs.ToList().IndexOf("-i");
+			Assert.True(inputIdx > 0);
+			Assert.Contains("-noaccurate_seek", unknownArgs.Take(inputIdx));
+			Assert.Contains("-ss", unknownArgs.Take(inputIdx));
+			Assert.DoesNotContain("-ss", unknownArgs.Skip(inputIdx));
+
+			// With exact keyframe info, BuildStreamCopyArguments uses a 2-second input lead + exact output -ss.
+			var knownKfPlan = new ClipKeyframePlan(@"C:\in.mp4", 5_200, 12_000, 4_004, 4.004, 33.37, true, ".mp4", false, null, 3.937);
+			var knownArgs = ClipExporter.BuildStreamCopyArguments(knownKfPlan, @"C:\out.mp4");
+			int knownInputIdx = knownArgs.ToList().IndexOf("-i");
+			Assert.DoesNotContain("-noaccurate_seek", knownArgs);
+			Assert.Contains("-ss", knownArgs.Take(knownInputIdx));
+			Assert.Contains("-ss", knownArgs.Skip(knownInputIdx));
 		}
 
 		[Fact]

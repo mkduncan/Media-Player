@@ -515,22 +515,6 @@ namespace MediaPlayer
 			ClipKeyframePlan plan,
 			string tempOutPath)
 		{
-			// For stream copy, FFmpeg's output -ss filters by packet DTS (which for B-frame video leads PTS by
-			// 1-3 frames), Matroska cue points may sit seconds before a mid-cluster keyframe, and unindexed
-			// containers (such as MPEG-TS) seek by byte estimate and can overshoot if input -ss is right next to
-			// the keyframe. Using a 2-second input lead plus exact output -ss anchored 2 ms before min(PTS, DTS)
-			// seeks fast while guaranteeing the clip starts on the exact promised keyframe across all containers.
-			double anchorSec = plan.ActualStartDtsSeconds.HasValue
-				? Math.Min(plan.ActualStartSeconds, plan.ActualStartDtsSeconds.Value)
-				: plan.ActualStartSeconds;
-			double marginSec = Math.Min(0.002, Math.Max(0.0005, (plan.FrameDurationMs / 1000.0) * 0.25));
-			double cutStartSec = anchorSec > marginSec ? anchorSec - marginSec : 0.0;
-			double endSec = plan.RequestedEndMs / 1000.0;
-			double durationSec = Math.Max(0.05, endSec - cutStartSec);
-
-			double inputSeekSec = cutStartSec > 2.0 ? cutStartSec - 2.0 : 0.0;
-			double outputSeekSec = cutStartSec - inputSeekSec;
-
 			var args = new List<string>
 			{
 				"-y",
@@ -540,20 +524,58 @@ namespace MediaPlayer
 				"-nostats",
 				"-progress", "pipe:1"
 			};
-			if (inputSeekSec > 0.0)
+
+			double endSec = plan.RequestedEndMs / 1000.0;
+			if (!plan.HasExactKeyframeInfo)
 			{
-				args.Add("-ss");
-				args.Add(inputSeekSec.ToString("F6", CultureInfo.InvariantCulture));
+				// Without an exact keyframe timestamp from ffprobe, rely on demuxer backward keyframe seeking
+				// with -noaccurate_seek (never output -ss, which would discard the preceding keyframe).
+				double requestedSec = Math.Max(0.0, plan.RequestedStartMs / 1000.0);
+				double fallbackDurationSec = Math.Max(0.05, endSec - requestedSec);
+				if (requestedSec > 0.0)
+				{
+					args.Add("-noaccurate_seek");
+					args.Add("-ss");
+					args.Add(requestedSec.ToString("F6", CultureInfo.InvariantCulture));
+				}
+				args.Add("-i");
+				args.Add(plan.SourceFilePath);
+				args.Add("-t");
+				args.Add(fallbackDurationSec.ToString("F6", CultureInfo.InvariantCulture));
 			}
-			args.Add("-i");
-			args.Add(plan.SourceFilePath);
-			if (cutStartSec > 0.0)
+			else
 			{
-				args.Add("-ss");
-				args.Add(outputSeekSec.ToString("F6", CultureInfo.InvariantCulture));
+				// For stream copy, FFmpeg's output -ss filters by packet DTS (which for B-frame video leads PTS by
+				// 1-3 frames), Matroska cue points may sit seconds before a mid-cluster keyframe, and unindexed
+				// containers (such as MPEG-TS) seek by byte estimate and can overshoot if input -ss is right next to
+				// the keyframe. Using a 2-second input lead plus exact output -ss anchored 2 ms before min(PTS, DTS)
+				// seeks fast while guaranteeing the clip starts on the exact promised keyframe across all containers.
+				double anchorSec = plan.ActualStartDtsSeconds.HasValue
+					? Math.Min(plan.ActualStartSeconds, plan.ActualStartDtsSeconds.Value)
+					: plan.ActualStartSeconds;
+				double marginSec = Math.Min(0.002, Math.Max(0.0005, (plan.FrameDurationMs / 1000.0) * 0.25));
+				double cutStartSec = anchorSec > marginSec ? anchorSec - marginSec : 0.0;
+				double durationSec = Math.Max(0.05, endSec - cutStartSec);
+
+				double inputSeekSec = cutStartSec > 2.0 ? cutStartSec - 2.0 : 0.0;
+				double outputSeekSec = cutStartSec - inputSeekSec;
+
+				if (inputSeekSec > 0.0)
+				{
+					args.Add("-ss");
+					args.Add(inputSeekSec.ToString("F6", CultureInfo.InvariantCulture));
+				}
+				args.Add("-i");
+				args.Add(plan.SourceFilePath);
+				if (cutStartSec > 0.0)
+				{
+					args.Add("-ss");
+					args.Add(outputSeekSec.ToString("F6", CultureInfo.InvariantCulture));
+				}
+				args.Add("-t");
+				args.Add(durationSec.ToString("F6", CultureInfo.InvariantCulture));
 			}
-			args.Add("-t");
-			args.Add(durationSec.ToString("F6", CultureInfo.InvariantCulture));
+
 			args.Add("-map");
 			args.Add("0");
 			args.Add("-map");
