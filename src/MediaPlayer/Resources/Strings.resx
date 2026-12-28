@@ -1071,4 +1071,8 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Status_SaveClipCanceled" xml:space="preserve"><value>Clip save canceled</value></data>
   <data name="Status_SaveClipFailed" xml:space="preserve"><value>Could not save clip. Details were written to the log.</value></data>
   <data name="Status_SaveClipStartMismatch" xml:space="preserve"><value>Could not save clip because its first picture did not match the promised start. Nothing was saved.</value></data>
+  <data name="Shortcut_SeekBarPreview" xml:space="preserve"><value>Preview seek bar position (on Seek bar; Enter to jump, Esc to close)</value></data>
+  <data name="SeekPreview_WindowTitle" xml:space="preserve"><value>Seek preview</value></data>
+  <data name="SeekPreview_AnnounceTime" xml:space="preserve"><value>Preview {0} of {1}</value></data>
+  <data name="SeekPreview_AnnounceBookmark" xml:space="preserve"><value>Preview {0}, bookmark {1}</value></data>
 </root>

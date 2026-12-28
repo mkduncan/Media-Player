@@ -6,8 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed behaviour
+- **One rule for places along the seek bar:** clicking or dragging the seek bar, the drag time tooltip, bookmark ticks, and seek-bar previews all map pixels to timestamps using the slider's track channel. Before, clicks and drags used the whole bar width while bookmark ticks used the channel, so they could disagree near the ends.
+
 ### Added
 - **Save a clip (`Playback > Save Clip...`):** saves the part between A and B of the A-B repeat to a new file without re-encoding, keeping its sound tracks, embedded subtitles, and rotation. Shows where the clip will really begin at the nearest earlier key frame before saving, verifies the finished clip's first picture, and offers **Exact start (slower)** to re-encode video from A (`libx264 -crf 18`, `libx265` with colour tags for 10-bit video, or `h264_mf` fallback) while copying sound and subtitles. MP4, M4V, MOV, and MKV keep their container and other videos become MKV; raw streams and picture files are refused; external subtitle files beside the video are not included.
+- **Pictures above the seek bar:** moving the mouse over the seek bar shows a small window above the bar with the time and, after a short pause (55 ms) with FFmpeg on `PATH`, an upright picture of that place (showing the bookmark's name and time over bookmark ticks instead of a separate tooltip, time-only without FFmpeg, and time-only while dragging). With the seek bar focused, `,` and `.` step a preview marker by 1% of the duration (at least 1 second, at most 1 minute) with screen-reader announcements, `Enter` jumps there, and `Esc` closes the preview without leaving full screen. Pictures are extracted on demand by at most one below-normal-priority FFmpeg process at a time and cached under `thumbnails\seek` (200 MB cap, cleared by **Tools > Clean Cache...**).
 
 ## [1.17.0] - 2026-12-27
 

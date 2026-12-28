@@ -33,6 +33,7 @@ namespace MediaPlayer
 				new(grpPlayback, "P  or  Ctrl+B", UiStrings.Get("Shortcut_Previous")),
 				new(grpPlayback, "Left / Right", UiStrings.Get("Shortcut_Seek5s")),
 				new(grpPlayback, "Shift+Left / Shift+Right", UiStrings.Get("Shortcut_Seek30s")),
+				new(grpPlayback, ", / .", UiStrings.Get("Shortcut_SeekBarPreview")),
 				new(grpPlayback, "[  /  ]", UiStrings.Get("Shortcut_Speed")),
 				new(grpPlayback, "Up / Down", UiStrings.Get("Shortcut_Volume")),
 				new(grpPlayback, "M", UiStrings.Get("Shortcut_Mute")),

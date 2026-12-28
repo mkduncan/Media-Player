@@ -200,6 +200,17 @@ namespace MediaPlayer
 		private ToolTip _toolTip = null!;
 		private ToolTip _seekDragToolTip = null!;
 		private ToolTip _volumeDragToolTip = null!;
+		private SeekPreviewService? _seekPreviewService;
+		private SeekPreviewForm? _seekPreviewForm;
+		private System.Windows.Forms.Timer? _seekHoverDwellTimer;
+		private long? _keyboardSeekPreviewMs;
+		private int _pendingHoverClientX;
+		private long _pendingHoverTimeMs;
+		private string? _pendingHoverBookmarkName;
+		private bool _isMouseOverSeekBar;
+		private long _seekPreviewRequestGen;
+		private long _lastPreviewPictureBucket = -1;
+		private string? _lastPreviewPicturePath;
 		private ToolStripMenuItem _faceAnalysisEnableMenuItem = null!;
 		private ToolStripMenuItem _faceAnalysisShowBoxesMenuItem = null!;
 		private ToolStripMenuItem _faceAnalysisAgeGenderMenuItem = null!;
@@ -458,6 +469,8 @@ namespace MediaPlayer
 			}, "PlaylistDbQuarantined");
 			PersistentDiskDatabase.AnyDatabaseQuarantined += OnDiskDatabaseQuarantined;
 			_thumbnailCache = thumbCache;
+			_seekPreviewService?.Dispose();
+			_seekPreviewService = new SeekPreviewService(_thumbnailCache);
 				_scanner = scanner;
 				_thumbnailCache.FfmpegMissing += OnFfmpegMissing;
 				_scanner.FfmpegMissing += OnFfmpegMissing;
@@ -1246,8 +1259,15 @@ namespace MediaPlayer
 			_seekBar.MouseDown += SeekBar_MouseDown;
 			_seekBar.MouseUp += SeekBar_MouseUp;
 			_seekBar.MouseMove += SeekBar_MouseMove;
+			_seekBar.MouseLeave += SeekBar_MouseLeave;
+			_seekBar.LostFocus += SeekBar_LostFocus;
 			_seekBar.Scroll += SeekBar_Scroll;
 			_seekBar.ValueChanged += SeekBar_ValueChanged;
+			_seekHoverDwellTimer = new System.Windows.Forms.Timer { Interval = Constants.SeekPreviewHoverDwellMs };
+			_seekHoverDwellTimer.Tick += SeekHoverDwellTimer_Tick;
+			Deactivate += (_, __) => HideSeekPreview();
+			Move += (_, __) => HideSeekPreview();
+			Resize += (_, __) => HideSeekPreview();
 
 			_timeLabel = new Label
 			{
@@ -1741,6 +1761,7 @@ namespace MediaPlayer
 			_playbackToolsStatusLabel.ForeColor = _themeColors.Foreground;
 			_progressBar.ForeColor = _themeColors.ProgressBar;
 			_seekBar.ApplyTheme(_themeColors);
+			_seekPreviewForm?.ApplyTheme(_themeColors);
 			WindowTheming.ApplyTrackBar(_volumeBar, _themeColors);
 			_timeLabel.ForeColor = _themeColors.Foreground;
 			_durationLabel.ForeColor = _themeColors.Foreground;
@@ -2060,6 +2081,17 @@ namespace MediaPlayer
 			_backgroundWork?.Dispose();
 			DisposeThumbnailReloadResources();
 			_settingsSaveDebounceTimer?.Stop();
+			_seekHoverDwellTimer?.Stop();
+			_seekHoverDwellTimer?.Dispose();
+			_seekHoverDwellTimer = null;
+			_seekPreviewService?.Dispose();
+			_seekPreviewService = null;
+			if (_seekPreviewForm != null && !_seekPreviewForm.IsDisposed)
+			{
+				_seekPreviewForm.Close();
+				_seekPreviewForm.Dispose();
+			}
+			_seekPreviewForm = null;
 			_settingsSaveDebounceTimer?.Dispose();
 			_toolTip?.Dispose();
 			_seekDragToolTip?.Dispose();

@@ -149,12 +149,11 @@ namespace MediaPlayer.Tests
 							$"Median contrast across all {changed} changed pixels below 3.0:1 for {entry.Name} at x={mx}: {median:F2}:1.");
 					}
 
-					// Hide ticks: pixels return to baseline and hover tooltip/hit-test are suppressed,
+					// Hide ticks: pixels return to baseline and bookmark hit-test is suppressed,
 					// while UIA AccessibleDescription still exposes the nearest bookmark.
 					bar.ShowBookmarkTicks = false;
 					Application.DoEvents();
 					Assert.Null(bar.HitTestBookmarkMarker(x1));
-					Assert.Null(bar.UpdateMarkerHoverForTests(x1));
 					Assert.Contains("Nearest bookmark: Intro (00:20)", bar.AccessibleDescription ?? string.Empty, StringComparison.Ordinal);
 
 					using var offBmp = new Bitmap(bar.Width, bar.Height);

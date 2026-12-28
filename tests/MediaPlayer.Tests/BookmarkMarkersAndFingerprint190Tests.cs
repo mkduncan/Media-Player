@@ -389,13 +389,16 @@ namespace MediaPlayer.Tests
 							$"Rendered marker pixel contrast below 3.0:1 for {entry.Name} at x={mx}: {renderedRatio:F2}:1 (pixel={renderedMarker.Value}, bg={bgForContrast}).");
 					}
 
-					// Tooltip hit-test & hover clearing
-					var hit1 = bar.UpdateMarkerHoverForTests(x1.Value);
-					Assert.Equal("Intro (00:20)", hit1);
-					Assert.Equal("Intro (00:20)", bar.ActiveMarkerTooltipForTests);
-					Assert.Equal("Climax (01:20)", bar.UpdateMarkerHoverForTests(x2.Value));
-					Assert.Null(bar.UpdateMarkerHoverForTests((x1.Value + x2.Value) / 2));
-					Assert.Null(bar.ActiveMarkerTooltipForTests);
+					// Bookmark hit-test (unified preview window displays bookmark name/time instead of a separate tooltip)
+					var hit1 = bar.HitTestBookmarkMarker(x1.Value);
+					Assert.NotNull(hit1);
+					Assert.Equal("Intro", hit1!.Value.Name);
+					Assert.Equal(20_000, hit1.Value.PositionMs);
+					var hit2 = bar.HitTestBookmarkMarker(x2.Value);
+					Assert.NotNull(hit2);
+					Assert.Equal("Climax", hit2!.Value.Name);
+					Assert.Equal(80_000, hit2.Value.PositionMs);
+					Assert.Null(bar.HitTestBookmarkMarker((x1.Value + x2.Value) / 2));
 
 					// Clearing markers works
 					bar.SetBookmarkMarkers(Array.Empty<VideoBookmark>(), 0);

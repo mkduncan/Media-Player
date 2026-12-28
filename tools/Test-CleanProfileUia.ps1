@@ -562,6 +562,9 @@ public static class UiaWin32Helper
     [DllImport("user32.dll")]
     public static extern bool GetWindowRect(IntPtr hWnd, out WIN_RECT lpRect);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+
     public static IntPtr FindSaveDialogFileNameEdit(IntPtr dlgHwnd, string expectedCurrentSubstring)
     {
         if (dlgHwnd == IntPtr.Zero) return IntPtr.Zero;
@@ -600,6 +603,39 @@ public static class UiaWin32Helper
         inputs[1].u.mi.dwFlags = 0x0004; // MOUSEEVENTF_LEFTUP
         uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
         return sent == 2;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WIN_POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr WindowFromPoint(WIN_POINT pt);
+
+    [DllImport("user32.dll")]
+    public static extern bool GetCursorPos(out WIN_POINT lpPoint);
+
+    private const uint MOUSEEVENTF_MOVE = 0x0001;
+    private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
+
+    public static void SendMouseMove(int screenX, int screenY)
+    {
+        int sw = Math.Max(2, GetSystemMetrics(0));
+        int sh = Math.Max(2, GetSystemMetrics(1));
+        int absX = (int)Math.Round(screenX * 65535.0 / (sw - 1));
+        int absY = (int)Math.Round(screenY * 65535.0 / (sh - 1));
+        SetCursorPos(screenX, screenY);
+        var move = new INPUT { type = INPUT_MOUSE };
+        move.u.mi.dx = absX;
+        move.u.mi.dy = absY;
+        move.u.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
+        SendInput(1, new[] { move }, Marshal.SizeOf(typeof(INPUT)));
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -2249,13 +2285,13 @@ function Invoke-PseudoLocaleSession {
         if ($groupsPseudoOk -ne 5) {
             throw "[S5] Expected 5 pseudo-localized shortcut group headers, found $groupsPseudoOk (rows=$rowCount)."
         }
-        if ($shortcutsPseudoOk -ne 49) {
-            throw "[S5] Expected 49 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
+        if ($shortcutsPseudoOk -ne 50) {
+            throw "[S5] Expected 50 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
         }
         [void][UiaWin32Helper]::SetForegroundWindow($scWin.Hwnd)
         [UiaWin32Helper]::SendKey(0x1B)
         Start-Sleep -Milliseconds 200
-        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/49 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
+        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/50 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
 
         if ($clippedAll.Count -gt 0) {
             throw "[S5] Found $($clippedAll.Count) clipped text control(s): $($clippedAll -join '; ')"
@@ -8472,6 +8508,189 @@ public static class DriveEject {
     Close-Cleanly -Proc $p4s -Hwnd $hwnd4s
     Write-UiaLog "SAVE_CLIP_150_UIA_OK=True OUT=saved_from_uia.mp4 CLIPPED=0"
     } # session 4s
+
+    # Session 4t: Seek bar preview window (keyboard , / . / Enter / Esc + screen reader announcement + hover above bar at 150% text size)
+    if (Test-SessionSelected '4t') {
+    Write-UiaLog "Starting Session 4t (Seek bar preview at 150% text size)..."
+    $s4tProfile = Join-Path $workRoot 's4t_profile'
+    $s4tMedia = Join-Path $workRoot 's4t_media'
+    New-Item -ItemType Directory -Force -Path $s4tProfile, $s4tMedia | Out-Null
+    $s4tClip = Join-Path $s4tMedia 'preview_clip.mp4'
+    & $ffmpegCmd.Source -y -hide_banner -loglevel error -f lavfi -i 'testsrc=size=320x180:rate=30:duration=20' -c:v libx264 -preset ultrafast -g 30 -pix_fmt yuv420p $s4tClip
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $s4tClip)) { throw "[S4t] Failed to generate 20s test clip." }
+    $s4tSettings = @{ SettingsVersion = '11'; PlayOnAdd = $true; ResumePlayback = $false; TextSizePercent = 150 } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText((Join-Path $s4tProfile 'settings.json'), $s4tSettings, (New-Object System.Text.UTF8Encoding($false)))
+
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4tProfile, 'Process')
+    $p4t = Start-Process -FilePath $resolvedExe -ArgumentList "`"$s4tClip`"" -PassThru
+    $spawnedProcs.Add($p4t)
+    $hwnd4t = Wait-UntilReady -Proc $p4t -ProfileDir $s4tProfile -TimeoutSeconds 60
+    $main4t = Get-MainAutomationElement -Hwnd $hwnd4t -ProcessId $p4t.Id
+    $seekCond4t = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Seek')
+
+    # Wait until media duration is loaded (00:20 in Seek HelpText), then pause.
+    $seekEl4t = $null
+    $durDl4t = [DateTime]::UtcNow.AddSeconds(20)
+    while ([DateTime]::UtcNow -lt $durDl4t) {
+        $seekEl4t = $main4t.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $seekCond4t)
+        if ($seekEl4t) {
+            $ht = [string]$seekEl4t.Current.HelpText
+            if ($ht -match '/\s*00:20') { break }
+        }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $seekEl4t -or ([string]$seekEl4t.Current.HelpText) -notmatch '/\s*00:20') {
+        throw "[S4t] Seek bar did not reach 00:20 duration; HelpText='$(if ($seekEl4t) { $seekEl4t.Current.HelpText } else { '<null>' })'."
+    }
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4t)
+    [UiaWin32Helper]::SendCtrlKey(0x50) # Ctrl+P -> pause
+    Start-Sleep -Milliseconds 400
+
+    $findPreviewWin4t = {
+        [UiaWin32Helper]::GetVisibleWindowsForProcess($p4t.Id) |
+            Where-Object { $_.Hwnd -ne $hwnd4t -and $_.Title -eq 'Seek preview' } |
+            Select-Object -First 1
+    }
+
+    $listener4t = New-Object UiaNotificationListener ($hwnd4t)
+    try {
+        # Fit MainForm well above the Windows taskbar (720px on 1024x768 runners) at 150% text size.
+        [void][UiaWin32Helper]::MoveWindow($hwnd4t, 40, 20, 940, 660, $true)
+        Start-Sleep -Milliseconds 150
+        [void][UiaWin32Helper]::SetForegroundWindow($hwnd4t)
+        $seekEl4t.SetFocus()
+        Start-Sleep -Milliseconds 150
+        if (-not $seekEl4t.Current.HasKeyboardFocus) {
+            throw "[S4t] Could not focus Seek slider."
+        }
+
+        # Step preview forward 5 times with '.' (VK_OEM_PERIOD = 0xBE); at 20s duration, 1% clamped to 1s -> >= 5s forward.
+        for ($step = 0; $step -lt 5; $step++) {
+            [UiaWin32Helper]::SendKey(0xBE)
+            Start-Sleep -Milliseconds 120
+        }
+
+        $previewWin4t = $null
+        $prevDl4t = [DateTime]::UtcNow.AddSeconds(8)
+        while ([DateTime]::UtcNow -lt $prevDl4t) {
+            $previewWin4t = & $findPreviewWin4t
+            if ($previewWin4t) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $previewWin4t) { throw "[S4t] Seek preview window did not appear on '.' key." }
+
+        # Verify preview sits above the seek bar and does not steal foreground focus from MainForm.
+        $seekRect4t = $seekEl4t.Current.BoundingRectangle
+        $prevRc4t = New-Object UiaWin32Helper+WIN_RECT
+        if (-not [UiaWin32Helper]::GetWindowRect($previewWin4t.Hwnd, [ref]$prevRc4t)) {
+            throw "[S4t] GetWindowRect failed for Seek preview window."
+        }
+        if ($prevRc4t.Bottom -gt ([int]$seekRect4t.Top + 2)) {
+            throw "[S4t] Seek preview window is not above Seek bar (preview.Bottom=$($prevRc4t.Bottom), seek.Top=$([int]$seekRect4t.Top))."
+        }
+        $fg4t = [UiaWin32Helper]::GetForegroundWindow()
+        if ($fg4t -ne $hwnd4t) {
+            throw "[S4t] Seek preview window stole foreground focus (fg=0x$($fg4t.ToInt64().ToString('X')), main=0x$($hwnd4t.ToInt64().ToString('X')))."
+        }
+
+        # Verify screen-reader announcement was raised.
+        $annDl4t = [DateTime]::UtcNow.AddSeconds(5)
+        $previewAnn4t = $null
+        $allNotifs4t = New-Object System.Collections.Generic.List[string]
+        while ([DateTime]::UtcNow -lt $annDl4t -and -not $previewAnn4t) {
+            foreach ($msg in $listener4t.DrainMessages()) {
+                $allNotifs4t.Add($msg)
+                if ($msg -like 'Preview *') { $previewAnn4t = $msg }
+            }
+            if (-not $previewAnn4t) { Start-Sleep -Milliseconds 100 }
+        }
+        if (-not $previewAnn4t) {
+            throw "[S4t] No 'Preview ...' UIA notification received after '.' steps (got: $($allNotifs4t -join ' | '))."
+        }
+
+        # Press Esc: preview disappears and MainForm remains open/focused.
+        [UiaWin32Helper]::SendKey(0x1B)
+        $hideDl4t = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $hideDl4t -and (& $findPreviewWin4t)) { Start-Sleep -Milliseconds 80 }
+        if (& $findPreviewWin4t) { throw "[S4t] Esc did not close the Seek preview window." }
+
+        # Step forward 8 times with '.' and press Enter -> jumps forward and closes preview.
+        $helpBefore4t = [string]$seekEl4t.Current.HelpText
+        for ($step = 0; $step -lt 8; $step++) {
+            [UiaWin32Helper]::SendKey(0xBE)
+            Start-Sleep -Milliseconds 100
+        }
+        $prevDl4t2 = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $prevDl4t2 -and -not (& $findPreviewWin4t)) { Start-Sleep -Milliseconds 80 }
+        if (-not (& $findPreviewWin4t)) { throw "[S4t] Seek preview window did not reopen on '.'." }
+        [UiaWin32Helper]::SendKey(0x0D) # Enter
+        $jumpDl4t = [DateTime]::UtcNow.AddSeconds(10)
+        $helpAfter4t = ''
+        while ([DateTime]::UtcNow -lt $jumpDl4t) {
+            $helpAfter4t = [string]$seekEl4t.Current.HelpText
+            if (-not (& $findPreviewWin4t) -and $helpAfter4t -ne $helpBefore4t -and $helpAfter4t -match '^00:(0[6-9]|1[0-9])') {
+                break
+            }
+            Start-Sleep -Milliseconds 120
+        }
+        if (& $findPreviewWin4t) { throw "[S4t] Enter did not close the Seek preview window." }
+        if ($helpAfter4t -eq $helpBefore4t -or $helpAfter4t -notmatch '^00:(0[6-9]|1[0-9])') {
+            throw "[S4t] Enter did not jump to preview time (before='$helpBefore4t', after='$helpAfter4t')."
+        }
+
+        # Verify mouse hover over seek bar opens preview above bar and moving away closes it.
+        $seekRect4t = $seekEl4t.Current.BoundingRectangle
+        $midX4t = [int]($seekRect4t.Left + ($seekRect4t.Width * 0.5))
+        $midY4t = [int]($seekRect4t.Top + ($seekRect4t.Height * 0.5))
+        [UiaWin32Helper]::SendMouseMove($midX4t, $midY4t)
+        Start-Sleep -Milliseconds 60
+        [UiaWin32Helper]::SendMouseMove($midX4t + 4, $midY4t)
+        $hoverDl4t = [DateTime]::UtcNow.AddSeconds(8)
+        $hoverWin4t = $null
+        while ([DateTime]::UtcNow -lt $hoverDl4t) {
+            $hoverWin4t = & $findPreviewWin4t
+            if ($hoverWin4t) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $hoverWin4t) {
+            $curPt = New-Object UiaWin32Helper+WIN_POINT
+            [void][UiaWin32Helper]::GetCursorPos([ref]$curPt)
+            $ptHwnd = [UiaWin32Helper]::WindowFromPoint($curPt)
+            $ptCls = New-Object System.Text.StringBuilder 64
+            [void][UiaWin32Helper]::GetClassName($ptHwnd, $ptCls, $ptCls.Capacity)
+            throw "[S4t] Mouse hover over Seek bar did not open Seek preview window (seekRect=$($seekRect4t.Left),$($seekRect4t.Top),$($seekRect4t.Width)x$($seekRect4t.Height) target=$midX4t,$midY4t cursor=$($curPt.X),$($curPt.Y) hwndAtPt=0x$($ptHwnd.ToInt64().ToString('X')) cls='$($ptCls.ToString())')."
+        }
+
+        # Move mouse away and verify preview closes.
+        [UiaWin32Helper]::SendMouseMove([int]$seekRect4t.Left, [int]($seekRect4t.Top - 220))
+        Start-Sleep -Milliseconds 60
+        [UiaWin32Helper]::SendMouseMove([int]$seekRect4t.Left + 4, [int]($seekRect4t.Top - 220))
+        $leaveDl4t = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $leaveDl4t -and (& $findPreviewWin4t)) { Start-Sleep -Milliseconds 80 }
+        if (& $findPreviewWin4t) { throw "[S4t] Moving mouse off Seek bar did not close Seek preview window." }
+
+        # Verify seek cache directory received PNG file(s).
+        $seekCacheDir4t = Join-Path $s4tProfile 'thumbnails\seek'
+        $cacheDl4t = [DateTime]::UtcNow.AddSeconds(5)
+        $cachedPngs4t = @()
+        while ([DateTime]::UtcNow -lt $cacheDl4t) {
+            if (Test-Path -LiteralPath $seekCacheDir4t) {
+                $cachedPngs4t = @(Get-ChildItem -LiteralPath $seekCacheDir4t -Filter '*.png' -File -ErrorAction SilentlyContinue)
+                if ($cachedPngs4t.Count -ge 1) { break }
+            }
+            Start-Sleep -Milliseconds 120
+        }
+        if ($cachedPngs4t.Count -lt 1) {
+            throw "[S4t] Expected at least one cached seek preview PNG under '$seekCacheDir4t'."
+        }
+
+        Write-UiaLog "SEEK_BAR_PREVIEW_UIA_OK=True ANN='$previewAnn4t' JUMP='$helpBefore4t'->'$helpAfter4t' CACHED_PNGS=$($cachedPngs4t.Count)"
+    }
+    finally {
+        try { $listener4t.Dispose() } catch { }
+    }
+    Close-Cleanly -Proc $p4t -Hwnd $hwnd4t
+    } # session 4t
 
     if ($OnlySession) {
         if (-not $script:selectedSessionRan) { throw "There is no session '$OnlySession'." }
