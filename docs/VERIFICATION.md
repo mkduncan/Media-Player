@@ -853,6 +853,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-27 | `cf453e6` | CI + CodeQL (`main`, #149 merged) | https://github.com/mkduncan/Media-Player/actions/runs/52187727874, https://github.com/mkduncan/Media-Player/actions/runs/52187727870 | 1/1, 1/1 | Same-tree reuse pointing to PR #149 full runs (`52183557366`, `52183557294`) |
 | 2026-12-27 | `aa350e5` | UIA Session 4s (PR #150, standalone) | https://github.com/mkduncan/Media-Player/actions/runs/52187859055 | fail | `SaveClipForm` labels wrapped to 2 lines at 150% text size (`Test-NoCaptionClipping`); fixed with dynamic single-line width |
 | 2026-12-27 | `aa350e5` | CI (PR #150, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52187858925 | 1/2 fail | `949/950`: `ExportAsync_TwoAudioTracksAndSubtitles_CopiesStreamsAndPacketsAndPlays` failed first-picture verification because Matroska mid-cluster keyframes had no cue and B-frame DTS led PTS; fixed via two-stage DTS-anchored stream-copy seek |
+| 2026-12-27 | `a2a0389` | UIA Session 4s (PR #150, standalone) | https://github.com/mkduncan/Media-Player/actions/runs/52190523571 | pass (2/2) | `SESSION4S_ONLY_PASS=True` twice in a row (keyboard Save Clip at 150% text size, zero clipping); temporary workflow removed |
+| 2026-12-28 | `a2a0389` | CI (PR #150, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52190523513 | 3/3 | `950/950` passed (`0` skipped); `Media measurements` `5/5` (all 4 files stream copy packet-hash + exact start + full-disk VHDX cleanup) |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
