@@ -310,6 +310,26 @@ namespace MediaPlayer.Tests
 						AssertNoClippingOrOverlap(pnDlg, "ManagePlayNextQueueForm");
 					}
 
+					var sampleClipPlan = new ClipKeyframePlan(
+						SourceFilePath: Path.Combine(tempDir, "sample.avi"),
+						RequestedStartMs: 5_200,
+						RequestedEndMs: 12_400,
+						ActualStartMs: 4_004,
+						ActualStartSeconds: 4.004,
+						FrameDurationMs: 33.37,
+						HasExactKeyframeInfo: true,
+						OutputExtension: ".mkv",
+						ContainerChanged: true,
+						Probe: null);
+					using (var clipDlg = new SaveClipForm(sampleClipPlan, theme, (_, _) => System.Threading.Tasks.Task.FromResult<ClipExportResult?>(null), () => { }))
+					{
+						clipDlg.Show();
+						Application.DoEvents();
+						Assert.True(IsPseudoLocalized(clipDlg.Text));
+						Assert.True(IsPseudoLocalized(clipDlg.ExactStartCheckBoxForTests.AccessibleName));
+						AssertNoClippingOrOverlap(clipDlg, "SaveClipForm");
+					}
+
 					// Full 150% text-size pseudo-locale clipping & overlap pass across all dialogs and playlist font.
 					using (UiTextScale.OverrideForTests(150))
 					{
@@ -363,6 +383,12 @@ namespace MediaPlayer.Tests
 							pnDlg150.Show();
 							Application.DoEvents();
 							AssertNoClippingOrOverlap(pnDlg150, "ManagePlayNextQueueForm@150");
+						}
+						using (var clipDlg150 = new SaveClipForm(sampleClipPlan, theme, (_, _) => System.Threading.Tasks.Task.FromResult<ClipExportResult?>(null), () => { }))
+						{
+							clipDlg150.Show();
+							Application.DoEvents();
+							AssertNoClippingOrOverlap(clipDlg150, "SaveClipForm@150");
 						}
 						using (var sfDlg150 = new SubtitleFoldersForm(Array.Empty<string>(), theme))
 						{

@@ -8308,6 +8308,171 @@ public static class DriveEject {
     Write-UiaLog "WATCHED_FOLDERS_UIA_OK=True MOVED_IN=gamma.mp4 MISSING_AND_BACK=beta.mp4 REMOVED_STAYS_OUT=removed.mp4 WHILE_CLOSED=delta.mp4,gamma.mp4 SAVED=$count4r"
     } # session 4r
 
+    # Session 4s: Playback > Save Clip... via keyboard alone at 150% text size
+    if (Test-SessionSelected '4s') {
+    Write-UiaLog "Starting Session 4s (Save Clip via keyboard at 150% text size)..."
+    $s4sProfile = Join-Path $workRoot 's4s_profile'
+    $s4sMediaDir = Join-Path $workRoot 's4s_media'
+    New-Item -ItemType Directory -Force -Path $s4sProfile, $s4sMediaDir | Out-Null
+    $s4sSource = Join-Path $s4sMediaDir 'clip_src.mp4'
+    & $ffmpegCmd.Source -y -hide_banner -loglevel error -f lavfi -i 'testsrc=size=320x240:rate=30:duration=10' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=10' -c:v libx264 -preset ultrafast -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -shortest $s4sSource
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $s4sSource)) { throw "[S4s] Failed to generate test video." }
+    $s4sSourceHashBefore = (Get-FileHash -LiteralPath $s4sSource -Algorithm SHA256).Hash
+    $s4sOutClip = Join-Path $s4sMediaDir 'saved_from_uia.mp4'
+
+    $s4sSettings = @{ SettingsVersion = '11'; PlayOnAdd = $true; ResumePlayback = $false; TextSizePercent = 150 } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText((Join-Path $s4sProfile 'settings.json'), $s4sSettings, (New-Object System.Text.UTF8Encoding($false)))
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4sProfile, 'Process')
+
+    $p4s = Start-Process -FilePath $resolvedExe -ArgumentList @($s4sSource) -PassThru
+    $spawnedProcs.Add($p4s)
+    $hwnd4s = Wait-UntilReady -Proc $p4s -ProfileDir $s4sProfile -TimeoutSeconds 60
+    $main4s = Get-MainAutomationElement -Hwnd $hwnd4s -ProcessId $p4s.Id
+
+    # Wait briefly for playback to start, then pause.
+    Start-Sleep -Milliseconds 1200
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4s)
+    [UiaWin32Helper]::SendCtrlKey(0x50) # Ctrl+P -> pause
+    Start-Sleep -Milliseconds 400
+
+    # Helper: jump via Ctrl+G Go to Time dialog
+    $jump4s = {
+        param([string]$TimeText)
+        [void][UiaWin32Helper]::SetForegroundWindow($hwnd4s)
+        [UiaWin32Helper]::SendCtrlKey(0x47) # Ctrl+G
+        $gtWin4s = $null
+        $dl = [DateTime]::UtcNow.AddSeconds(8)
+        while ([DateTime]::UtcNow -lt $dl -and -not $gtWin4s) {
+            $gtWin4s = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4s.Id) |
+                Where-Object { $_.Hwnd -ne $hwnd4s -and $_.Title -eq 'Go to Time' } | Select-Object -First 1
+            if (-not $gtWin4s) { Start-Sleep -Milliseconds 80 }
+        }
+        if (-not $gtWin4s) { throw "[S4s] Ctrl+G did not open Go to Time for '$TimeText'." }
+        [void][UiaWin32Helper]::SetForegroundWindow($gtWin4s.Hwnd)
+        Start-Sleep -Milliseconds 100
+        [UiaWin32Helper]::SendCtrlKey(0x41) # Ctrl+A
+        Start-Sleep -Milliseconds 50
+        [UiaWin32Helper]::SendText($TimeText)
+        Start-Sleep -Milliseconds 80
+        [UiaWin32Helper]::SendKey(0x0D) # Enter
+        $dlClose = [DateTime]::UtcNow.AddSeconds(6)
+        while ([DateTime]::UtcNow -lt $dlClose -and [UiaWin32Helper]::IsWindowVisible($gtWin4s.Hwnd)) {
+            Start-Sleep -Milliseconds 80
+        }
+        Start-Sleep -Milliseconds 350
+    }
+
+    # Mark A at 00:02.500 and B at 00:06.500 via keyboard alone.
+    & $jump4s '00:02.500'
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4s)
+    [UiaWin32Helper]::SendShiftKey(0x41) # Shift+A
+    [void](Wait-StatusBarContains -MainEl $main4s -Substring 'A-B repeat: A set' -Context 'S4s Mark A')
+
+    & $jump4s '00:06.500'
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4s)
+    [UiaWin32Helper]::SendShiftKey(0x42) # Shift+B
+    [void](Wait-StatusBarContains -MainEl $main4s -Substring 'A-B repeat:' -Context 'S4s Mark B')
+
+    # Open Playback > Save Clip... via Alt+P and Down arrows.
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4s)
+    Start-Sleep -Milliseconds 120
+    [UiaWin32Helper]::SendAltKey(0x50) # Alt+P
+    $popup4s = $null
+    $dlMenu4s = [DateTime]::UtcNow.AddSeconds(6)
+    while ([DateTime]::UtcNow -lt $dlMenu4s -and -not $popup4s) {
+        $found = Get-PopupMenuItems -MainHwnd $hwnd4s -ProcessId $p4s.Id -ExcludeHwnds $null
+        if ($found -and $found.Names.Count -gt 0) { $popup4s = $found } else { Start-Sleep -Milliseconds 80 }
+    }
+    if (-not $popup4s) { throw "[S4s] Alt+P did not open Playback menu." }
+    $clipIdx4s = [array]::IndexOf([string[]]@($popup4s.Names | ForEach-Object { if ($_ -like 'Save Clip*') { 'match' } else { $_ } }), 'match')
+    if ($clipIdx4s -lt 0) { throw "[S4s] 'Save Clip...' not found in Playback menu ($($popup4s.Names -join ', '))." }
+    for ($k = 0; $k -lt 30; $k++) {
+        if ($popup4s.Elements[$clipIdx4s].Current.HasKeyboardFocus) { break }
+        [UiaWin32Helper]::SendKey(0x28) # Down
+        Start-Sleep -Milliseconds 50
+    }
+    Assert-MenuItemFocused -TargetEl $popup4s.Elements[$clipIdx4s] -ExpectedName $popup4s.Names[$clipIdx4s] -ProcessId $p4s.Id -SessionLabel 'S4s' -ActionLabel 'Enter'
+    [UiaWin32Helper]::SendKey(0x0D) # Enter
+
+    # Wait for Save Clip dialog and verify 150% layout has zero clipping + expected controls.
+    $clipDlg4s = $null
+    $dlDlg4s = [DateTime]::UtcNow.AddSeconds(15)
+    while ([DateTime]::UtcNow -lt $dlDlg4s -and -not $clipDlg4s) {
+        $clipDlg4s = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4s.Id) |
+            Where-Object { $_.Hwnd -ne $hwnd4s -and $_.Title -eq 'Save Clip' -and $_.ClassName -ne '#32770' } |
+            Select-Object -First 1
+        if (-not $clipDlg4s) { Start-Sleep -Milliseconds 100 }
+    }
+    if (-not $clipDlg4s) { throw "[S4s] Save Clip dialog did not open within 15s." }
+    $clipDlgEl4s = [System.Windows.Automation.AutomationElement]::FromHandle($clipDlg4s.Hwnd)
+    $clipIssues4s = @(Test-NoCaptionClipping -RootEl $clipDlgEl4s -Walker $walker -ContextLabel 'SaveClip150' -FontSizePt 13.5)
+    if ($clipIssues4s.Count -gt 0) {
+        throw "[S4s] Save Clip @ 150% clipping: $($clipIssues4s -join '; ')"
+    }
+    $exactCb4s = $clipDlgEl4s.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Exact start (slower)')))
+    if (-not $exactCb4s) { throw "[S4s] 'Exact start (slower)' checkbox not found in Save Clip dialog." }
+
+    # Toggle Exact start checkbox on and back off by keyboard (Alt+E) to verify keyboard operability.
+    [void][UiaWin32Helper]::SetForegroundWindow($clipDlg4s.Hwnd)
+    Start-Sleep -Milliseconds 100
+    [UiaWin32Helper]::SendAltKey(0x45) # Alt+E -> check
+    Start-Sleep -Milliseconds 120
+    [UiaWin32Helper]::SendAltKey(0x45) # Alt+E -> uncheck (fast stream copy)
+    Start-Sleep -Milliseconds 120
+
+    # Press Enter (Save As...) -> drive SaveFileDialog by keyboard.
+    [UiaWin32Helper]::SendAltKey(0x53) # Alt+S -> Save As...
+    $saveDlg4s = $null
+    $dlSave4s = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $dlSave4s -and -not $saveDlg4s) {
+        $saveDlg4s = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4s.Id) |
+            Where-Object { $_.ClassName -eq '#32770' } | Select-Object -First 1
+        if (-not $saveDlg4s) { Start-Sleep -Milliseconds 100 }
+    }
+    if (-not $saveDlg4s) { throw "[S4s] Save Clip SaveFileDialog did not open within 10s." }
+    $editHwnd4s = [IntPtr]::Zero
+    $dlEdit4s = [DateTime]::UtcNow.AddSeconds(8)
+    while ([DateTime]::UtcNow -lt $dlEdit4s -and $editHwnd4s -eq [IntPtr]::Zero) {
+        $editHwnd4s = [UiaWin32Helper]::FindSaveDialogFileNameEdit($saveDlg4s.Hwnd, 'clip_src_clip')
+        if ($editHwnd4s -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 100 }
+    }
+    if ($editHwnd4s -eq [IntPtr]::Zero) {
+        $childDump4s = [UiaWin32Helper]::GetDialogChildTexts($saveDlg4s.Hwnd) -join ' | '
+        throw "[S4s] Could not locate SaveFileDialog File name Edit containing 'clip_src_clip'. Texts: [$childDump4s]"
+    }
+    $targetPath4s = '"' + $s4sOutClip + '"'
+    [void][UiaWin32Helper]::SetForegroundWindow($saveDlg4s.Hwnd)
+    Start-Sleep -Milliseconds 80
+    [void][UiaWin32Helper]::ClickControlCenter($editHwnd4s)
+    Start-Sleep -Milliseconds 80
+    [UiaWin32Helper]::SendCtrlKey(0x41) # Ctrl+A
+    Start-Sleep -Milliseconds 50
+    [UiaWin32Helper]::SendKey(0x08)     # BackSpace
+    Start-Sleep -Milliseconds 50
+    [UiaWin32Helper]::SendText($targetPath4s)
+    Start-Sleep -Milliseconds 150
+    [void][UiaWin32Helper]::SetForegroundWindow($saveDlg4s.Hwnd)
+    [UiaWin32Helper]::SendKey(0x0D) # Enter -> Save
+
+    # Wait for Save Clip dialog to close and status bar to confirm save.
+    $dlDone4s = [DateTime]::UtcNow.AddSeconds(30)
+    while ([DateTime]::UtcNow -lt $dlDone4s -and [UiaWin32Helper]::IsWindowVisible($clipDlg4s.Hwnd)) {
+        Start-Sleep -Milliseconds 150
+    }
+    if ([UiaWin32Helper]::IsWindowVisible($clipDlg4s.Hwnd)) {
+        throw "[S4s] Save Clip dialog remained open after 30s."
+    }
+    [void](Wait-StatusBarContains -MainEl $main4s -Substring 'Saved clip to saved_from_uia.mp4' -Context 'S4s Saved clip')
+    if (-not (Test-Path -LiteralPath $s4sOutClip)) { throw "[S4s] Output clip '$s4sOutClip' was not created." }
+    & $ffmpegCmd.Source -v error -i $s4sOutClip -f null -
+    if ($LASTEXITCODE -ne 0) { throw "[S4s] FFmpeg failed to decode saved clip '$s4sOutClip'." }
+    $s4sSourceHashAfter = (Get-FileHash -LiteralPath $s4sSource -Algorithm SHA256).Hash
+    if ($s4sSourceHashBefore -ne $s4sSourceHashAfter) { throw "[S4s] Original source file was modified!" }
+
+    Close-Cleanly -Proc $p4s -Hwnd $hwnd4s
+    Write-UiaLog "SAVE_CLIP_150_UIA_OK=True OUT=saved_from_uia.mp4 CLIPPED=0"
+    } # session 4s
+
     # Session 4t: Seek bar preview window (keyboard , / . / Enter / Esc + screen reader announcement + hover above bar at 150% text size)
     if (Test-SessionSelected '4t') {
     Write-UiaLog "Starting Session 4t (Seek bar preview at 150% text size)..."

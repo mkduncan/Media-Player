@@ -20,6 +20,18 @@ namespace MediaPlayer
 				{
 					result.DurationMs = ParseDurationMs(durationProp);
 				}
+				if (format.TryGetProperty("start_time", out var startTimeProp))
+				{
+					var startText = startTimeProp.ValueKind == JsonValueKind.String
+						? startTimeProp.GetString()
+						: startTimeProp.GetRawText();
+					if (!string.IsNullOrWhiteSpace(startText) &&
+						double.TryParse(startText.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var startSec) &&
+						double.IsFinite(startSec))
+					{
+						result.StartTimeSeconds = startSec;
+					}
+				}
 
 				if (format.TryGetProperty("tags", out var formatTags))
 				{

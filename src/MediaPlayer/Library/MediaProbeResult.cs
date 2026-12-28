@@ -6,6 +6,7 @@ namespace MediaPlayer
 	internal sealed class MediaProbeResult
 	{
 		public long DurationMs { get; set; }
+		public double StartTimeSeconds { get; set; }
 		public string FormatName { get; set; } = string.Empty;
 		public int Width { get; set; }
 		public int Height { get; set; }

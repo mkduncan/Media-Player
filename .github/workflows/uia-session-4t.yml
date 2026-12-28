@@ -1,0 +1,50 @@
+name: UIA Session 4t (temporary)
+
+on:
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uia-session-4t-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  uia-session-4t:
+    name: UIA Session 4t (twice in a row)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6.0.2
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v5.0.0
+        with:
+          global-json-file: global.json
+      - name: Publish win-x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64 -o artifacts/publish/win-x64
+      - name: Ensure pinned FFmpeg and run UIA Session 4t twice in a row
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+          }
+          $realBin = 'C:\ProgramData\chocolatey\lib\ffmpeg\tools\ffmpeg\bin'
+          if (Test-Path -LiteralPath (Join-Path $realBin 'ffmpeg.exe')) {
+            $env:PATH = "$realBin;$env:PATH"
+          }
+          elseif (Test-Path -LiteralPath 'C:\ProgramData\chocolatey\bin\ffmpeg.exe') {
+            $env:PATH = "C:\ProgramData\chocolatey\bin;$env:PATH"
+          }
+          for ($round = 1; $round -le 2; $round++) {
+            Write-Host "=== UIA Session 4t round $round/2 ==="
+            powershell -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 `
+              -ExePath artifacts/publish/win-x64/MediaPlayer.exe `
+              -OnlySession 4t `
+              -LogFile "artifacts/uia-4t-round-$round.log"
+            if ($LASTEXITCODE -ne 0) { throw "Session 4t round $round failed with exit code $LASTEXITCODE." }
+          }

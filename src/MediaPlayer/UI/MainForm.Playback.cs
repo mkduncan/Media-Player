@@ -3318,10 +3318,169 @@ namespace MediaPlayer
 
 		private BookmarkChapterExportResult? RefuseSecondChapterExport()
 		{
-			if (_chapterExportCts == null) return null;
+			if (_chapterExportCts == null && _clipExportCts == null) return null;
 			var msg = UiStrings.Get("Status_ExportChaptersAlreadyRunning");
 			SetStatus(msg);
 			return new BookmarkChapterExportResult(false, null, 0, msg);
+		}
+
+		private async Task PromptSaveClipAsync()
+		{
+			var sourcePath = _activeMediaFilePath;
+			if (!_abRepeatLoop.IsActive || string.IsNullOrWhiteSpace(sourcePath))
+			{
+				var msg = UiStrings.Get("Status_SaveClipRequiresAbRange");
+				SetStatus(msg);
+				AnnouncePlaylistAction(msg);
+				return;
+			}
+			if (_chapterExportCts != null || _clipExportCts != null)
+			{
+				var msg = UiStrings.Get("Status_SaveClipAlreadyRunning");
+				SetStatus(msg);
+				AnnouncePlaylistAction(msg);
+				return;
+			}
+
+			long pointAMs = _abRepeatLoop.PointAMs!.Value;
+			long pointBMs = _abRepeatLoop.PointBMs!.Value;
+			SetStatus(UiStrings.Get("Status_SaveClipCheckingStart"));
+
+			ClipKeyframePlan? plan;
+			string? planError;
+			try
+			{
+				(plan, planError) = await ClipExporter.PlanClipAsync(sourcePath, pointAMs, pointBMs, _formCts.Token).ConfigureAwait(true);
+			}
+			catch (OperationCanceledException)
+			{
+				return;
+			}
+			catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException or InvalidOperationException)
+			{
+				Logger.Log(Logger.Level.Warning, $"Save clip planning failed for {sourcePath}: {ex.Message}");
+				plan = null;
+				planError = UiStrings.Get("Status_SaveClipFailed");
+			}
+
+			if (plan == null)
+			{
+				var msg = planError ?? UiStrings.Get("Status_SaveClipFailed");
+				SetStatus(msg);
+				AnnouncePlaylistAction(msg);
+				return;
+			}
+
+			using var dialog = new SaveClipForm(
+				plan,
+				ThemeManager.GetThemeColors(_currentTheme),
+				(exactStart, progress) => PromptAndSaveClipCoreAsync(plan, exactStart, progress),
+				() => _clipExportCts?.Cancel());
+			dialog.Owner = this;
+			dialog.ShowDialog(this);
+		}
+
+		private async Task<ClipExportResult?> PromptAndSaveClipCoreAsync(
+			ClipKeyframePlan plan,
+			bool exactStart,
+			IProgress<int> percentProgress)
+		{
+			var defaultOut = ClipExporter.BuildDefaultOutputPath(plan.SourceFilePath);
+			using var dlg = new SaveFileDialog
+			{
+				Title = UiStrings.Get("SaveClip_DialogTitle"),
+				Filter = ClipExporter.BuildSaveDialogFilter(plan.OutputExtension),
+				FilterIndex = 1,
+				InitialDirectory = System.IO.Path.GetDirectoryName(plan.SourceFilePath) ?? string.Empty,
+				FileName = System.IO.Path.GetFileName(defaultOut),
+				OverwritePrompt = true,
+				AddExtension = true
+			};
+			if (dlg.ShowDialog(this) != DialogResult.OK)
+			{
+				return null;
+			}
+
+			return await SaveClipCoreAsync(
+				plan.SourceFilePath,
+				dlg.FileName,
+				plan.RequestedStartMs,
+				plan.RequestedEndMs,
+				exactStart,
+				CancellationToken.None,
+				percentProgress,
+				plan).ConfigureAwait(true);
+		}
+
+		internal Task<ClipExportResult> SaveClipForTestsAsync(
+			string destinationPath,
+			bool exactStart,
+			System.Threading.CancellationToken cancellationToken = default,
+			string? sourcePathOverride = null,
+			long? pointAMsOverride = null,
+			long? pointBMsOverride = null)
+		{
+			var sourcePath = sourcePathOverride ?? _activeMediaFilePath;
+			long? pointA = pointAMsOverride ?? _abRepeatLoop.PointAMs;
+			long? pointB = pointBMsOverride ?? _abRepeatLoop.PointBMs;
+			if (string.IsNullOrWhiteSpace(sourcePath) || !pointA.HasValue || !pointB.HasValue || pointB.Value <= pointA.Value)
+			{
+				var msg = UiStrings.Get("Status_SaveClipRequiresAbRange");
+				SetStatus(msg);
+				return Task.FromResult(new ClipExportResult(false, null, 0, 0, exactStart, msg));
+			}
+
+			return SaveClipCoreAsync(sourcePath, destinationPath, pointA.Value, pointB.Value, exactStart, cancellationToken);
+		}
+
+		private async Task<ClipExportResult> SaveClipCoreAsync(
+			string sourcePath,
+			string destinationPath,
+			long pointAMs,
+			long pointBMs,
+			bool exactStart,
+			System.Threading.CancellationToken cancellationToken,
+			IProgress<int>? percentProgress = null,
+			ClipKeyframePlan? existingPlan = null)
+		{
+			if (_chapterExportCts != null || _clipExportCts != null)
+			{
+				var msg = UiStrings.Get("Status_SaveClipAlreadyRunning");
+				SetStatus(msg);
+				return new ClipExportResult(false, null, 0, 0, exactStart, msg);
+			}
+
+			using var exportCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _formCts.Token);
+			_clipExportCts = exportCts;
+			try
+			{
+				SetStatus(UiStrings.Get("Status_SaveClipStarting"));
+				var statusProgress = new Progress<int>(percent =>
+				{
+					if (_clipExportCts != exportCts) return;
+					SetStatus(UiStrings.Format("Status_SaveClipProgress", percent));
+					percentProgress?.Report(percent);
+				});
+				var export = ClipExporter.ExportAsync(
+					sourcePath,
+					destinationPath,
+					pointAMs,
+					pointBMs,
+					exactStart,
+					exportCts.Token,
+					statusProgress,
+					existingPlan);
+				_clipExportTask = export;
+				var result = await export.ConfigureAwait(true);
+				SetStatus(result.Message);
+				AnnouncePlaylistAction(result.Message);
+				return result;
+			}
+			finally
+			{
+				_clipExportCts = null;
+				_clipExportTask = null;
+			}
 		}
 
 		internal Task<BookmarkChapterExportResult> ExportBookmarksAsChaptersForTestsAsync(
