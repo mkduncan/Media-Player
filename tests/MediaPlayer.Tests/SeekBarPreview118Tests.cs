@@ -366,7 +366,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void Mp4KeyframeIndex_TruncatedCttsTable_ReturnsNullInsteadOfSpinning()
+		public async Task Mp4KeyframeIndex_TruncatedCttsTable_ReturnsNullInsteadOfSpinning()
 		{
 			// Build a minimal valid MP4 moov with stts covering 10 samples, stss referencing sample 8,
 			// and ctts covering only 3 samples (previously triggered an infinite loop).
@@ -423,9 +423,8 @@ namespace MediaPlayer.Tests
 				// Truncated ctts covering only 3 samples must return null promptly instead of looping forever.
 				var truncMp4 = Path.Combine(tempDir, "truncated_ctts.mp4");
 				File.WriteAllBytes(truncMp4, BuildMoov(FullBox("ctts", 0, 1, 3, 500)));
-				var task = Task.Run(() => Mp4KeyframeIndex.TryReadKeyframeSeconds(truncMp4));
-				Assert.True(task.Wait(TimeSpan.FromSeconds(5)), "Mp4KeyframeIndex hung on a truncated ctts table.");
-				Assert.Null(task.Result);
+				var truncKeys = await Task.Run(() => Mp4KeyframeIndex.TryReadKeyframeSeconds(truncMp4)).WaitAsync(TimeSpan.FromSeconds(5));
+				Assert.Null(truncKeys);
 			}
 			finally
 			{
