@@ -8506,8 +8506,9 @@ public static class DriveEject {
     if (-not $seekEl4t -or ([string]$seekEl4t.Current.HelpText) -notmatch '/\s*00:20') {
         throw "[S4t] Seek bar did not reach 00:20 duration; HelpText='$(if ($seekEl4t) { $seekEl4t.Current.HelpText } else { '<null>' })'."
     }
-    Ensure-SessionPaused -MainEl $main4t -Hwnd $hwnd4t -Context 'S4t'
-    Start-Sleep -Milliseconds 300
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4t)
+    [UiaWin32Helper]::SendCtrlKey(0x50) # Ctrl+P -> pause
+    Start-Sleep -Milliseconds 400
 
     $findPreviewWin4t = {
         [UiaWin32Helper]::GetVisibleWindowsForProcess($p4t.Id) |

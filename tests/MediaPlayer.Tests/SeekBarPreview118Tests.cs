@@ -86,10 +86,10 @@ namespace MediaPlayer.Tests
 				const long durationMs = 100_000;
 				var marks = new[]
 				{
-					new VideoBookmark(1, @"C:\clip.mp4", 0, "Start", ""),
-					new VideoBookmark(2, @"C:\clip.mp4", 25_000, "Quarter", ""),
-					new VideoBookmark(3, @"C:\clip.mp4", 50_000, "Middle", ""),
-					new VideoBookmark(4, @"C:\clip.mp4", 100_000, "End", "")
+					new VideoBookmark(1, @"C:\clip.mp4", "Start", 0, ""),
+					new VideoBookmark(2, @"C:\clip.mp4", "Quarter", 25_000, ""),
+					new VideoBookmark(3, @"C:\clip.mp4", "Middle", 50_000, ""),
+					new VideoBookmark(4, @"C:\clip.mp4", "End", 100_000, "")
 				};
 				bar.SetBookmarkMarkers(marks, durationMs);
 
@@ -263,7 +263,7 @@ namespace MediaPlayer.Tests
 					// Seed a bookmark at 25 s on the seek bar.
 					var seekBar = form.SeekBarForTests;
 					seekBar.SetBookmarkMarkers(
-						new[] { new VideoBookmark(1, @"C:\demo.mp4", 25_000, "Guitar Solo", "") },
+						new[] { new VideoBookmark(1, @"C:\demo.mp4", "Guitar Solo", 25_000, "") },
 						100_000);
 
 					// 1) Hover over the bookmark tick: same preview window shows bookmark name + time, time-only (no FFmpeg).
