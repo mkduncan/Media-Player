@@ -205,6 +205,10 @@ namespace MediaPlayer.Tests
 			// Absolute end interval (never '%+dur') offset by format start time so an early seek never stops before A.
 			Assert.Equal("35.000%66.000", ClipExporter.BuildKeyframeReadInterval(0.0, 35.0, 65.0));
 			Assert.Equal("45.000%76.000", ClipExporter.BuildKeyframeReadInterval(10.0, 35.0, 65.0));
+
+			// 240-fps verification window (650 ms) must allocate enough frames to span well past the promised start.
+			Assert.True(ClipExporter.ComputeVerifyReferenceFrameCap(650, 1000.0 / 240.0) >= 180);
+			Assert.Equal(60, ClipExporter.ComputeVerifyReferenceFrameCap(650, 1000.0 / 30.0));
 		}
 
 		[Fact]

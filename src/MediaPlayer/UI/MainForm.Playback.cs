@@ -3123,6 +3123,12 @@ namespace MediaPlayer
 			{
 				return;
 			}
+			catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException or InvalidOperationException)
+			{
+				Logger.Log(Logger.Level.Warning, $"Save clip planning failed for {sourcePath}: {ex.Message}");
+				plan = null;
+				planError = UiStrings.Get("Status_SaveClipFailed");
+			}
 
 			if (plan == null)
 			{

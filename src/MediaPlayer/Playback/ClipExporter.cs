@@ -396,17 +396,29 @@ namespace MediaPlayer
 				normSource
 			};
 
-			var result = await FfmpegProcessRunner.RunAsync(
-				ffprobePath,
-				args,
-				ProbeTimeout,
-				cancellationToken).ConfigureAwait(false);
-			if (result.ExitCode != 0 || string.IsNullOrWhiteSpace(result.StandardOutput))
+			try
 			{
+				var result = await FfmpegProcessRunner.RunAsync(
+					ffprobePath,
+					args,
+					ProbeTimeout,
+					cancellationToken).ConfigureAwait(false);
+				if (result.ExitCode != 0 || string.IsNullOrWhiteSpace(result.StandardOutput))
+				{
+					return null;
+				}
+
+				return ParsePrecedingKeyframePacketFromJson(result.StandardOutput, targetSeconds, formatStartTimeSeconds);
+			}
+			catch (OperationCanceledException)
+			{
+				throw;
+			}
+			catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception or JsonException)
+			{
+				Logger.Log(Logger.Level.Warning, $"Keyframe probe failed for {normSource}: {ex.Message}");
 				return null;
 			}
-
-			return ParsePrecedingKeyframePacketFromJson(result.StandardOutput, targetSeconds, formatStartTimeSeconds);
 		}
 
 		internal static double? ParsePrecedingKeyframeFromJson(string json, double targetSeconds, double formatStartTimeSeconds = 0.0) =>
@@ -501,9 +513,10 @@ namespace MediaPlayer
 			string tempOutPath)
 		{
 			// For stream copy, FFmpeg's output -ss filters by packet DTS (which for B-frame video leads PTS by
-			// 1-3 frames), and Matroska cue points may sit seconds before a mid-cluster keyframe. Combining fast
-			// input -ss with output -ss 0 anchored 2 ms before min(PTS, DTS) seeks fast and guarantees the clip
-			// starts on the exact promised keyframe without dropping it or copying earlier keyframes.
+			// 1-3 frames), Matroska cue points may sit seconds before a mid-cluster keyframe, and unindexed
+			// containers (such as MPEG-TS) seek by byte estimate and can overshoot if input -ss is right next to
+			// the keyframe. Using a 2-second input lead plus exact output -ss anchored 2 ms before min(PTS, DTS)
+			// seeks fast while guaranteeing the clip starts on the exact promised keyframe across all containers.
 			double anchorSec = plan.ActualStartDtsSeconds.HasValue
 				? Math.Min(plan.ActualStartSeconds, plan.ActualStartDtsSeconds.Value)
 				: plan.ActualStartSeconds;
@@ -511,6 +524,9 @@ namespace MediaPlayer
 			double cutStartSec = anchorSec > marginSec ? anchorSec - marginSec : 0.0;
 			double endSec = plan.RequestedEndMs / 1000.0;
 			double durationSec = Math.Max(0.05, endSec - cutStartSec);
+
+			double inputSeekSec = cutStartSec > 2.0 ? cutStartSec - 2.0 : 0.0;
+			double outputSeekSec = cutStartSec - inputSeekSec;
 
 			var args = new List<string>
 			{
@@ -521,17 +537,17 @@ namespace MediaPlayer
 				"-nostats",
 				"-progress", "pipe:1"
 			};
-			if (cutStartSec > 0.0)
+			if (inputSeekSec > 0.0)
 			{
 				args.Add("-ss");
-				args.Add(cutStartSec.ToString("F6", CultureInfo.InvariantCulture));
+				args.Add(inputSeekSec.ToString("F6", CultureInfo.InvariantCulture));
 			}
 			args.Add("-i");
 			args.Add(plan.SourceFilePath);
 			if (cutStartSec > 0.0)
 			{
 				args.Add("-ss");
-				args.Add("0");
+				args.Add(outputSeekSec.ToString("F6", CultureInfo.InvariantCulture));
 			}
 			args.Add("-t");
 			args.Add(durationSec.ToString("F6", CultureInfo.InvariantCulture));
@@ -858,11 +874,12 @@ namespace MediaPlayer
 				return (false, $"Could not decode first picture of clip (exit {clipRes.ExitCode}, bytes={clipRes.StandardOutput.Length}).");
 			}
 
-			double safeFrameMs = Math.Clamp(frameDurationMs, 10.0, 250.0);
+			double safeFrameMs = Math.Clamp(frameDurationMs, 4.0, 250.0);
 			long padBeforeMs = Math.Max(300L, (long)Math.Ceiling(safeFrameMs * 5.0));
 			long padAfterMs = Math.Max(350L, (long)Math.Ceiling(safeFrameMs * 5.0));
 			long windowStartMs = Math.Max(0L, expectedStartMs - padBeforeMs);
 			long windowLenMs = (expectedStartMs - windowStartMs) + padAfterMs;
+			int maxFrames = ComputeVerifyReferenceFrameCap(windowLenMs, safeFrameMs);
 
 			var srcRes = await FfmpegProcessRunner.RunForBytesAsync(
 				ffmpegPath,
@@ -874,11 +891,11 @@ namespace MediaPlayer
 					"-t", (windowLenMs / 1000.0).ToString("F3", CultureInfo.InvariantCulture),
 					"-map", "0:V:0", "-an", "-sn", "-dn",
 					"-fps_mode", "passthrough",
-					"-frames:v", "60",
+					"-frames:v", maxFrames.ToString(CultureInfo.InvariantCulture),
 					"-vf", $"scale={size}:{size}:flags=area,format=gray,showinfo=checksum=0",
 					"-f", "rawvideo", "pipe:1"
 				},
-				maxOutputBytes: frameBytes * 64L,
+				maxOutputBytes: (long)frameBytes * (maxFrames + 4),
 				ProbeTimeout,
 				cancellationToken).ConfigureAwait(false);
 
@@ -943,6 +960,13 @@ namespace MediaPlayer
 
 			double bestTimeMs = bestOverallIdx >= 0 ? windowStartMs + relTimes[bestOverallIdx] : -1;
 			return (false, $"First frame did not match within 1 frame of {expectedStartMs} ms (allowedMAD={bestAllowedMad:F2}, bestOverallMAD={bestOverallMad:F2} at {bestTimeMs:F1} ms).");
+		}
+
+		internal static int ComputeVerifyReferenceFrameCap(long windowLenMs, double frameDurationMs)
+		{
+			double safeFrameMs = Math.Clamp(frameDurationMs, 4.0, 250.0);
+			int needed = (int)Math.Ceiling(Math.Max(1L, windowLenMs) / safeFrameMs) + 32;
+			return Math.Clamp(needed, 60, 400);
 		}
 
 		private static double MeanAbsoluteDifference(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
