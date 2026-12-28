@@ -60,8 +60,8 @@ namespace MediaPlayer.Measurements
 					{
 						var sw = Stopwatch.StartNew();
 						// Measure end-to-end latency including the real hover dwell pause (55 ms).
-						await Task.Delay(Constants.SeekPreviewHoverDwellMs).ConfigureAwait(false);
-						using var bmp = await service.RequestPreviewAsync(path, targetMs, CancellationToken.None).ConfigureAwait(false);
+						await Task.Delay(Constants.SeekPreviewHoverDwellMs);
+						using var bmp = await service.RequestPreviewAsync(path, targetMs, CancellationToken.None);
 						sw.Stop();
 
 						Assert.NotNull(bmp);
@@ -116,12 +116,12 @@ namespace MediaPlayer.Measurements
 							pngCount = Directory.EnumerateFiles(cache.SeekCacheDirectory, "*.png").Count();
 							if (pngCount >= placesMs.Length) break;
 						}
-						await Task.Delay(50).ConfigureAwait(false);
+						await Task.Delay(50);
 					}
 					Assert.True(pngCount >= placesMs.Length, $"{name}: expected {placesMs.Length} cached PNGs in thumbnails\\seek, found {pngCount}.");
 
 					var warmSw = Stopwatch.StartNew();
-					using var cachedBmp = await service.RequestPreviewAsync(path, placesMs[0], CancellationToken.None).ConfigureAwait(false);
+					using var cachedBmp = await service.RequestPreviewAsync(path, placesMs[0], CancellationToken.None);
 					warmSw.Stop();
 					Assert.NotNull(cachedBmp);
 					Assert.True(warmSw.Elapsed.TotalMilliseconds < 100.0, $"{name}: warm cache hit took {warmSw.Elapsed.TotalMilliseconds:F1} ms.");

@@ -562,6 +562,9 @@ public static class UiaWin32Helper
     [DllImport("user32.dll")]
     public static extern bool GetWindowRect(IntPtr hWnd, out WIN_RECT lpRect);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+
     public static IntPtr FindSaveDialogFileNameEdit(IntPtr dlgHwnd, string expectedCurrentSubstring)
     {
         if (dlgHwnd == IntPtr.Zero) return IntPtr.Zero;
@@ -8551,6 +8554,9 @@ public static class DriveEject {
 
     $listener4t = New-Object UiaNotificationListener ($hwnd4t)
     try {
+        # Fit MainForm well above the Windows taskbar (720px on 1024x768 runners) at 150% text size.
+        [void][UiaWin32Helper]::MoveWindow($hwnd4t, 40, 20, 940, 660, $true)
+        Start-Sleep -Milliseconds 150
         [void][UiaWin32Helper]::SetForegroundWindow($hwnd4t)
         $seekEl4t.SetFocus()
         Start-Sleep -Milliseconds 150
