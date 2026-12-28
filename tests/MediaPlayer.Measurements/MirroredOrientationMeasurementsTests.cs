@@ -202,9 +202,9 @@ namespace MediaPlayer.Measurements
 					var rot0Hflip = files["rot0_hflip"];
 					form.SetPlaylistForTests(new[]
 					{
-						new VideoFileInfo { FilePath = rot0, Filename = Path.GetFileName(rot0), Directory = _dir, DurationMs = 4000, FrameRate = 30 },
-						new VideoFileInfo { FilePath = rot90Hflip, Filename = Path.GetFileName(rot90Hflip), Directory = _dir, DurationMs = 4000, FrameRate = 30 },
-						new VideoFileInfo { FilePath = rot0Hflip, Filename = Path.GetFileName(rot0Hflip), Directory = _dir, DurationMs = 4000, FrameRate = 30 }
+						new VideoFileInfo { FilePath = rot0, Filename = Path.GetFileName(rot0), Directory = _dir, DurationMs = 10_000, FrameRate = 30 },
+						new VideoFileInfo { FilePath = rot90Hflip, Filename = Path.GetFileName(rot90Hflip), Directory = _dir, DurationMs = 10_000, FrameRate = 30 },
+						new VideoFileInfo { FilePath = rot0Hflip, Filename = Path.GetFileName(rot0Hflip), Directory = _dir, DurationMs = 10_000, FrameRate = 30 }
 					});
 
 					// 1) Normal file: 0 restarts, running transform stays None.
@@ -227,19 +227,21 @@ namespace MediaPlayer.Measurements
 					Assert.Equal(1, form.EngineReinitCountForTests);
 					var backend = form.PlaybackBackendForTests!;
 					backend.Volume = 0;
-					WaitPumping(() => backend.IsPlaying && backend.Length > 0 && backend.Time > 150, 10_000);
+					Assert.True(WaitPumping(() => backend.IsPlaying && backend.Length > 0 && backend.Time > 200, 15_000), "rot90_hflip did not start playing.");
 					MeasurementMediaFixture.WaitPumping(form.TogglePlayPauseForTestsAsync());
-					WaitPumping(() => !backend.IsPlaying, 5_000);
+					Assert.True(WaitPumping(() => !backend.IsPlaying, 5_000), "rot90_hflip did not pause.");
+					PumpMs(250);
 
 					var videoControl = FindDescendants(form).Single(c => c.AccessibleName == MediaPlayer.Resources.UiStrings.Get("Control_Video"));
-					const long jumpMs = 1_500;
+					const long jumpMs = 3_500;
 
 					foreach (var userRot in Enum.GetValues<VideoRotation>())
 					{
 						if (userRot != VideoRotation.Rotate0)
 						{
 							MeasurementMediaFixture.WaitPumping(form.ApplyRotationForTestsAsync(userRot));
-							WaitPumping(() => form.PlaybackBackendForTests is { IsPlaying: false, HasMedia: true }, 10_000);
+							Assert.True(WaitPumping(() => form.PlaybackBackendForTests is { IsPlaying: false, HasMedia: true }, 10_000), $"rot90_hflip + {userRot}: backend did not pause after rotation restart.");
+							PumpMs(200);
 						}
 
 						var expectedFilter = VideoOrientationTransform.ComputeVlcFilter(VideoTransform.AntiTranspose, userRot);
@@ -247,7 +249,15 @@ namespace MediaPlayer.Measurements
 
 						Assert.True(MeasurementMediaFixture.WaitPumping(
 							form.GoToTimeMsForTestsAsync(jumpMs, null, form.ActiveMediaGenerationForTests)));
-						Assert.True(form.IsPausedPictureAlignedForTests, $"rot90_hflip + {userRot}: exact frame alignment failed.");
+						if (!form.IsPausedPictureAlignedForTests)
+						{
+							var logPath = Path.Combine(dataDir, "Logs", "app.log");
+							var logTail = File.Exists(logPath)
+								? string.Join(" | ", File.ReadAllLines(logPath).TakeLast(15))
+								: "(no app.log)";
+							var b = form.PlaybackBackendForTests;
+							Assert.Fail($"rot90_hflip + {userRot}: exact frame alignment failed (running={form.RunningVlcTransformForTests}, active={form.ActiveVlcTransform}, isPlaying={b?.IsPlaying}, time={b?.Time}, len={b?.Length}, log=[{logTail}]).");
+						}
 
 						var userVf = VideoOrientationTransform.ToFfmpegFilter(VideoOrientationTransform.FromUserRotation(userRot)) ?? "null";
 						using var expectedBmp = RenderFfmpegFrame(ffmpeg, rot90Hflip, jumpMs / 1000.0, userVf);
@@ -302,20 +312,20 @@ namespace MediaPlayer.Measurements
 			var ffmpeg = FfmpegBinaryResolver.GetFfmpegPath();
 			Assert.False(string.IsNullOrWhiteSpace(ffmpeg), "ffmpeg.exe must be on PATH.");
 
-			// 4-quadrant vivid outer corners (RG/BW) + middle binary frame-number strip so every frame is unique.
+			// 4-quadrant vivid outer corners (RG/BW) + wide middle binary frame-number strip (Y in [36..91]) so every frame is unique.
 			const string filter =
 				"format=rgb24," +
 				"geq=" +
-				"r='if(between(Y,48,79),if(gt(mod(floor(N/pow(2,floor(X/16))),2),0),235,16),if(lt(X,80),if(lt(Y,64),235,16),if(lt(Y,64),16,235)))':" +
-				"g='if(between(Y,48,79),if(gt(mod(floor(N/pow(2,floor(X/16))),2),0),235,16),if(lt(X,80),16,235))':" +
-				"b='if(between(Y,48,79),if(gt(mod(floor(N/pow(2,floor(X/16))),2),0),235,16),if(lt(Y,64),16,235))'," +
+				"r='if(between(Y,36,91),if(gt(mod(floor(N/pow(2,floor(X/16))),2),0),235,16),if(lt(X,80),if(lt(Y,64),235,16),if(lt(Y,64),16,235)))':" +
+				"g='if(between(Y,36,91),if(gt(mod(floor(N/pow(2,floor(X/16))),2),0),235,16),if(lt(X,80),16,235))':" +
+				"b='if(between(Y,36,91),if(gt(mod(floor(N/pow(2,floor(X/16))),2),0),235,16),if(lt(Y,64),16,235))'," +
 				"format=yuv420p";
 
 			var baseMp4 = Path.Combine(_dir, "base.mp4");
 			RunFfmpeg(ffmpeg!,
-				"-f", "lavfi", "-i", "color=c=black:s=160x128:r=30:d=4",
+				"-f", "lavfi", "-i", "color=c=black:s=160x128:r=30000/1001:d=10",
 				"-vf", filter,
-				"-c:v", "libx264", "-g", "30", "-bf", "0", "-pix_fmt", "yuv420p", baseMp4);
+				"-c:v", "libx264", "-g", "90", "-bf", "2", "-pix_fmt", "yuv420p", baseMp4);
 
 			var map = new Dictionary<string, string>(StringComparer.Ordinal);
 			foreach (var entry in AllEightOrientations)
@@ -609,15 +619,16 @@ namespace MediaPlayer.Measurements
 			if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
 		}
 
-		private static void WaitPumping(Func<bool> predicate, int timeoutMs)
+		private static bool WaitPumping(Func<bool> predicate, int timeoutMs)
 		{
 			var deadline = Environment.TickCount64 + timeoutMs;
 			while (Environment.TickCount64 < deadline)
 			{
-				if (predicate()) return;
+				if (predicate()) return true;
 				Application.DoEvents();
 				Thread.Sleep(25);
 			}
+			return predicate();
 		}
 
 		private static void PumpMs(int ms)
