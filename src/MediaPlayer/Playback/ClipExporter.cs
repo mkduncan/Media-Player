@@ -81,6 +81,9 @@ namespace MediaPlayer
 		/// <summary>Optional test hook to supply available FFmpeg video encoders without invoking ffmpeg.exe.</summary>
 		internal static Func<string, CancellationToken, Task<IReadOnlySet<string>>>? EncoderProbeOverrideForTests { get; set; }
 
+		/// <summary>Diagnostic summary of the most recent first-picture verification, for test assertions.</summary>
+		internal static string? LastVerifyDetailsForTests { get; private set; }
+
 		internal static bool IsPreservedContainer(string filePath) =>
 			PreservedContainerExtensions.Contains(Path.GetExtension(filePath));
 
@@ -808,7 +811,9 @@ namespace MediaPlayer
 						tempOutPath,
 						expectedStartMs,
 						plan.FrameDurationMs,
-						cancellationToken).ConfigureAwait(false);
+						cancellationToken,
+						formatStartTimeSeconds: plan.Probe?.StartTimeSeconds ?? 0.0).ConfigureAwait(false);
+					LastVerifyDetailsForTests = verifyReason;
 					if (!verified)
 					{
 						Logger.Log(Logger.Level.Warning, $"Clip start verification failed for {normDest}: {verifyReason}");
@@ -848,7 +853,8 @@ namespace MediaPlayer
 			string clipPath,
 			long expectedStartMs,
 			double frameDurationMs,
-			CancellationToken cancellationToken)
+			CancellationToken cancellationToken,
+			double formatStartTimeSeconds = 0.0)
 		{
 			const int size = 64;
 			const int frameBytes = size * size;
@@ -899,27 +905,101 @@ namespace MediaPlayer
 				ProbeTimeout,
 				cancellationToken).ConfigureAwait(false);
 
+			var primary = EvaluateReferenceWindow(
+				clipRes.StandardOutput,
+				srcRes,
+				frameBytes,
+				expectedStartMs,
+				timeOffsetMs: windowStartMs,
+				maxAllowedMad);
+			if (primary.Matched)
+			{
+				return primary;
+			}
+
+			// Fallback for unindexed containers (such as MPEG-TS) where fast input -ss can overshoot the keyframe:
+			// seek 4 seconds earlier with -copyts and trim accurately by absolute container PTS.
+			double fallbackInputSeekSec = Math.Max(0.0, (windowStartMs / 1000.0) - 4.0);
+			double trimStartAbsSec = Math.Max(0.0, formatStartTimeSeconds + (windowStartMs / 1000.0));
+			double trimDurSec = windowLenMs / 1000.0;
+			var fallbackArgs = new List<string>
+			{
+				"-hide_banner", "-nostdin", "-nostats", "-loglevel", "info",
+				"-copyts"
+			};
+			if (fallbackInputSeekSec > 0.0)
+			{
+				fallbackArgs.Add("-ss");
+				fallbackArgs.Add(fallbackInputSeekSec.ToString("F3", CultureInfo.InvariantCulture));
+			}
+			fallbackArgs.Add("-i");
+			fallbackArgs.Add(normSource);
+			fallbackArgs.Add("-map");
+			fallbackArgs.Add("0:V:0");
+			fallbackArgs.Add("-an");
+			fallbackArgs.Add("-sn");
+			fallbackArgs.Add("-dn");
+			fallbackArgs.Add("-fps_mode");
+			fallbackArgs.Add("passthrough");
+			fallbackArgs.Add("-frames:v");
+			fallbackArgs.Add(maxFrames.ToString(CultureInfo.InvariantCulture));
+			fallbackArgs.Add("-vf");
+			fallbackArgs.Add(string.Create(
+				CultureInfo.InvariantCulture,
+				$"trim=start={trimStartAbsSec:F3}:duration={trimDurSec:F3},scale={size}:{size}:flags=area,format=gray,showinfo=checksum=0"));
+			fallbackArgs.Add("-f");
+			fallbackArgs.Add("rawvideo");
+			fallbackArgs.Add("pipe:1");
+
+			var fallbackRes = await FfmpegProcessRunner.RunForBytesAsync(
+				ffmpegPath,
+				fallbackArgs,
+				maxOutputBytes: (long)frameBytes * (maxFrames + 4),
+				ProbeTimeout,
+				cancellationToken).ConfigureAwait(false);
+
+			var fallback = EvaluateReferenceWindow(
+				clipRes.StandardOutput,
+				fallbackRes,
+				frameBytes,
+				expectedStartMs,
+				timeOffsetMs: -(formatStartTimeSeconds * 1000.0),
+				maxAllowedMad);
+			if (fallback.Matched)
+			{
+				return fallback;
+			}
+
+			return (false, $"{primary.Details} | fallback: {fallback.Details}");
+		}
+
+		private static (bool Matched, string Details) EvaluateReferenceWindow(
+			byte[] clipOutput,
+			FfmpegProcessRunner.ProcessBytesResult srcRes,
+			int frameBytes,
+			long expectedStartMs,
+			double timeOffsetMs,
+			double maxAllowedMad)
+		{
 			if (srcRes.ExitCode != 0)
 			{
 				return (false, $"Could not decode source reference window around {expectedStartMs} ms (exit {srcRes.ExitCode}).");
 			}
 
-			var clipFirst = clipRes.StandardOutput.AsSpan(0, frameBytes);
-
-			var relTimes = FfmpegProcessRunner.ParseShowInfoTimesMs(srcRes.StandardError);
-			int count = Math.Min(relTimes.Count, srcRes.StandardOutput.Length / frameBytes);
+			var clipFirst = clipOutput.AsSpan(0, frameBytes);
+			var timesMs = FfmpegProcessRunner.ParseShowInfoTimesMs(srcRes.StandardError);
+			int count = Math.Min(timesMs.Count, srcRes.StandardOutput.Length / frameBytes);
 			if (count == 0)
 			{
 				return (false, $"No reference video frames decoded around {expectedStartMs} ms.");
 			}
 
-			// Find the source frame closest to expectedStartMs (and also the first frame at or after expectedStartMs).
 			int closestIdx = 0;
 			double closestDelta = double.MaxValue;
 			int firstAtOrAfterIdx = count - 1;
 			for (int i = 0; i < count; i++)
 			{
-				double absTimeMs = windowStartMs + relTimes[i];
+				double absTimeMs = timeOffsetMs + timesMs[i];
 				double delta = Math.Abs(absTimeMs - expectedStartMs);
 				if (delta < closestDelta)
 				{
@@ -958,8 +1038,10 @@ namespace MediaPlayer
 				return (true, $"Matched within 1 frame of {expectedStartMs} ms (MAD={bestAllowedMad:F2}).");
 			}
 
-			double bestTimeMs = bestOverallIdx >= 0 ? windowStartMs + relTimes[bestOverallIdx] : -1;
-			return (false, $"First frame did not match within 1 frame of {expectedStartMs} ms (allowedMAD={bestAllowedMad:F2}, bestOverallMAD={bestOverallMad:F2} at {bestTimeMs:F1} ms).");
+			double bestTimeMs = bestOverallIdx >= 0 ? timeOffsetMs + timesMs[bestOverallIdx] : -1;
+			double firstFrameMs = timeOffsetMs + timesMs[0];
+			double lastFrameMs = timeOffsetMs + timesMs[count - 1];
+			return (false, $"First frame did not match within 1 frame of {expectedStartMs} ms (allowedMAD={bestAllowedMad:F2}, bestOverallMAD={bestOverallMad:F2} at {bestTimeMs:F1} ms, window=[{firstFrameMs:F1}..{lastFrameMs:F1}] ms, n={count}).");
 		}
 
 		internal static int ComputeVerifyReferenceFrameCap(long windowLenMs, double frameDurationMs)

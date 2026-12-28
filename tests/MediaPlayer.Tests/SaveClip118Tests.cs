@@ -238,7 +238,7 @@ namespace MediaPlayer.Tests
 
 				var outMkv = Path.Combine(dir, "recording_clip.mkv");
 				var copyRes = await ClipExporter.ExportAsync(tsSource, outMkv, 3_200, 7_200, exactStart: false, CancellationToken.None, existingPlan: plan);
-				Assert.True(copyRes.Succeeded, copyRes.Message);
+				Assert.True(copyRes.Succeeded, $"{copyRes.Message} ({ClipExporter.LastVerifyDetailsForTests})");
 				Assert.True(File.Exists(outMkv));
 				RunFfmpeg("-i", outMkv, "-f", "null", "-");
 
