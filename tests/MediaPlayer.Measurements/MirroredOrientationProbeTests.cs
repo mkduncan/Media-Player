@@ -186,8 +186,8 @@ namespace MediaPlayer.Measurements
 
 				using var libVlc = new LibVLC(vlcArgs.ToArray());
 				using var backend = new LibVlcPlaybackBackend(libVlc, () => panel.Handle);
-				backend.SetVideoWindow(panel.Handle);
-				Assert.True(backend.OpenAndPlay(videoPath, Array.Empty<string>()));
+				backend.NativePlayer!.Hwnd = panel.Handle;
+				Assert.True(backend.OpenAndPlay(videoPath, Array.Empty<string>(), 1.0f, 0));
 
 				var deadline = Environment.TickCount64 + 10_000;
 				while (Environment.TickCount64 < deadline && (!backend.IsPlaying || backend.Time < 200))
