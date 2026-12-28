@@ -195,7 +195,7 @@ namespace MediaPlayer
 				}
 
 				double targetSeconds = clampedTimeMs / 1000.0;
-				double[]? keyframes = GetOrReadKeyframes(normPath, lastWriteUtc.Ticks);
+				double[]? keyframes = await Task.Run(() => GetOrReadKeyframes(normPath, lastWriteUtc.Ticks), requestCts.Token).ConfigureAwait(false);
 				double? snapKeyframe = Mp4KeyframeIndex.FindNearestWithin(keyframes, targetSeconds, KeyframeSnapToleranceSeconds);
 				var args = BuildFfmpegArguments(normPath, targetSeconds, snapKeyframe);
 

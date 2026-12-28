@@ -2164,6 +2164,10 @@ namespace MediaPlayer
 
 			EnsureSeekPreviewComponents();
 			_seekHoverDwellTimer?.Stop();
+			long bucket = Math.Max(0L, (long)Math.Round(nextMs / 500.0));
+			bool sameBucket = string.Equals(_lastPreviewPicturePath, _activeMediaFilePath, StringComparison.OrdinalIgnoreCase) &&
+				_lastPreviewPictureBucket == bucket &&
+				_seekPreviewForm!.HasPictureForTests;
 			bool hasFfmpeg = HasFfmpegForSeekPreview();
 			_seekPreviewForm!.ShowPreview(
 				_seekBar,
@@ -2171,14 +2175,14 @@ namespace MediaPlayer
 				nextMs,
 				picture: null,
 				bookmarkName,
-				replacePicture: !hasFfmpeg);
+				replacePicture: !sameBucket || !hasFfmpeg);
 
 			string announcement = string.IsNullOrWhiteSpace(bookmarkName)
 				? UiStrings.Format("SeekPreview_AnnounceTime", VideoFileInfo.FormatTime(nextMs), VideoFileInfo.FormatTime(length))
 				: UiStrings.Format("SeekPreview_AnnounceBookmark", VideoFileInfo.FormatTime(nextMs), bookmarkName);
 			_seekBar.AnnounceAccessibilityMessage(announcement);
 
-			if (hasFfmpeg && !string.IsNullOrWhiteSpace(_activeMediaFilePath))
+			if (!sameBucket && hasFfmpeg && !string.IsNullOrWhiteSpace(_activeMediaFilePath))
 			{
 				_ = RequestSeekPreviewPictureAsync(anchorX, nextMs, bookmarkName, isKeyboard: true);
 			}
@@ -2204,7 +2208,6 @@ namespace MediaPlayer
 
 			long gen = Interlocked.Increment(ref _seekPreviewRequestGen);
 			var bitmap = await _seekPreviewService.RequestPreviewAsync(filePath, timeMs, _formCts.Token).ConfigureAwait(true);
-			if (bitmap == null) return;
 
 			bool stillValid = !_isClosing &&
 				!_isSeekBarDragging &&
@@ -2214,7 +2217,15 @@ namespace MediaPlayer
 
 			if (!stillValid || _seekPreviewForm == null || _seekPreviewForm.IsDisposed)
 			{
-				bitmap.Dispose();
+				bitmap?.Dispose();
+				return;
+			}
+
+			if (bitmap == null)
+			{
+				_lastPreviewPicturePath = null;
+				_lastPreviewPictureBucket = -1;
+				_seekPreviewForm.ShowPreview(_seekBar, anchorX, timeMs, picture: null, bookmarkName, replacePicture: true);
 				return;
 			}
 

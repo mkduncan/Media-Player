@@ -266,8 +266,9 @@ namespace MediaPlayer
 				// Advance stts to targetSample.
 				long advance = targetSample - currentSample;
 				long advStts = advance;
-				while (advStts > 0 && sttsIdx < stts.Count)
+				while (advStts > 0)
 				{
+					if (sttsRem <= 0) return null;
 					long step = Math.Min(advStts, sttsRem);
 					currentDts += step * sttsDelta;
 					sttsRem -= step;
@@ -279,13 +280,15 @@ namespace MediaPlayer
 						sttsDelta = stts[sttsIdx].Delta;
 					}
 				}
+				if (sttsRem <= 0) return null;
 
 				// Advance ctts to targetSample.
 				if (ctts != null && ctts.Count > 0)
 				{
 					long advCtts = advance;
-					while (advCtts > 0 && cttsIdx < ctts.Count)
+					while (advCtts > 0)
 					{
+						if (cttsRem <= 0) return null;
 						long step = Math.Min(advCtts, cttsRem);
 						cttsRem -= step;
 						advCtts -= step;
@@ -296,6 +299,7 @@ namespace MediaPlayer
 							cttsOffset = ctts[cttsIdx].Offset;
 						}
 					}
+					if (cttsRem <= 0) return null;
 				}
 
 				currentSample = targetSample;
