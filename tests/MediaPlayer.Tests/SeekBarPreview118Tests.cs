@@ -364,5 +364,120 @@ namespace MediaPlayer.Tests
 			Assert.Contains("-flags2", accArgs);
 			Assert.Contains("fast", accArgs);
 		}
+
+		[Fact]
+		public async Task Mp4KeyframeIndex_TruncatedCttsTable_ReturnsNullInsteadOfSpinning()
+		{
+			// Build a minimal valid MP4 moov with stts covering 10 samples, stss referencing sample 8,
+			// and ctts covering only 3 samples (previously triggered an infinite loop).
+			static byte[] Box(string type, params byte[][] payloads)
+			{
+				int total = 8 + payloads.Sum(p => p.Length);
+				var buf = new byte[total];
+				System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(0, 4), (uint)total);
+				System.Text.Encoding.ASCII.GetBytes(type).CopyTo(buf, 4);
+				int pos = 8;
+				foreach (var p in payloads)
+				{
+					p.CopyTo(buf, pos);
+					pos += p.Length;
+				}
+				return buf;
+			}
+
+			static byte[] FullBox(string type, byte version, params uint[] words)
+			{
+				var payload = new byte[4 + (words.Length * 4)];
+				payload[0] = version;
+				for (int i = 0; i < words.Length; i++)
+				{
+					System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(4 + (i * 4), 4), words[i]);
+				}
+				return Box(type, payload);
+			}
+
+			var mvhd = FullBox("mvhd", 0, 0, 0, 1000, 10000);
+			var mdhd = FullBox("mdhd", 0, 0, 0, 1000, 10000);
+			var hdlrPayload = new byte[12];
+			System.Text.Encoding.ASCII.GetBytes("vide").CopyTo(hdlrPayload, 8);
+			var hdlr = Box("hdlr", hdlrPayload);
+			var stts = FullBox("stts", 0, 1, 10, 1000);      // 10 samples, delta 1000
+			var stss = FullBox("stss", 0, 2, 1, 8);          // keyframes at sample 1 and sample 8
+
+			byte[] BuildMoov(byte[] cttsBox) =>
+				Box("moov", mvhd, Box("trak", Box("mdia", mdhd, hdlr, Box("minf", Box("stbl", stts, cttsBox, stss)))));
+
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_ctts_trunc_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				// Control: full ctts covering all 10 samples parses cleanly to [0.5s, 7.5s].
+				var validMp4 = Path.Combine(tempDir, "valid_ctts.mp4");
+				File.WriteAllBytes(validMp4, BuildMoov(FullBox("ctts", 0, 1, 10, 500)));
+				var validKeys = Mp4KeyframeIndex.TryReadKeyframeSeconds(validMp4);
+				Assert.NotNull(validKeys);
+				Assert.Equal(2, validKeys!.Length);
+				Assert.Equal(0.5, validKeys[0], precision: 3);
+				Assert.Equal(7.5, validKeys[1], precision: 3);
+
+				// Truncated ctts covering only 3 samples must return null promptly instead of looping forever.
+				var truncMp4 = Path.Combine(tempDir, "truncated_ctts.mp4");
+				File.WriteAllBytes(truncMp4, BuildMoov(FullBox("ctts", 0, 1, 3, 500)));
+				var truncKeys = await Task.Run(() => Mp4KeyframeIndex.TryReadKeyframeSeconds(truncMp4)).WaitAsync(TimeSpan.FromSeconds(5));
+				Assert.Null(truncKeys);
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
+
+		[Fact]
+		public void MainForm_SeekPreview_KeyboardStepClearsStalePictureWhenMovingToNewBucket()
+		{
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_seek_kb_clear_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				StaTestHelper.Run(() =>
+				{
+					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
+					using var backend = new FakePlaybackBackend { Length = 100_000, Time = 10_000, HasMedia = true, IsPlaying = false, IsSeekable = true };
+					using var form = new MainForm
+					{
+						SkipFileExistenceCheckForTests = true,
+						// Simulate FFmpeg available even though no real active media file exists (so extraction will return null).
+						ResolveFfmpegPathForTests = () => @"C:\fake\ffmpeg.exe"
+					};
+					form.InitializeForTestsWithBackend(backend);
+					form.Show();
+					Application.DoEvents();
+
+					var seekBar = form.SeekBarForTests;
+					seekBar.Focus();
+					Application.DoEvents();
+
+					// Open keyboard preview at 11 s and seed a picture onto it (simulating a previously loaded frame).
+					form.InvokeKeyDownForTests(new KeyEventArgs(Keys.OemPeriod));
+					var preview = form.SeekPreviewFormForTests;
+					Assert.NotNull(preview);
+					using var seeded = new Bitmap(64, 36);
+					preview!.ShowPreview(seekBar, seekBar.TimeMsToClientX(11_000, 100_000), 11_000, new Bitmap(seeded), null, replacePicture: true);
+					Assert.True(preview.HasPictureForTests);
+
+					// Step forward to 12 s (different 500 ms bucket): stale picture from 11 s must be cleared immediately.
+					form.InvokeKeyDownForTests(new KeyEventArgs(Keys.OemPeriod));
+					Application.DoEvents();
+					Assert.Equal("00:12", preview.CurrentTimeTextForTests);
+					Assert.False(preview.HasPictureForTests, "Moving keyboard seek preview to a new position must clear the previous picture.");
+
+					form.Close();
+				});
+			}
+			finally
+			{
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
 	}
 }

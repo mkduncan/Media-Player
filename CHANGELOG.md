@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-12-28
+
+**Find the moment, keep the moment: preview pictures above the seek bar, save a marked clip as its own video, and play mirrored front-camera videos upright.** No new dependencies. The database format is the one of `1.14.0`.
+
 ### Changed behaviour
 - **One rule for places along the seek bar:** clicking or dragging the seek bar, the drag time tooltip, bookmark ticks, and seek-bar previews all map pixels to timestamps using the slider's track channel. Before, clicks and drags used the whole bar width while bookmark ticks used the channel, so they could disagree near the ends.
 
