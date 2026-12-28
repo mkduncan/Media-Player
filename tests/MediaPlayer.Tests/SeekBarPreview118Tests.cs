@@ -243,19 +243,13 @@ namespace MediaPlayer.Tests
 		{
 			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_seek_ui_{Guid.NewGuid():N}");
 			Directory.CreateDirectory(tempDir);
-			string? origPath = Environment.GetEnvironmentVariable("PATH");
 			try
 			{
-				// Force FFmpeg absent so we deterministically verify time-only preview without FFmpeg.
-				Environment.SetEnvironmentVariable("PATH", tempDir);
-				FfmpegBinaryResolver.ResetForTests();
-				Assert.Null(FfmpegBinaryResolver.GetFfmpegPath());
-
 				StaTestHelper.Run(() =>
 				{
 					using var scope = AppPaths.OverrideDataDirectoryForTests(tempDir);
 					using var backend = new FakePlaybackBackend { Length = 100_000, Time = 10_000, HasMedia = true, IsPlaying = false, IsSeekable = true };
-					using var form = new MainForm { SkipFileExistenceCheckForTests = true };
+					using var form = new MainForm { SkipFileExistenceCheckForTests = true, ResolveFfmpegPathForTests = () => null };
 					form.InitializeForTestsWithBackend(backend);
 					form.Show();
 					Application.DoEvents();
@@ -353,8 +347,6 @@ namespace MediaPlayer.Tests
 			}
 			finally
 			{
-				Environment.SetEnvironmentVariable("PATH", origPath);
-				FfmpegBinaryResolver.ResetForTests();
 				try { Directory.Delete(tempDir, recursive: true); } catch { }
 			}
 		}

@@ -2019,6 +2019,16 @@ namespace MediaPlayer
 		internal SeekPreviewForm? SeekPreviewFormForTests => _seekPreviewForm;
 		internal SeekPreviewService? SeekPreviewServiceForTests => _seekPreviewService;
 		internal long? KeyboardSeekPreviewMsForTests => _keyboardSeekPreviewMs;
+		[System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+		internal Func<string?>? ResolveFfmpegPathForTests { get; set; }
+
+		private bool HasFfmpegForSeekPreview()
+		{
+			var path = ResolveFfmpegPathForTests != null
+				? ResolveFfmpegPathForTests()
+				: FfmpegBinaryResolver.GetFfmpegPath();
+			return !string.IsNullOrWhiteSpace(path);
+		}
 
 		internal void SetSeekPreviewServiceForTests(SeekPreviewService? service)
 		{
@@ -2090,7 +2100,7 @@ namespace MediaPlayer
 			bool sameBucket = string.Equals(_lastPreviewPicturePath, _activeMediaFilePath, StringComparison.OrdinalIgnoreCase) &&
 				_lastPreviewPictureBucket == bucket &&
 				_seekPreviewForm!.HasPictureForTests;
-			bool hasFfmpeg = !string.IsNullOrWhiteSpace(FfmpegBinaryResolver.GetFfmpegPath());
+			bool hasFfmpeg = HasFfmpegForSeekPreview();
 
 			_seekPreviewForm!.ShowPreview(
 				_seekBar,
@@ -2144,7 +2154,7 @@ namespace MediaPlayer
 
 			EnsureSeekPreviewComponents();
 			_seekHoverDwellTimer?.Stop();
-			bool hasFfmpeg = !string.IsNullOrWhiteSpace(FfmpegBinaryResolver.GetFfmpegPath());
+			bool hasFfmpeg = HasFfmpegForSeekPreview();
 			_seekPreviewForm!.ShowPreview(
 				_seekBar,
 				anchorX,

@@ -602,6 +602,39 @@ public static class UiaWin32Helper
         return sent == 2;
     }
 
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WIN_POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr WindowFromPoint(WIN_POINT pt);
+
+    [DllImport("user32.dll")]
+    public static extern bool GetCursorPos(out WIN_POINT lpPoint);
+
+    private const uint MOUSEEVENTF_MOVE = 0x0001;
+    private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
+
+    public static void SendMouseMove(int screenX, int screenY)
+    {
+        int sw = Math.Max(2, GetSystemMetrics(0));
+        int sh = Math.Max(2, GetSystemMetrics(1));
+        int absX = (int)Math.Round(screenX * 65535.0 / (sw - 1));
+        int absY = (int)Math.Round(screenY * 65535.0 / (sh - 1));
+        SetCursorPos(screenX, screenY);
+        var move = new INPUT { type = INPUT_MOUSE };
+        move.u.mi.dx = absX;
+        move.u.mi.dy = absY;
+        move.u.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
+        SendInput(1, new[] { move }, Marshal.SizeOf(typeof(INPUT)));
+    }
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
 
@@ -8600,11 +8633,12 @@ public static class DriveEject {
         }
 
         # Verify mouse hover over seek bar opens preview above bar and moving away closes it.
+        $seekRect4t = $seekEl4t.Current.BoundingRectangle
         $midX4t = [int]($seekRect4t.Left + ($seekRect4t.Width * 0.5))
         $midY4t = [int]($seekRect4t.Top + ($seekRect4t.Height * 0.5))
-        [void][UiaWin32Helper]::SetCursorPos($midX4t, $midY4t)
-        Start-Sleep -Milliseconds 50
-        [void][UiaWin32Helper]::SetCursorPos($midX4t + 2, $midY4t)
+        [UiaWin32Helper]::SendMouseMove($midX4t, $midY4t)
+        Start-Sleep -Milliseconds 60
+        [UiaWin32Helper]::SendMouseMove($midX4t + 4, $midY4t)
         $hoverDl4t = [DateTime]::UtcNow.AddSeconds(8)
         $hoverWin4t = $null
         while ([DateTime]::UtcNow -lt $hoverDl4t) {
@@ -8612,10 +8646,19 @@ public static class DriveEject {
             if ($hoverWin4t) { break }
             Start-Sleep -Milliseconds 100
         }
-        if (-not $hoverWin4t) { throw "[S4t] Mouse hover over Seek bar did not open Seek preview window." }
+        if (-not $hoverWin4t) {
+            $curPt = New-Object UiaWin32Helper+WIN_POINT
+            [void][UiaWin32Helper]::GetCursorPos([ref]$curPt)
+            $ptHwnd = [UiaWin32Helper]::WindowFromPoint($curPt)
+            $ptCls = New-Object System.Text.StringBuilder 64
+            [void][UiaWin32Helper]::GetClassName($ptHwnd, $ptCls, $ptCls.Capacity)
+            throw "[S4t] Mouse hover over Seek bar did not open Seek preview window (seekRect=$($seekRect4t.Left),$($seekRect4t.Top),$($seekRect4t.Width)x$($seekRect4t.Height) target=$midX4t,$midY4t cursor=$($curPt.X),$($curPt.Y) hwndAtPt=0x$($ptHwnd.ToInt64().ToString('X')) cls='$($ptCls.ToString())')."
+        }
 
         # Move mouse away and verify preview closes.
-        [void][UiaWin32Helper]::SetCursorPos([int]$seekRect4t.Left, [int]($seekRect4t.Top - 220))
+        [UiaWin32Helper]::SendMouseMove([int]$seekRect4t.Left, [int]($seekRect4t.Top - 220))
+        Start-Sleep -Milliseconds 60
+        [UiaWin32Helper]::SendMouseMove([int]$seekRect4t.Left + 4, [int]($seekRect4t.Top - 220))
         $leaveDl4t = [DateTime]::UtcNow.AddSeconds(5)
         while ([DateTime]::UtcNow -lt $leaveDl4t -and (& $findPreviewWin4t)) { Start-Sleep -Milliseconds 80 }
         if (& $findPreviewWin4t) { throw "[S4t] Moving mouse off Seek bar did not close Seek preview window." }
