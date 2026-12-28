@@ -456,7 +456,7 @@ namespace MediaPlayer
 		private Task<ExactFrameReferences?> LoadReferencesAsync(
 			IPlaybackBackend backend, string path, long timeMs, int width, int height, CancellationToken cancellationToken, long? leadMs = null, long? aheadMs = null) =>
 			ExactFrameReferences.LoadAsync(
-				path, timeMs, ResolveEffectiveFrameRate(backend), width, height, _videoRotation, backend.CropGeometry, cancellationToken, leadMs, aheadMs);
+				path, timeMs, ResolveEffectiveFrameRate(backend), width, height, ActiveVlcTransform, backend.CropGeometry, cancellationToken, leadMs, aheadMs);
 
 		private static bool IsReferenceFailure(Exception ex) =>
 			ex is IOException or InvalidDataException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception;

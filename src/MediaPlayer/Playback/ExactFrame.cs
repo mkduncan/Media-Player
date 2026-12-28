@@ -147,14 +147,16 @@ namespace MediaPlayer
 			framesPerSecond > 0.1f ? Math.Clamp((long)(16_000 / framesPerSecond), 500L, 4_000L) : 1_000L;
 
 		internal static IReadOnlyList<string> BuildArguments(
-			string filePath, long startMs, long lengthMs, int width, int height, VideoRotation rotation, string? cropRatio)
+			string filePath, long startMs, long lengthMs, int width, int height, VideoRotation rotation, string? cropRatio) =>
+			BuildArguments(filePath, startMs, lengthMs, width, height, VideoOrientationTransform.FromUserRotation(rotation), cropRatio);
+
+		internal static IReadOnlyList<string> BuildArguments(
+			string filePath, long startMs, long lengthMs, int width, int height, VideoTransform transform, string? cropRatio)
 		{
 			var filters = new List<string>();
-			switch (rotation)
+			if (VideoOrientationTransform.ToFfmpegFilter(transform) is { } transformFilter)
 			{
-				case VideoRotation.Rotate90: filters.Add("transpose=clock"); break;
-				case VideoRotation.Rotate180: filters.Add("hflip,vflip"); break;
-				case VideoRotation.Rotate270: filters.Add("transpose=cclock"); break;
+				filters.Add(transformFilter);
 			}
 			if (cropRatio != null)
 			{
@@ -181,9 +183,15 @@ namespace MediaPlayer
 		}
 
 		/// <summary>Returns null when FFmpeg is missing or cannot decode this part of the file.</summary>
+		public static Task<ExactFrameReferences?> LoadAsync(
+			string filePath, long targetMs, float framesPerSecond, int width, int height,
+			VideoRotation rotation, string? cropRatio, CancellationToken cancellationToken, long? leadMs = null, long? aheadMs = null) =>
+			LoadAsync(filePath, targetMs, framesPerSecond, width, height, VideoOrientationTransform.FromUserRotation(rotation), cropRatio, cancellationToken, leadMs, aheadMs);
+
+		/// <summary>Returns null when FFmpeg is missing or cannot decode this part of the file.</summary>
 		public static async Task<ExactFrameReferences?> LoadAsync(
 			string filePath, long targetMs, float framesPerSecond, int width, int height,
-			VideoRotation rotation, string? cropRatio, CancellationToken cancellationToken, long? leadMs = null, long? aheadMs = null)
+			VideoTransform transform, string? cropRatio, CancellationToken cancellationToken, long? leadMs = null, long? aheadMs = null)
 		{
 			var ffmpegPath = FfmpegBinaryResolver.GetFfmpegPath();
 			if (string.IsNullOrWhiteSpace(ffmpegPath) || !PathValidator.TryGetLocalFilePath(filePath, out var localPath)) return null;
@@ -194,7 +202,7 @@ namespace MediaPlayer
 			int frameBytes = width * height * 3;
 			var result = await FfmpegProcessRunner.RunForBytesAsync(
 				ffmpegPath,
-				BuildArguments(localPath, startMs, targetMs - startMs + ahead, width, height, rotation, cropRatio),
+				BuildArguments(localPath, startMs, targetMs - startMs + ahead, width, height, transform, cropRatio),
 				maxOutputBytes: (long)frameBytes * MaxFrames,
 				TimeSpan.FromSeconds(10),
 				cancellationToken).ConfigureAwait(false);

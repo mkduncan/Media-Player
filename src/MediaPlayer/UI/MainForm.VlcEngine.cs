@@ -56,6 +56,18 @@ namespace MediaPlayer
 			UiHelpers.SafeInvoke(this, () => UpdatePlayerState(state), "PlayerStateCallback");
 		}
 
+		private VideoTransform _activeMediaOrientation = VideoTransform.None;
+		private VideoTransform _runningVlcTransform = VideoTransform.None;
+		private int _engineReinitCount;
+
+		internal VideoTransform ActiveMediaOrientationForTests => _activeMediaOrientation;
+		internal VideoTransform RunningVlcTransformForTests => _runningVlcTransform;
+		internal int EngineReinitCountForTests => _engineReinitCount;
+		internal VideoTransform NeededVlcTransform =>
+			VideoOrientationTransform.ComputeVlcFilter(_activeMediaOrientation, _videoRotation);
+		internal VideoTransform ActiveVlcTransform =>
+			_libVLC != null ? _runningVlcTransform : NeededVlcTransform;
+
 		// VLC unloads its plugins when its last instance is released and loads them again for the next one, and
 		// loading them for the 67th time in one process ends in abort(). This idle instance, kept until the process
 		// ends, keeps them loaded, so that the engine can be started again any number of times.
@@ -63,9 +75,13 @@ namespace MediaPlayer
 			() => new LibVLC(VlcMediaOptions.BuildLibVlcStartupArguments(AudioNormalizationMode.None)),
 			LazyThreadSafetyMode.PublicationOnly);
 
-		private bool CreateLibVlcEngine(AudioNormalizationMode normalizationMode, VideoRotation rotation)
+		private bool CreateLibVlcEngine(AudioNormalizationMode normalizationMode, VideoRotation rotation) =>
+			CreateLibVlcEngine(normalizationMode, VideoOrientationTransform.FromUserRotation(rotation));
+
+		private bool CreateLibVlcEngine(AudioNormalizationMode normalizationMode, VideoTransform transform)
 		{
-			_libVLC = new LibVLC(VlcMediaOptions.BuildLibVlcStartupArguments(normalizationMode, rotation));
+			_libVLC = new LibVLC(VlcMediaOptions.BuildLibVlcStartupArguments(normalizationMode, transform));
+			_runningVlcTransform = transform;
 			_ = VlcPluginHolder.Value;
 			_playbackBackend = new LibVlcPlaybackBackend(_libVLC, () => Volatile.Read(ref _videoViewHandle));
 			_playbackBackend.ApplyPictureAdjustments(_pictureAdjustments);
@@ -97,11 +113,12 @@ namespace MediaPlayer
 			}).ConfigureAwait(false);
 
 			var mode = _audioNormalization;
-			var rotation = _videoRotation;
+			var transform = NeededVlcTransform;
 			// Awaited, so callers can play on the new engine as soon as this returns.
 			await UiHelpers.RunOnUiThreadAsync(this, () =>
 			{
-				CreateLibVlcEngine(mode, rotation);
+				CreateLibVlcEngine(mode, transform);
+				_engineReinitCount++;
 				if (_videoView != null)
 				{
 					_videoView.MediaPlayer = _mediaPlayer;
@@ -119,6 +136,10 @@ namespace MediaPlayer
 			long positionMs = hadMedia ? GetPositionToKeepMs(backend) : 0L;
 			int index;
 			lock (_stateLock) index = _currentIndex;
+			if (!hadMedia)
+			{
+				_activeMediaOrientation = VideoTransform.None;
+			}
 
 			await ReinitializeLibVlcEngineAsync().ConfigureAwait(true);
 			if (index < 0 || !hadMedia) return;

@@ -21,6 +21,7 @@ namespace MediaPlayer
 		public string ColorPrimaries { get; set; } = string.Empty;
 		public string ColorRange { get; set; } = string.Empty;
 		public int RotationDegrees { get; set; }
+		public VideoTransform DisplayOrientation { get; set; } = VideoTransform.None;
 		public bool HasAudio { get; set; }
 
 		/// <summary>
