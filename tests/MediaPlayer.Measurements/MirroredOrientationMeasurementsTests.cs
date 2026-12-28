@@ -171,6 +171,132 @@ namespace MediaPlayer.Measurements
 			_output.WriteLine($"MIRRORED_32_COMBOS_PASS=True checked={checkedCount}");
 		}
 
+		/// <summary>
+		/// End-to-end MainForm check: verifies engine restarts happen only when the needed VLC transform
+		/// changes, and that a mirrored front-camera video matches FFmpeg across Playback &gt; Rotation,
+		/// exact jumps, saved stills, and on-screen display.
+		/// </summary>
+		[Fact]
+		public void MainForm_MirroredFrontCamera_RestartsOnlyWhenNeededAndMatchesFfmpegAcrossRotations()
+		{
+			var files = GenerateAllEightOrientationMp4s();
+			var ffmpeg = FfmpegBinaryResolver.GetFfmpegPath()!;
+			var dataDir = Path.Combine(_dir, "mainform_data");
+			var stillsDir = Path.Combine(_dir, "mainform_stills");
+			Directory.CreateDirectory(dataDir);
+			Directory.CreateDirectory(stillsDir);
+
+			using var scope = AppPaths.OverrideDataDirectoryForTests(dataDir);
+			RunOnSta(() =>
+			{
+				using var form = new MainForm();
+				form.SnapshotDirectoryForTests = stillsDir;
+				form.Show();
+				try
+				{
+					WaitPumping(() => form.IsReady, 60_000);
+					Assert.True(form.IsReady, "MainForm did not reach ready state.");
+
+					var rot0 = files["rot0"];
+					var rot90Hflip = files["rot90_hflip"];
+					var rot0Hflip = files["rot0_hflip"];
+					form.SetPlaylistForTests(new[]
+					{
+						new VideoFileInfo { FilePath = rot0, Filename = Path.GetFileName(rot0), Directory = _dir, DurationMs = 4000, FrameRate = 30 },
+						new VideoFileInfo { FilePath = rot90Hflip, Filename = Path.GetFileName(rot90Hflip), Directory = _dir, DurationMs = 4000, FrameRate = 30 },
+						new VideoFileInfo { FilePath = rot0Hflip, Filename = Path.GetFileName(rot0Hflip), Directory = _dir, DurationMs = 4000, FrameRate = 30 }
+					});
+
+					// 1) Normal file: 0 restarts, running transform stays None.
+					MeasurementMediaFixture.WaitPumping(form.PlayIndexForTestsAsync(0, allowResume: false));
+					Assert.Equal(0, form.EngineReinitCountForTests);
+					Assert.Equal(VideoTransform.None, form.RunningVlcTransformForTests);
+
+					// 2) First mirrored file (rot90_hflip): exactly 1 restart (None -> VFlip).
+					MeasurementMediaFixture.WaitPumping(form.PlayIndexForTestsAsync(1, allowResume: false));
+					Assert.Equal(1, form.EngineReinitCountForTests);
+					Assert.Equal(VideoTransform.VFlip, form.RunningVlcTransformForTests);
+
+					// 3) Second mirrored file (rot0_hflip): still needs VFlip -> 0 additional restarts.
+					MeasurementMediaFixture.WaitPumping(form.PlayIndexForTestsAsync(2, allowResume: false));
+					Assert.Equal(1, form.EngineReinitCountForTests);
+					Assert.Equal(VideoTransform.VFlip, form.RunningVlcTransformForTests);
+
+					// 4) Back to rot90_hflip (still VFlip -> 0 additional restarts), pause, and check all 4 user rotations.
+					MeasurementMediaFixture.WaitPumping(form.PlayIndexForTestsAsync(1, allowResume: false));
+					Assert.Equal(1, form.EngineReinitCountForTests);
+					var backend = form.PlaybackBackendForTests!;
+					backend.Volume = 0;
+					WaitPumping(() => backend.IsPlaying && backend.Length > 0 && backend.Time > 150, 10_000);
+					MeasurementMediaFixture.WaitPumping(form.TogglePlayPauseForTestsAsync());
+					WaitPumping(() => !backend.IsPlaying, 5_000);
+
+					var videoControl = FindDescendants(form).Single(c => c.AccessibleName == MediaPlayer.Resources.UiStrings.Get("Control_Video"));
+					const long jumpMs = 1_500;
+
+					foreach (var userRot in Enum.GetValues<VideoRotation>())
+					{
+						if (userRot != VideoRotation.Rotate0)
+						{
+							MeasurementMediaFixture.WaitPumping(form.ApplyRotationForTestsAsync(userRot));
+							WaitPumping(() => form.PlaybackBackendForTests is { IsPlaying: false, HasMedia: true }, 10_000);
+						}
+
+						var expectedFilter = VideoOrientationTransform.ComputeVlcFilter(VideoTransform.AntiTranspose, userRot);
+						Assert.Equal(expectedFilter, form.RunningVlcTransformForTests);
+
+						Assert.True(MeasurementMediaFixture.WaitPumping(
+							form.GoToTimeMsForTestsAsync(jumpMs, null, form.ActiveMediaGenerationForTests)));
+						Assert.True(form.IsPausedPictureAlignedForTests, $"rot90_hflip + {userRot}: exact frame alignment failed.");
+
+						var userVf = VideoOrientationTransform.ToFfmpegFilter(VideoOrientationTransform.FromUserRotation(userRot)) ?? "null";
+						using var expectedBmp = RenderFfmpegFrame(ffmpeg, rot90Hflip, jumpMs / 1000.0, userVf);
+						var expectedCorners = ReadCorners(expectedBmp, new Rectangle(0, 0, expectedBmp.Width, expectedBmp.Height));
+
+						var savedPath = MeasurementMediaFixture.WaitPumping(form.SaveStillFrameForTestsAsync());
+						Assert.NotNull(savedPath);
+						using (var still = new Bitmap(savedPath!))
+						{
+							Assert.Equal(expectedBmp.Size, still.Size);
+							Assert.Equal(expectedCorners, ReadCorners(still, new Rectangle(0, 0, still.Width, still.Height)));
+						}
+
+						string screenCorners = "??/??";
+						var screenDl = Environment.TickCount64 + 3_000;
+						while (Environment.TickCount64 < screenDl)
+						{
+							using var shot = PrintControl(videoControl);
+							var box = FindNonBlackBox(shot);
+							if (box.Width >= 40 && box.Height >= 40)
+							{
+								screenCorners = ReadCorners(shot, box);
+								if (screenCorners == expectedCorners) break;
+							}
+							PumpMs(60);
+						}
+						Assert.Equal(expectedCorners, screenCorners);
+					}
+
+					// 5) Reset rotation to 0° and open normal rot0: engine restarts back to None cleanly.
+					MeasurementMediaFixture.WaitPumping(form.ApplyRotationForTestsAsync(VideoRotation.Rotate0));
+					int reinitsBeforeNormal = form.EngineReinitCountForTests;
+					MeasurementMediaFixture.WaitPumping(form.PlayIndexForTestsAsync(0, allowResume: false));
+					Assert.Equal(reinitsBeforeNormal + 1, form.EngineReinitCountForTests);
+					Assert.Equal(VideoTransform.None, form.RunningVlcTransformForTests);
+				}
+				finally
+				{
+					form.Close();
+					Application.DoEvents();
+				}
+			});
+
+			_output.WriteLine("MIRRORED_MAINFORM_E2E_PASS=True");
+		}
+
+		private static IEnumerable<Control> FindDescendants(Control parent) =>
+			parent.Controls.Cast<Control>().SelectMany(c => FindDescendants(c).Prepend(c));
+
 		private Dictionary<string, string> GenerateAllEightOrientationMp4s()
 		{
 			var ffmpeg = FfmpegBinaryResolver.GetFfmpegPath();
