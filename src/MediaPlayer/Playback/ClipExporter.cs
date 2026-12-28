@@ -281,6 +281,7 @@ namespace MediaPlayer
 			double actualStartSec = requestedStartSec;
 			double? actualStartDtsSec = null;
 			bool hasExactKeyframeInfo = false;
+			double formatStartSec = probe?.StartTimeSeconds ?? 0.0;
 
 			if (!string.IsNullOrWhiteSpace(ffprobePath) && File.Exists(ffprobePath))
 			{
@@ -288,6 +289,7 @@ namespace MediaPlayer
 					ffprobePath,
 					normSource,
 					requestedStartSec,
+					formatStartSec,
 					cancellationToken).ConfigureAwait(false);
 				if (keyframe.HasValue)
 				{
@@ -326,14 +328,29 @@ namespace MediaPlayer
 				ffprobePath,
 				normSource,
 				targetSeconds,
+				formatStartTimeSeconds: 0.0,
 				cancellationToken).ConfigureAwait(false);
 			return packet?.PtsSeconds;
+		}
+
+		internal static string BuildKeyframeReadInterval(
+			double formatStartTimeSeconds,
+			double windowStartSeconds,
+			double targetSeconds)
+		{
+			// ffprobe -read_intervals takes absolute stream timestamps and adds relative '+dur' offsets to
+			// the actual seek point rather than the requested start. Always pass an explicit absolute end
+			// past targetSeconds so an early seek never truncates the window before the nearest keyframe.
+			double absStart = Math.Max(0.0, formatStartTimeSeconds + windowStartSeconds);
+			double absEnd = Math.Max(absStart + 1.0, formatStartTimeSeconds + targetSeconds + 1.0);
+			return string.Create(CultureInfo.InvariantCulture, $"{absStart:F3}%{absEnd:F3}");
 		}
 
 		private static async Task<(double PtsSeconds, double? DtsSeconds)?> FindPrecedingKeyframePacketAsync(
 			string ffprobePath,
 			string normSource,
 			double targetSeconds,
+			double formatStartTimeSeconds,
 			CancellationToken cancellationToken)
 		{
 			double windowStart = Math.Max(0.0, targetSeconds - 30.0);
@@ -342,6 +359,7 @@ namespace MediaPlayer
 				normSource,
 				windowStart,
 				targetSeconds,
+				formatStartTimeSeconds,
 				cancellationToken).ConfigureAwait(false);
 			if (found.HasValue || windowStart <= 0.0)
 			{
@@ -354,6 +372,7 @@ namespace MediaPlayer
 				normSource,
 				0.0,
 				targetSeconds,
+				formatStartTimeSeconds,
 				cancellationToken).ConfigureAwait(false);
 		}
 
@@ -362,19 +381,17 @@ namespace MediaPlayer
 			string normSource,
 			double windowStartSeconds,
 			double targetSeconds,
+			double formatStartTimeSeconds,
 			CancellationToken cancellationToken)
 		{
-			double span = Math.Max(1.0, (targetSeconds - windowStartSeconds) + 1.0);
-			var interval = string.Create(
-				CultureInfo.InvariantCulture,
-				$"{windowStartSeconds:F3}%+{span:F3}");
+			var interval = BuildKeyframeReadInterval(formatStartTimeSeconds, windowStartSeconds, targetSeconds);
 
 			var args = new[]
 			{
 				"-v", "error",
 				"-select_streams", "v:0",
 				"-read_intervals", interval,
-				"-show_entries", "packet=pts_time,dts_time,flags",
+				"-show_entries", "format=start_time:packet=pts_time,dts_time,flags",
 				"-of", "json",
 				normSource
 			};
@@ -389,18 +406,29 @@ namespace MediaPlayer
 				return null;
 			}
 
-			return ParsePrecedingKeyframePacketFromJson(result.StandardOutput, targetSeconds);
+			return ParsePrecedingKeyframePacketFromJson(result.StandardOutput, targetSeconds, formatStartTimeSeconds);
 		}
 
-		internal static double? ParsePrecedingKeyframeFromJson(string json, double targetSeconds) =>
-			ParsePrecedingKeyframePacketFromJson(json, targetSeconds)?.PtsSeconds;
+		internal static double? ParsePrecedingKeyframeFromJson(string json, double targetSeconds, double formatStartTimeSeconds = 0.0) =>
+			ParsePrecedingKeyframePacketFromJson(json, targetSeconds, formatStartTimeSeconds)?.PtsSeconds;
 
-		private static (double PtsSeconds, double? DtsSeconds)? ParsePrecedingKeyframePacketFromJson(string json, double targetSeconds)
+		private static (double PtsSeconds, double? DtsSeconds)? ParsePrecedingKeyframePacketFromJson(
+			string json,
+			double targetSeconds,
+			double fallbackFormatStartSeconds = 0.0)
 		{
 			using var doc = JsonDocument.Parse(json);
 			if (!doc.RootElement.TryGetProperty("packets", out var packets) || packets.ValueKind != JsonValueKind.Array)
 			{
 				return null;
+			}
+
+			double startOffsetSec = fallbackFormatStartSeconds;
+			if (doc.RootElement.TryGetProperty("format", out var formatEl) &&
+				formatEl.ValueKind == JsonValueKind.Object &&
+				TryReadNumericProperty(formatEl, "start_time", out var parsedStartSec))
+			{
+				startOffsetSec = parsedStartSec;
 			}
 
 			(double PtsSeconds, double? DtsSeconds)? bestAtOrBefore = null;
@@ -414,7 +442,10 @@ namespace MediaPlayer
 				var flags = flagsProp.GetString();
 				if (string.IsNullOrEmpty(flags) || !flags.Contains('K', StringComparison.Ordinal)) continue;
 
-				if (!TryReadPacketTimestampsSeconds(pkt, out var ptsSec, out var dtsSec)) continue;
+				if (!TryReadPacketTimestampsSeconds(pkt, out var rawPtsSec, out var rawDtsSec)) continue;
+				double ptsSec = rawPtsSec - startOffsetSec;
+				double? dtsSec = rawDtsSec.HasValue ? rawDtsSec.Value - startOffsetSec : null;
+
 				if (!earliestKeyframe.HasValue || ptsSec < earliestKeyframe.Value.PtsSeconds)
 				{
 					earliestKeyframe = (ptsSec, dtsSec);
@@ -671,53 +702,59 @@ namespace MediaPlayer
 				return new ClipExportResult(false, null, 0, 0, exactStart, UiStrings.Get("Status_SaveClipMissingFfmpeg"));
 			}
 
-			ClipKeyframePlan plan;
-			if (existingPlan != null &&
-				string.Equals(existingPlan.SourceFilePath, normSource, StringComparison.OrdinalIgnoreCase) &&
-				existingPlan.RequestedStartMs == pointAMs &&
-				existingPlan.RequestedEndMs == pointBMs)
-			{
-				plan = existingPlan;
-			}
-			else
-			{
-				var (computedPlan, planError) = await PlanClipAsync(normSource, pointAMs, pointBMs, cancellationToken).ConfigureAwait(false);
-				if (computedPlan == null)
-				{
-					return new ClipExportResult(false, null, 0, 0, exactStart, planError ?? UiStrings.Get("Status_SaveClipFailed"));
-				}
-				plan = computedPlan;
-			}
-
-			if (IsUnsupportedProbe(plan.Probe))
-			{
-				return new ClipExportResult(false, null, 0, 0, exactStart, UiStrings.Get("Status_SaveClipUnsupportedFormat"));
-			}
-
-			ClipVideoEncoderChoice encoderChoice = ClipVideoEncoderChoice.None;
-			if (exactStart)
-			{
-				var encoders = await GetAvailableVideoEncodersAsync(ffmpegPath, cancellationToken).ConfigureAwait(false);
-				encoderChoice = SelectVideoEncoder(plan.Probe, encoders);
-				if (encoderChoice == ClipVideoEncoderChoice.None)
-				{
-					return new ClipExportResult(false, null, 0, 0, true, UiStrings.Get("Status_SaveClipNoEncoder"));
-				}
-			}
-
-			var destStem = Path.GetFileNameWithoutExtension(normDest);
-			var destExt = Path.GetExtension(normDest);
-			if (string.IsNullOrWhiteSpace(destExt))
-			{
-				destExt = plan.OutputExtension;
-				normDest += destExt;
-			}
-			var tempOutPath = Path.Combine(destDir, $"{destStem}.tmp.{Guid.NewGuid():N}{destExt}");
-			long expectedStartMs = exactStart ? plan.RequestedStartMs : plan.ActualStartMs;
-			long expectedDurationMs = Math.Max(50L, plan.RequestedEndMs - expectedStartMs);
+			string? tempOutPath = null;
+			long expectedStartMs = pointAMs;
+			long expectedEndMs = pointBMs;
 
 			try
 			{
+				ClipKeyframePlan plan;
+				if (existingPlan != null &&
+					string.Equals(existingPlan.SourceFilePath, normSource, StringComparison.OrdinalIgnoreCase) &&
+					existingPlan.RequestedStartMs == pointAMs &&
+					existingPlan.RequestedEndMs == pointBMs)
+				{
+					plan = existingPlan;
+				}
+				else
+				{
+					var (computedPlan, planError) = await PlanClipAsync(normSource, pointAMs, pointBMs, cancellationToken).ConfigureAwait(false);
+					if (computedPlan == null)
+					{
+						return new ClipExportResult(false, null, 0, 0, exactStart, planError ?? UiStrings.Get("Status_SaveClipFailed"));
+					}
+					plan = computedPlan;
+				}
+
+				if (IsUnsupportedProbe(plan.Probe))
+				{
+					return new ClipExportResult(false, null, 0, 0, exactStart, UiStrings.Get("Status_SaveClipUnsupportedFormat"));
+				}
+
+				expectedStartMs = exactStart ? plan.RequestedStartMs : plan.ActualStartMs;
+				expectedEndMs = plan.RequestedEndMs;
+
+				ClipVideoEncoderChoice encoderChoice = ClipVideoEncoderChoice.None;
+				if (exactStart)
+				{
+					var encoders = await GetAvailableVideoEncodersAsync(ffmpegPath, cancellationToken).ConfigureAwait(false);
+					encoderChoice = SelectVideoEncoder(plan.Probe, encoders);
+					if (encoderChoice == ClipVideoEncoderChoice.None)
+					{
+						return new ClipExportResult(false, null, 0, 0, true, UiStrings.Get("Status_SaveClipNoEncoder"));
+					}
+				}
+
+				var destStem = Path.GetFileNameWithoutExtension(normDest);
+				var destExt = Path.GetExtension(normDest);
+				if (string.IsNullOrWhiteSpace(destExt))
+				{
+					destExt = plan.OutputExtension;
+					normDest += destExt;
+				}
+				tempOutPath = Path.Combine(destDir, $"{destStem}.tmp.{Guid.NewGuid():N}{destExt}");
+				long expectedDurationMs = Math.Max(50L, expectedEndMs - expectedStartMs);
+
 				var args = exactStart
 					? BuildExactStartArguments(plan, encoderChoice, tempOutPath)
 					: BuildStreamCopyArguments(plan, tempOutPath);
@@ -736,13 +773,13 @@ namespace MediaPlayer
 						? "(no stderr)"
 						: result.StandardError.Trim();
 					Logger.Log(Logger.Level.Warning, $"Clip export failed for {normDest} (ffmpeg exit {result.ExitCode}): {stderr}");
-					return new ClipExportResult(false, null, expectedStartMs, plan.RequestedEndMs, exactStart, UiStrings.Get("Status_SaveClipFailed"));
+					return new ClipExportResult(false, null, expectedStartMs, expectedEndMs, exactStart, UiStrings.Get("Status_SaveClipFailed"));
 				}
 
 				if (!File.Exists(tempOutPath) || new FileInfo(tempOutPath).Length == 0)
 				{
 					Logger.Log(Logger.Level.Warning, $"Clip export produced no output file for {normDest}.");
-					return new ClipExportResult(false, null, expectedStartMs, plan.RequestedEndMs, exactStart, UiStrings.Get("Status_SaveClipFailed"));
+					return new ClipExportResult(false, null, expectedStartMs, expectedEndMs, exactStart, UiStrings.Get("Status_SaveClipFailed"));
 				}
 
 				// Verify the finished clip's first picture matches the source within one frame of what was promised.
@@ -759,26 +796,29 @@ namespace MediaPlayer
 					if (!verified)
 					{
 						Logger.Log(Logger.Level.Warning, $"Clip start verification failed for {normDest}: {verifyReason}");
-						return new ClipExportResult(false, null, expectedStartMs, plan.RequestedEndMs, exactStart, UiStrings.Get("Status_SaveClipStartMismatch"));
+						return new ClipExportResult(false, null, expectedStartMs, expectedEndMs, exactStart, UiStrings.Get("Status_SaveClipStartMismatch"));
 					}
 				}
 
 				File.Move(tempOutPath, normDest, overwrite: true);
 				var message = UiStrings.Format("Status_SaveClipSaved", Path.GetFileName(normDest));
-				return new ClipExportResult(true, normDest, expectedStartMs, plan.RequestedEndMs, exactStart, message);
+				return new ClipExportResult(true, normDest, expectedStartMs, expectedEndMs, exactStart, message);
 			}
 			catch (OperationCanceledException)
 			{
-				return new ClipExportResult(false, null, expectedStartMs, plan.RequestedEndMs, exactStart, UiStrings.Get("Status_SaveClipCanceled"));
+				return new ClipExportResult(false, null, expectedStartMs, expectedEndMs, exactStart, UiStrings.Get("Status_SaveClipCanceled"));
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or TimeoutException)
 			{
 				Logger.Log(Logger.Level.Warning, $"Clip export failed for {normDest}: {ex.Message}");
-				return new ClipExportResult(false, null, expectedStartMs, plan.RequestedEndMs, exactStart, UiStrings.Get("Status_SaveClipFailed"));
+				return new ClipExportResult(false, null, expectedStartMs, expectedEndMs, exactStart, UiStrings.Get("Status_SaveClipFailed"));
 			}
 			finally
 			{
-				TryDeleteFile(tempOutPath);
+				if (!string.IsNullOrEmpty(tempOutPath))
+				{
+					TryDeleteFile(tempOutPath);
+				}
 			}
 		}
 

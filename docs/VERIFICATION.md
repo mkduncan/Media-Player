@@ -855,6 +855,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-27 | `aa350e5` | CI (PR #150, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52187858925 | 1/2 fail | `949/950`: `ExportAsync_TwoAudioTracksAndSubtitles_CopiesStreamsAndPacketsAndPlays` failed first-picture verification because Matroska mid-cluster keyframes had no cue and B-frame DTS led PTS; fixed via two-stage DTS-anchored stream-copy seek |
 | 2026-12-27 | `a2a0389` | UIA Session 4s (PR #150, standalone) | https://github.com/mkduncan/Media-Player/actions/runs/52190523571 | pass (2/2) | `SESSION4S_ONLY_PASS=True` twice in a row (keyboard Save Clip at 150% text size, zero clipping); temporary workflow removed |
 | 2026-12-28 | `a2a0389` | CI (PR #150, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52190523513 | 3/3 | `950/950` passed (`0` skipped); `Media measurements` `5/5` (all 4 files stream copy packet-hash + exact start + full-disk VHDX cleanup) |
+| 2026-12-28 | `e0e9b3d` | CI + CodeQL (PR #150, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52192389787, https://github.com/mkduncan/Media-Player/actions/runs/52192389791 | 3/3, 1/1 | Draft checks passed (`Build and test` + `Media measurements`); Codex flagged 3 P2 items (MPEG-TS `start_time` normalization, absolute `-read_intervals` end, cancel during encoder discovery), all fixed in next commit |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 

@@ -187,6 +187,81 @@ namespace MediaPlayer.Tests
 			Assert.Equal(4.004, ClipExporter.ParsePrecedingKeyframeFromJson(json, 4.004)!.Value, 3);
 			Assert.Equal(2.002, ClipExporter.ParsePrecedingKeyframeFromJson(json, 3.999)!.Value, 3);
 			Assert.Equal(0.0, ClipExporter.ParsePrecedingKeyframeFromJson(json, 0.500)!.Value, 3);
+
+			// Non-zero format.start_time (e.g., MPEG-TS): packet PTS/DTS must normalize to playback timeline.
+			const string tsJson = """
+			{
+			  "format": { "start_time": "10.000000" },
+			  "packets": [
+			    { "pts_time": "10.067000", "dts_time": "10.000000", "flags": "K_" },
+			    { "pts_time": "12.067000", "dts_time": "12.000000", "flags": "K_" },
+			    { "pts_time": "14.067000", "dts_time": "14.000000", "flags": "K_" }
+			  ]
+			}
+			""";
+			Assert.Equal(2.067, ClipExporter.ParsePrecedingKeyframeFromJson(tsJson, 3.200)!.Value, 3);
+			Assert.Equal(4.067, ClipExporter.ParsePrecedingKeyframeFromJson(tsJson, 4.500)!.Value, 3);
+
+			// Absolute end interval (never '%+dur') offset by format start time so an early seek never stops before A.
+			Assert.Equal("35.000%66.000", ClipExporter.BuildKeyframeReadInterval(0.0, 35.0, 65.0));
+			Assert.Equal("45.000%76.000", ClipExporter.BuildKeyframeReadInterval(10.0, 35.0, 65.0));
+		}
+
+		[Fact]
+		public async Task ExportAsync_NonZeroStartTimeMpegTsAndCancelDuringEncoderDiscovery_WorkCleanly()
+		{
+			var dir = CreateTempDir("ts_and_cancel_enc");
+			try
+			{
+				var tsSource = Path.Combine(dir, "recording.ts");
+				const string bars = "geq=lum='if(gt(mod(floor(N/pow(2,floor(X/16))),2),0),235,16)':cb=128:cr=128";
+				RunFfmpeg(
+					"-f", "lavfi", "-i", "color=c=black:s=160x120:r=30:d=10",
+					"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=10",
+					"-vf", bars,
+					"-c:v", "libx264", "-preset", "veryfast", "-g", "60", "-bf", "2", "-sc_threshold", "0", "-pix_fmt", "yuv420p",
+					"-c:a", "aac",
+					"-f", "mpegts",
+					tsSource);
+
+				var (plan, planErr) = await ClipExporter.PlanClipAsync(tsSource, 3_200, 7_200, CancellationToken.None);
+				Assert.Null(planErr);
+				Assert.NotNull(plan);
+				Assert.True(plan!.Probe!.StartTimeSeconds > 0.5, $"Expected nonzero MPEG-TS start_time, got {plan.Probe.StartTimeSeconds}.");
+				Assert.Equal(".mkv", plan.OutputExtension);
+				Assert.True(plan.ContainerChanged);
+				Assert.InRange(plan.ActualStartMs, 1_900, 2_150);
+
+				var outMkv = Path.Combine(dir, "recording_clip.mkv");
+				var copyRes = await ClipExporter.ExportAsync(tsSource, outMkv, 3_200, 7_200, exactStart: false, CancellationToken.None, existingPlan: plan);
+				Assert.True(copyRes.Succeeded, copyRes.Message);
+				Assert.True(File.Exists(outMkv));
+				RunFfmpeg("-i", outMkv, "-f", "null", "-");
+
+				// Canceling during encoder discovery must return Status_SaveClipCanceled rather than throwing.
+				using var cts = new CancellationTokenSource();
+				try
+				{
+					ClipExporter.EncoderProbeOverrideForTests = (_, ct) =>
+					{
+						cts.Cancel();
+						ct.ThrowIfCancellationRequested();
+						return Task.FromResult<IReadOnlySet<string>>(new HashSet<string>());
+					};
+					var canceledRes = await ClipExporter.ExportAsync(tsSource, Path.Combine(dir, "canceled.mkv"), 3_200, 7_200, exactStart: true, cts.Token, existingPlan: plan);
+					Assert.False(canceledRes.Succeeded);
+					Assert.Equal(UiStrings.Get("Status_SaveClipCanceled"), canceledRes.Message);
+					Assert.False(File.Exists(Path.Combine(dir, "canceled.mkv")));
+				}
+				finally
+				{
+					ClipExporter.EncoderProbeOverrideForTests = null;
+				}
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
 		}
 
 		[Fact]
