@@ -130,6 +130,7 @@ namespace MediaPlayer
 		private ToolStripMenuItem _frameStepBackMenuItem = null!;
 		private ToolStripMenuItem _saveStillFrameMenuItem = null!;
 		private ToolStripMenuItem _setSnapshotFolderMenuItem = null!;
+		private ToolStripMenuItem _saveClipMenuItem = null!;
 		private ToolStripMenuItem _abRepeatMenu = null!;
 		private ToolStripMenuItem _delayMenu = null!;
 		private ToolStripMenuItem _openFileMenuItem = null!;
@@ -184,6 +185,8 @@ namespace MediaPlayer
 		private CancellationTokenSource? _searchDebounceCts;
 		private CancellationTokenSource? _chapterExportCts;
 		private Task? _chapterExportTask;
+		private CancellationTokenSource? _clipExportCts;
+		private Task? _clipExportTask;
 		private readonly PlaylistColumnLayout _columnLayout = new();
 		private bool _isConfiguringPlaylistColumns;
 		private readonly PlaylistSortStack _sortStack = new();
@@ -630,6 +633,11 @@ namespace MediaPlayer
 			{
 				AccessibleName = UiStrings.Get("Menu_Playback_SetStillFrameFolder")
 			};
+			_saveClipMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_SaveClip"), null, async (_, __) => await PromptSaveClipAsync())
+			{
+				Enabled = false,
+				AccessibleName = UiStrings.Get("Menu_Playback_SaveClipAcc")
+			};
 			_abRepeatMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_AbRepeat"))
 			{
 				AccessibleName = UiStrings.Get("Menu_Playback_AbRepeat")
@@ -722,6 +730,7 @@ namespace MediaPlayer
 			playbackMenu.DropDownItems.Add(_frameStepBackMenuItem);
 			playbackMenu.DropDownItems.Add(_saveStillFrameMenuItem);
 			playbackMenu.DropDownItems.Add(_setSnapshotFolderMenuItem);
+			playbackMenu.DropDownItems.Add(_saveClipMenuItem);
 			playbackMenu.DropDownItems.Add(_abRepeatMenu);
 			playbackMenu.DropDownItems.Add(_delayMenu);
 			playbackMenu.DropDownItems.Add(new ToolStripSeparator());
@@ -1987,10 +1996,13 @@ namespace MediaPlayer
 			SaveUserSettings();
 			_formCts.Cancel();
 			_backgroundWork?.CancelAll();
-			if (_chapterExportTask != null)
+			var pendingExports = new System.Collections.Generic.List<Task>(2);
+			if (_chapterExportTask != null) pendingExports.Add(_chapterExportTask);
+			if (_clipExportTask != null) pendingExports.Add(_clipExportTask);
+			if (pendingExports.Count > 0)
 			{
-				// Lets the canceled export delete its unfinished file before the process ends.
-				Task.WaitAny(new[] { _chapterExportTask }, TimeSpan.FromSeconds(3));
+				// Lets canceled exports delete their unfinished files before the process ends.
+				Task.WaitAll(pendingExports.ToArray(), TimeSpan.FromSeconds(3));
 			}
 			// The face-analysis worker snapshots the player, so it has to stop before the player is disposed.
 			DisposeFaceAnalysisResources();

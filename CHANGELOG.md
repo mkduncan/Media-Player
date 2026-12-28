@@ -4,6 +4,11 @@ All notable changes to Media Player are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/). The current version is defined in `Directory.Build.props`.
 
+## [Unreleased]
+
+### Added
+- **Save a clip (`Playback > Save Clip...`):** saves the part between A and B of the A-B repeat to a new file without re-encoding, keeping its sound tracks, embedded subtitles, and rotation. Shows where the clip will really begin at the nearest earlier key frame before saving, verifies the finished clip's first picture, and offers **Exact start (slower)** to re-encode video from A (`libx264 -crf 18`, `libx265` with colour tags for 10-bit video, or `h264_mf` fallback) while copying sound and subtitles. MP4, M4V, MOV, and MKV keep their container and other videos become MKV; raw streams and picture files are refused; external subtitle files beside the video are not included.
+
 ## [1.17.0] - 2026-12-27
 
 **Pictures of phone videos are the right way up, frames can be stepped back, and playback goes on from the frame that you see.** No new dependencies. The database format is the one of `1.14.0`.
