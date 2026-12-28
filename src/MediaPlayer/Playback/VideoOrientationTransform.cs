@@ -13,7 +13,7 @@ namespace MediaPlayer
 	/// The eight dihedral (<c>D4</c>) symmetries of a rectangular video frame, matching the eight
 	/// values accepted by LibVLC 3.0.24's <c>transform</c> video filter (identity plus seven filter modes).
 	/// </summary>
-	internal enum VideoTransform
+	public enum VideoTransform
 	{
 		/// <summary>Identity: <c>(x, y) -&gt; (x, y)</c>.</summary>
 		None = 0,
