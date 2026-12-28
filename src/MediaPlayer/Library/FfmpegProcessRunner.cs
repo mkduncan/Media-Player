@@ -260,7 +260,9 @@ namespace MediaPlayer
 			IEnumerable<string> arguments,
 			long maxOutputBytes,
 			TimeSpan timeout,
-			CancellationToken cancellationToken)
+			CancellationToken cancellationToken,
+			ProcessPriorityClass? priorityClass = null,
+			Action<int>? onProcessStarted = null)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
 			var startInfo = CreateStartInfo(executablePath, workingDirectory: null);
@@ -275,7 +277,20 @@ namespace MediaPlayer
 				throw new InvalidOperationException($"Failed to start process: {executablePath}");
 			}
 
+			if (priorityClass.HasValue)
+			{
+				try
+				{
+					process.PriorityClass = priorityClass.Value;
+				}
+				catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+				{
+					// Process may already have exited before priority could be lowered.
+				}
+			}
+
 			int pid = process.Id;
+			onProcessStarted?.Invoke(pid);
 			using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 			timeoutCts.CancelAfter(timeout);
 			try

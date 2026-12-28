@@ -15,9 +15,9 @@ namespace MediaPlayer
 	/// <c>01:25 / 05:00; Nearest bookmark: Intro (01:25)</c>) through both
 	/// <see cref="Control.AccessibleDescription"/> (MSAA <c>accDescription</c>) and
 	/// <see cref="Control.QueryAccessibilityHelp"/> (UIA <c>HelpText</c>), drawing theme-aware
-	/// bookmark ticks along the track, showing the hovered bookmark's name and timestamp in a tooltip,
-	/// and raising UIA notifications via <see cref="AccessibleObject.RaiseAutomationNotification"/>
-	/// without adding child UIA controls.
+	/// bookmark ticks and keyboard preview markers along the track, mapping mouse/tick/preview
+	/// coordinates uniformly over the slider channel, and raising UIA notifications via
+	/// <see cref="AccessibleObject.RaiseAutomationNotification"/> without adding child UIA controls.
 	/// </summary>
 	internal sealed class SeekTrackBar : TrackBar
 	{
@@ -38,15 +38,8 @@ namespace MediaPlayer
 		private IReadOnlyList<VideoBookmark> _bookmarks = Array.Empty<VideoBookmark>();
 		private long _bookmarkDurationMs;
 		private bool _showBookmarkTicks = true;
-		private readonly ToolTip _markerToolTip = new()
-		{
-			ShowAlways = true,
-			InitialDelay = 120,
-			ReshowDelay = 60,
-			AutoPopDelay = 5000
-		};
-		private int _hoveredMarkerIndex = -1;
-		private string? _lastMarkerTooltipText;
+		private long? _keyboardPreviewPositionMs;
+		private long _keyboardPreviewDurationMs;
 
 		public SeekTrackBar()
 		{
@@ -57,7 +50,7 @@ namespace MediaPlayer
 		internal ThemeColors? AppliedThemeForTests => _theme;
 		internal int BookmarkMarkerCountForTests => _bookmarks.Count;
 		internal long BookmarkDurationMsForTests => _bookmarkDurationMs;
-		internal string? ActiveMarkerTooltipForTests => _lastMarkerTooltipText;
+		internal long? KeyboardPreviewPositionMsForTests => _keyboardPreviewPositionMs;
 		internal string? LastAccessibilityAnnouncementForTests => _lastAnnouncementForTests;
 		internal int AccessibilityAnnouncementCountForTests => _announcementCountForTests;
 
@@ -69,10 +62,6 @@ namespace MediaPlayer
 			{
 				if (_showBookmarkTicks == value) return;
 				_showBookmarkTicks = value;
-				if (!_showBookmarkTicks)
-				{
-					ClearMarkerTooltip();
-				}
 				if (IsHandleCreated)
 				{
 					Invalidate();
@@ -94,7 +83,6 @@ namespace MediaPlayer
 				bool hadMarkers = _bookmarks.Count > 0 || _bookmarkDurationMs != 0;
 				_bookmarks = Array.Empty<VideoBookmark>();
 				_bookmarkDurationMs = 0;
-				ClearMarkerTooltip();
 				UpdateAccessibleDescription();
 				if (hadMarkers) Invalidate();
 				return;
@@ -109,10 +97,50 @@ namespace MediaPlayer
 			clamped.Sort(static (a, b) => a.PositionMs.CompareTo(b.PositionMs));
 			_bookmarks = clamped;
 			_bookmarkDurationMs = durationMs;
-			ClearMarkerTooltip();
 			UpdateAccessibleDescription();
 			Invalidate();
 		}
+
+		internal void SetKeyboardPreviewMarker(long? positionMs, long durationMs)
+		{
+			long? nextPos = (positionMs.HasValue && durationMs > 0)
+				? Math.Clamp(positionMs.Value, 0L, durationMs)
+				: null;
+			long nextDur = nextPos.HasValue ? durationMs : 0L;
+			if (_keyboardPreviewPositionMs == nextPos && _keyboardPreviewDurationMs == nextDur) return;
+			_keyboardPreviewPositionMs = nextPos;
+			_keyboardPreviewDurationMs = nextDur;
+			if (IsHandleCreated)
+			{
+				Invalidate();
+			}
+		}
+
+		/// <summary>Single channel-based mapping from a client X coordinate to a normalized [0, 1] seek fraction.</summary>
+		internal double ClientXToFraction(int clientX)
+		{
+			TryGetChannelBounds(out int trackLeft, out int trackWidth, out _, out _);
+			return Math.Clamp((clientX - trackLeft) / (double)trackWidth, 0.0, 1.0);
+		}
+
+		/// <summary>Single channel-based mapping from a client X coordinate to a timestamp in milliseconds.</summary>
+		internal long ClientXToTimeMs(int clientX, long durationMs)
+		{
+			if (durationMs <= 0) return 0L;
+			return (long)Math.Round(ClientXToFraction(clientX) * durationMs);
+		}
+
+		/// <summary>Inverse channel-based mapping from a timestamp in milliseconds to a client X coordinate.</summary>
+		internal int TimeMsToClientX(long positionMs, long durationMs)
+		{
+			TryGetChannelBounds(out int trackLeft, out int trackWidth, out _, out _);
+			if (durationMs <= 0) return trackLeft;
+			double frac = Math.Clamp((double)positionMs / durationMs, 0.0, 1.0);
+			return trackLeft + (int)Math.Round(frac * trackWidth);
+		}
+
+		internal void GetChannelBoundsForTests(out int trackLeft, out int trackWidth) =>
+			TryGetChannelBounds(out trackLeft, out trackWidth, out _, out _);
 
 		internal Color ResolveMarkerColor()
 		{
@@ -135,9 +163,7 @@ namespace MediaPlayer
 		internal int? GetMarkerClientX(long positionMs)
 		{
 			if (_bookmarkDurationMs <= 0) return null;
-			TryGetChannelBounds(out int trackLeft, out int trackWidth, out _, out _);
-			double frac = Math.Clamp((double)positionMs / _bookmarkDurationMs, 0.0, 1.0);
-			return trackLeft + (int)Math.Round(frac * trackWidth);
+			return TimeMsToClientX(positionMs, _bookmarkDurationMs);
 		}
 
 		internal Size GetBookmarkTickSizeForTests()
@@ -152,8 +178,14 @@ namespace MediaPlayer
 			return idx >= 0 ? new BookmarkMarker(_bookmarks[idx].PositionMs, _bookmarks[idx].Name) : null;
 		}
 
-		internal string? UpdateMarkerHoverForTests(int clientX, int clientY = 0) =>
-			UpdateMarkerHover(clientX, clientY, showPopup: false);
+		protected override bool IsInputKey(Keys keyData)
+		{
+			if (keyData is Keys.Enter or Keys.Escape or Keys.Oemcomma or Keys.OemPeriod)
+			{
+				return true;
+			}
+			return base.IsInputKey(keyData);
+		}
 
 		protected override void OnHandleCreated(EventArgs e)
 		{
@@ -167,7 +199,7 @@ namespace MediaPlayer
 		protected override void OnValueChanged(EventArgs e)
 		{
 			base.OnValueChanged(e);
-			if (_showBookmarkTicks && _bookmarks.Count > 0 && IsHandleCreated)
+			if (HasCustomMarkersToPaint && IsHandleCreated)
 			{
 				Invalidate();
 			}
@@ -176,7 +208,7 @@ namespace MediaPlayer
 		protected override void OnResize(EventArgs e)
 		{
 			base.OnResize(e);
-			if (_showBookmarkTicks && _bookmarks.Count > 0 && IsHandleCreated)
+			if (HasCustomMarkersToPaint && IsHandleCreated)
 			{
 				Invalidate();
 			}
@@ -185,7 +217,7 @@ namespace MediaPlayer
 		protected override void OnGotFocus(EventArgs e)
 		{
 			base.OnGotFocus(e);
-			if (_showBookmarkTicks && _bookmarks.Count > 0 && IsHandleCreated)
+			if (HasCustomMarkersToPaint && IsHandleCreated)
 			{
 				Invalidate();
 			}
@@ -194,43 +226,29 @@ namespace MediaPlayer
 		protected override void OnLostFocus(EventArgs e)
 		{
 			base.OnLostFocus(e);
-			if (_showBookmarkTicks && _bookmarks.Count > 0 && IsHandleCreated)
+			if (HasCustomMarkersToPaint && IsHandleCreated)
 			{
 				Invalidate();
 			}
-		}
-
-		protected override void OnMouseMove(MouseEventArgs e)
-		{
-			base.OnMouseMove(e);
-			if ((e.Button & MouseButtons.Left) != 0)
-			{
-				ClearMarkerTooltip();
-				return;
-			}
-			UpdateMarkerHover(e.X, e.Y, showPopup: true);
-		}
-
-		protected override void OnMouseDown(MouseEventArgs e)
-		{
-			base.OnMouseDown(e);
-			ClearMarkerTooltip();
 		}
 
 		protected override void OnMouseLeave(EventArgs e)
 		{
 			base.OnMouseLeave(e);
-			ClearMarkerTooltip();
-			if (_showBookmarkTicks && _bookmarks.Count > 0 && IsHandleCreated)
+			if (HasCustomMarkersToPaint && IsHandleCreated)
 			{
 				Invalidate();
 			}
 		}
 
+		private bool HasCustomMarkersToPaint =>
+			(_showBookmarkTicks && _bookmarks.Count > 0 && _bookmarkDurationMs > 0) ||
+			(_keyboardPreviewPositionMs.HasValue && _keyboardPreviewDurationMs > 0);
+
 		protected override void WndProc(ref Message m)
 		{
 			base.WndProc(ref m);
-			if (!_showBookmarkTicks || _bookmarks.Count == 0 || _bookmarkDurationMs <= 0 || Width <= 2 || Height <= 2)
+			if (!HasCustomMarkersToPaint || Width <= 2 || Height <= 2)
 			{
 				return;
 			}
@@ -238,22 +256,13 @@ namespace MediaPlayer
 			if (m.Msg == WmPaint && IsHandleCreated)
 			{
 				using var g = Graphics.FromHwnd(Handle);
-				PaintBookmarkMarkers(g);
+				PaintCustomMarkers(g);
 			}
 			else if (m.Msg == WmPrintClient && m.WParam != IntPtr.Zero)
 			{
 				using var g = Graphics.FromHdc(m.WParam);
-				PaintBookmarkMarkers(g);
+				PaintCustomMarkers(g);
 			}
-		}
-
-		protected override void Dispose(bool disposing)
-		{
-			if (disposing)
-			{
-				_markerToolTip.Dispose();
-			}
-			base.Dispose(disposing);
 		}
 
 		private void GetBookmarkTickSegments(out int aboveTop, out int aboveHeight, out int belowTop, out int belowHeight)
@@ -272,6 +281,29 @@ namespace MediaPlayer
 				belowTop = 0;
 				belowHeight = 0;
 			}
+		}
+
+		private void PaintCustomMarkers(Graphics g)
+		{
+			if (_showBookmarkTicks && _bookmarks.Count > 0 && _bookmarkDurationMs > 0)
+			{
+				PaintBookmarkMarkers(g);
+			}
+			if (_keyboardPreviewPositionMs.HasValue && _keyboardPreviewDurationMs > 0)
+			{
+				PaintKeyboardPreviewMarker(g, _keyboardPreviewPositionMs.Value, _keyboardPreviewDurationMs);
+			}
+		}
+
+		private void PaintKeyboardPreviewMarker(Graphics g, long positionMs, long durationMs)
+		{
+			int centerX = TimeMsToClientX(positionMs, durationMs);
+			int x = Math.Clamp(centerX - 1, 0, Math.Max(0, Width - 3));
+			Color color = _theme is { } theme
+				? (theme.IsHighContrast ? theme.Highlight : ThemeManager.EnsureContrast(theme.Foreground, theme.ControlBackground, 4.5))
+				: ForeColor;
+			using var brush = new SolidBrush(color);
+			g.FillRectangle(brush, x, 1, 3, Math.Max(4, Height - 2));
 		}
 
 		private void PaintBookmarkMarkers(Graphics g)
@@ -312,44 +344,6 @@ namespace MediaPlayer
 				}
 			}
 			return bestIdx;
-		}
-
-		private string? UpdateMarkerHover(int clientX, int clientY, bool showPopup)
-		{
-			int idx = FindClosestMarkerIndex(clientX, MarkerHitTolerancePx);
-			if (idx < 0)
-			{
-				ClearMarkerTooltip();
-				return null;
-			}
-
-			var marker = _bookmarks[idx];
-			string text = $"{marker.Name} ({VideoFileInfo.FormatTime(marker.PositionMs)})";
-			if (idx != _hoveredMarkerIndex || !string.Equals(_lastMarkerTooltipText, text, StringComparison.Ordinal))
-			{
-				_hoveredMarkerIndex = idx;
-				_lastMarkerTooltipText = text;
-				if (showPopup && IsHandleCreated)
-				{
-					int tipX = Math.Clamp(clientX + 8, 0, Math.Max(0, Width - 1));
-					int tipY = Math.Max(-24, clientY - 22);
-					_markerToolTip.Show(text, this, tipX, tipY);
-				}
-			}
-			return _lastMarkerTooltipText;
-		}
-
-		private void ClearMarkerTooltip()
-		{
-			if (_hoveredMarkerIndex != -1 || _lastMarkerTooltipText != null)
-			{
-				_hoveredMarkerIndex = -1;
-				_lastMarkerTooltipText = null;
-				if (IsHandleCreated)
-				{
-					_markerToolTip.Hide(this);
-				}
-			}
 		}
 
 		private void TryGetChannelBounds(out int trackLeft, out int trackWidth, out int channelTop, out int channelBottom)

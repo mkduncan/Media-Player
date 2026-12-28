@@ -61,6 +61,8 @@ namespace MediaPlayer
 		/// <summary>The turn that the file asks for, as a phone writes it: the screen shows it, and <see cref="TakeSnapshot"/> leaves it out.</summary>
 		RotateFlipType PictureTurn { get; }
 		Bitmap? CaptureFrameInMemory();
+		/// <summary>Number of video pictures dropped during playback of the active media, read safely from the media held by the backend.</summary>
+		int GetLostPictures() => 0;
 
 		/// <summary>VLC plays now for a repair before a seek. When it was too slow for that, <see cref="FinishTimingRepair"/> has to pause it.</summary>
 		event EventHandler? TimingRepairPlays { add { } remove { } }
@@ -264,6 +266,15 @@ namespace MediaPlayer
 					}
 					return 0f;
 				}
+			}
+		}
+
+		public int GetLostPictures()
+		{
+			lock (_mediaLock)
+			{
+				if (_disposed || _currentMedia == null) return 0;
+				return _currentMedia.Statistics.LostPictures;
 			}
 		}
 
