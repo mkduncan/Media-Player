@@ -332,15 +332,21 @@ namespace MediaPlayer
 		/// <see cref="VideoTransform.None"/> for other containers, when <c>ffprobe</c> is absent,
 		/// or on timeout/error so playback proceeds as in 1.17.0.
 		/// </summary>
-		public static async Task<VideoTransform> ProbeContainerOrientationAsync(
+		public static Task<VideoTransform> ProbeContainerOrientationAsync(
 			string? filePath,
+			TimeSpan? timeout = null,
+			CancellationToken cancellationToken = default) =>
+			ProbeContainerOrientationCoreAsync(filePath, FfmpegBinaryResolver.GetFfprobePath(), timeout, cancellationToken);
+
+		internal static async Task<VideoTransform> ProbeContainerOrientationCoreAsync(
+			string? filePath,
+			string? ffprobePath,
 			TimeSpan? timeout = null,
 			CancellationToken cancellationToken = default)
 		{
 			if (!SupportsContainerDisplayMatrix(filePath)) return VideoTransform.None;
 			if (!PathValidator.TryGetLocalFilePath(filePath!, out var localPath)) return VideoTransform.None;
 
-			var ffprobePath = FfmpegBinaryResolver.GetFfprobePath();
 			if (string.IsNullOrWhiteSpace(ffprobePath) || !File.Exists(ffprobePath))
 			{
 				return VideoTransform.None;

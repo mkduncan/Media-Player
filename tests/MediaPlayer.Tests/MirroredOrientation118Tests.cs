@@ -205,18 +205,8 @@ namespace MediaPlayer.Tests
 
 			var mp4Path = Path.Combine(_dir, "sample.mp4");
 			await File.WriteAllBytesAsync(mp4Path, Array.Empty<byte>());
-			var oldPath = Environment.GetEnvironmentVariable("PATH");
-			try
-			{
-				Environment.SetEnvironmentVariable("PATH", _dir);
-				FfmpegBinaryResolver.ResetForTests();
-				Assert.Equal(VideoTransform.None, await VideoOrientationTransform.ProbeContainerOrientationAsync(mp4Path));
-			}
-			finally
-			{
-				Environment.SetEnvironmentVariable("PATH", oldPath);
-				FfmpegBinaryResolver.ResetForTests();
-			}
+			Assert.Equal(VideoTransform.None, await VideoOrientationTransform.ProbeContainerOrientationCoreAsync(mp4Path, ffprobePath: null));
+			Assert.Equal(VideoTransform.None, await VideoOrientationTransform.ProbeContainerOrientationCoreAsync(mp4Path, ffprobePath: Path.Combine(_dir, "missing_ffprobe.exe")));
 		}
 
 		[Fact]
