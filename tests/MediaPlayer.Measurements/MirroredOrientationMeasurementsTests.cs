@@ -272,19 +272,24 @@ namespace MediaPlayer.Measurements
 						}
 
 						string screenCorners = "??/??";
+						Rectangle screenBox = Rectangle.Empty;
+						Size shotSize = Size.Empty;
 						var screenDl = Environment.TickCount64 + 3_000;
 						while (Environment.TickCount64 < screenDl)
 						{
 							using var shot = PrintControl(videoControl);
-							var box = FindNonBlackBox(shot);
-							if (box.Width >= 40 && box.Height >= 40)
+							shotSize = shot.Size;
+							screenBox = Fit(expectedBmp.Size, shot.Size);
+							if (screenBox.Width >= 40 && screenBox.Height >= 40)
 							{
-								screenCorners = ReadCorners(shot, box);
+								screenCorners = ReadCorners(shot, screenBox);
 								if (screenCorners == expectedCorners) break;
 							}
 							PumpMs(60);
 						}
-						Assert.Equal(expectedCorners, screenCorners);
+						Assert.True(
+							screenCorners == expectedCorners,
+							$"rot90_hflip + {userRot}: screen={screenCorners}, expected={expectedCorners}, shot={shotSize}, fitBox={screenBox}.");
 					}
 
 					// 5) Reset rotation to 0° and open normal rot0: engine restarts back to None cleanly.
@@ -555,6 +560,14 @@ namespace MediaPlayer.Measurements
 			RotateFlipType.Rotate270FlipX => VideoTransform.AntiTranspose,
 			_ => VideoTransform.None
 		};
+
+		private static Rectangle Fit(Size picture, Size area)
+		{
+			double scale = Math.Min((double)area.Width / picture.Width, (double)area.Height / picture.Height);
+			int width = (int)Math.Round(picture.Width * scale);
+			int height = (int)Math.Round(picture.Height * scale);
+			return new Rectangle((area.Width - width) / 2, (area.Height - height) / 2, width, height);
+		}
 
 		private static Bitmap PrintControl(Control control)
 		{
