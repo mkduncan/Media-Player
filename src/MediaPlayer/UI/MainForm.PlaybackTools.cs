@@ -217,7 +217,7 @@ namespace MediaPlayer
 						return;
 					}
 
-					if (_videoRotation is VideoRotation.Rotate90 or VideoRotation.Rotate270)
+					if (VideoOrientationTransform.SwapsAxes(ActiveVlcTransform))
 					{
 						// VLC turns the picture but writes it with the width and height of the video, which squashes it.
 						uint width, height;

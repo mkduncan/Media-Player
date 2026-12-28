@@ -1037,9 +1037,16 @@ namespace MediaPlayer
 			{
 				string? contentFingerprint = null;
 				string? legacyFingerprint = null;
+				VideoTransform mediaOrientation = VideoTransform.None;
 				if (!SkipFileExistenceCheckForTests || System.IO.File.Exists(file.FilePath))
 				{
-					(contentFingerprint, legacyFingerprint) = await ContentFingerprintHelper.ComputeFingerprintsForFileAsync(file.FilePath).ConfigureAwait(true);
+					var fingerprintTask = ContentFingerprintHelper.ComputeFingerprintsForFileAsync(file.FilePath);
+					var orientationTask = VideoOrientationTransform.ProbeContainerOrientationAsync(
+						file.FilePath,
+						VideoOrientationTransform.DefaultProbeTimeout,
+						_formCts.Token);
+					(contentFingerprint, legacyFingerprint) = await fingerprintTask.ConfigureAwait(true);
+					mediaOrientation = await orientationTask.ConfigureAwait(true);
 				}
 				if (_playlistDatabase != null && !string.IsNullOrEmpty(contentFingerprint))
 				{
@@ -1093,9 +1100,12 @@ namespace MediaPlayer
 				options.AddRange(VlcMediaOptions.GetDeinterlaceOptions(_pictureAdjustments.DeinterlaceMode));
 				var volume = _isMuted || startSilently ? 0 : _volumeBar.Value;
 				var rate = _playbackRate;
-				if (_pictureAdjustments.DeinterlaceMode == VideoDeinterlaceMode.Auto
-					&& _playbackBackend is LibVlcPlaybackBackend pinnedVlc
-					&& pinnedVlc.IsDeinterlacePinnedOnPlayer)
+				_activeMediaOrientation = mediaOrientation;
+				bool needsTransformRestart = _libVLC != null && _runningVlcTransform != NeededVlcTransform;
+				if (needsTransformRestart
+					|| (_pictureAdjustments.DeinterlaceMode == VideoDeinterlaceMode.Auto
+						&& _playbackBackend is LibVlcPlaybackBackend pinnedVlc
+						&& pinnedVlc.IsDeinterlacePinnedOnPlayer))
 				{
 					await ReinitializeLibVlcEngineAsync().ConfigureAwait(true);
 				}

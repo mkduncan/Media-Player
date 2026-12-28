@@ -31,7 +31,10 @@ namespace MediaPlayer
 			};
 		}
 
-		public static string[] BuildLibVlcStartupArguments(AudioNormalizationMode normalizationMode, VideoRotation rotation = VideoRotation.Rotate0)
+		public static string[] BuildLibVlcStartupArguments(AudioNormalizationMode normalizationMode, VideoRotation rotation = VideoRotation.Rotate0) =>
+			BuildLibVlcStartupArguments(normalizationMode, VideoOrientationTransform.FromUserRotation(rotation));
+
+		public static string[] BuildLibVlcStartupArguments(AudioNormalizationMode normalizationMode, VideoTransform transform)
 		{
 			var args = new List<string>
 			{
@@ -44,7 +47,7 @@ namespace MediaPlayer
 				"--deinterlace-mode=auto"
 			};
 			args.AddRange(GetLibVlcInstanceArguments(normalizationMode));
-			args.AddRange(GetVideoRotationArguments(rotation));
+			args.AddRange(GetVideoTransformArguments(transform));
 			return args.ToArray();
 		}
 
@@ -59,9 +62,13 @@ namespace MediaPlayer
 		/// LibVLC instance arguments. LibVLC 3 ignores a video filter that is given with media.AddOption: its video
 		/// output takes the filter from the player, not from the media.
 		/// </summary>
-		public static string[] GetVideoRotationArguments(VideoRotation rotation)
+		public static string[] GetVideoRotationArguments(VideoRotation rotation) =>
+			GetVideoTransformArguments(VideoOrientationTransform.FromUserRotation(rotation));
+
+		public static string[] GetVideoTransformArguments(VideoTransform transform)
 		{
-			if (rotation == VideoRotation.Rotate0)
+			var transformType = VideoOrientationTransform.ToVlcTransformType(transform);
+			if (transformType == null)
 			{
 				return Array.Empty<string>();
 			}
@@ -69,20 +76,15 @@ namespace MediaPlayer
 			return new[]
 			{
 				"--video-filter=transform",
-				$"--transform-type={GetTransformType(rotation)}"
+				$"--transform-type={transformType}"
 			};
 		}
 
-		public static string GetTransformType(VideoRotation rotation)
-		{
-			return rotation switch
-			{
-				VideoRotation.Rotate90 => "90",
-				VideoRotation.Rotate180 => "180",
-				VideoRotation.Rotate270 => "270",
-				_ => "0"
-			};
-		}
+		public static string GetTransformType(VideoRotation rotation) =>
+			GetTransformType(VideoOrientationTransform.FromUserRotation(rotation));
+
+		public static string GetTransformType(VideoTransform transform) =>
+			VideoOrientationTransform.ToVlcTransformType(transform) ?? "0";
 
 		public static string[] GetDeinterlaceOptions(VideoDeinterlaceMode mode)
 		{

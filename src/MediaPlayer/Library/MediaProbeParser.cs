@@ -66,6 +66,7 @@ namespace MediaPlayer
 					result.ColorPrimaries = GetStringProperty(stream, "color_primaries");
 					result.ColorRange = GetStringProperty(stream, "color_range");
 					result.RotationDegrees = ParseRotationDegrees(stream);
+					result.DisplayOrientation = VideoOrientationTransform.ParseStreamOrientation(stream);
 					result.FrameRate = ParseFrameRate(stream);
 					if (result.DurationMs <= 0)
 					{
