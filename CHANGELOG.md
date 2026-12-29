@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Fixed
-- **The picture above the seek bar is within half a second of its place.** In `1.18.0` it could be almost a second off: one stored picture served half a second of the bar, but was made for the first place that was asked for. The pictures stored by `1.18.0` are made again when they are needed. Near the end of a file, where there is no picture left to show, the one from half a second earlier is shown. **Known limit:** where one picture stays longer than half a second, as in slides, the next one is shown.
+- **The picture above the seek bar is within half a second of its place.** In `1.18.0` it could be almost a second off: one stored picture served half a second of the bar, but was made for the first place that was asked for. The pictures stored by `1.18.0` are made again when they are needed. At the end of a file, behind its last picture, one from up to half a second earlier is shown. **Known limit:** where one picture stays longer than half a second, as in slides, the next one is shown.
 
 ## [1.18.0] - 2026-12-28
 

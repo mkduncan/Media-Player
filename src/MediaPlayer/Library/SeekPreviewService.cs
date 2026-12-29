@@ -85,6 +85,8 @@ namespace MediaPlayer
 		private readonly SemaphoreSlim _processGate = new(1, 1);
 		private readonly object _cancelLock = new();
 		private readonly ConcurrentDictionary<(string Path, long Ticks), double[]?> _keyframeIndexCache = new();
+		// Behind the last picture of a file: the time that was asked for, and the earlier one that has a picture.
+		private readonly ConcurrentDictionary<(string Path, long Ticks, long AskedMs), long> _earlierPictureTimes = new();
 		private readonly CancellationTokenSource _disposeCts = new();
 		private CancellationTokenSource? _activeRequestCts;
 		private long _latestRequestId;
@@ -202,16 +204,15 @@ namespace MediaPlayer
 			try
 			{
 				double[]? keyframes = await Task.Run(() => GetOrReadKeyframes(normPath, lastWriteUtc.Ticks), requestCts.Token).ConfigureAwait(false);
-				long pictureTimeMs = SeekPreviewMath.ChoosePictureTimeMs(clampedTimeMs, keyframes, out double? snapKeyframe);
-				string? cachePath = _cache?.ComputeSeekPreviewCachePath(normPath, lastWriteUtc, pictureTimeMs);
-				if (!string.IsNullOrEmpty(cachePath))
+				long askedMs = SeekPreviewMath.ChoosePictureTimeMs(clampedTimeMs, keyframes, out double? snapKeyframe);
+				long pictureTimeMs = askedMs;
+				if (_earlierPictureTimes.TryGetValue((normPath, lastWriteUtc.Ticks, askedMs), out long earlierMs))
 				{
-					var cachedBitmap = _cache!.TryLoadSeekPreviewBitmap(cachePath);
-					if (cachedBitmap != null)
-					{
-						return new SeekPreviewPicture(cachedBitmap, pictureTimeMs);
-					}
+					pictureTimeMs = earlierMs;
+					snapKeyframe = null;
 				}
+				var cached = TryLoadStoredPicture(normPath, lastWriteUtc, pictureTimeMs);
+				if (cached != null) return cached;
 
 				var ffmpegPath = FfmpegBinaryResolver.GetFfmpegPath();
 				if (string.IsNullOrWhiteSpace(ffmpegPath) || !File.Exists(ffmpegPath))
@@ -231,12 +232,20 @@ namespace MediaPlayer
 					ffmpegPath,
 					BuildFfmpegArguments(normPath, pictureTimeMs / 1000.0, snapKeyframe),
 					requestCts.Token).ConfigureAwait(false);
-				if (pictureBytes == null && pictureTimeMs > 0)
+				// Behind the last picture of the file there is nothing to decode. A quarter of a second earlier is
+				// still at most half a second from every place that the picture is for.
+				for (int step = 1; step <= 2 && pictureBytes == null && pictureTimeMs > 0; step++)
 				{
-					// Behind the last picture of the file there is nothing to decode.
+					pictureTimeMs = Math.Max(0L, askedMs - (step * SeekPreviewMath.HalfSecondMs / 2));
+					cached = TryLoadStoredPicture(normPath, lastWriteUtc, pictureTimeMs);
+					if (cached != null)
+					{
+						_earlierPictureTimes[(normPath, lastWriteUtc.Ticks, askedMs)] = pictureTimeMs;
+						return cached;
+					}
 					pictureBytes = await ExtractPictureAsync(
 						ffmpegPath,
-						BuildFfmpegArguments(normPath, (pictureTimeMs - SeekPreviewMath.HalfSecondMs) / 1000.0, snapKeyframeSeconds: null),
+						BuildFfmpegArguments(normPath, pictureTimeMs / 1000.0, snapKeyframeSeconds: null),
 						requestCts.Token).ConfigureAwait(false);
 				}
 
@@ -244,6 +253,11 @@ namespace MediaPlayer
 				{
 					return null;
 				}
+				if (pictureTimeMs != askedMs)
+				{
+					_earlierPictureTimes[(normPath, lastWriteUtc.Ticks, askedMs)] = pictureTimeMs;
+				}
+				string? cachePath = _cache?.ComputeSeekPreviewCachePath(normPath, lastWriteUtc, pictureTimeMs);
 
 				Bitmap displayBitmap;
 				Bitmap? bitmapForCache = null;
@@ -310,6 +324,12 @@ namespace MediaPlayer
 					}
 				}
 			}
+		}
+
+		private SeekPreviewPicture? TryLoadStoredPicture(string normPath, DateTime lastWriteUtc, long pictureTimeMs)
+		{
+			var bitmap = _cache?.TryLoadSeekPreviewBitmap(_cache.ComputeSeekPreviewCachePath(normPath, lastWriteUtc, pictureTimeMs));
+			return bitmap == null ? null : new SeekPreviewPicture(bitmap, pictureTimeMs);
 		}
 
 		private async Task<byte[]?> ExtractPictureAsync(string ffmpegPath, IReadOnlyList<string> args, CancellationToken cancellationToken)

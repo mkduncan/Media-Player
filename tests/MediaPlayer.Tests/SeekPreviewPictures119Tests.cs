@@ -106,14 +106,27 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public async Task RequestPreview_BehindTheLastPicture_ShowsOneFromHalfASecondEarlier()
+		public async Task RequestPreview_BehindTheLastPicture_ShowsAnEarlierOneUnderItsOwnTime()
 		{
 			await WithNumberedVideoAsync(async (path, cache) =>
 			{
 				using var service = new SeekPreviewService(cache);
-				using var picture = await service.RequestPreviewAsync(path, 10_000);
-				Assert.NotNull(picture);
-				AssertShows(picture!.Bitmap, 9_500, toleranceMs: 40);
+				foreach (long placeMs in new long[] { 9_970, 10_249 })
+				{
+					using var picture = await service.RequestPreviewAsync(path, placeMs);
+					Assert.NotNull(picture);
+					Assert.Equal(9_750, picture!.TimeMs);
+					AssertShows(picture.Bitmap, 9_750, toleranceMs: 40);
+					await WaitUntilAsync(() => CountStored(cache) == 1);
+				}
+				Assert.NotNull(cache.TryLoadSeekPreviewBitmap(cache.ComputeSeekPreviewCachePath(path, File.GetLastWriteTimeUtc(path), 9_750)));
+
+				// The service knows now where the pictures end, so it needs no more FFmpeg for this place.
+				await WithoutFfmpegAsync(async () =>
+				{
+					using var again = await service.RequestPreviewAsync(path, 10_000);
+					Assert.Equal(9_750, again!.TimeMs);
+				});
 
 				Assert.Null(await service.RequestPreviewAsync(path, 20_000));
 			});
