@@ -148,7 +148,7 @@ namespace MediaPlayer.Tests
 			Assert.DoesNotContain("aac", parsed);
 
 			var plan10 = new ClipKeyframePlan(@"C:\in.mkv", 2_000, 6_000, 1_500, 1.5, 33.33, true, ".mkv", false, hdr10);
-			var args10 = ClipExporter.BuildExactStartArguments(plan10, ClipVideoEncoderChoice.Libx265, @"C:\out.mkv");
+			var args10 = ClipExporter.BuildExactStartArguments(plan10, ClipVideoEncoderChoice.Libx265, @"C:\out.mkv", CopiedStreams.Unknown);
 			Assert.Contains("libx265", args10);
 			Assert.Contains("-color_primaries", args10);
 			Assert.Contains("bt2020", args10);
@@ -157,13 +157,13 @@ namespace MediaPlayer.Tests
 			Assert.Contains("-colorspace", args10);
 			Assert.Contains("bt2020nc", args10);
 			Assert.Contains("-color_range", args10);
-			Assert.Contains("-c:a", args10);
-			Assert.Contains("-c:s", args10);
+			Assert.Contains("-c:v:0", args10);
+			Assert.Contains("copy", args10);
 			Assert.Contains("-map", args10);
 			Assert.Contains("-0:d", args10);
 
 			var plan8 = new ClipKeyframePlan(@"C:\in.mp4", 2_000, 6_000, 1_500, 1.5, 33.33, true, ".mp4", false, sdr8);
-			var args8 = ClipExporter.BuildExactStartArguments(plan8, ClipVideoEncoderChoice.Libx264, @"C:\out.mp4");
+			var args8 = ClipExporter.BuildExactStartArguments(plan8, ClipVideoEncoderChoice.Libx264, @"C:\out.mp4", CopiedStreams.Unknown);
 			Assert.Contains("libx264", args8);
 			Assert.Contains("-crf", args8);
 			Assert.Contains("18", args8);
@@ -213,7 +213,7 @@ namespace MediaPlayer.Tests
 			// When keyframe probing is unavailable, BuildStreamCopyArguments must use input -noaccurate_seek -ss
 			// without output -ss so the preceding keyframe is preserved rather than discarded.
 			var unknownKfPlan = new ClipKeyframePlan(@"C:\in.mp4", 5_200, 12_000, 5_200, 5.2, 33.33, false, ".mp4", false, null);
-			var unknownArgs = ClipExporter.BuildStreamCopyArguments(unknownKfPlan, @"C:\out.mp4");
+			var unknownArgs = ClipExporter.BuildStreamCopyArguments(unknownKfPlan, @"C:\out.mp4", CopiedStreams.Unknown);
 			int inputIdx = unknownArgs.ToList().IndexOf("-i");
 			Assert.True(inputIdx > 0);
 			Assert.Contains("-noaccurate_seek", unknownArgs.Take(inputIdx));
@@ -222,7 +222,7 @@ namespace MediaPlayer.Tests
 
 			// With exact keyframe info, BuildStreamCopyArguments uses a 2-second input lead + exact output -ss.
 			var knownKfPlan = new ClipKeyframePlan(@"C:\in.mp4", 5_200, 12_000, 4_004, 4.004, 33.37, true, ".mp4", false, null, 3.937);
-			var knownArgs = ClipExporter.BuildStreamCopyArguments(knownKfPlan, @"C:\out.mp4");
+			var knownArgs = ClipExporter.BuildStreamCopyArguments(knownKfPlan, @"C:\out.mp4", CopiedStreams.Unknown);
 			int knownInputIdx = knownArgs.ToList().IndexOf("-i");
 			Assert.DoesNotContain("-noaccurate_seek", knownArgs);
 			Assert.Contains("-ss", knownArgs.Take(knownInputIdx));
