@@ -48,8 +48,11 @@ namespace MediaPlayer
 			".3gp"
 		};
 
-		/// <summary>Reading takes a few milliseconds. A drive that is asleep or far away must not hold up playback for longer.</summary>
-		internal static readonly TimeSpan ReadTimeout = TimeSpan.FromMilliseconds(500);
+		/// <summary>
+		/// Reading takes a few milliseconds, but more than half a second was seen on a busy computer. When this time is over,
+		/// the video plays without its turn. A drive that takes longer holds up playback anyway.
+		/// </summary>
+		internal static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(3);
 
 		/// <summary>
 		/// True for QuickTime/ISO-BMFF containers whose <c>tkhd</c> display matrix is partially applied
