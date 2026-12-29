@@ -8917,7 +8917,7 @@ public static class DriveEject {
         [UiaWin32Helper]::SendKey(0x2E) # Delete
         & $hear4v $listener4v 'Removed. Clips in the list: 2'
         $items4v = (& $listItems4v $dlg4v) -join ' | '
-        if ($items4v -notmatch '^00:01\.000 to 00:02\.500, starts at .+ \| 00:04\.000 to 00:05\.500, exact start$') { throw "[S4v] The list holds [$items4v]." }
+        if ($items4v -ne '00:01 to 00:02.500, starts at 00:00 | 00:04 to 00:05.500, exact start') { throw "[S4v] The list holds [$items4v]." }
     }
     finally {
         $listener4v.Dispose()
