@@ -1091,7 +1091,7 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Status_SaveClipSaved" xml:space="preserve"><value>Saved clip to {0}</value></data>
   <data name="Status_SaveClipListProgress" xml:space="preserve"><value>Saving clip {0} of {1}... {2}%</value></data>
   <data name="Status_SaveClipListSaved" xml:space="preserve"><value>Saved {0} clips in {1}</value></data>
-  <data name="Status_SaveClipListStopped" xml:space="preserve"><value>{0} Saved: {1} of {2}. The others stay in the list.</value></data>
+  <data name="Status_SaveClipListStopped" xml:space="preserve"><value>Saved: {1} of {2}. The others stay in the list. {0}</value></data>
   <data name="Status_SaveClipCanceled" xml:space="preserve"><value>Clip save canceled</value></data>
   <data name="Status_SaveClipFailed" xml:space="preserve"><value>Could not save clip. Details were written to the log.</value></data>
   <data name="Status_SaveClipStartMismatch" xml:space="preserve"><value>Could not save clip because its first picture did not match the promised start. Nothing was saved.</value></data>
