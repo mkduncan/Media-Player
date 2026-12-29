@@ -8824,9 +8824,6 @@ public static class DriveEject {
     }
     $mark4v = {
         param([string]$From, [string]$To)
-        [void][UiaWin32Helper]::SetForegroundWindow($hwnd4v)
-        [UiaWin32Helper]::SendShiftKey(0x43) # Shift+C -> no range
-        [void](Wait-StatusBarContains -MainEl $main4v -Substring 'A-B repeat cleared' -Context 'S4v clear')
         & $jump4v $From
         [UiaWin32Helper]::SendShiftKey(0x41) # Shift+A
         [void](Wait-StatusBarContains -MainEl $main4v -Substring 'A-B repeat: A set' -Context "S4v A $From")
@@ -8853,7 +8850,9 @@ public static class DriveEject {
         if (-not $Open) {
             $enabled = [bool]$item.Current.IsEnabled
             [UiaWin32Helper]::SendKey(0x1B)
+            Start-Sleep -Milliseconds 60
             [UiaWin32Helper]::SendKey(0x1B)
+            Start-Sleep -Milliseconds 60
             return $enabled
         }
         for ($k = 0; $k -lt 40 -and -not $item.Current.HasKeyboardFocus; $k++) {
@@ -8897,6 +8896,8 @@ public static class DriveEject {
     }
     [UiaWin32Helper]::SendKey(0x1B) # Esc
     & $waitClosed4v $dlg4v 'Save Clip' 5
+    [UiaWin32Helper]::SendShiftKey(0x43) # Shift+C -> no range
+    [void](Wait-StatusBarContains -MainEl $main4v -Substring 'A-B repeat cleared' -Context 'S4v clear')
 
     & $mark4v '00:04.000' '00:05.500'
     $dlg4v = & $saveClipItem4v $true
