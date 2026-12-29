@@ -20,7 +20,10 @@ namespace MediaPlayer
 		private static readonly TimeSpan CoverTimeout = TimeSpan.FromSeconds(20);
 		private static readonly TimeSpan SubtitleTimeout = TimeSpan.FromMinutes(2);
 
-		/// <summary>FFmpeg copies the streams as it does by itself, except that data streams are left out.</summary>
+		/// <summary>
+		/// FFmpeg copies the streams as it does by itself, except that data streams are left out, and a cover too when the
+		/// video is encoded.
+		/// </summary>
 		internal static CopiedStreams Unknown { get; } = new(Array.Empty<MediaStreamInfo>(), toMatroska: false);
 
 		private readonly IReadOnlyList<MediaStreamInfo> _streams;
@@ -78,7 +81,7 @@ namespace MediaPlayer
 
 		/// <summary>The places of the copied video tracks among the streams of the output, as FFmpeg's stream specifiers.</summary>
 		internal IReadOnlyList<string> VideoSpecifiers => _streams.Count == 0
-			? new[] { "v:0" }
+			? new[] { "v" }
 			: _streams.Select((s, i) => (s.Type, i))
 				.Where(s => s.Type == "video")
 				.Select(s => s.i.ToString(CultureInfo.InvariantCulture))
@@ -113,11 +116,14 @@ namespace MediaPlayer
 		}
 
 		/// <summary>Adds the maps and codecs. What <see cref="AddInputs"/> added are the inputs from 1 on.</summary>
-		internal void AddStreams(List<string> args)
+		internal void AddStreams(List<string> args, bool encodesVideo = false)
 		{
 			if (_streams.Count == 0)
 			{
-				args.AddRange(new[] { "-map", "0", "-map", "-0:d", "-c", "copy" });
+				// A cover would be encoded as a second video, and only the maps of the source can tell the two apart.
+				args.AddRange(encodesVideo
+					? new[] { "-map", "0:V?", "-map", "0:a?", "-map", "0:s?", "-map", "0:t?", "-c", "copy" }
+					: new[] { "-map", "0", "-map", "-0:d", "-c", "copy" });
 				return;
 			}
 

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -23,13 +25,12 @@ namespace MediaPlayer
 		private bool _disposed;
 		private int _ffmpegMissingNotified;
 
-		// The whole picture in its own shape, with black beside or above it. The key names this shape, so that a
-		// thumbnail that an older version stretched is made again.
-		private const string KeyPrefix = "fit";
+		// The whole picture in its own shape, large enough to be shown turned as well. The key names this, so that a
+		// thumbnail that an older version stretched or stored with bars is made again.
+		private const string KeyPrefix = "whole";
 		private const string SeekKeyPrefix = "seek2";
 		private static readonly string ThumbnailFilter = string.Create(System.Globalization.CultureInfo.InvariantCulture,
-			$"scale=w='max(2,min({Constants.ThumbnailWidth},{Constants.ThumbnailHeight}*dar))':h='max(2,min({Constants.ThumbnailHeight},{Constants.ThumbnailWidth}/dar))'," +
-			$"setsar=1,pad={Constants.ThumbnailWidth}:{Constants.ThumbnailHeight}:(ow-iw)/2:(oh-ih)/2");
+			$"scale=w='max(2,min({Constants.ThumbnailWidth},{Constants.ThumbnailWidth}*dar))':h='max(2,min({Constants.ThumbnailWidth},{Constants.ThumbnailWidth}/dar))',setsar=1");
 
 		/// <summary>Raised at most once per cache instance when <c>ffmpeg</c> cannot be started.</summary>
 		public event Action? FfmpegMissing;
@@ -164,7 +165,7 @@ namespace MediaPlayer
 			return Convert.ToHexString(sha.ComputeHash(data));
 		}
 
-		internal System.Drawing.Bitmap? TryLoadSeekPreviewBitmap(string cachePath)
+		internal Bitmap? TryLoadSeekPreviewBitmap(string cachePath)
 		{
 			if (_disposed || string.IsNullOrWhiteSpace(cachePath) || !File.Exists(cachePath)) return null;
 			try
@@ -173,8 +174,8 @@ namespace MediaPlayer
 				if (bytes.Length == 0) return null;
 				TouchThumbnailFile(cachePath);
 				using var ms = new MemoryStream(bytes, writable: false);
-				using var img = new System.Drawing.Bitmap(ms);
-				return new System.Drawing.Bitmap(img);
+				using var img = new Bitmap(ms);
+				return new Bitmap(img);
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
 			{
@@ -342,6 +343,22 @@ namespace MediaPlayer
 				}
 			}
 			return removed;
+		}
+
+		/// <summary>Turns <paramref name="stored"/> as the user has chosen and puts black beside or above it.</summary>
+		internal static Bitmap CreateShownThumbnail(Image stored, VideoRotation rotation)
+		{
+			stored.RotateFlip(VideoOrientationTransform.ToRotateFlipType(VideoOrientationTransform.FromUserRotation(rotation)));
+			double scale = Math.Min((double)Constants.ThumbnailWidth / stored.Width, (double)Constants.ThumbnailHeight / stored.Height);
+			int width = Math.Max(1, (int)Math.Round(stored.Width * scale));
+			int height = Math.Max(1, (int)Math.Round(stored.Height * scale));
+			var shown = new Bitmap(Constants.ThumbnailWidth, Constants.ThumbnailHeight);
+			using var graphics = Graphics.FromImage(shown);
+			graphics.Clear(Color.Black);
+			graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+			graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+			graphics.DrawImage(stored, (shown.Width - width) / 2, (shown.Height - height) / 2, width, height);
+			return shown;
 		}
 
 		private static void TouchThumbnailFile(string path)

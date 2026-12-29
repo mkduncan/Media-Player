@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -9,43 +10,60 @@ namespace MediaPlayer
 {
 	public sealed class SaveClipForm : Form
 	{
-		private readonly ClipKeyframePlan _plan;
+		private readonly ClipKeyframePlan? _plan;
+		private readonly List<ClipToSave> _clips;
 		private readonly Func<bool, IProgress<int>, Task<ClipExportResult?>> _onSaveClip;
+		private readonly Func<IProgress<ClipListProgress>, Task<ClipListResult?>> _onSaveClips;
 		private readonly Action _onCancelSave;
 
 		private readonly Label _rangeLabel;
 		private readonly Label _startInfoLabel;
 		private readonly CheckBox _exactStartCheckBox;
 		private readonly Label _sidecarNoticeLabel;
+		private readonly ListBox _clipList;
+		private readonly Button _addButton;
+		private readonly Button _removeButton;
+		private readonly Button _saveAllButton;
 		private readonly ProgressBar _progressBar;
 		private readonly Label _statusLabel;
 		private readonly Button _saveButton;
 		private readonly Button _cancelButton;
 
 		private bool _isSaving;
-		private Task<ClipExportResult?>? _activeSaveTask;
+		private Task? _activeSaveTask;
 
 		internal CheckBox ExactStartCheckBoxForTests => _exactStartCheckBox;
 		internal Label StartInfoLabelForTests => _startInfoLabel;
 		internal Label SidecarNoticeLabelForTests => _sidecarNoticeLabel;
+		internal ListBox ClipListForTests => _clipList;
+		internal Button AddButtonForTests => _addButton;
+		internal Button RemoveButtonForTests => _removeButton;
+		internal Button SaveAllButtonForTests => _saveAllButton;
 		internal Button SaveButtonForTests => _saveButton;
 		internal Button CancelButtonForTests => _cancelButton;
 		internal Label StatusLabelForTests => _statusLabel;
 		internal ProgressBar ProgressBarForTests => _progressBar;
 		internal ClipExportResult? LastResult { get; private set; }
 
+		/// <param name="plan">The marked range, or null when none is marked and the dialog only shows the list.</param>
+		/// <param name="clips">The list. The dialog adds to it and removes from it.</param>
 		internal SaveClipForm(
-			ClipKeyframePlan plan,
+			ClipKeyframePlan? plan,
+			List<ClipToSave> clips,
 			ThemeColors theme,
 			Func<bool, IProgress<int>, Task<ClipExportResult?>> onSaveClip,
+			Func<IProgress<ClipListProgress>, Task<ClipListResult?>> onSaveClips,
 			Action onCancelSave)
 		{
-			ArgumentNullException.ThrowIfNull(plan);
+			ArgumentNullException.ThrowIfNull(clips);
 			ArgumentNullException.ThrowIfNull(onSaveClip);
+			ArgumentNullException.ThrowIfNull(onSaveClips);
 			ArgumentNullException.ThrowIfNull(onCancelSave);
 
 			_plan = plan;
+			_clips = clips;
 			_onSaveClip = onSaveClip;
+			_onSaveClips = onSaveClips;
 			_onCancelSave = onCancelSave;
 
 			var title = UiStrings.Get("SaveClip_Title");
@@ -63,14 +81,16 @@ namespace MediaPlayer
 			UiTextScale.ApplyToDialog(this);
 			WindowTheming.ApplyTitleBar(this, theme);
 
-			string rangeText = UiStrings.Format(
-				"SaveClip_RangeSummary",
-				GoToTimeHelper.FormatTime(plan.RequestedStartMs),
-				GoToTimeHelper.FormatTime(plan.RequestedEndMs));
-			string copyText = FormatCopyStartText(plan);
-			string exactText = FormatExactStartText(plan);
+			string rangeText = plan == null
+				? UiStrings.Get("SaveClip_NoRange")
+				: UiStrings.Format(
+					"SaveClip_RangeSummary",
+					GoToTimeHelper.FormatTime(plan.RequestedStartMs),
+					GoToTimeHelper.FormatTime(plan.RequestedEndMs));
+			string copyText = plan == null ? string.Empty : FormatCopyStartText(plan);
+			string exactText = plan == null ? string.Empty : FormatExactStartText(plan);
 			string checkText = UiStrings.Get("SaveClip_ExactStartCheckBox");
-			string sidecarText = plan.ContainerChanged
+			string sidecarText = (plan ?? clips[0].Plan).ContainerChanged
 				? UiStrings.Get("SaveClip_ContainerMkvNotice")
 				: UiStrings.Get("SaveClip_SidecarNotice");
 
@@ -125,7 +145,8 @@ namespace MediaPlayer
 				MaximumSize = new Size(contentWidth, 0),
 				BackColor = theme.Background,
 				ForeColor = theme.Foreground,
-				Margin = new Padding(0, 0, 0, 8)
+				Margin = new Padding(0, 0, 0, 8),
+				Visible = plan != null
 			};
 
 			_exactStartCheckBox = new CheckBox
@@ -137,7 +158,8 @@ namespace MediaPlayer
 				BackColor = theme.Background,
 				ForeColor = theme.Foreground,
 				Margin = new Padding(0, 0, 0, 8),
-				TabStop = true
+				TabStop = true,
+				Visible = plan != null
 			};
 			_exactStartCheckBox.CheckedChanged += (_, __) => UpdateStartInfoText();
 
@@ -180,65 +202,98 @@ namespace MediaPlayer
 				? theme.Border
 				: ThemeManager.Blend(theme.ControlBackground, theme.Foreground, 0.25f);
 
-			var btnRow = new FlowLayoutPanel
+			Button CreateButton(string text, string accessibleName)
 			{
-				FlowDirection = FlowDirection.RightToLeft,
-				WrapContents = false,
-				AutoSize = true,
-				AutoSizeMode = AutoSizeMode.GrowAndShrink,
-				Anchor = AnchorStyles.Right,
-				BackColor = theme.Background,
-				Margin = new Padding(0, 4, 0, 0)
-			};
+				var button = new Button
+				{
+					Text = UiStrings.Get(text),
+					AccessibleName = UiStrings.Get(accessibleName),
+					AutoSize = true,
+					AutoSizeMode = AutoSizeMode.GrowAndShrink,
+					MinimumSize = new Size(92, 28),
+					Padding = new Padding(10, 2, 10, 2),
+					FlatStyle = FlatStyle.Flat,
+					BackColor = theme.ControlBackground,
+					ForeColor = theme.ButtonForeground,
+					Margin = new Padding(8, 0, 0, 0),
+					TabStop = true
+				};
+				button.FlatAppearance.BorderColor = border;
+				return button;
+			}
 
-			_cancelButton = new Button
+			FlowLayoutPanel CreateButtonRow(params Button[] buttons)
 			{
-				Text = UiStrings.Get("Common_CancelMnemonic"),
-				AccessibleName = UiStrings.Get("Common_Cancel"),
-				AutoSize = true,
-				AutoSizeMode = AutoSizeMode.GrowAndShrink,
-				MinimumSize = new Size(88, 28),
-				Padding = new Padding(10, 2, 10, 2),
-				FlatStyle = FlatStyle.Flat,
-				BackColor = theme.ControlBackground,
-				ForeColor = theme.ButtonForeground,
-				Margin = new Padding(8, 0, 0, 0),
-				TabStop = true
-			};
-			_cancelButton.FlatAppearance.BorderColor = border;
+				var row = new FlowLayoutPanel
+				{
+					WrapContents = false,
+					AutoSize = true,
+					AutoSizeMode = AutoSizeMode.GrowAndShrink,
+					Anchor = AnchorStyles.Right,
+					BackColor = theme.Background,
+					Margin = new Padding(0, 4, 0, 8)
+				};
+				row.Controls.AddRange(buttons);
+				return row;
+			}
+
+			_addButton = CreateButton("SaveClip_AddMnemonic", "SaveClip_AddAcc");
+			_addButton.Click += (_, __) => AddRange();
+			_saveButton = CreateButton("SaveClip_SaveAsMnemonic", "SaveClip_SaveAsAcc");
+			_saveButton.Click += async (_, __) => await StartSaveAsync();
+			_removeButton = CreateButton("SaveClip_RemoveMnemonic", "SaveClip_RemoveAcc");
+			_removeButton.Click += (_, __) => RemoveSelected();
+			_saveAllButton = CreateButton("SaveClip_SaveAllMnemonic", "SaveClip_SaveAllAcc");
+			_saveAllButton.Click += async (_, __) => await StartSaveAllAsync();
+			_cancelButton = CreateButton("Common_CancelMnemonic", "Common_Cancel");
 			_cancelButton.Click += OnCancelClicked;
 
-			_saveButton = new Button
+			var listLabel = new Label
 			{
-				Text = UiStrings.Get("SaveClip_SaveAsMnemonic"),
-				AccessibleName = UiStrings.Get("SaveClip_SaveAsAcc"),
+				Text = UiStrings.Get("SaveClip_ListLabel"),
 				AutoSize = true,
-				AutoSizeMode = AutoSizeMode.GrowAndShrink,
-				MinimumSize = new Size(96, 28),
-				Padding = new Padding(10, 2, 10, 2),
-				FlatStyle = FlatStyle.Flat,
+				MaximumSize = new Size(contentWidth, 0),
+				BackColor = theme.Background,
+				ForeColor = theme.Foreground,
+				Margin = new Padding(0, 0, 0, 4)
+			};
+
+			_clipList = new ListBox
+			{
+				Width = contentWidth,
+				Height = (Font.Height + 2) * 5 + 4,
+				IntegralHeight = false,
+				HorizontalScrollbar = true,
+				BorderStyle = BorderStyle.FixedSingle,
 				BackColor = theme.ControlBackground,
-				ForeColor = theme.ButtonForeground,
-				Margin = Padding.Empty,
+				ForeColor = theme.Foreground,
+				AccessibleName = UiStrings.Get("SaveClip_ListAcc"),
+				Margin = new Padding(0, 0, 0, 4),
 				TabStop = true
 			};
-			_saveButton.FlatAppearance.BorderColor = border;
-			_saveButton.Click += async (_, __) => await StartSaveAsync();
-
-			btnRow.Controls.Add(_cancelButton);
-			btnRow.Controls.Add(_saveButton);
+			_clipList.SelectedIndexChanged += (_, __) => UpdateButtons();
+			_clipList.KeyDown += (_, e) =>
+			{
+				if (e.KeyCode != Keys.Delete || _clipList.SelectedIndex < 0) return;
+				e.Handled = true;
+				RemoveSelected();
+			};
 
 			layout.Controls.Add(_rangeLabel, 0, 0);
 			layout.Controls.Add(_startInfoLabel, 0, 1);
 			layout.Controls.Add(_exactStartCheckBox, 0, 2);
 			layout.Controls.Add(_sidecarNoticeLabel, 0, 3);
-			layout.Controls.Add(_progressBar, 0, 4);
-			layout.Controls.Add(_statusLabel, 0, 5);
-			layout.Controls.Add(btnRow, 0, 6);
+			layout.Controls.Add(CreateButtonRow(_addButton, _saveButton), 0, 4);
+			layout.Controls.Add(listLabel, 0, 5);
+			layout.Controls.Add(_clipList, 0, 6);
+			layout.Controls.Add(CreateButtonRow(_removeButton, _saveAllButton), 0, 7);
+			layout.Controls.Add(_progressBar, 0, 8);
+			layout.Controls.Add(_statusLabel, 0, 9);
+			layout.Controls.Add(CreateButtonRow(_cancelButton), 0, 10);
 
 			Controls.Add(layout);
-			AcceptButton = _saveButton;
 			CancelButton = _cancelButton;
+			ShowClips(selectedIndex: 0);
 
 			var preferred = layout.GetPreferredSize(new Size(contentWidth, 0));
 			int finalWidth = Math.Min(maxWorkingWidth, Math.Max(targetWidth, preferred.Width + Padding.Horizontal + 8));
@@ -246,7 +301,7 @@ namespace MediaPlayer
 			ClientSize = new Size(finalWidth, finalHeight);
 
 			FormClosing += OnDialogClosing;
-			Shown += (_, __) => _saveButton.Focus();
+			Shown += (_, __) => FocusFirstAction();
 		}
 
 		internal static string FormatCopyStartText(ClipKeyframePlan plan)
@@ -268,19 +323,123 @@ namespace MediaPlayer
 		internal static string FormatExactStartText(ClipKeyframePlan plan) =>
 			UiStrings.Format("SaveClip_StartExact", GoToTimeHelper.FormatTime(plan.RequestedStartMs));
 
+		internal static string FormatListItem(ClipToSave clip)
+		{
+			var plan = clip.Plan;
+			string start = GoToTimeHelper.FormatTime(plan.RequestedStartMs);
+			string end = GoToTimeHelper.FormatTime(plan.RequestedEndMs);
+			if (clip.ExactStart) return UiStrings.Format("SaveClip_ListItemExact", start, end);
+			return plan.HasExactKeyframeInfo
+				? UiStrings.Format("SaveClip_ListItem", start, end, GoToTimeHelper.FormatTime(plan.ActualStartMs))
+				: UiStrings.Format("SaveClip_ListItemUnknown", start, end);
+		}
+
 		private void UpdateStartInfoText()
 		{
 			_startInfoLabel.Text = _exactStartCheckBox.Checked
-				? FormatExactStartText(_plan)
-				: FormatCopyStartText(_plan);
+				? FormatExactStartText(_plan!)
+				: FormatCopyStartText(_plan!);
 		}
 
-		internal async Task StartSaveAsync()
+		private void ShowClips(int selectedIndex)
+		{
+			_clipList.BeginUpdate();
+			_clipList.Items.Clear();
+			foreach (var clip in _clips) _clipList.Items.Add(FormatListItem(clip));
+			_clipList.SelectedIndex = Math.Min(selectedIndex, _clips.Count - 1);
+			_clipList.EndUpdate();
+			UpdateButtons();
+		}
+
+		private void UpdateButtons()
+		{
+			_saveButton.Enabled = !_isSaving && _plan != null;
+			_addButton.Enabled = !_isSaving && _plan != null;
+			_exactStartCheckBox.Enabled = !_isSaving;
+			_clipList.Enabled = !_isSaving;
+			_removeButton.Enabled = !_isSaving && _clipList.SelectedIndex >= 0;
+			_saveAllButton.Enabled = !_isSaving && _clips.Count > 0;
+			AcceptButton = _plan != null ? _saveButton : _saveAllButton;
+			if (_isSaving) return;
+			// Nothing is lost when the dialog closes with a list.
+			_cancelButton.Text = UiStrings.Get(_clips.Count > 0 ? "Common_CloseMnemonic" : "Common_CancelMnemonic");
+			_cancelButton.AccessibleName = UiStrings.Get(_clips.Count > 0 ? "Common_Close" : "Common_Cancel");
+		}
+
+		private void FocusFirstAction()
+		{
+			if (_plan != null) _saveButton.Focus();
+			else if (_clips.Count > 0) _saveAllButton.Focus();
+			else _cancelButton.Focus();
+		}
+
+		private void AddRange()
+		{
+			var clip = new ClipToSave(_plan!, _exactStartCheckBox.Checked);
+			int index = _clips.FindIndex(c =>
+				c.ExactStart == clip.ExactStart &&
+				c.Plan.RequestedStartMs == clip.Plan.RequestedStartMs &&
+				c.Plan.RequestedEndMs == clip.Plan.RequestedEndMs);
+			if (index >= 0)
+			{
+				ShowClips(index);
+				Tell(UiStrings.Get("SaveClip_AlreadyInList"), AutomationNotificationKind.ActionAborted);
+				return;
+			}
+			_clips.Add(clip);
+			ShowClips(_clips.Count - 1);
+			Tell(UiStrings.Format("SaveClip_Added", _clips.Count), AutomationNotificationKind.ActionCompleted);
+		}
+
+		private void RemoveSelected()
+		{
+			int index = _clipList.SelectedIndex;
+			_clips.RemoveAt(index);
+			ShowClips(index);
+			if (_clips.Count > 0) _clipList.Focus();
+			else FocusFirstAction();
+			Tell(UiStrings.Format("SaveClip_Removed", _clips.Count), AutomationNotificationKind.ItemRemoved);
+		}
+
+		private void Tell(string message, AutomationNotificationKind kind)
+		{
+			_statusLabel.Text = message;
+			if (IsHandleCreated)
+			{
+				AccessibilityObject.RaiseAutomationNotification(kind, AutomationNotificationProcessing.ImportantMostRecent, message);
+			}
+		}
+
+		internal Task StartSaveAsync() => RunSaveAsync(async () =>
+		{
+			var progress = new Progress<int>(percent => ShowProgress(percent, UiStrings.Format("Status_SaveClipProgress", percent)));
+			var result = await _onSaveClip(_exactStartCheckBox.Checked, progress).ConfigureAwait(true);
+			LastResult = result ?? LastResult;
+			return result == null ? null : (result.Succeeded, result.Message);
+		});
+
+		internal Task StartSaveAllAsync() => RunSaveAsync(async () =>
+		{
+			var progress = new Progress<ClipListProgress>(p => ShowProgress(
+				((p.Number - 1) * 100 + p.Percent) / p.Count,
+				UiStrings.Format("Status_SaveClipListProgress", p.Number, p.Count, p.Percent)));
+			var result = await _onSaveClips(progress).ConfigureAwait(true);
+			return result == null ? null : (result.Succeeded, result.Message);
+		});
+
+		private void ShowProgress(int percent, string text)
+		{
+			if (IsDisposed || !_isSaving) return;
+			_progressBar.Value = Math.Clamp(percent, 0, 100);
+			_statusLabel.Text = text;
+		}
+
+		/// <summary>Runs <paramref name="save"/>, which returns null when no file or folder was chosen, and closes the dialog when all is saved.</summary>
+		private async Task RunSaveAsync(Func<Task<(bool Succeeded, string Message)?>> save)
 		{
 			if (_isSaving) return;
 			_isSaving = true;
-			_saveButton.Enabled = false;
-			_exactStartCheckBox.Enabled = false;
+			UpdateButtons();
 			_cancelButton.Text = UiStrings.Get("SaveClip_CancelSaveMnemonic");
 			_cancelButton.AccessibleName = UiStrings.Get("SaveClip_CancelSaveAcc");
 			_progressBar.Value = 0;
@@ -288,29 +447,20 @@ namespace MediaPlayer
 			_statusLabel.Text = UiStrings.Get("SaveClip_Starting");
 			_cancelButton.Focus();
 
-			var progress = new Progress<int>(percent =>
-			{
-				if (IsDisposed || !_isSaving) return;
-				_progressBar.Value = Math.Clamp(percent, 0, 100);
-				_statusLabel.Text = UiStrings.Format("Status_SaveClipProgress", percent);
-			});
-
 			try
 			{
-				var task = _onSaveClip(_exactStartCheckBox.Checked, progress);
+				var task = save();
 				_activeSaveTask = task;
 				var result = await task.ConfigureAwait(true);
 				if (IsDisposed) return;
 
-				if (result == null)
+				if (result is not { } outcome)
 				{
-					// User dismissed the SaveFileDialog without choosing a path.
-					ResetIdleState(string.Empty);
+					ResetIdleState();
 					return;
 				}
 
-				LastResult = result;
-				if (result.Succeeded)
+				if (outcome.Succeeded)
 				{
 					_isSaving = false;
 					DialogResult = DialogResult.OK;
@@ -318,36 +468,27 @@ namespace MediaPlayer
 					return;
 				}
 
-				ResetIdleState(result.Message);
-				if (IsHandleCreated)
-				{
-					AccessibilityObject.RaiseAutomationNotification(
-						AutomationNotificationKind.ActionAborted,
-						AutomationNotificationProcessing.ImportantMostRecent,
-						result.Message);
-				}
+				ResetIdleState();
+				Tell(outcome.Message, AutomationNotificationKind.ActionAborted);
 			}
 			finally
 			{
 				_activeSaveTask = null;
 				if (!IsDisposed && _isSaving)
 				{
-					ResetIdleState(string.Empty);
+					ResetIdleState();
 				}
 			}
 		}
 
-		private void ResetIdleState(string statusMessage)
+		private void ResetIdleState()
 		{
 			_isSaving = false;
 			_progressBar.Visible = false;
 			_progressBar.Value = 0;
-			_saveButton.Enabled = true;
-			_exactStartCheckBox.Enabled = true;
-			_cancelButton.Text = UiStrings.Get("Common_CancelMnemonic");
-			_cancelButton.AccessibleName = UiStrings.Get("Common_Cancel");
-			_statusLabel.Text = statusMessage;
-			_saveButton.Focus();
+			ShowClips(selectedIndex: 0);
+			_statusLabel.Text = string.Empty;
+			FocusFirstAction();
 		}
 
 		private void OnCancelClicked(object? sender, EventArgs e)

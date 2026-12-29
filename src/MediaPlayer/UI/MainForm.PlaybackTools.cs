@@ -513,6 +513,7 @@ namespace MediaPlayer
 		{
 			HideSeekPreview();
 			_abRepeatLoop.Clear();
+			_clipsToSave.Clear();
 			_subtitleDelayMs = 0;
 			_audioDelayMs = 0;
 			_pendingSidecarSubtitlePaths = null;
@@ -532,7 +533,7 @@ namespace MediaPlayer
 		{
 			if (_playbackToolsStatusLabel == null || _statusStrip == null || _statusStrip.IsDisposed) return;
 			var text = PlaybackDelayPolicy.FormatStatus(_subtitleDelayMs, _audioDelayMs, _abRepeatLoop);
-			bool canSaveClip = _abRepeatLoop.IsActive && !string.IsNullOrWhiteSpace(_activeMediaFilePath);
+			bool canSaveClip = (_abRepeatLoop.IsActive || _clipsToSave.Count > 0) && !string.IsNullOrWhiteSpace(_activeMediaFilePath);
 			UiHelpers.SafeInvoke(this, () =>
 			{
 				_playbackToolsStatusLabel.Text = text;

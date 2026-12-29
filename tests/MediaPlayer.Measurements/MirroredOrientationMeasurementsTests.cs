@@ -387,6 +387,68 @@ namespace MediaPlayer.Measurements
 			}
 		}
 
+		/// <summary><b>Playback &gt; Rotation</b> turns the picture above the seek bar and the thumbnail as it turns the picture on the screen.</summary>
+		[Fact]
+		public void MainForm_FourRotationsOfEightOrientations_PreviewAndThumbnailAreAsOnTheScreen()
+		{
+			var files = GenerateAllEightOrientationMp4s();
+			var dataDir = Path.Combine(_dir, "data");
+			Directory.CreateDirectory(dataDir);
+			using var scope = AppPaths.OverrideDataDirectoryForTests(dataDir);
+			RunOnSta(() =>
+			{
+				using var form = new MainForm();
+				form.Show();
+				try
+				{
+					Assert.True(WaitPumping(() => form.IsReady, 60_000), "MainForm did not reach ready state.");
+					form.SetPlaylistForTests(AllEightOrientations
+						.Select(o => new VideoFileInfo { FilePath = files[o.Name], Filename = Path.GetFileName(files[o.Name]), Directory = _dir, DurationMs = 10_000, FrameRate = 30 })
+						.ToArray());
+					form.SetPlaylistViewModeForTests(PlaylistViewMode.Thumbnails);
+					var videoControl = FindDescendants(form).Single(c => c.AccessibleName == MediaPlayer.Resources.UiStrings.Get("Control_Video"));
+					var upright = new Size(160, 128);
+					var wrong = new List<string>();
+					for (int i = 0; i < AllEightOrientations.Length; i++)
+					{
+						var (name, _, trueOrientation) = AllEightOrientations[i];
+						MeasurementMediaFixture.WaitPumping(form.PlayIndexForTestsAsync(i, allowResume: false));
+						form.PlaybackBackendForTests!.Volume = 0;
+						Assert.True(WaitPumping(() => form.PlaybackBackendForTests is { IsPlaying: true, Length: > 0, Time: > 200 }, 15_000), $"{name} did not start playing.");
+						MeasurementMediaFixture.WaitPumping(form.TogglePlayPauseForTestsAsync());
+						Assert.True(WaitPumping(() => !form.PlaybackBackendForTests!.IsPlaying, 5_000), $"{name} did not pause.");
+						foreach (var rotation in Enum.GetValues<VideoRotation>())
+						{
+							MeasurementMediaFixture.WaitPumping(form.ApplyRotationForTestsAsync(rotation));
+							Assert.True(WaitPumping(() => form.PlaybackBackendForTests is { IsPlaying: false, HasMedia: true, Length: > 0 }, 10_000), $"{name} + {rotation} did not pause.");
+							var shown = VideoOrientationTransform.Compose(VideoOrientationTransform.FromUserRotation(rotation), trueOrientation);
+							var size = VideoOrientationTransform.SwapsAxes(shown) ? new Size(upright.Height, upright.Width) : upright;
+							var screen = WaitForScreenCorners(videoControl, size, PermuteRgBw(shown));
+
+							MeasurementMediaFixture.WaitPumping(form.TriggerSeekHoverAndWaitPictureForTestsAsync(form.SeekBarForTests.Width / 2));
+							var preview = form.SeekPreviewFormForTests!.DisplayBitmapForTests;
+							Assert.True(preview != null, $"{name} + {rotation}: no picture above the seek bar.");
+							var previewCorners = ReadCorners(preview!, new Rectangle(Point.Empty, preview!.Size));
+
+							Assert.True(WaitPumping(() => form.GetLoadedThumbnailForTests(files[name]) != null, 30_000), $"{name} + {rotation}: no thumbnail.");
+							using var thumbnail = new Bitmap(form.GetLoadedThumbnailForTests(files[name])!);
+							var thumbnailCorners = ReadCorners(thumbnail, Fit(size, thumbnail.Size));
+
+							if (screen != PermuteRgBw(shown) || previewCorners != screen || thumbnailCorners != screen || preview.Width > preview.Height != size.Width > size.Height)
+								wrong.Add($"{name} + {rotation}: screen={screen}, preview={previewCorners} {preview.Size}, thumbnail={thumbnailCorners}, expected={PermuteRgBw(shown)}");
+						}
+					}
+					Assert.True(wrong.Count == 0, string.Join(Environment.NewLine, wrong));
+				}
+				finally
+				{
+					form.Close();
+					Application.DoEvents();
+				}
+			});
+			_output.WriteLine("ROTATED_PREVIEWS_32_PASS=True");
+		}
+
 		/// <summary>Reads the corners of the picture on the screen until they are the expected ones, for three seconds at most.</summary>
 		private static string WaitForScreenCorners(Control videoControl, Size pictureSize, string expected)
 		{

@@ -31,6 +31,7 @@ namespace MediaPlayer
 		internal void AddThumbnailToLruCacheForTests(string key, Image image, HashSet<string>? protectedVisiblePaths = null) =>
 			AddThumbnailToLruCache(key, image, protectedVisiblePaths);
 		internal void ClearThumbnailCacheForTests() => ClearThumbnailCache();
+		internal Image? GetLoadedThumbnailForTests(string path) => _loadedThumbnails.TryGetValue(path, out var image) ? image : null;
 		internal int LoadedThumbnailCountForTests { get { lock (_thumbnailLock) return _loadedThumbnails.Count; } }
 		internal void SetPlaylistViewModeForTests(PlaylistViewMode mode) => SetPlaylistViewMode(mode);
 		internal static Bitmap? LoadThumbnailBitmapForTests(string path) => LoadThumbnailBitmap(path);
@@ -349,8 +350,11 @@ namespace MediaPlayer
 			_playlistView.Invalidate();
 		}
 
-		private void AddThumbnailToLruCache(string key, Image image, HashSet<string>? protectedVisiblePaths = null)
+		/// <summary>Takes a stored picture. It is turned only here, so that none is shown with an earlier rotation.</summary>
+		private void AddThumbnailToLruCache(string key, Image stored, HashSet<string>? protectedVisiblePaths = null)
 		{
+			var image = ThumbnailCache.CreateShownThumbnail(stored, _videoRotation);
+			stored.Dispose();
 			lock (_thumbnailLock)
 			{
 				if (_loadedThumbnails.TryGetValue(key, out var existing))
@@ -431,6 +435,12 @@ namespace MediaPlayer
 		private void UpdateListViewItemImage(string key, string imageKeyOverride = "")
 		{
 			_playlistView.SetVirtualThumbnailKey(key, string.IsNullOrEmpty(imageKeyOverride) ? key : imageKeyOverride);
+		}
+
+		private void ReloadThumbnailsForRotation()
+		{
+			ClearThumbnailCache();
+			if (_playlistView.View == View.LargeIcon) ScheduleThumbnailUpdate();
 		}
 
 		private void ClearThumbnailCache()

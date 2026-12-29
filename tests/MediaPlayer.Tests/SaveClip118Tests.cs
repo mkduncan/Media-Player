@@ -157,10 +157,9 @@ namespace MediaPlayer.Tests
 			Assert.Contains("-colorspace", args10);
 			Assert.Contains("bt2020nc", args10);
 			Assert.Contains("-color_range", args10);
-			Assert.Contains("-c:v:0", args10);
+			Assert.Contains("-c:v", args10);
 			Assert.Contains("copy", args10);
-			Assert.Contains("-map", args10);
-			Assert.Contains("-0:d", args10);
+			Assert.Contains("0:V?", args10);
 
 			var plan8 = new ClipKeyframePlan(@"C:\in.mp4", 2_000, 6_000, 1_500, 1.5, 33.33, true, ".mp4", false, sdr8);
 			var args8 = ClipExporter.BuildExactStartArguments(plan8, ClipVideoEncoderChoice.Libx264, @"C:\out.mp4", CopiedStreams.Unknown);
@@ -564,7 +563,7 @@ namespace MediaPlayer.Tests
 					foreach (var uiTheme in Enum.GetValues<UITheme>())
 					{
 						var colors = ThemeManager.GetThemeColors(uiTheme);
-						using var dlg = new SaveClipForm(plan, colors, (_, _) => Task.FromResult<ClipExportResult?>(null), () => { });
+						using var dlg = new SaveClipForm(plan, new(), colors, (_, _) => Task.FromResult<ClipExportResult?>(null), _ => Task.FromResult<ClipListResult?>(null), () => { });
 						dlg.Show();
 						Application.DoEvents();
 
@@ -589,8 +588,10 @@ namespace MediaPlayer.Tests
 					var canceled = new ClipExportResult(false, null, 4_004, 12_400, false, UiStrings.Get("Status_SaveClipCanceled"));
 					using (var dlg = new SaveClipForm(
 						plan,
+						new(),
 						ThemeManager.GetThemeColors(UITheme.ModernDark),
 						(_, p) => { progress = p; return tcs.Task; },
+						_ => Task.FromResult<ClipListResult?>(null),
 						() => tcs.TrySetResult(canceled)))
 					{
 						dlg.Show();

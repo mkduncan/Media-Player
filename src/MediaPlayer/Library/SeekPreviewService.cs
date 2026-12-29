@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -15,6 +16,14 @@ namespace MediaPlayer
 	{
 		internal const long MinKeyboardStepMs = 1_000L;
 		internal const long MaxKeyboardStepMs = 60_000L;
+
+		/// <summary>The name of the chapter that <paramref name="timeMs"/> is in, or null.</summary>
+		internal static string? FindChapterName(IReadOnlyList<MediaChapterInfo> chapters, long timeMs)
+		{
+			// Several chapters that all begin at 0: their places are not known.
+			if (chapters.Count > 1 && chapters.All(c => c.TimeOffsetMs == 0)) return null;
+			return chapters.Where(c => c.TimeOffsetMs <= timeMs).OrderBy(c => c.TimeOffsetMs).LastOrDefault().Name;
+		}
 
 		/// <summary>1% of duration, clamped to at least 1 second and at most 60 seconds.</summary>
 		internal static long ComputeKeyboardStepMs(long durationMs)

@@ -187,6 +187,9 @@ namespace MediaPlayer
 		private Task? _chapterExportTask;
 		private CancellationTokenSource? _clipExportCts;
 		private Task? _clipExportTask;
+		private CancellationTokenSource? _clipListCts;
+		/// <summary>The clips to be saved together. They stay when the dialog closes, and go when another video opens or this one stops.</summary>
+		private readonly List<ClipToSave> _clipsToSave = new();
 		private readonly PlaylistColumnLayout _columnLayout = new();
 		private bool _isConfiguringPlaylistColumns;
 		private readonly PlaylistSortStack _sortStack = new();
@@ -206,10 +209,11 @@ namespace MediaPlayer
 		private long? _keyboardSeekPreviewMs;
 		private int _pendingHoverClientX;
 		private long _pendingHoverTimeMs;
-		private string? _pendingHoverBookmarkName;
+		private string? _pendingHoverName;
 		private bool _isMouseOverSeekBar;
 		private long _seekPreviewRequestGen;
 		private (string Path, long PlaceMs, long PictureTimeMs)? _shownSeekPreview;
+		private (long Generation, IReadOnlyList<MediaChapterInfo> Chapters) _seekPreviewChapters = (-1, Array.Empty<MediaChapterInfo>());
 		private ToolStripMenuItem _faceAnalysisEnableMenuItem = null!;
 		private ToolStripMenuItem _faceAnalysisShowBoxesMenuItem = null!;
 		private ToolStripMenuItem _faceAnalysisAgeGenderMenuItem = null!;

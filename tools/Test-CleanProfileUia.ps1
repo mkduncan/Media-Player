@@ -8761,6 +8761,197 @@ public static class DriveEject {
     Write-UiaLog "MIRRORED_WITHOUT_FFMPEG_UIA_OK=True STILL=$size4u CORNERS=$corners4u"
     } # session 4u
 
+    # Session 4v: several clips in one go, from the keyboard alone at 150% text size
+    if (Test-SessionSelected '4v') {
+    Write-UiaLog "Starting Session 4v (Several clips via keyboard at 150% text size)..."
+    $s4vProfile = Join-Path $workRoot 's4v_profile'
+    $s4vMedia = Join-Path $workRoot 's4v_media'
+    New-Item -ItemType Directory -Force -Path $s4vProfile, $s4vMedia | Out-Null
+    $s4vSource = Join-Path $s4vMedia 'clip_src.mp4'
+    & $ffmpegCmd.Source -y -hide_banner -loglevel error -f lavfi -i 'testsrc=size=320x240:rate=30:duration=20' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=20' -c:v libx264 -preset ultrafast -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -shortest $s4vSource
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $s4vSource)) { throw "[S4v] Failed to generate test video." }
+    # The first of the numbered names is taken already.
+    $s4vTaken = Join-Path $s4vMedia 'clip_src_clip1.mp4'
+    [System.IO.File]::WriteAllText($s4vTaken, 'not a video')
+
+    $s4vSettings = @{ SettingsVersion = '11'; PlayOnAdd = $true; ResumePlayback = $false; TextSizePercent = 150 } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText((Join-Path $s4vProfile 'settings.json'), $s4vSettings, (New-Object System.Text.UTF8Encoding($false)))
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4vProfile, 'Process')
+    $p4v = Start-Process -FilePath $resolvedExe -ArgumentList "`"$s4vSource`"" -PassThru
+    $spawnedProcs.Add($p4v)
+    $hwnd4v = Wait-UntilReady -Proc $p4v -ProfileDir $s4vProfile -TimeoutSeconds 60
+    $main4v = Get-MainAutomationElement -Hwnd $hwnd4v -ProcessId $p4v.Id
+    Start-Sleep -Milliseconds 1200
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4v)
+    [UiaWin32Helper]::SendCtrlKey(0x50) # Ctrl+P -> pause
+    Start-Sleep -Milliseconds 400
+
+    $waitWindow4v = {
+        param([string]$Title, [bool]$SystemDialog)
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            $win = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4v.Id) |
+                Where-Object { $_.Hwnd -ne $hwnd4v -and $_.Title -eq $Title -and ($_.ClassName -eq '#32770') -eq $SystemDialog } |
+                Select-Object -First 1
+            if ($win) {
+                [void][UiaWin32Helper]::SetForegroundWindow($win.Hwnd)
+                Start-Sleep -Milliseconds 300
+                return $win.Hwnd
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        $open = @([UiaWin32Helper]::GetVisibleWindowsForProcess($p4v.Id) | ForEach-Object { "$($_.ClassName) '$($_.Title)'" }) -join ' | '
+        throw "[S4v] The window '$Title' did not open within 15s. Open: [$open]"
+    }
+    $waitClosed4v = {
+        param([IntPtr]$Hwnd, [string]$What, [int]$Seconds)
+        $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+        while ([DateTime]::UtcNow -lt $deadline -and [UiaWin32Helper]::IsWindowVisible($Hwnd)) { Start-Sleep -Milliseconds 100 }
+        if ([UiaWin32Helper]::IsWindowVisible($Hwnd)) { throw "[S4v] $What was still open after $Seconds s." }
+    }
+    $jump4v = {
+        param([string]$TimeText)
+        [void][UiaWin32Helper]::SetForegroundWindow($hwnd4v)
+        [UiaWin32Helper]::SendCtrlKey(0x47) # Ctrl+G
+        $goTo = & $waitWindow4v 'Go to Time' $false
+        [UiaWin32Helper]::SendCtrlKey(0x41) # Ctrl+A
+        [UiaWin32Helper]::SendText($TimeText)
+        Start-Sleep -Milliseconds 80
+        [UiaWin32Helper]::SendKey(0x0D) # Enter
+        & $waitClosed4v $goTo 'Go to Time' 6
+        Start-Sleep -Milliseconds 350
+        [void][UiaWin32Helper]::SetForegroundWindow($hwnd4v)
+    }
+    $mark4v = {
+        param([string]$From, [string]$To)
+        & $jump4v $From
+        [UiaWin32Helper]::SendShiftKey(0x41) # Shift+A
+        [void](Wait-StatusBarContains -MainEl $main4v -Substring 'A-B repeat: A set' -Context "S4v A $From")
+        & $jump4v $To
+        [UiaWin32Helper]::SendShiftKey(0x42) # Shift+B
+        [void](Wait-StatusBarContains -MainEl $main4v -Substring 'A-B repeat: A-B ' -Context "S4v B $To")
+        Start-Sleep -Milliseconds 200
+    }
+    # Playback > Save Clip..., and the item itself when it is not to be opened.
+    $saveClipItem4v = {
+        param([bool]$Open)
+        [void][UiaWin32Helper]::SetForegroundWindow($hwnd4v)
+        Start-Sleep -Milliseconds 150
+        [UiaWin32Helper]::SendAltKey(0x50) # Alt+P
+        $popup = $null
+        $deadline = [DateTime]::UtcNow.AddSeconds(6)
+        while ([DateTime]::UtcNow -lt $deadline -and -not $popup) {
+            $found = Get-PopupMenuItems -MainHwnd $hwnd4v -ProcessId $p4v.Id -ExcludeHwnds $null
+            if ($found -and $found.Names.Count -gt 0) { $popup = $found } else { Start-Sleep -Milliseconds 80 }
+        }
+        if (-not $popup) { throw "[S4v] Alt+P did not open the Playback menu." }
+        $item = $popup.Elements | Where-Object { $_.Current.Name -like 'Save Clip*' } | Select-Object -First 1
+        if (-not $item) { throw "[S4v] 'Save Clip...' not found in the Playback menu ($($popup.Names -join ', '))." }
+        if (-not $Open) {
+            $enabled = [bool]$item.Current.IsEnabled
+            [UiaWin32Helper]::SendKey(0x1B)
+            Start-Sleep -Milliseconds 60
+            [UiaWin32Helper]::SendKey(0x1B)
+            Start-Sleep -Milliseconds 60
+            return $enabled
+        }
+        for ($k = 0; $k -lt 40 -and -not $item.Current.HasKeyboardFocus; $k++) {
+            [UiaWin32Helper]::SendKey(0x28) # Down
+            Start-Sleep -Milliseconds 50
+        }
+        Assert-MenuItemFocused -TargetEl $item -ExpectedName ([string]$item.Current.Name) -ProcessId $p4v.Id -SessionLabel 'S4v' -ActionLabel 'Enter'
+        [UiaWin32Helper]::SendKey(0x0D) # Enter
+        return (& $waitWindow4v 'Save Clip' $false)
+    }
+    $listItems4v = {
+        param([IntPtr]$Hwnd)
+        $el = [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd)
+        $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+        return @($el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond) | ForEach-Object { [string]$_.Current.Name })
+    }
+    $heard4v = New-Object System.Collections.Generic.List[string]
+    $hear4v = {
+        param($Listener, [string]$Expected)
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            $new = @($Listener.DrainMessages())
+            foreach ($msg in $new) { $heard4v.Add($msg) }
+            if ($new -contains $Expected) { return }
+            Start-Sleep -Milliseconds 100
+        }
+        throw "[S4v] '$Expected' was not announced (heard: $($heard4v -join ' | '))."
+    }
+
+    if (& $saveClipItem4v $false) { throw "[S4v] 'Save Clip...' is enabled with neither a range nor a list." }
+
+    & $mark4v '00:01.000' '00:02.500'
+    $dlg4v = & $saveClipItem4v $true
+    $listener4v = New-Object UiaNotificationListener ($dlg4v)
+    try {
+        [UiaWin32Helper]::SendAltKey(0x41) # Alt+A -> Add to List
+        & $hear4v $listener4v 'Added. Clips in the list: 1'
+    }
+    finally {
+        $listener4v.Dispose()
+    }
+    [UiaWin32Helper]::SendKey(0x1B) # Esc
+    & $waitClosed4v $dlg4v 'Save Clip' 5
+    [UiaWin32Helper]::SendShiftKey(0x43) # Shift+C -> no range
+    [void](Wait-StatusBarContains -MainEl $main4v -Substring 'A-B repeat cleared' -Context 'S4v clear')
+
+    & $mark4v '00:04.000' '00:05.500'
+    $dlg4v = & $saveClipItem4v $true
+    $listener4v = New-Object UiaNotificationListener ($dlg4v)
+    try {
+        [UiaWin32Helper]::SendAltKey(0x41) # Alt+A
+        & $hear4v $listener4v 'Added. Clips in the list: 2'
+        [UiaWin32Helper]::SendAltKey(0x45) # Alt+E -> Exact start
+        [UiaWin32Helper]::SendAltKey(0x41) # Alt+A
+        & $hear4v $listener4v 'Added. Clips in the list: 3'
+        $clipIssues4v = @(Test-NoCaptionClipping -RootEl ([System.Windows.Automation.AutomationElement]::FromHandle($dlg4v)) -Walker $walker -ContextLabel 'SaveClips150' -FontSizePt 13.5)
+        if ($clipIssues4v.Count -gt 0) { throw "[S4v] Save Clip with a list @ 150% clipping: $($clipIssues4v -join '; ')" }
+        # The list from the keyboard: Alt+P goes to it, and Delete removes the marked clip (the second one, copied).
+        [UiaWin32Helper]::SendAltKey(0x50)
+        [UiaWin32Helper]::SendKey(0x24) # Home
+        [UiaWin32Helper]::SendKey(0x28) # Down
+        [UiaWin32Helper]::SendKey(0x2E) # Delete
+        & $hear4v $listener4v 'Removed. Clips in the list: 2'
+        $items4v = (& $listItems4v $dlg4v) -join ' | '
+        if ($items4v -ne '00:01 to 00:02.500, starts at 00:00 | 00:04 to 00:05.500, exact start') { throw "[S4v] The list holds [$items4v]." }
+    }
+    finally {
+        $listener4v.Dispose()
+    }
+    [UiaWin32Helper]::SendKey(0x1B) # Esc
+    & $waitClosed4v $dlg4v 'Save Clip' 5
+
+    # The list stays without a range, and Enter saves all of it.
+    [UiaWin32Helper]::SendShiftKey(0x43) # Shift+C
+    [void](Wait-StatusBarContains -MainEl $main4v -Substring 'A-B repeat cleared' -Context 'S4v clear at the end')
+    $dlg4v = & $saveClipItem4v $true
+    [UiaWin32Helper]::SendKey(0x0D) # Enter -> Save All...
+    $folder4v = & $waitWindow4v 'Folder for the Clips' $true
+    Start-Sleep -Milliseconds 700
+    [UiaWin32Helper]::SendKey(0x0D) # Enter -> the folder of the video
+    & $waitClosed4v $folder4v 'Folder for the Clips' 10
+    $question4v = & $waitWindow4v 'Save Clip' $true
+    [UiaWin32Helper]::SendKey(0x0D) # Enter -> Keep them
+    & $waitClosed4v $question4v 'The question about existing files' 10
+    & $waitClosed4v $dlg4v 'Save Clip' 60
+    [void](Wait-StatusBarContains -MainEl $main4v -Substring 'Saved 2 clips in ' -Context 'S4v saved')
+
+    $names4v = @(Get-ChildItem -LiteralPath $s4vMedia -File | Sort-Object Name | ForEach-Object Name) -join ','
+    if ($names4v -ne 'clip_src.mp4,clip_src_clip1.mp4,clip_src_clip2.mp4,clip_src_clip3.mp4') { throw "[S4v] The folder holds $names4v." }
+    if ([System.IO.File]::ReadAllText($s4vTaken) -ne 'not a video') { throw "[S4v] The existing file was replaced." }
+    foreach ($n in 2, 3) {
+        & $ffmpegCmd.Source -v error -xerror -i (Join-Path $s4vMedia "clip_src_clip$n.mp4") -f null -
+        if ($LASTEXITCODE -ne 0) { throw "[S4v] FFmpeg cannot decode clip $n." }
+    }
+    if (& $saveClipItem4v $false) { throw "[S4v] Saved clips are still in the list." }
+    Close-Cleanly -Proc $p4v -Hwnd $hwnd4v
+    Write-UiaLog "SAVE_CLIPS_150_UIA_OK=True FILES=$names4v LIST='$items4v' CLIPPED=0"
+    } # session 4v
+
     if ($OnlySession) {
         if (-not $script:selectedSessionRan) { throw "There is no session '$OnlySession'." }
         Write-UiaLog "SESSION$($OnlySession.ToUpperInvariant())_ONLY_PASS=True"

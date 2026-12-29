@@ -35,6 +35,8 @@ namespace MediaPlayer
 				}
 
 				_videoRotation = rotation;
+				HideSeekPreview();
+				ReloadThumbnailsForRotation();
 				await RestartEngineKeepingPlaceAsync().ConfigureAwait(true);
 				SetStatus(UiStrings.Format("Status_Rotation", DescribeRotation(rotation)));
 				SyncMenuCheckedStates();

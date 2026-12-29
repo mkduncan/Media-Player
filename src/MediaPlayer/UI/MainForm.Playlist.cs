@@ -2371,6 +2371,10 @@ namespace MediaPlayer
 					};
 					_activeTrackPreference = Relink(_activeTrackPreference);
 					_pendingTrackPref = Relink(_pendingTrackPref);
+					for (int i = 0; i < _clipsToSave.Count; i++)
+					{
+						_clipsToSave[i] = _clipsToSave[i] with { Plan = _clipsToSave[i].Plan with { SourceFilePath = newActivePath } };
+					}
 				}
 
 				await RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true).ConfigureAwait(true);
