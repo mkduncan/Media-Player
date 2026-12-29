@@ -98,6 +98,7 @@ namespace MediaPlayer
 		internal int MaxConcurrentProcessesForTests => Volatile.Read(ref _maxConcurrentProcessesForTests);
 		internal ProcessPriorityClass? LastProcessPriorityForTests => _lastProcessPriorityForTests;
 		internal int ActiveProcessCountForTests => Volatile.Read(ref _activeProcessCount);
+		internal Action? KeyframesReadForTests { get; set; }
 
 		public SeekPreviewService(ThumbnailCache? cache)
 		{
@@ -200,10 +201,18 @@ namespace MediaPlayer
 				_activeRequestCts = requestCts;
 			}
 
+			SeekPreviewPicture? UnlessSuperseded(SeekPreviewPicture picture)
+			{
+				if (!_disposed && requestId == Volatile.Read(ref _latestRequestId) && !requestCts.IsCancellationRequested) return picture;
+				picture.Dispose();
+				return null;
+			}
+
 			bool gateAcquired = false;
 			try
 			{
 				double[]? keyframes = await Task.Run(() => GetOrReadKeyframes(normPath, lastWriteUtc.Ticks), requestCts.Token).ConfigureAwait(false);
+				KeyframesReadForTests?.Invoke();
 				long askedMs = SeekPreviewMath.ChoosePictureTimeMs(clampedTimeMs, keyframes, out double? snapKeyframe);
 				long pictureTimeMs = askedMs;
 				if (_earlierPictureTimes.TryGetValue((normPath, lastWriteUtc.Ticks, askedMs), out long earlierMs))
@@ -212,7 +221,7 @@ namespace MediaPlayer
 					snapKeyframe = null;
 				}
 				var cached = TryLoadStoredPicture(normPath, lastWriteUtc, pictureTimeMs);
-				if (cached != null) return cached;
+				if (cached != null) return UnlessSuperseded(cached);
 
 				var ffmpegPath = FfmpegBinaryResolver.GetFfmpegPath();
 				if (string.IsNullOrWhiteSpace(ffmpegPath) || !File.Exists(ffmpegPath))
@@ -241,7 +250,7 @@ namespace MediaPlayer
 					if (cached != null)
 					{
 						_earlierPictureTimes[(normPath, lastWriteUtc.Ticks, askedMs)] = pictureTimeMs;
-						return cached;
+						return UnlessSuperseded(cached);
 					}
 					pictureBytes = await ExtractPictureAsync(
 						ffmpegPath,

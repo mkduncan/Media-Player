@@ -133,6 +133,24 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public async Task RequestPreview_CanceledWhileReadingKeyframes_ReturnsNoStoredPicture()
+		{
+			await WithNumberedVideoAsync(async (path, cache) =>
+			{
+				using var service = new SeekPreviewService(cache);
+				(await service.RequestPreviewAsync(path, 3_500))?.Dispose();
+				await WaitUntilAsync(() => CountStored(cache) == 1);
+				using (var stored = await service.RequestPreviewAsync(path, 3_500))
+				{
+					Assert.NotNull(stored);
+				}
+
+				service.KeyframesReadForTests = service.CancelPending;
+				Assert.Null(await service.RequestPreviewAsync(path, 3_500));
+			});
+		}
+
+		[Fact]
 		public async Task RequestPreview_ANewerRequestReplacesTheOlder()
 		{
 			await WithNumberedVideoAsync(async (path, cache) =>
