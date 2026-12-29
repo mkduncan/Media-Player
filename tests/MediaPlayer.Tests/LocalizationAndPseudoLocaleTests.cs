@@ -321,13 +321,26 @@ namespace MediaPlayer.Tests
 						OutputExtension: ".mkv",
 						ContainerChanged: true,
 						Probe: null);
-					using (var clipDlg = new SaveClipForm(sampleClipPlan, theme, (_, _) => System.Threading.Tasks.Task.FromResult<ClipExportResult?>(null), () => { }))
+					SaveClipForm CreateSaveClipDialog(ClipKeyframePlan? plan) => new(
+						plan,
+						new List<ClipToSave> { new(sampleClipPlan, false), new(sampleClipPlan, true) },
+						theme,
+						(_, _) => System.Threading.Tasks.Task.FromResult<ClipExportResult?>(null),
+						_ => System.Threading.Tasks.Task.FromResult<ClipListResult?>(null),
+						() => { });
+					using (var clipDlg = CreateSaveClipDialog(sampleClipPlan))
 					{
 						clipDlg.Show();
 						Application.DoEvents();
 						Assert.True(IsPseudoLocalized(clipDlg.Text));
 						Assert.True(IsPseudoLocalized(clipDlg.ExactStartCheckBoxForTests.AccessibleName));
 						AssertNoClippingOrOverlap(clipDlg, "SaveClipForm");
+					}
+					using (var clipListDlg = CreateSaveClipDialog(null))
+					{
+						clipListDlg.Show();
+						Application.DoEvents();
+						AssertNoClippingOrOverlap(clipListDlg, "SaveClipForm without a range");
 					}
 
 					// Full 150% text-size pseudo-locale clipping & overlap pass across all dialogs and playlist font.
@@ -384,7 +397,7 @@ namespace MediaPlayer.Tests
 							Application.DoEvents();
 							AssertNoClippingOrOverlap(pnDlg150, "ManagePlayNextQueueForm@150");
 						}
-						using (var clipDlg150 = new SaveClipForm(sampleClipPlan, theme, (_, _) => System.Threading.Tasks.Task.FromResult<ClipExportResult?>(null), () => { }))
+						using (var clipDlg150 = CreateSaveClipDialog(sampleClipPlan))
 						{
 							clipDlg150.Show();
 							Application.DoEvents();

@@ -40,6 +40,14 @@ namespace MediaPlayer
 		bool Reencoded,
 		string Message);
 
+	/// <summary>A range that waits in the dialog of Save Clip to be saved together with others.</summary>
+	internal sealed record ClipToSave(ClipKeyframePlan Plan, bool ExactStart);
+
+	/// <summary>How far saving several clips has come: this percentage of clip <c>Number</c> of <c>Count</c>.</summary>
+	internal readonly record struct ClipListProgress(int Number, int Count, int Percent);
+
+	internal sealed record ClipListResult(bool Succeeded, int Saved, string Message);
+
 	/// <summary>
 	/// Saves the marked A-B portion of a video as its own file via FFmpeg stream copy (default)
 	/// or video re-encoding with exact start while copying audio and subtitle streams.
@@ -124,6 +132,23 @@ namespace MediaPlayer
 			var stem = Path.GetFileNameWithoutExtension(sourceFilePath);
 			var outputExt = ResolveOutputExtension(sourceFilePath);
 			return Path.Combine(dir, $"{stem}_clip{outputExt}");
+		}
+
+		/// <summary>
+		/// The files for <paramref name="count"/> clips in <paramref name="folder"/>, numbered from 1. With
+		/// <paramref name="skipExisting"/>, numbers whose file exists are left out.
+		/// </summary>
+		internal static IReadOnlyList<string> BuildNumberedOutputPaths(string sourceFilePath, string folder, int count, bool skipExisting)
+		{
+			var stem = Path.GetFileNameWithoutExtension(sourceFilePath);
+			var extension = ResolveOutputExtension(sourceFilePath);
+			var paths = new List<string>(count);
+			for (int number = 1; paths.Count < count; number++)
+			{
+				var path = Path.Combine(folder, string.Create(CultureInfo.InvariantCulture, $"{stem}_clip{number}{extension}"));
+				if (!skipExisting || !Path.Exists(path)) paths.Add(path);
+			}
+			return paths;
 		}
 
 		internal static string BuildSaveDialogFilter(string outputExtension)

@@ -564,7 +564,7 @@ namespace MediaPlayer.Tests
 					foreach (var uiTheme in Enum.GetValues<UITheme>())
 					{
 						var colors = ThemeManager.GetThemeColors(uiTheme);
-						using var dlg = new SaveClipForm(plan, colors, (_, _) => Task.FromResult<ClipExportResult?>(null), () => { });
+						using var dlg = new SaveClipForm(plan, new(), colors, (_, _) => Task.FromResult<ClipExportResult?>(null), _ => Task.FromResult<ClipListResult?>(null), () => { });
 						dlg.Show();
 						Application.DoEvents();
 
@@ -589,8 +589,10 @@ namespace MediaPlayer.Tests
 					var canceled = new ClipExportResult(false, null, 4_004, 12_400, false, UiStrings.Get("Status_SaveClipCanceled"));
 					using (var dlg = new SaveClipForm(
 						plan,
+						new(),
 						ThemeManager.GetThemeColors(UITheme.ModernDark),
 						(_, p) => { progress = p; return tcs.Task; },
+						_ => Task.FromResult<ClipListResult?>(null),
 						() => tcs.TrySetResult(canceled)))
 					{
 						dlg.Show();

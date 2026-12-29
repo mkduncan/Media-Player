@@ -1052,6 +1052,27 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="SaveClip_StatusAcc" xml:space="preserve"><value>Clip save status</value></data>
   <data name="SaveClip_Starting" xml:space="preserve"><value>Saving clip...</value></data>
   <data name="SaveClip_DialogTitle" xml:space="preserve"><value>Save Clip</value></data>
+  <data name="SaveClip_NoRange" xml:space="preserve"><value>No range is marked. Mark A and B to add another clip.</value></data>
+  <data name="SaveClip_AddMnemonic" xml:space="preserve"><value>&amp;Add to List</value></data>
+  <data name="SaveClip_AddAcc" xml:space="preserve"><value>Add marked range to the list</value></data>
+  <data name="SaveClip_ListLabel" xml:space="preserve"><value>Cli&amp;ps to save together:</value></data>
+  <data name="SaveClip_ListAcc" xml:space="preserve"><value>Clips to save together</value></data>
+  <data name="SaveClip_ListItem" xml:space="preserve"><value>{0} to {1}, starts at {2}</value></data>
+  <data name="SaveClip_ListItemUnknown" xml:space="preserve"><value>{0} to {1}, starts at the key frame before</value></data>
+  <data name="SaveClip_ListItemExact" xml:space="preserve"><value>{0} to {1}, exact start</value></data>
+  <data name="SaveClip_RemoveMnemonic" xml:space="preserve"><value>&amp;Remove</value></data>
+  <data name="SaveClip_RemoveAcc" xml:space="preserve"><value>Remove clip from the list</value></data>
+  <data name="SaveClip_SaveAllMnemonic" xml:space="preserve"><value>Save A&amp;ll...</value></data>
+  <data name="SaveClip_SaveAllAcc" xml:space="preserve"><value>Save all clips in the list</value></data>
+  <data name="SaveClip_Added" xml:space="preserve"><value>Added. Clips in the list: {0}</value></data>
+  <data name="SaveClip_AlreadyInList" xml:space="preserve"><value>This range is in the list already.</value></data>
+  <data name="SaveClip_Removed" xml:space="preserve"><value>Removed. Clips in the list: {0}</value></data>
+  <data name="SaveClip_FolderTitle" xml:space="preserve"><value>Folder for the Clips</value></data>
+  <data name="SaveClip_ExistingHeading" xml:space="preserve"><value>Files that exist already: {0} of {1}</value></data>
+  <data name="SaveClip_ExistingKeepTitle" xml:space="preserve"><value>Keep them</value></data>
+  <data name="SaveClip_ExistingKeepDesc" xml:space="preserve"><value>The clips get the next free numbers.</value></data>
+  <data name="SaveClip_ExistingReplaceTitle" xml:space="preserve"><value>Replace them</value></data>
+  <data name="SaveClip_ExistingReplaceDesc" xml:space="preserve"><value>Each is replaced when its clip is finished.</value></data>
   <data name="SaveClip_FilterMp4" xml:space="preserve"><value>MP4 Video (*.mp4)|*.mp4|Matroska Video (*.mkv)|*.mkv</value></data>
   <data name="SaveClip_FilterM4v" xml:space="preserve"><value>M4V Video (*.m4v)|*.m4v|Matroska Video (*.mkv)|*.mkv</value></data>
   <data name="SaveClip_FilterMov" xml:space="preserve"><value>QuickTime Video (*.mov)|*.mov|Matroska Video (*.mkv)|*.mkv</value></data>
@@ -1068,6 +1089,9 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Status_SaveClipStarting" xml:space="preserve"><value>Saving clip...</value></data>
   <data name="Status_SaveClipProgress" xml:space="preserve"><value>Saving clip... {0}%</value></data>
   <data name="Status_SaveClipSaved" xml:space="preserve"><value>Saved clip to {0}</value></data>
+  <data name="Status_SaveClipListProgress" xml:space="preserve"><value>Saving clip {0} of {1}... {2}%</value></data>
+  <data name="Status_SaveClipListSaved" xml:space="preserve"><value>Saved {0} clips in {1}</value></data>
+  <data name="Status_SaveClipListStopped" xml:space="preserve"><value>{0} Saved: {1} of {2}. The others stay in the list.</value></data>
   <data name="Status_SaveClipCanceled" xml:space="preserve"><value>Clip save canceled</value></data>
   <data name="Status_SaveClipFailed" xml:space="preserve"><value>Could not save clip. Details were written to the log.</value></data>
   <data name="Status_SaveClipStartMismatch" xml:space="preserve"><value>Could not save clip because its first picture did not match the promised start. Nothing was saved.</value></data>

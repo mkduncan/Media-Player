@@ -3352,7 +3352,7 @@ namespace MediaPlayer
 		private async Task PromptSaveClipAsync()
 		{
 			var sourcePath = _activeMediaFilePath;
-			if (!_abRepeatLoop.IsActive || string.IsNullOrWhiteSpace(sourcePath))
+			if ((!_abRepeatLoop.IsActive && _clipsToSave.Count == 0) || string.IsNullOrWhiteSpace(sourcePath))
 			{
 				var msg = UiStrings.Get("Status_SaveClipRequiresAbRange");
 				SetStatus(msg);
@@ -3367,43 +3367,159 @@ namespace MediaPlayer
 				return;
 			}
 
-			long pointAMs = _abRepeatLoop.PointAMs!.Value;
-			long pointBMs = _abRepeatLoop.PointBMs!.Value;
-			SetStatus(UiStrings.Get("Status_SaveClipCheckingStart"));
+			ClipKeyframePlan? plan = null;
+			if (_abRepeatLoop.IsActive)
+			{
+				long pointAMs = _abRepeatLoop.PointAMs!.Value;
+				long pointBMs = _abRepeatLoop.PointBMs!.Value;
+				SetStatus(UiStrings.Get("Status_SaveClipCheckingStart"));
 
-			ClipKeyframePlan? plan;
-			string? planError;
-			try
-			{
-				(plan, planError) = await ClipExporter.PlanClipAsync(sourcePath, pointAMs, pointBMs, _formCts.Token).ConfigureAwait(true);
-			}
-			catch (OperationCanceledException)
-			{
-				return;
-			}
-			catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException or InvalidOperationException)
-			{
-				Logger.Log(Logger.Level.Warning, $"Save clip planning failed for {sourcePath}: {ex.Message}");
-				plan = null;
-				planError = UiStrings.Get("Status_SaveClipFailed");
+				string? planError;
+				try
+				{
+					(plan, planError) = await ClipExporter.PlanClipAsync(sourcePath, pointAMs, pointBMs, _formCts.Token).ConfigureAwait(true);
+				}
+				catch (OperationCanceledException)
+				{
+					return;
+				}
+				catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException or InvalidOperationException)
+				{
+					Logger.Log(Logger.Level.Warning, $"Save clip planning failed for {sourcePath}: {ex.Message}");
+					planError = UiStrings.Get("Status_SaveClipFailed");
+				}
+
+				if (plan == null)
+				{
+					var msg = planError ?? UiStrings.Get("Status_SaveClipFailed");
+					SetStatus(msg);
+					AnnouncePlaylistAction(msg);
+					return;
+				}
 			}
 
-			if (plan == null)
-			{
-				var msg = planError ?? UiStrings.Get("Status_SaveClipFailed");
-				SetStatus(msg);
-				AnnouncePlaylistAction(msg);
-				return;
-			}
-
+			// The next video of the playlist can begin behind the dialog, so the dialog has a list of its own.
+			var clips = _clipsToSave.ToList();
 			using var dialog = new SaveClipForm(
 				plan,
+				clips,
 				ThemeManager.GetThemeColors(_currentTheme),
-				(exactStart, progress) => PromptAndSaveClipCoreAsync(plan, exactStart, progress),
-				() => _clipExportCts?.Cancel());
+				(exactStart, progress) => PromptAndSaveClipCoreAsync(plan!, exactStart, progress),
+				progress => PromptAndSaveClipsCoreAsync(clips, progress),
+				() => (_clipListCts ?? _clipExportCts)?.Cancel());
 			dialog.Owner = this;
 			dialog.ShowDialog(this);
+			_clipsToSave.Clear();
+			if (_activeMediaFilePath == null || string.Equals(_activeMediaFilePath, sourcePath, StringComparison.OrdinalIgnoreCase))
+			{
+				_clipsToSave.AddRange(clips);
+			}
+			UpdatePlaybackToolsStatusIndicator();
 		}
+
+		/// <summary>Asks for a folder, and once for all files that exist there already, before the first clip is saved.</summary>
+		private async Task<ClipListResult?> PromptAndSaveClipsCoreAsync(List<ClipToSave> clips, IProgress<ClipListProgress> progress)
+		{
+			var sourcePath = clips[0].Plan.SourceFilePath;
+			using var dlg = new FolderBrowserDialog
+			{
+				Description = UiStrings.Get("SaveClip_FolderTitle"),
+				UseDescriptionForTitle = true,
+				InitialDirectory = System.IO.Path.GetDirectoryName(sourcePath) ?? string.Empty,
+				ShowNewFolderButton = true
+			};
+			if (dlg.ShowDialog(this) != DialogResult.OK)
+			{
+				return null;
+			}
+
+			var outputPaths = ClipExporter.BuildNumberedOutputPaths(sourcePath, dlg.SelectedPath, clips.Count, skipExisting: false);
+			int existing = outputPaths.Count(System.IO.File.Exists);
+			if (existing > 0)
+			{
+				var (page, replace, keep) = BuildExistingClipsDialogPage(existing, outputPaths.Count);
+				var answer = TaskDialog.ShowDialog(this, page);
+				if (answer == keep)
+				{
+					outputPaths = ClipExporter.BuildNumberedOutputPaths(sourcePath, dlg.SelectedPath, clips.Count, skipExisting: true);
+				}
+				else if (answer != replace)
+				{
+					return null;
+				}
+			}
+			return await SaveClipsCoreAsync(clips, outputPaths, progress).ConfigureAwait(true);
+		}
+
+		internal static (TaskDialogPage Page, TaskDialogButton Replace, TaskDialogButton Keep) BuildExistingClipsDialogPage(int existing, int count)
+		{
+			var keep = new TaskDialogCommandLinkButton(
+				UiStrings.Get("SaveClip_ExistingKeepTitle"),
+				UiStrings.Get("SaveClip_ExistingKeepDesc"));
+			var replace = new TaskDialogCommandLinkButton(
+				UiStrings.Get("SaveClip_ExistingReplaceTitle"),
+				UiStrings.Get("SaveClip_ExistingReplaceDesc"));
+			var page = new TaskDialogPage
+			{
+				Caption = UiStrings.Get("SaveClip_Title"),
+				Heading = UiStrings.Format("SaveClip_ExistingHeading", existing, count),
+				Buttons = { keep, replace, TaskDialogButton.Cancel },
+				DefaultButton = keep,
+				AllowCancel = true
+			};
+			return (page, replace, keep);
+		}
+
+		/// <summary>
+		/// Saves the clips of the list one after another. Each leaves the list when its file is whole; at the first that is
+		/// canceled or fails, it and those after it stay there.
+		/// </summary>
+		private async Task<ClipListResult> SaveClipsCoreAsync(List<ClipToSave> clips, IReadOnlyList<string> outputPaths, IProgress<ClipListProgress> progress)
+		{
+			using var cts = CancellationTokenSource.CreateLinkedTokenSource(_formCts.Token);
+			_clipListCts = cts;
+			try
+			{
+				ClipListResult? result = null;
+				for (int i = 0; i < outputPaths.Count && result == null; i++)
+				{
+					int number = i + 1;
+					var (plan, exactStart) = clips[0];
+					var clip = await SaveClipCoreAsync(
+						plan.SourceFilePath,
+						outputPaths[i],
+						plan.RequestedStartMs,
+						plan.RequestedEndMs,
+						exactStart,
+						cts.Token,
+						new Progress<int>(percent => progress.Report(new ClipListProgress(number, outputPaths.Count, percent))),
+						plan).ConfigureAwait(true);
+					if (clip.Succeeded)
+					{
+						clips.RemoveAt(0);
+					}
+					else
+					{
+						result = new ClipListResult(false, i, UiStrings.Format("Status_SaveClipListStopped", clip.Message, i, outputPaths.Count));
+					}
+				}
+				result ??= new ClipListResult(true, outputPaths.Count, UiStrings.Format("Status_SaveClipListSaved", outputPaths.Count, System.IO.Path.GetDirectoryName(outputPaths[0])));
+				SetStatus(result.Message);
+				AnnouncePlaylistAction(result.Message);
+				return result;
+			}
+			finally
+			{
+				_clipListCts = null;
+			}
+		}
+
+		internal Task<ClipListResult> SaveClipsForTestsAsync(List<ClipToSave> clips, IReadOnlyList<string> outputPaths, IProgress<ClipListProgress> progress) =>
+			SaveClipsCoreAsync(clips, outputPaths, progress);
+
+		internal List<ClipToSave> ClipsToSaveForTests => _clipsToSave;
+
+		internal void CancelClipListForTests() => _clipListCts?.Cancel();
 
 		private async Task<ClipExportResult?> PromptAndSaveClipCoreAsync(
 			ClipKeyframePlan plan,

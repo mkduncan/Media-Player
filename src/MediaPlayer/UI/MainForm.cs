@@ -187,6 +187,9 @@ namespace MediaPlayer
 		private Task? _chapterExportTask;
 		private CancellationTokenSource? _clipExportCts;
 		private Task? _clipExportTask;
+		private CancellationTokenSource? _clipListCts;
+		/// <summary>The clips to be saved together. They stay when the dialog closes, and go when another video opens or this one stops.</summary>
+		private readonly List<ClipToSave> _clipsToSave = new();
 		private readonly PlaylistColumnLayout _columnLayout = new();
 		private bool _isConfiguringPlaylistColumns;
 		private readonly PlaylistSortStack _sortStack = new();
