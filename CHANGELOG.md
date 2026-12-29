@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Save several clips in one go (`Playback > Save Clip...`):** **Add to List** (`Alt+A`) keeps the marked range, and the next one can be marked. **Save All...** (`Alt+L`) asks for a folder once and writes the clips one after another, as `name_clip1`, `name_clip2`, and so on. When some of these files exist already, one question covers all of them: keep them, which gives the clips the next free numbers, or replace them. **Cancel** leaves every finished clip whole, and what is not saved stays in the list. The list is kept until another video is opened or playback is stopped.
+
 ### Fixed
 - **The picture above the seek bar is within half a second of its place.** In `1.18.0` it could be almost a second off: one stored picture served half a second of the bar, but was made for the first place that was asked for. The pictures stored by `1.18.0` are made again when they are needed. At the end of a file, behind its last picture, one from up to half a second earlier is shown. **Known limit:** where one picture stays longer than half a second, as in slides, the next one is shown.
 - **A saved clip keeps the cover picture and every subtitle:** in `1.18.0` a clip of an MP4 file lost its cover, a clip of an MKV file had it as an empty second video, and **Exact start** failed for an MP4 file with a cover. The clip of a file with text subtitles that had to become MKV, as from a 3GP video, failed as well. **Export Bookmarks as Chapters...** had the same faults when it wrote MKV. **Known limits:** a MOV file has no place for a cover, and a subtitle that is already on the screen at the beginning of the clip is left out.
