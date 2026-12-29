@@ -42,12 +42,19 @@ namespace MediaPlayer
 			if (root.TryGetProperty("streams", out var streams) && streams.ValueKind == JsonValueKind.Array)
 			{
 				JsonElement? video = null;
+				bool videoIsCover = false;
 				JsonElement? audio = null;
 				foreach (var stream in streams.EnumerateArray())
 				{
 					if (stream.ValueKind != JsonValueKind.Object) continue;
 					var type = GetStringProperty(stream, "codec_type");
-					if (type == "video" && video == null) video = stream;
+					var info = ReadStreamInfo(stream, type);
+					result.Streams.Add(info);
+					if (type == "video" && (video == null || (videoIsCover && !info.IsAttachedPicture)))
+					{
+						video = stream;
+						videoIsCover = info.IsAttachedPicture;
+					}
 					if (type == "audio" && audio == null) audio = stream;
 				}
 
@@ -99,6 +106,25 @@ namespace MediaPlayer
 
 			ApplyStandardTags(result);
 			return result;
+		}
+
+		private static MediaStreamInfo ReadStreamInfo(JsonElement stream, string type)
+		{
+			var tags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+			if (stream.TryGetProperty("tags", out var tagsElement))
+			{
+				CollectTags(tagsElement, tags, overwriteExisting: true);
+			}
+			bool attachedPicture = stream.TryGetProperty("disposition", out var disposition) &&
+				disposition.ValueKind == JsonValueKind.Object &&
+				GetIntProperty(disposition, "attached_pic") == 1;
+			return new MediaStreamInfo(
+				GetIntProperty(stream, "index"),
+				type,
+				GetStringProperty(stream, "codec_name"),
+				attachedPicture,
+				tags.GetValueOrDefault("filename", string.Empty),
+				tags.GetValueOrDefault("mimetype", string.Empty));
 		}
 
 		private static void CollectTags(JsonElement tagsElement, Dictionary<string, string> target, bool overwriteExisting)

@@ -185,26 +185,20 @@ namespace MediaPlayer
 				return new BookmarkChapterExportResult(false, null, 0, UiStrings.Get("Status_ExportChaptersMissingFfmpeg"));
 			}
 
-			long durationMs = knownDurationMs > 0 ? knownDurationMs : 0L;
-			if (durationMs <= 0)
+			MediaProbeResult? probe = null;
+			try
 			{
-				try
-				{
-					var probe = await FfmpegProcessRunner.AnalyseMediaAsync(normSource, cancellationToken).ConfigureAwait(false);
-					if (probe.DurationMs > 0)
-					{
-						durationMs = probe.DurationMs;
-					}
-				}
-				catch (OperationCanceledException)
-				{
-					return new BookmarkChapterExportResult(false, null, 0, UiStrings.Get("Status_ExportChaptersCanceled"));
-				}
-				catch
-				{
-					durationMs = 0L;
-				}
+				probe = await FfmpegProcessRunner.AnalyseMediaAsync(normSource, cancellationToken).ConfigureAwait(false);
 			}
+			catch (OperationCanceledException)
+			{
+				return new BookmarkChapterExportResult(false, null, 0, UiStrings.Get("Status_ExportChaptersCanceled"));
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(Logger.Level.Warning, $"The streams of {normSource} are not known: {ex.Message}");
+			}
+			long durationMs = knownDurationMs > 0 ? knownDurationMs : Math.Max(0L, probe?.DurationMs ?? 0L);
 
 			bool isQuickTime = IsQuickTimeContainer(normDest);
 			var metadataContent = BuildFfmetadataContent(bookmarks, durationMs, includeZeroStartLeadIn: isQuickTime);
@@ -217,6 +211,7 @@ namespace MediaPlayer
 			{
 				await File.WriteAllTextAsync(metaTempPath, metadataContent, Utf8NoBom, cancellationToken).ConfigureAwait(false);
 
+				using var streams = await CopiedStreams.CreateAsync(ffmpegPath, normSource, probe, tempOutPath, cancellationToken).ConfigureAwait(false);
 				var args = new List<string>
 				{
 					"-y",
@@ -225,17 +220,21 @@ namespace MediaPlayer
 					"-nostdin",
 					"-nostats",
 					"-progress", "pipe:1",
-					"-i", normSource,
-					"-i", metaTempPath,
-					"-map", "0",
-					// Exclude obsolete source data/chapter tracks (e.g. QuickTime bin_data) for both MP4/MOV
-					// re-exports and MP4/MOV -> Matroska exports where matroskaenc rejects data streams.
-					"-map", "-0:d",
-					"-map_metadata", "0",
-					"-map_chapters", "1",
-					"-c", "copy",
-					tempOutPath
+					"-i", normSource
 				};
+				// Data tracks (e.g. the chapter track of a QuickTime file) are left out: Matroska takes none, and an
+				// MP4 or MOV file gets a new one for the new chapters.
+				streams.AddInputs(args, seekSeconds: 0.0, cutSeconds: 0.0);
+				int metadataInput = args.Count(a => a == "-i");
+				args.Add("-i");
+				args.Add(metaTempPath);
+				streams.AddStreams(args);
+				args.AddRange(new[]
+				{
+					"-map_metadata", "0",
+					"-map_chapters", metadataInput.ToString(CultureInfo.InvariantCulture),
+					tempOutPath
+				});
 
 				var progress = new FfmpegProgressReader(durationMs, percentProgress);
 				var result = await FfmpegProcessRunner.RunWithProgressAsync(

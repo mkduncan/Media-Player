@@ -12,6 +12,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using MediaPlayer.Resources;
+using MediaPlayer.Tests;
 using Xunit;
 
 namespace MediaPlayer.Measurements
@@ -19,8 +20,6 @@ namespace MediaPlayer.Measurements
 	[Collection("MeasurementMedia")]
 	public sealed class SaveClipMeasurementsTests
 	{
-		private sealed record VideoPacketSignature(int Size, string DataHash, double PtsSeconds);
-
 		private readonly MeasurementMediaFixture _media;
 
 		public SaveClipMeasurementsTests(MeasurementMediaFixture media)
@@ -58,14 +57,9 @@ namespace MediaPlayer.Measurements
 					// 1. FFmpeg decodes the full clip without errors.
 					MeasurementMediaFixture.RunFfmpeg("-i", destPath, "-f", "null", "-");
 
-					// 2. First picture of the finished clip is within 1 frame of what the dialog promised.
-					var frameTimesMs = ReadVideoFrameTimesMs(sourcePath);
-					int expectedFrameIdx = ClosestFrameIndex(frameTimesMs, plan.ActualStartSeconds * 1000.0);
-					int actualFirstFrameNumber = ReadFirstClipFrameNumber(outDir, name + "_copy", destPath, expectPortrait: name == "rotated90_1080p");
-					int actualFrameIdx = ClosestFrameIndex(frameTimesMs, MeasurementMediaFixture.FrameNumberToTimeMs(actualFirstFrameNumber));
-					Assert.True(
-						Math.Abs(actualFrameIdx - expectedFrameIdx) <= 1,
-						$"{name}: stream copy started at frame index {actualFrameIdx} (N={actualFirstFrameNumber}, {MeasurementMediaFixture.FrameNumberToTimeMs(actualFirstFrameNumber):F1} ms), expected index {expectedFrameIdx} ({plan.ActualStartSeconds * 1000.0:F1} ms).");
+					// 2. It begins with the picture that the dialog promised and ends at B. Its packets are the original's.
+					var fault = FindFault(outDir, name + "_copy", sourcePath, destPath, plan.ActualStartSeconds, pointBMs / 1000.0, exact: false, expectPortrait: name == "rotated90_1080p");
+					Assert.True(fault is null, $"{name}, copied: {fault}");
 
 					// 3. Rotation preserved on rotated90_1080p.
 					if (name == "rotated90_1080p")
@@ -74,22 +68,7 @@ namespace MediaPlayer.Measurements
 						Assert.Equal(90, Math.Abs(clipProbe.RotationDegrees));
 					}
 
-					// 4. Exact video packet equality between start and end (same container preserved).
-					var origPackets = ReadVideoPacketSignatures(sourcePath);
-					var clipPackets = ReadVideoPacketSignatures(destPath);
-					Assert.True(clipPackets.Count > 50, $"{name}: expected >50 packets in clip, got {clipPackets.Count}.");
-					int matchStart = origPackets.FindIndex(p => p.Size == clipPackets[0].Size && p.DataHash == clipPackets[0].DataHash);
-					Assert.True(matchStart >= 0, $"{name}: clip's first video packet hash not found in original.");
-					for (int i = 0; i < clipPackets.Count; i++)
-					{
-						Assert.True(
-							matchStart + i < origPackets.Count &&
-							origPackets[matchStart + i].Size == clipPackets[i].Size &&
-							origPackets[matchStart + i].DataHash == clipPackets[i].DataHash,
-							$"{name}: packet {i} differed from original packet {matchStart + i}.");
-					}
-
-					// 5. Clip plays cleanly in the program (real LibVLC).
+					// 4. Clip plays cleanly in the program (real LibVLC).
 					AssertPlaysInProgram(outDir, destPath);
 				}
 			}
@@ -119,14 +98,9 @@ namespace MediaPlayer.Measurements
 					// 1. FFmpeg decodes the full clip without errors.
 					MeasurementMediaFixture.RunFfmpeg("-i", destPath, "-f", "null", "-");
 
-					// 2. First picture of the clip is within 1 frame of A.
-					var frameTimesMs = ReadVideoFrameTimesMs(sourcePath);
-					int expectedFrameIdx = ClosestFrameIndex(frameTimesMs, pointAMs);
-					int actualFirstFrameNumber = ReadFirstClipFrameNumber(outDir, name + "_exact", destPath, expectPortrait: name == "rotated90_1080p");
-					int actualFrameIdx = ClosestFrameIndex(frameTimesMs, MeasurementMediaFixture.FrameNumberToTimeMs(actualFirstFrameNumber));
-					Assert.True(
-						Math.Abs(actualFrameIdx - expectedFrameIdx) <= 1,
-						$"{name}: exact clip started at frame index {actualFrameIdx} (N={actualFirstFrameNumber}, {MeasurementMediaFixture.FrameNumberToTimeMs(actualFirstFrameNumber):F1} ms), expected index {expectedFrameIdx} (A={pointAMs} ms).");
+					// 2. It has the pictures from A to B, and the original's sound.
+					var fault = FindFault(outDir, name + "_exact", sourcePath, destPath, pointAMs / 1000.0, pointBMs / 1000.0, exact: true, expectPortrait: name == "rotated90_1080p");
+					Assert.True(fault is null, $"{name}, exact: {fault}");
 
 					// 3. For rotated90_1080p, FFmpeg baked the rotation upright with no rotation mark.
 					if (name == "rotated90_1080p")
@@ -140,6 +114,36 @@ namespace MediaPlayer.Measurements
 					// 4. Clip plays cleanly in the program (real LibVLC).
 					AssertPlaysInProgram(outDir, destPath);
 				}
+			}
+			finally
+			{
+				try { Directory.Delete(outDir, recursive: true); } catch (IOException) { }
+			}
+		}
+
+		[Fact]
+		public async Task FindFault_AClipThatBeginsLateOrEndsEarly_IsRefused()
+		{
+			var outDir = Path.Combine(Path.GetTempPath(), $"mp_clip_faults_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(outDir);
+			try
+			{
+				// The key frames are 60 frames apart, and a copy of 5.2 s to 8.2 s begins with the one at 4.004 s.
+				const long a = 5_200, b = 8_200, tenFrames = 334;
+				async Task<string?> FaultAsync(long from, long to, bool exact)
+				{
+					var clip = Path.Combine(outDir, "clip.mp4");
+					var res = await ClipExporter.ExportAsync(_media.H264_1080p, clip, from, to, exact, CancellationToken.None);
+					Assert.True(res.Succeeded, res.Message);
+					return FindFault(outDir, "clip", _media.H264_1080p, clip, exact ? a / 1000.0 : 4.004, b / 1000.0, exact, expectPortrait: false);
+				}
+				Assert.Null(await FaultAsync(a, b, exact: true));
+				Assert.NotNull(await FaultAsync(a + tenFrames, b, exact: true));
+				Assert.NotNull(await FaultAsync(a + tenFrames, b + tenFrames, exact: true));
+				Assert.NotNull(await FaultAsync(a, b - tenFrames, exact: true));
+				Assert.Null(await FaultAsync(a, b, exact: false));
+				Assert.NotNull(await FaultAsync(6_100, b, exact: false));
+				Assert.NotNull(await FaultAsync(a, b - tenFrames, exact: false));
 			}
 			finally
 			{
@@ -200,16 +204,19 @@ namespace MediaPlayer.Measurements
 					}
 				}
 
-				var clipTarget = Path.Combine(driveRoot, "should_fail.mkv");
-				var res = await ClipExporter.ExportAsync(bigSource, clipTarget, 1_000, 30_000, exactStart: false, CancellationToken.None);
-				Assert.False(res.Succeeded, "Expected clip export onto a full disk to fail.");
-				Assert.False(File.Exists(clipTarget), "Destination file must not exist after full-disk failure.");
+				foreach (bool exactStart in new[] { false, true })
+				{
+					var clipTarget = Path.Combine(driveRoot, "should_fail.mkv");
+					var res = await ClipExporter.ExportAsync(bigSource, clipTarget, 1_000, 30_000, exactStart, CancellationToken.None);
+					Assert.False(res.Succeeded, "Expected clip export onto a full disk to fail.");
+					Assert.False(File.Exists(clipTarget), "Destination file must not exist after full-disk failure.");
 
-				var remainingFiles = Directory.GetFiles(driveRoot)
-					.Select(Path.GetFileName)
-					.Where(n => !string.Equals(n, "filler.bin", StringComparison.OrdinalIgnoreCase))
-					.ToList();
-				Assert.Empty(remainingFiles);
+					var remainingFiles = Directory.GetFiles(driveRoot)
+						.Select(Path.GetFileName)
+						.Where(n => !string.Equals(n, "filler.bin", StringComparison.OrdinalIgnoreCase))
+						.ToList();
+					Assert.Empty(remainingFiles);
+				}
 			}
 			finally
 			{
@@ -261,19 +268,44 @@ namespace MediaPlayer.Measurements
 			Assert.True(proc.ExitCode == 0, $"diskpart failed ({proc.ExitCode}): {stdout} {stderr}");
 		}
 
-		private static int ReadFirstClipFrameNumber(string tempDir, string label, string clipPath, bool expectPortrait)
+		/// <summary>
+		/// Compares a clip with its original: the numbers in its first and last picture, the packets of its pictures, and its
+		/// sound. Returns what is wrong, or null.
+		/// </summary>
+		private static string? FindFault(string tempDir, string label, string sourcePath, string clipPath, double startSeconds, double endSeconds, bool exact, bool expectPortrait)
 		{
-			var png = Path.Combine(tempDir, $"{label}_first.png");
-			MeasurementMediaFixture.RunFfmpeg("-i", clipPath, "-frames:v", "1", png);
+			var frameTimesMs = ReadVideoFrameTimesMs(sourcePath);
+			int expectedFirst = ClosestFrameIndex(frameTimesMs, startSeconds * 1000.0);
+			int first = ClosestFrameIndex(frameTimesMs, MeasurementMediaFixture.FrameNumberToTimeMs(
+				ReadClipFrameNumber(tempDir, label + "_first", clipPath, expectPortrait, last: false)));
+			if (Math.Abs(first - expectedFirst) > 1)
+				return $"The first picture is number {first} of the original ({frameTimesMs[first]:F1} ms) instead of {expectedFirst} ({frameTimesMs[expectedFirst]:F1} ms).";
+			if (exact)
+			{
+				int expectedLast = Array.FindLastIndex(frameTimesMs, t => t < endSeconds * 1000.0 - 2.0);
+				int last = ClosestFrameIndex(frameTimesMs, MeasurementMediaFixture.FrameNumberToTimeMs(
+					ReadClipFrameNumber(tempDir, label + "_last", clipPath, expectPortrait, last: true)));
+				if (Math.Abs(last - expectedLast) > 1)
+					return $"The last picture is number {last} of the original ({frameTimesMs[last]:F1} ms) instead of {expectedLast} ({frameTimesMs[expectedLast]:F1} ms).";
+			}
+
+			var original = ClipChecks.ReadPackets(sourcePath, "V:0");
+			var pictures = ClipChecks.ReadPackets(clipPath, "V:0");
+			var video = exact
+				? ClipChecks.ExactVideo(original, pictures, startSeconds, endSeconds)
+				: ClipChecks.CopiedVideo(original, pictures, startSeconds, endSeconds);
+			if (video is not null) return video;
+			double offset = original.Where(p => p.Pts >= startSeconds - 0.002).Min(p => p.Pts) - pictures.Min(p => p.Pts);
+			return ClipChecks.CopiedSound(ClipChecks.ReadPackets(sourcePath, "a:0"), ClipChecks.ReadPackets(clipPath, "a:0"), startSeconds, endSeconds, offset);
+		}
+
+		private static int ReadClipFrameNumber(string tempDir, string label, string clipPath, bool expectPortrait, bool last)
+		{
+			var png = Path.Combine(tempDir, $"{label}.png");
+			if (last) MeasurementMediaFixture.RunFfmpeg("-sseof", "-1", "-i", clipPath, "-update", "1", png);
+			else MeasurementMediaFixture.RunFfmpeg("-i", clipPath, "-frames:v", "1", png);
 			using var bmp = new Bitmap(png);
-			if (expectPortrait)
-			{
-				Assert.True(bmp.Width < bmp.Height, $"{label}: expected portrait upright first frame, got {bmp.Size}.");
-			}
-			else
-			{
-				Assert.True(bmp.Width > bmp.Height, $"{label}: expected landscape upright first frame, got {bmp.Size}.");
-			}
+			Assert.True(expectPortrait == bmp.Width < bmp.Height, $"{label}: expected a {(expectPortrait ? "portrait" : "landscape")} picture, got {bmp.Size}.");
 			return MeasurementMediaFixture.ReadFrameNumber(bmp);
 		}
 
@@ -310,29 +342,6 @@ namespace MediaPlayer.Measurements
 				}
 			}
 			return best;
-		}
-
-		private static List<VideoPacketSignature> ReadVideoPacketSignatures(string mediaPath)
-		{
-			var json = MeasurementMediaFixture.RunFfprobe(
-				"-v", "error",
-				"-select_streams", "v:0",
-				"-show_packets",
-				"-show_data_hash", "sha256",
-				"-show_entries", "packet=pts_time,dts_time,size,data_hash",
-				"-of", "json",
-				mediaPath);
-			using var doc = JsonDocument.Parse(json);
-			var list = new List<VideoPacketSignature>();
-			foreach (var pkt in doc.RootElement.GetProperty("packets").EnumerateArray())
-			{
-				int size = int.Parse(pkt.GetProperty("size").GetString()!, CultureInfo.InvariantCulture);
-				string hash = pkt.GetProperty("data_hash").GetString()!;
-				string ptsText = pkt.TryGetProperty("pts_time", out var p) ? p.GetString()! : pkt.GetProperty("dts_time").GetString()!;
-				double pts = double.Parse(ptsText, CultureInfo.InvariantCulture);
-				list.Add(new VideoPacketSignature(size, hash, pts));
-			}
-			return list;
 		}
 
 		private static string ComputeSha256Hex(string filePath)

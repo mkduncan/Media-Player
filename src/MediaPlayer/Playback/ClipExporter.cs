@@ -513,7 +513,8 @@ namespace MediaPlayer
 
 		internal static IReadOnlyList<string> BuildStreamCopyArguments(
 			ClipKeyframePlan plan,
-			string tempOutPath)
+			string tempOutPath,
+			CopiedStreams streams)
 		{
 			var args = new List<string>
 			{
@@ -540,6 +541,7 @@ namespace MediaPlayer
 				}
 				args.Add("-i");
 				args.Add(plan.SourceFilePath);
+				streams.AddInputs(args, requestedSec, cutSeconds: 0.0);
 				args.Add("-t");
 				args.Add(fallbackDurationSec.ToString("F6", CultureInfo.InvariantCulture));
 			}
@@ -567,6 +569,7 @@ namespace MediaPlayer
 				}
 				args.Add("-i");
 				args.Add(plan.SourceFilePath);
+				streams.AddInputs(args, inputSeekSec, cutStartSec > 0.0 ? outputSeekSec : 0.0);
 				if (cutStartSec > 0.0)
 				{
 					args.Add("-ss");
@@ -576,14 +579,9 @@ namespace MediaPlayer
 				args.Add(durationSec.ToString("F6", CultureInfo.InvariantCulture));
 			}
 
-			args.Add("-map");
-			args.Add("0");
-			args.Add("-map");
-			args.Add("-0:d");
+			streams.AddStreams(args);
 			args.Add("-map_metadata");
 			args.Add("0");
-			args.Add("-c");
-			args.Add("copy");
 			args.Add("-avoid_negative_ts");
 			args.Add("make_zero");
 			args.Add(tempOutPath);
@@ -593,7 +591,8 @@ namespace MediaPlayer
 		internal static IReadOnlyList<string> BuildExactStartArguments(
 			ClipKeyframePlan plan,
 			ClipVideoEncoderChoice encoder,
-			string tempOutPath)
+			string tempOutPath,
+			CopiedStreams streams)
 		{
 			double startSec = plan.RequestedStartMs / 1000.0;
 			double durationSec = Math.Max(0.05, (plan.RequestedEndMs - plan.RequestedStartMs) / 1000.0);
@@ -608,19 +607,35 @@ namespace MediaPlayer
 				"-nostats",
 				"-progress", "pipe:1",
 				"-ss", startSec.ToString("F6", CultureInfo.InvariantCulture),
-				"-i", plan.SourceFilePath,
-				"-t", durationSec.ToString("F6", CultureInfo.InvariantCulture),
-				"-map", "0",
-				"-map", "-0:d",
-				"-map_metadata", "0",
-				"-fps_mode", "passthrough"
+				"-i", plan.SourceFilePath
 			};
+			streams.AddInputs(args, startSec, cutSeconds: 0.0);
+			args.Add("-t");
+			args.Add(durationSec.ToString("F6", CultureInfo.InvariantCulture));
+			streams.AddStreams(args);
+			// Without these, the sound from the key frame before A on is copied too, and the clip begins with it.
+			args.AddRange(new[] { "-copypriorss:a", "0", "-copypriorss:s", "0" });
+			args.AddRange(new[] { "-map_metadata", "0", "-fps_mode", "passthrough" });
+			foreach (var video in streams.VideoSpecifiers)
+			{
+				args.Add($"-c:{video}");
+				args.Add(encoder switch
+				{
+					ClipVideoEncoderChoice.Libx264 => "libx264",
+					ClipVideoEncoderChoice.Libx265 => "libx265",
+					ClipVideoEncoderChoice.H264Mf => "h264_mf",
+					_ => throw new InvalidOperationException($"Unsupported encoder choice: {encoder}")
+				});
+				if (encoder == ClipVideoEncoderChoice.Libx265 && isQuickTime)
+				{
+					args.Add($"-tag:{video}");
+					args.Add("hvc1");
+				}
+			}
 
 			switch (encoder)
 			{
 				case ClipVideoEncoderChoice.Libx264:
-					args.Add("-c:v");
-					args.Add("libx264");
 					args.Add("-crf");
 					args.Add("18");
 					args.Add("-preset");
@@ -631,8 +646,6 @@ namespace MediaPlayer
 					break;
 
 				case ClipVideoEncoderChoice.Libx265:
-					args.Add("-c:v");
-					args.Add("libx265");
 					args.Add("-crf");
 					args.Add("18");
 					args.Add("-preset");
@@ -641,30 +654,16 @@ namespace MediaPlayer
 					args.Add("log-level=error");
 					args.Add("-pix_fmt");
 					args.Add(string.IsNullOrWhiteSpace(plan.Probe?.PixelFormat) ? "yuv420p10le" : plan.Probe.PixelFormat);
-					if (isQuickTime)
-					{
-						args.Add("-tag:v");
-						args.Add("hvc1");
-					}
-					AppendColorTags(args, plan.Probe);
-					break;
-
-				case ClipVideoEncoderChoice.H264Mf:
-					args.Add("-c:v");
-					args.Add("h264_mf");
-					args.Add("-pix_fmt");
-					args.Add("yuv420p");
 					AppendColorTags(args, plan.Probe);
 					break;
 
 				default:
-					throw new InvalidOperationException($"Unsupported encoder choice: {encoder}");
+					args.Add("-pix_fmt");
+					args.Add("yuv420p");
+					AppendColorTags(args, plan.Probe);
+					break;
 			}
 
-			args.Add("-c:a");
-			args.Add("copy");
-			args.Add("-c:s");
-			args.Add("copy");
 			args.Add("-avoid_negative_ts");
 			args.Add("make_zero");
 			args.Add(tempOutPath);
@@ -796,9 +795,10 @@ namespace MediaPlayer
 				tempOutPath = Path.Combine(destDir, $"{destStem}.tmp.{Guid.NewGuid():N}{destExt}");
 				long expectedDurationMs = Math.Max(50L, expectedEndMs - expectedStartMs);
 
+				using var streams = await CopiedStreams.CreateAsync(ffmpegPath, normSource, plan.Probe, tempOutPath, cancellationToken).ConfigureAwait(false);
 				var args = exactStart
-					? BuildExactStartArguments(plan, encoderChoice, tempOutPath)
-					: BuildStreamCopyArguments(plan, tempOutPath);
+					? BuildExactStartArguments(plan, encoderChoice, tempOutPath, streams)
+					: BuildStreamCopyArguments(plan, tempOutPath, streams);
 
 				var progress = new FfmpegProgressReader(expectedDurationMs, percentProgress);
 				var result = await FfmpegProcessRunner.RunWithProgressAsync(
@@ -866,8 +866,9 @@ namespace MediaPlayer
 		}
 
 		/// <summary>
-		/// Decodes the first picture of the exported clip and compares it against source frames within one frame
-		/// of <paramref name="expectedStartMs"/> (auto-rotated identically on both inputs).
+		/// Decodes the first picture of the exported clip and compares it against the source's pictures around
+		/// <paramref name="expectedStartMs"/> (auto-rotated identically on both inputs). It has to match one within a frame
+		/// of that place at least as well as those farther away. In a still scene they are all alike, and nothing can be told.
 		/// </summary>
 		internal static async Task<(bool Matched, string Details)> VerifyFirstPictureAsync(
 			string ffmpegPath,
@@ -903,8 +904,8 @@ namespace MediaPlayer
 			}
 
 			double safeFrameMs = Math.Clamp(frameDurationMs, 4.0, 250.0);
-			long padBeforeMs = Math.Max(300L, (long)Math.Ceiling(safeFrameMs * 5.0));
-			long padAfterMs = Math.Max(350L, (long)Math.Ceiling(safeFrameMs * 5.0));
+			long padBeforeMs = Math.Max(500L, (long)Math.Ceiling(safeFrameMs * 12.0));
+			long padAfterMs = padBeforeMs;
 			long windowStartMs = Math.Max(0L, expectedStartMs - padBeforeMs);
 			long windowLenMs = (expectedStartMs - windowStartMs) + padAfterMs;
 			int maxFrames = ComputeVerifyReferenceFrameCap(windowLenMs, safeFrameMs);
@@ -1037,33 +1038,34 @@ namespace MediaPlayer
 			int minIdx = Math.Max(0, Math.Min(closestIdx, firstAtOrAfterIdx) - 1);
 			int maxIdx = Math.Min(count - 1, Math.Max(closestIdx, firstAtOrAfterIdx) + 1);
 			double bestAllowedMad = double.MaxValue;
-			double bestOverallMad = double.MaxValue;
-			int bestOverallIdx = -1;
+			double bestOtherMad = double.MaxValue;
+			int bestOtherIdx = -1;
 
 			for (int i = 0; i < count; i++)
 			{
 				var candidate = srcRes.StandardOutput.AsSpan(i * frameBytes, frameBytes);
 				double mad = MeanAbsoluteDifference(clipFirst, candidate);
-				if (mad < bestOverallMad)
+				if (i >= minIdx && i <= maxIdx)
 				{
-					bestOverallMad = mad;
-					bestOverallIdx = i;
+					bestAllowedMad = Math.Min(bestAllowedMad, mad);
 				}
-				if (i >= minIdx && i <= maxIdx && mad < bestAllowedMad)
+				else if (mad < bestOtherMad)
 				{
-					bestAllowedMad = mad;
+					bestOtherMad = mad;
+					bestOtherIdx = i;
 				}
 			}
 
-			if (bestAllowedMad <= maxAllowedMad)
+			// Encoding changes a picture by less than this margin. When another picture fits better by more, the clip begins there.
+			if (bestAllowedMad <= maxAllowedMad && bestAllowedMad <= bestOtherMad + 0.5 + 0.1 * bestAllowedMad)
 			{
-				return (true, $"Matched within 1 frame of {expectedStartMs} ms (MAD={bestAllowedMad:F2}).");
+				return (true, $"Matched within 1 frame of {expectedStartMs} ms (MAD={bestAllowedMad:G4}, others {bestOtherMad:G4}).");
 			}
 
-			double bestTimeMs = bestOverallIdx >= 0 ? timeOffsetMs + timesMs[bestOverallIdx] : -1;
+			double bestTimeMs = bestOtherIdx >= 0 ? timeOffsetMs + timesMs[bestOtherIdx] : -1;
 			double firstFrameMs = timeOffsetMs + timesMs[0];
 			double lastFrameMs = timeOffsetMs + timesMs[count - 1];
-			return (false, $"First frame did not match within 1 frame of {expectedStartMs} ms (allowedMAD={bestAllowedMad:F2}, bestOverallMAD={bestOverallMad:F2} at {bestTimeMs:F1} ms, window=[{firstFrameMs:F1}..{lastFrameMs:F1}] ms, n={count}).");
+			return (false, $"First frame did not match within 1 frame of {expectedStartMs} ms (allowedMAD={bestAllowedMad:G4}, bestOtherMAD={bestOtherMad:G4} at {bestTimeMs:F1} ms, window=[{firstFrameMs:F1}..{lastFrameMs:F1}] ms, n={count}).");
 		}
 
 		internal static int ComputeVerifyReferenceFrameCap(long windowLenMs, double frameDurationMs)

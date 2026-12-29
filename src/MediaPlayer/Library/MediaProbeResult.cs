@@ -3,8 +3,18 @@ using System.Collections.Generic;
 
 namespace MediaPlayer
 {
+	/// <summary>One stream as ffprobe lists it. <c>FileName</c> and <c>MimeType</c> are set for Matroska attachments.</summary>
+	internal sealed record MediaStreamInfo(
+		int Index,
+		string Type,
+		string Codec,
+		bool IsAttachedPicture,
+		string FileName,
+		string MimeType);
+
 	internal sealed class MediaProbeResult
 	{
+		public List<MediaStreamInfo> Streams { get; } = new();
 		public long DurationMs { get; set; }
 		public double StartTimeSeconds { get; set; }
 		public string FormatName { get; set; } = string.Empty;

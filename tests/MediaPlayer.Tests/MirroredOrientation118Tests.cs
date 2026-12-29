@@ -193,20 +193,6 @@ namespace MediaPlayer.Tests
 
 			var parsed = MediaProbeParser.ParseFfprobeJson(json);
 			Assert.Equal(VideoTransform.HFlip, parsed.DisplayOrientation);
-			Assert.Equal(VideoTransform.HFlip, VideoOrientationTransform.ParseFfprobeJson(json));
-		}
-
-		[Fact]
-		public async Task ProbeContainerOrientationAsync_ReturnsNoneForNonMp4OrMissingFfprobe()
-		{
-			var mkvPath = Path.Combine(_dir, "sample.mkv");
-			await File.WriteAllBytesAsync(mkvPath, Array.Empty<byte>());
-			Assert.Equal(VideoTransform.None, await VideoOrientationTransform.ProbeContainerOrientationAsync(mkvPath));
-
-			var mp4Path = Path.Combine(_dir, "sample.mp4");
-			await File.WriteAllBytesAsync(mp4Path, Array.Empty<byte>());
-			Assert.Equal(VideoTransform.None, await VideoOrientationTransform.ProbeContainerOrientationCoreAsync(mp4Path, ffprobePath: null));
-			Assert.Equal(VideoTransform.None, await VideoOrientationTransform.ProbeContainerOrientationCoreAsync(mp4Path, ffprobePath: Path.Combine(_dir, "missing_ffprobe.exe")));
 		}
 
 		[Fact]
@@ -239,7 +225,7 @@ namespace MediaPlayer.Tests
 				var args = new List<string>(c.DisplayArgs) { "-i", baseMp4, "-c", "copy", path };
 				RunFfmpeg(ffmpeg!, args.ToArray());
 
-				var detected = await VideoOrientationTransform.ProbeContainerOrientationAsync(path, TimeSpan.FromSeconds(2));
+				var detected = await VideoOrientationTransform.ReadContainerOrientationAsync(path);
 				Assert.Equal(c.ExpectedOrient, detected);
 
 				var info = new VideoFileInfo

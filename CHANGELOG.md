@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 - **The picture above the seek bar is within half a second of its place.** In `1.18.0` it could be almost a second off: one stored picture served half a second of the bar, but was made for the first place that was asked for. The pictures stored by `1.18.0` are made again when they are needed. At the end of a file, behind its last picture, one from up to half a second earlier is shown. **Known limit:** where one picture stays longer than half a second, as in slides, the next one is shown.
+- **A saved clip keeps the cover picture and every subtitle:** in `1.18.0` a clip of an MP4 file lost its cover, a clip of an MKV file had it as an empty second video, and **Exact start** failed for an MP4 file with a cover. The clip of a file with text subtitles that had to become MKV, as from a 3GP video, failed as well. **Export Bookmarks as Chapters...** had the same faults when it wrote MKV. **Known limits:** a MOV file has no place for a cover, and a subtitle that is already on the screen at the beginning of the clip is left out.
+- **A clip with Exact start begins with its picture:** in `1.18.0` the sound could begin up to a few seconds earlier, back to the key frame before A, with no picture.
+- **Phone videos are upright without FFmpeg too:** the player reads from the MP4, MOV, M4V or 3GP file itself how the picture has to be turned. `1.18.0` started `ffprobe` for each of these files before it played, waited for it for up to half a second, and showed the mirrored videos of front cameras upside down without it.
+- **A clip that begins at the wrong place is found:** before it keeps a clip, the player compares the first picture with those around the promised place. In `1.18.0` it accepted every clip of a scene in which little moves. Where all these pictures are alike, it cannot tell and keeps the clip.
 
 ## [1.18.0] - 2026-12-28
 

@@ -68,7 +68,7 @@ namespace MediaPlayer.Measurements
 				foreach (var entry in AllEightOrientations)
 				{
 					var path = files[entry.Name];
-					var detected = VideoOrientationTransform.ProbeContainerOrientationAsync(path, TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+					var detected = VideoOrientationTransform.ReadContainerOrientationAsync(path).GetAwaiter().GetResult();
 					Assert.Equal(entry.TrueOrientation, detected);
 
 					var expectedVlc = VideoOrientationTransform.GetVlcMp4DisplayOrientation(entry.TrueOrientation);
@@ -271,25 +271,10 @@ namespace MediaPlayer.Measurements
 							Assert.Equal(expectedCorners, ReadCorners(still, new Rectangle(0, 0, still.Width, still.Height)));
 						}
 
-						string screenCorners = "??/??";
-						Rectangle screenBox = Rectangle.Empty;
-						Size shotSize = Size.Empty;
-						var screenDl = Environment.TickCount64 + 3_000;
-						while (Environment.TickCount64 < screenDl)
-						{
-							using var shot = PrintControl(videoControl);
-							shotSize = shot.Size;
-							screenBox = Fit(expectedBmp.Size, shot.Size);
-							if (screenBox.Width >= 40 && screenBox.Height >= 40)
-							{
-								screenCorners = ReadCorners(shot, screenBox);
-								if (screenCorners == expectedCorners) break;
-							}
-							PumpMs(60);
-						}
+						string screenCorners = WaitForScreenCorners(videoControl, expectedBmp.Size, expectedCorners);
 						Assert.True(
 							screenCorners == expectedCorners,
-							$"rot90_hflip + {userRot}: screen={screenCorners}, expected={expectedCorners}, shot={shotSize}, fitBox={screenBox}.");
+							$"rot90_hflip + {userRot}: screen={screenCorners}, expected={expectedCorners}, size={expectedBmp.Size}.");
 					}
 
 					// 5) Reset rotation to 0° and open normal rot0: engine restarts back to None cleanly.
@@ -307,6 +292,114 @@ namespace MediaPlayer.Measurements
 			});
 
 			_output.WriteLine("MIRRORED_MAINFORM_E2E_PASS=True");
+		}
+
+		/// <summary>
+		/// The program finds out from the file itself how a video has to be turned. Without FFmpeg and ffprobe on PATH all eight
+		/// orientations are upright on the screen and in a saved still; with ffmpeg alone also after an exact jump and in the
+		/// picture above the seek bar.
+		/// </summary>
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public void MainForm_AllEightOrientationsWithoutFfprobe_AreUpright(bool withFfmpeg)
+		{
+			var files = GenerateAllEightOrientationMp4s();
+			var ffmpeg = FfmpegBinaryResolver.GetFfmpegPath()!;
+			var dataDir = Path.Combine(_dir, "data");
+			var stillsDir = Path.Combine(_dir, "stills");
+			var toolsDir = Path.Combine(_dir, "tools");
+			foreach (var dir in new[] { dataDir, stillsDir, toolsDir }) Directory.CreateDirectory(dir);
+			if (withFfmpeg) File.Copy(ffmpeg, Path.Combine(toolsDir, "ffmpeg.exe"));
+
+			var oldPath = Environment.GetEnvironmentVariable("PATH");
+			using var scope = AppPaths.OverrideDataDirectoryForTests(dataDir);
+			try
+			{
+				Environment.SetEnvironmentVariable("PATH", toolsDir + Path.PathSeparator + Environment.SystemDirectory);
+				FfmpegBinaryResolver.ResetForTests();
+				Assert.Null(FfmpegBinaryResolver.GetFfprobePath());
+				Assert.Equal(withFfmpeg, FfmpegBinaryResolver.GetFfmpegPath() != null);
+				RunOnSta(() =>
+				{
+					using var form = new MainForm();
+					form.SnapshotDirectoryForTests = stillsDir;
+					form.Show();
+					try
+					{
+						Assert.True(WaitPumping(() => form.IsReady, 60_000), "MainForm did not reach ready state.");
+						form.SetPlaylistForTests(AllEightOrientations
+							.Select(o => new VideoFileInfo { FilePath = files[o.Name], Filename = Path.GetFileName(files[o.Name]), Directory = _dir, DurationMs = 10_000, FrameRate = 30 })
+							.ToArray());
+						var videoControl = FindDescendants(form).Single(c => c.AccessibleName == MediaPlayer.Resources.UiStrings.Get("Control_Video"));
+						const long jumpMs = 3_500;
+						for (int i = 0; i < AllEightOrientations.Length; i++)
+						{
+							var (name, _, trueOrientation) = AllEightOrientations[i];
+							using var expected = RenderFfmpegFrame(ffmpeg, files[name], jumpMs / 1000.0, "null");
+							var corners = ReadCorners(expected, new Rectangle(Point.Empty, expected.Size));
+							Assert.Equal(PermuteRgBw(trueOrientation), corners);
+
+							MeasurementMediaFixture.WaitPumping(form.PlayIndexForTestsAsync(i, allowResume: false));
+							var backend = form.PlaybackBackendForTests!;
+							backend.Volume = 0;
+							Assert.True(WaitPumping(() => backend.IsPlaying && backend.Length > 0 && backend.Time > 200, 15_000), $"{name} did not start playing.");
+							MeasurementMediaFixture.WaitPumping(form.TogglePlayPauseForTestsAsync());
+							Assert.True(WaitPumping(() => !backend.IsPlaying, 5_000), $"{name} did not pause.");
+							PumpMs(250);
+							if (withFfmpeg)
+							{
+								Assert.True(MeasurementMediaFixture.WaitPumping(form.GoToTimeMsForTestsAsync(jumpMs, null, form.ActiveMediaGenerationForTests)));
+								Assert.True(form.IsPausedPictureAlignedForTests, $"{name}: the exact frame was not reached.");
+							}
+
+							Assert.Equal(corners, WaitForScreenCorners(videoControl, expected.Size, corners));
+							var saved = MeasurementMediaFixture.WaitPumping(form.SaveStillFrameForTestsAsync());
+							Assert.NotNull(saved);
+							using (var still = new Bitmap(saved!))
+							{
+								Assert.Equal(expected.Size, still.Size);
+								Assert.Equal(corners, ReadCorners(still, new Rectangle(Point.Empty, still.Size)));
+							}
+
+							if (withFfmpeg)
+							{
+								MeasurementMediaFixture.WaitPumping(form.TriggerSeekHoverAndWaitPictureForTestsAsync(form.SeekBarForTests.Width / 2));
+								var preview = form.SeekPreviewFormForTests!.DisplayBitmapForTests;
+								Assert.True(preview != null, $"{name}: no picture above the seek bar.");
+								Assert.Equal(expected.Width > expected.Height, preview!.Width > preview.Height);
+								Assert.Equal(corners, ReadCorners(preview, new Rectangle(Point.Empty, preview.Size)));
+							}
+							_output.WriteLine($"NO_FFPROBE ffmpeg={withFfmpeg} {name,-14} {corners}");
+						}
+					}
+					finally
+					{
+						form.Close();
+						Application.DoEvents();
+					}
+				});
+			}
+			finally
+			{
+				Environment.SetEnvironmentVariable("PATH", oldPath);
+				FfmpegBinaryResolver.ResetForTests();
+			}
+		}
+
+		/// <summary>Reads the corners of the picture on the screen until they are the expected ones, for three seconds at most.</summary>
+		private static string WaitForScreenCorners(Control videoControl, Size pictureSize, string expected)
+		{
+			string corners = "??/??";
+			var deadline = Environment.TickCount64 + 3_000;
+			while (corners != expected && Environment.TickCount64 < deadline)
+			{
+				using var shot = PrintControl(videoControl);
+				var box = Fit(pictureSize, shot.Size);
+				if (box.Width >= 40 && box.Height >= 40) corners = ReadCorners(shot, box);
+				if (corners != expected) PumpMs(60);
+			}
+			return corners;
 		}
 
 		private static IEnumerable<Control> FindDescendants(Control parent) =>
