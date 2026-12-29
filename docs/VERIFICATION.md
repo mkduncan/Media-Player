@@ -890,6 +890,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-29 | `1a1e25c` | UI Automation session 4v alone (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52457511374 | pass | Twice in a row in one job |
 | 2026-12-29 | `10c4b29` | CI (PR #155, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52452896260 | fail | Two new clip tests counted from the file's first packet; FFmpeg 7.1.1 writes a Matroska file 21 ms late when its sound begins before 0 |
 | 2026-12-29 | `c223543` | CI + CodeQL (PR #155, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52455311120, https://github.com/mkduncan/Media-Player/actions/runs/52455310985 | pass, pass | The tests count from the first picture |
+| 2026-12-29 | `4a2b84e` | CI (PR #155, ready) | https://github.com/mkduncan/Media-Player/actions/runs/52457850697 | fail | 1,041 of 1,042 tests passed. A display matrix took longer to read than the half second that the program allowed; now three seconds |
+| 2026-12-29 | `0930864` | CI (PR #155, ready; same tree merged as `f2a9981`) | https://github.com/mkduncan/Media-Player/actions/runs/52459597249 | pass | 5 of 5 jobs, among them every UI Automation check of the release zip and the media measurements |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
