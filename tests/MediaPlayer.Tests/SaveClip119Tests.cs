@@ -92,12 +92,13 @@ namespace MediaPlayer.Tests
 
 			await AssertHasAllStreamsAsync(clip, coverHash, label);
 
-			double start = (exact ? aMs : 2_000) / 1000.0, end = bMs / 1000.0;
+			// A key frame is every 60 pictures. FFmpeg 7 writes a Matroska file 21 ms late when its sound begins before 0.
 			var original = ClipChecks.ReadPackets(source, "V:0");
+			double start = exact ? aMs / 1000.0 : original[60].Pts, end = bMs / 1000.0;
 			var pictures = ClipChecks.ReadPackets(clip, "V:0");
 			var video = exact ? ClipChecks.ExactVideo(original, pictures, start, end) : ClipChecks.CopiedVideo(original, pictures, start, end);
 			Assert.True(video is null, $"{label}: {video}");
-			double offset = start - pictures.Min(p => p.Pts);
+			double offset = original.Where(p => p.Pts >= start - 0.002).Min(p => p.Pts) - pictures.Min(p => p.Pts);
 			foreach (var track in new[] { "a:0", "a:1" })
 			{
 				var wrong = ClipChecks.CopiedSound(ClipChecks.ReadPackets(source, track), ClipChecks.ReadPackets(clip, track), start, end, offset);
@@ -161,7 +162,8 @@ namespace MediaPlayer.Tests
 					var result = await BookmarkChapterExporter.ExportAsync(mp4, copy, bookmarks, 10_000, CancellationToken.None);
 					Assert.True(result.Succeeded, $"{extension}: {result.Message}");
 					await AssertHasAllStreamsAsync(copy, coverHash, extension);
-					Assert.Equal(original.Select(p => p.Hash), ClipChecks.ReadPackets(copy, "V:0").Select(p => p.Hash));
+					var pictures = ClipChecks.ReadPackets(copy, "V:0");
+					Assert.Equal(original.Select(p => p.Hash), pictures.Select(p => p.Hash));
 					var chapters = (await FfmpegProcessRunner.RunAsync(
 						FfmpegBinaryResolver.GetFfprobePath()!,
 						new[] { "-v", "error", "-show_entries", "chapter_tags=title", "-of", "csv=p=0", copy },
@@ -169,9 +171,12 @@ namespace MediaPlayer.Tests
 						CancellationToken.None)).StandardOutput;
 					Assert.Contains("One", chapters, StringComparison.Ordinal);
 					Assert.Contains("Two", chapters, StringComparison.Ordinal);
+					var missing = ClipChecks.Subtitles(
+						ClipChecks.ReadPackets(mp4, "s:0"), ClipChecks.ReadPackets(copy, "s:0"), 0.0, 10.0, original.Min(p => p.Pts) - pictures.Min(p => p.Pts));
+					Assert.True(missing is null, $"{extension}: {missing}");
 					var lines = await ReadSubtitlesAsync(dir, copy);
-					Assert.Contains("00:00:00,500 --> 00:00:01,500", lines, StringComparison.Ordinal);
-					Assert.Contains("00:00:08,000 --> 00:00:09,000", lines, StringComparison.Ordinal);
+					Assert.Contains("before the clip", lines, StringComparison.Ordinal);
+					Assert.Contains("after the clip", lines, StringComparison.Ordinal);
 				}
 			}
 			finally
