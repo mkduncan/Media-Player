@@ -258,7 +258,7 @@ jobs:
       - name: Run media measurements (zero skipped, excluded from coverage)
         run: >
           dotnet test tests/MediaPlayer.Measurements/MediaPlayer.Measurements.csproj -c Release --no-build
-          --logger "trx;LogFileName=measurements.trx"
+          --logger "trx;LogFileName=measurements.trx" --logger "console;verbosity=detailed"
           --results-directory MeasurementResults
 
       - name: Verify zero skipped tests in measurements.trx

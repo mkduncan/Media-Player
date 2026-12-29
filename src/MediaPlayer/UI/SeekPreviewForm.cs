@@ -30,7 +30,7 @@ namespace MediaPlayer
 		internal long CurrentTimeMsForTests => _timeMs;
 		internal string CurrentTimeTextForTests => _timeText;
 		internal string? CurrentBookmarkNameForTests => _bookmarkName;
-		internal bool HasPictureForTests => _picture != null;
+		internal bool HasPicture => _picture != null;
 		internal Size CurrentPictureSizeForTests => _picture?.Size ?? Size.Empty;
 		internal Bitmap? DisplayBitmapForTests => _picture;
 		internal long PictureShownTickCountForTests => _pictureShownTickCount;

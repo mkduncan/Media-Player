@@ -1820,6 +1820,50 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			}
 		}
 
+		[Theory]
+		[InlineData("v1.16.1", false)]
+		[InlineData("v1.17.0", false)]
+		[InlineData("v1.18.0", true)]
+		[InlineData("v1.19.0", true)]
+		[InlineData("v2.0.0", true)]
+		public void GetRequiredCiJobsScript_AsksForMeasurementsAfterRelease117(string tag, bool measurementsRequired)
+		{
+			var (exitCode, output) = RunGetRequiredCiJobs(tag);
+			Assert.True(exitCode == 0, output);
+			var expected = measurementsRequired
+				? new[] { "Build and test", "Media measurements", "Face accuracy floor check", "Publish and smoke-test win-x64" }
+				: new[] { "Build and test", "Face accuracy floor check", "Publish and smoke-test win-x64" };
+			Assert.Equal(expected, output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+			var releaseYaml = File.ReadAllText(Path.Combine(FindRepoRoot(), ".github", "workflows", "release.yml"));
+			Assert.Contains("-RequiredJobs @(& ./tools/Get-RequiredCiJobs.ps1 -ReleaseTag $prevTagName)", releaseYaml, StringComparison.Ordinal);
+			Assert.DoesNotContain("@('Build and test', 'Face accuracy floor check'", releaseYaml, StringComparison.Ordinal);
+		}
+
+		[Fact]
+		public void GetRequiredCiJobsScript_RefusesATagThatIsNoRelease()
+		{
+			Assert.NotEqual(0, RunGetRequiredCiJobs("v1.17").ExitCode);
+		}
+
+		private static (int ExitCode, string Output) RunGetRequiredCiJobs(string tag)
+		{
+			var psi = new ProcessStartInfo("pwsh")
+			{
+				UseShellExecute = false,
+				RedirectStandardOutput = true,
+				CreateNoWindow = true
+			};
+			foreach (var arg in new[] { "-NonInteractive", "-NoProfile", "-File", Path.Combine(FindRepoRoot(), "tools", "Get-RequiredCiJobs.ps1"), "-ReleaseTag", tag })
+			{
+				psi.ArgumentList.Add(arg);
+			}
+			using var process = Process.Start(psi)!;
+			var output = process.StandardOutput.ReadToEnd();
+			Assert.True(process.WaitForExit(30_000), "Get-RequiredCiJobs.ps1 timed out.");
+			return (process.ExitCode, output);
+		}
+
 		[Fact]
 		public void FindSameTreeRunWorkflows_InvokeInProcessAndPreserveCommaContainingJobNames()
 		{
@@ -2107,6 +2151,8 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			var script = File.ReadAllText(scriptPath);
 			Assert.Contains("Test-DocsParity.ps1", script, StringComparison.Ordinal);
 			Assert.Contains("src/MediaPlayer/MediaPlayer.csproj", script, StringComparison.Ordinal);
+			Assert.Contains("tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj", script, StringComparison.Ordinal);
+			Assert.Contains("tests/MediaPlayer.Measurements/MediaPlayer.Measurements.csproj", script, StringComparison.Ordinal);
 			Assert.Contains("^{commit}", script, StringComparison.Ordinal);
 			Assert.Contains("--disable-build-servers", script, StringComparison.Ordinal);
 			Assert.DoesNotContain("dotnet test", script, StringComparison.OrdinalIgnoreCase);

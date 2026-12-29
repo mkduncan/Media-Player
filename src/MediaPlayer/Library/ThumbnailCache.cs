@@ -26,7 +26,7 @@ namespace MediaPlayer
 		// The whole picture in its own shape, with black beside or above it. The key names this shape, so that a
 		// thumbnail that an older version stretched is made again.
 		private const string KeyPrefix = "fit";
-		private const string SeekKeyPrefix = "seek";
+		private const string SeekKeyPrefix = "seek2";
 		private static readonly string ThumbnailFilter = string.Create(System.Globalization.CultureInfo.InvariantCulture,
 			$"scale=w='max(2,min({Constants.ThumbnailWidth},{Constants.ThumbnailHeight}*dar))':h='max(2,min({Constants.ThumbnailHeight},{Constants.ThumbnailWidth}/dar))'," +
 			$"setsar=1,pad={Constants.ThumbnailWidth}:{Constants.ThumbnailHeight}:(ow-iw)/2:(oh-ih)/2");
@@ -150,17 +150,17 @@ namespace MediaPlayer
 			}, cancellationToken).ConfigureAwait(false);
 		}
 
-		internal string ComputeSeekPreviewCachePath(string filePath, DateTime lastWriteUtc, long timeMs)
+		/// <summary>The path of the stored picture that was made for <paramref name="pictureTimeMs"/> (see <see cref="SeekPreviewMath.ChoosePictureTimeMs"/>).</summary>
+		internal string ComputeSeekPreviewCachePath(string filePath, DateTime lastWriteUtc, long pictureTimeMs)
 		{
-			long halfSecondBucket = Math.Max(0L, (long)Math.Round(timeMs / 500.0));
-			var name = ComputeSeekPreviewHash(filePath, lastWriteUtc, halfSecondBucket) + ".png";
+			var name = ComputeSeekPreviewHash(filePath, lastWriteUtc, pictureTimeMs) + ".png";
 			return Path.Combine(_seekCacheDirectory, name);
 		}
 
-		internal static string ComputeSeekPreviewHash(string filePath, DateTime lastWriteUtc, long halfSecondBucket)
+		internal static string ComputeSeekPreviewHash(string filePath, DateTime lastWriteUtc, long pictureTimeMs)
 		{
 			using var sha = SHA256.Create();
-			var data = Encoding.UTF8.GetBytes($"{SeekKeyPrefix}|{filePath}|{lastWriteUtc.Ticks}|{halfSecondBucket}");
+			var data = Encoding.UTF8.GetBytes($"{SeekKeyPrefix}|{filePath}|{lastWriteUtc.Ticks}|{pictureTimeMs}");
 			return Convert.ToHexString(sha.ComputeHash(data));
 		}
 

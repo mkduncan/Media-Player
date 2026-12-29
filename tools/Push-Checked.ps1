@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
-    Runs fast local pre-push checks (git diff --check, Test-DocsParity.ps1, and single-project compilation
-    of src/MediaPlayer/MediaPlayer.csproj when C# files changed) and pushes only if every check passes.
-    Never builds MediaPlayer.sln and never runs the test suite.
+    Runs fast local pre-push checks (git diff --check, Test-DocsParity.ps1, and compilation of the program
+    and the two test projects, one at a time, when C# files changed) and pushes only if every check passes.
+    Never builds MediaPlayer.sln and never runs a test.
 #>
 [CmdletBinding()]
 param(
@@ -92,7 +92,7 @@ try {
     $paritySummary = $parityOut | Where-Object { $_ -like 'DOCS_PARITY_OK=*' } | Select-Object -Last 1
     Write-Host ($(if ($paritySummary) { $paritySummary } else { 'DOCS_PARITY_OK=True' }))
 
-    # 3. Compile only src/MediaPlayer/MediaPlayer.csproj (-m:1) when C# or app project files changed.
+    # 3. Compile the program and the two test projects, one after another (-m:1), when C# or project files changed.
     $changedFiles = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     if ($hasOriginMain) {
         foreach ($f in @(& git diff --name-only origin/main...HEAD)) {
@@ -114,6 +114,7 @@ try {
         foreach ($file in $changedFiles) {
             if ($file -match '\.cs$' -or
                 $file -match '^src/MediaPlayer/.*\.(csproj|resx|manifest)$' -or
+                $file -match '^tests/[^/]+/[^/]+\.csproj$' -or
                 $file -match '^(Directory\.Build\.props|Directory\.Packages\.props)$') {
                 $needsCompile = $true
                 break
@@ -134,30 +135,29 @@ try {
             Start-Sleep -Seconds 3
         }
 
-        $projectPath = 'src/MediaPlayer/MediaPlayer.csproj'
         $sdk11Dll = 'C:\Program Files\dotnet\sdk\11.0.101\dotnet.dll'
-        $buildArgs = @()
-        if (Test-Path -LiteralPath $sdk11Dll -PathType Leaf) {
-            $buildArgs = @('exec', $sdk11Dll, 'build', $projectPath, '-m:1', '--nologo', '--disable-build-servers')
-        }
-        else {
-            $buildArgs = @('build', $projectPath, '-m:1', '--nologo', '--disable-build-servers')
-        }
+        $buildPrefix = if (Test-Path -LiteralPath $sdk11Dll -PathType Leaf) { @('exec', $sdk11Dll, 'build') } else { @('build') }
 
-        $prevEap = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        try {
-            $buildOut = & dotnet @buildArgs 2>&1
-            $buildExit = $LASTEXITCODE
+        foreach ($projectPath in @(
+            'src/MediaPlayer/MediaPlayer.csproj',
+            'tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj',
+            'tests/MediaPlayer.Measurements/MediaPlayer.Measurements.csproj'
+        )) {
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $buildOut = & dotnet @buildPrefix $projectPath '-m:1' '--nologo' '--disable-build-servers' 2>&1
+                $buildExit = $LASTEXITCODE
+            }
+            finally {
+                $ErrorActionPreference = $prevEap
+            }
+            if ($buildExit -ne 0) {
+                $tail = @($buildOut | Select-Object -Last 40)
+                throw "Compiling $projectPath failed (exit $buildExit):`n$($tail -join "`n")"
+            }
+            Write-Host "CHECK_COMPILE_OK=True project=$projectPath"
         }
-        finally {
-            $ErrorActionPreference = $prevEap
-        }
-        if ($buildExit -ne 0) {
-            $tail = @($buildOut | Select-Object -Last 40)
-            throw "Single-project compile failed (exit $buildExit):`n$($tail -join "`n")"
-        }
-        Write-Host "CHECK_COMPILE_OK=True project=$projectPath"
     }
     else {
         Write-Host 'CHECK_COMPILE_SKIPPED=True reason=no-csharp-changes'

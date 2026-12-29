@@ -126,11 +126,11 @@ namespace MediaPlayer.Tests
 				var t0 = new DateTime(2026, 12, 27, 12, 0, 0, DateTimeKind.Utc);
 				var t1 = t0.AddSeconds(5);
 
-				// Same half-second bucket produces the same path; adjacent bucket or changed mtime produces a different path.
-				string pA = cache.ComputeSeekPreviewCachePath(@"C:\v\clip.mp4", t0, 2_400);
-				string pB = cache.ComputeSeekPreviewCachePath(@"C:\v\clip.mp4", t0, 2_600);
-				string pC = cache.ComputeSeekPreviewCachePath(@"C:\v\clip.mp4", t0, 3_100);
-				string pD = cache.ComputeSeekPreviewCachePath(@"C:\v\clip.mp4", t1, 2_400);
+				// Same picture time produces the same path; another picture time or changed mtime produces a different path.
+				string pA = cache.ComputeSeekPreviewCachePath(@"C:\v\clip.mp4", t0, SeekPreviewMath.ChoosePictureTimeMs(2_400, null, out _));
+				string pB = cache.ComputeSeekPreviewCachePath(@"C:\v\clip.mp4", t0, SeekPreviewMath.ChoosePictureTimeMs(2_600, null, out _));
+				string pC = cache.ComputeSeekPreviewCachePath(@"C:\v\clip.mp4", t0, SeekPreviewMath.ChoosePictureTimeMs(3_100, null, out _));
+				string pD = cache.ComputeSeekPreviewCachePath(@"C:\v\clip.mp4", t1, SeekPreviewMath.ChoosePictureTimeMs(2_400, null, out _));
 				Assert.Equal(pA, pB);
 				Assert.NotEqual(pA, pC);
 				Assert.NotEqual(pA, pD);
@@ -220,7 +220,7 @@ namespace MediaPlayer.Tests
 				Assert.True(preview.Visible);
 				Assert.Equal("00:42", preview.CurrentTimeTextForTests);
 				Assert.Equal("Chorus", preview.CurrentBookmarkNameForTests);
-				Assert.False(preview.HasPictureForTests);
+				Assert.False(preview.HasPicture);
 				Assert.True(preview.Bottom <= bar.PointToScreen(Point.Empty).Y + 2,
 					$"Expected preview above seek bar (preview.Bottom={preview.Bottom}, bar.Top={bar.PointToScreen(Point.Empty).Y}).");
 
@@ -270,7 +270,7 @@ namespace MediaPlayer.Tests
 					Assert.True(preview!.Visible);
 					Assert.Equal("00:25", preview.CurrentTimeTextForTests);
 					Assert.Equal("Guitar Solo", preview.CurrentBookmarkNameForTests);
-					Assert.False(preview.HasPictureForTests);
+					Assert.False(preview.HasPicture);
 
 					// 2) Dragging hides the preview window (shows drag tooltip only).
 					var onMouseDown = typeof(MainForm).GetMethod("SeekBar_MouseDown", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
@@ -463,13 +463,13 @@ namespace MediaPlayer.Tests
 					Assert.NotNull(preview);
 					using var seeded = new Bitmap(64, 36);
 					preview!.ShowPreview(seekBar, seekBar.TimeMsToClientX(11_000, 100_000), 11_000, new Bitmap(seeded), null, replacePicture: true);
-					Assert.True(preview.HasPictureForTests);
+					Assert.True(preview.HasPicture);
 
 					// Step forward to 12 s (different 500 ms bucket): stale picture from 11 s must be cleared immediately.
 					form.InvokeKeyDownForTests(new KeyEventArgs(Keys.OemPeriod));
 					Application.DoEvents();
 					Assert.Equal("00:12", preview.CurrentTimeTextForTests);
-					Assert.False(preview.HasPictureForTests, "Moving keyboard seek preview to a new position must clear the previous picture.");
+					Assert.False(preview.HasPicture, "Moving keyboard seek preview to a new position must clear the previous picture.");
 
 					form.Close();
 				});
