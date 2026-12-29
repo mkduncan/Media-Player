@@ -157,10 +157,9 @@ namespace MediaPlayer.Tests
 			Assert.Contains("-colorspace", args10);
 			Assert.Contains("bt2020nc", args10);
 			Assert.Contains("-color_range", args10);
-			Assert.Contains("-c:v:0", args10);
+			Assert.Contains("-c:v", args10);
 			Assert.Contains("copy", args10);
-			Assert.Contains("-map", args10);
-			Assert.Contains("-0:d", args10);
+			Assert.Contains("0:V?", args10);
 
 			var plan8 = new ClipKeyframePlan(@"C:\in.mp4", 2_000, 6_000, 1_500, 1.5, 33.33, true, ".mp4", false, sdr8);
 			var args8 = ClipExporter.BuildExactStartArguments(plan8, ClipVideoEncoderChoice.Libx264, @"C:\out.mp4", CopiedStreams.Unknown);

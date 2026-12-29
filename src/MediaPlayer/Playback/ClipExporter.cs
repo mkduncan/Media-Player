@@ -637,7 +637,7 @@ namespace MediaPlayer
 			streams.AddInputs(args, startSec, cutSeconds: 0.0);
 			args.Add("-t");
 			args.Add(durationSec.ToString("F6", CultureInfo.InvariantCulture));
-			streams.AddStreams(args);
+			streams.AddStreams(args, encodesVideo: true);
 			// Without these, the sound from the key frame before A on is copied too, and the clip begins with it.
 			args.AddRange(new[] { "-copypriorss:a", "0", "-copypriorss:s", "0" });
 			args.AddRange(new[] { "-map_metadata", "0", "-fps_mode", "passthrough" });

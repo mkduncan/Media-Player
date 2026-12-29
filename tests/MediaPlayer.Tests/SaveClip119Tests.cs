@@ -145,6 +145,36 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public async Task ExportAsync_ExactStartWithoutFfprobe_EncodesEveryVideoTrackAndNoCover()
+		{
+			var dir = CreateTempDir("noprobe");
+			try
+			{
+				var (mp4, cover) = await CreateSourceAsync(dir);
+				var source = Path.Combine(dir, "two angles.mp4");
+				RunFfmpeg("-i", mp4, "-i", cover, "-map", "0:V", "-map", "0:V", "-map", "0:a:0", "-map", "1:v", "-c", "copy", "-disposition:v:2", "attached_pic", source);
+				const long aMs = 3_200, bMs = 7_500;
+				var (plan, error) = await ClipExporter.PlanClipAsync(source, aMs, bMs, CancellationToken.None);
+				Assert.True(plan != null, error);
+				var clip = Path.Combine(dir, "clip.mp4");
+				var result = await ClipExporter.ExportAsync(source, clip, aMs, bMs, exactStart: true, CancellationToken.None, existingPlan: plan with { Probe = null });
+				Assert.True(result.Succeeded, $"{result.Message} ({ClipExporter.LastVerifyDetailsForTests})");
+
+				var streams = (await FfmpegProcessRunner.AnalyseMediaAsync(clip, CancellationToken.None)).Streams;
+				Assert.Equal(new[] { "video", "video", "audio" }, streams.Select(s => s.Type));
+				foreach (var track in new[] { "v:0", "v:1" })
+				{
+					var wrong = ClipChecks.ExactVideo(ClipChecks.ReadPackets(source, track), ClipChecks.ReadPackets(clip, track), aMs / 1000.0, bMs / 1000.0);
+					Assert.True(wrong is null, $"{track}: {wrong}");
+				}
+			}
+			finally
+			{
+				DeleteDir(dir);
+			}
+		}
+
+		[Fact]
 		public async Task BookmarkChapterExport_TwoSoundTracksTextSubtitlesAndCover_AreKeptInMp4AndMatroska()
 		{
 			var dir = CreateTempDir("chapters");
