@@ -34,7 +34,7 @@ namespace MediaPlayer
 	}
 
 	/// <summary>
-	/// Parses QuickTime/ISO-BMFF <c>displaymatrix</c> metadata from <c>ffprobe</c> and computes the
+	/// Parses the display matrix of a video, from the file itself or from <c>ffprobe</c>, and computes the
 	/// single LibVLC <c>transform</c> filter required so mirrored and rotated front-camera videos stand
 	/// upright with any user-selected <see cref="VideoRotation"/> applied on top.
 	/// </summary>
@@ -48,7 +48,8 @@ namespace MediaPlayer
 			".3gp"
 		};
 
-		internal static readonly TimeSpan DefaultProbeTimeout = TimeSpan.FromMilliseconds(500);
+		/// <summary>Reading takes a few milliseconds. A drive that is asleep or far away must not hold up playback for longer.</summary>
+		internal static readonly TimeSpan ReadTimeout = TimeSpan.FromMilliseconds(500);
 
 		/// <summary>
 		/// True for QuickTime/ISO-BMFF containers whose <c>tkhd</c> display matrix is partially applied
@@ -215,6 +216,15 @@ namespace MediaPlayer
 
 			if (rowsParsed < 2) return null;
 
+			return FromDisplayMatrix(a, b, c, d);
+		}
+
+		/// <summary>
+		/// The orientation for the matrix with the rows <c>(a, b, u)</c> and <c>(c, d, v)</c>, or null when it does not turn
+		/// the picture by quarters.
+		/// </summary>
+		public static VideoTransform? FromDisplayMatrix(double a, double b, double c, double d)
+		{
 			double norm0 = Math.Sqrt((a * a) + (b * b));
 			double norm1 = Math.Sqrt((c * c) + (d * d));
 			if (norm0 < 1e-6 || norm1 < 1e-6) return null;
@@ -301,83 +311,35 @@ namespace MediaPlayer
 			return fallbackRotation.HasValue ? FromFfprobeCounterClockwiseDegrees(fallbackRotation.Value) : VideoTransform.None;
 		}
 
-		public static VideoTransform ParseFfprobeJson(string json)
-		{
-			if (string.IsNullOrWhiteSpace(json)) return VideoTransform.None;
-			using var doc = JsonDocument.Parse(json);
-			var root = doc.RootElement;
-			if (!root.TryGetProperty("streams", out var streams) || streams.ValueKind != JsonValueKind.Array)
-			{
-				return VideoTransform.None;
-			}
-
-			foreach (var stream in streams.EnumerateArray())
-			{
-				if (stream.ValueKind != JsonValueKind.Object) continue;
-				if (stream.TryGetProperty("codec_type", out var typeProp) &&
-					typeProp.ValueKind == JsonValueKind.String &&
-					!string.Equals(typeProp.GetString(), "video", StringComparison.OrdinalIgnoreCase))
-				{
-					continue;
-				}
-				return ParseStreamOrientation(stream);
-			}
-
-			return VideoTransform.None;
-		}
-
 		/// <summary>
-		/// Reads the QuickTime/ISO-BMFF display matrix of an MP4, MOV, M4V, or 3GP file with
-		/// <c>ffprobe</c> up to <paramref name="timeout"/> (default 0.5 s). Returns
-		/// <see cref="VideoTransform.None"/> for other containers, when <c>ffprobe</c> is absent,
-		/// or on timeout/error so playback proceeds as in 1.17.0.
+		/// Reads the display matrix of an MP4, MOV, M4V, or 3GP file. Returns <see cref="VideoTransform.None"/> for other
+		/// containers, and when the matrix cannot be read within <paramref name="timeout"/> (by default <see cref="ReadTimeout"/>).
 		/// </summary>
-		public static Task<VideoTransform> ProbeContainerOrientationAsync(
+		public static async Task<VideoTransform> ReadContainerOrientationAsync(
 			string? filePath,
-			TimeSpan? timeout = null,
-			CancellationToken cancellationToken = default) =>
-			ProbeContainerOrientationCoreAsync(filePath, FfmpegBinaryResolver.GetFfprobePath(), timeout, cancellationToken);
-
-		internal static async Task<VideoTransform> ProbeContainerOrientationCoreAsync(
-			string? filePath,
-			string? ffprobePath,
 			TimeSpan? timeout = null,
 			CancellationToken cancellationToken = default)
 		{
 			if (!SupportsContainerDisplayMatrix(filePath)) return VideoTransform.None;
 			if (!PathValidator.TryGetLocalFilePath(filePath!, out var localPath)) return VideoTransform.None;
 
-			if (string.IsNullOrWhiteSpace(ffprobePath) || !File.Exists(ffprobePath))
-			{
-				return VideoTransform.None;
-			}
-
-			var effectiveTimeout = timeout ?? DefaultProbeTimeout;
+			using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+			limit.CancelAfter(timeout ?? ReadTimeout);
+			var token = limit.Token;
 			try
 			{
-				var result = await FfmpegProcessRunner.RunAsync(
-					ffprobePath,
-					new[]
-					{
-						"-v", "error",
-						"-select_streams", "v:0",
-						"-show_entries", "stream=index:stream_side_data=side_data_type,displaymatrix,rotation",
-						"-of", "json",
-						localPath
-					},
-					effectiveTimeout,
-					cancellationToken).ConfigureAwait(false);
-
-				if (result.ExitCode != 0 || string.IsNullOrWhiteSpace(result.StandardOutput))
+				var matrix = await Task.Run(() =>
 				{
-					return VideoTransform.None;
-				}
-
-				return ParseFfprobeJson(result.StandardOutput);
+					using var file = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+					return Mp4DisplayMatrix.TryRead(file, token);
+				}, token).WaitAsync(token).ConfigureAwait(false);
+				return matrix == null
+					? VideoTransform.None
+					: FromDisplayMatrix(matrix[0], matrix[1], matrix[3], matrix[4]) ?? VideoTransform.None;
 			}
-			catch (Exception ex) when (ex is TimeoutException or OperationCanceledException or IOException or InvalidOperationException or JsonException or System.ComponentModel.Win32Exception)
+			catch (Exception ex) when (ex is OperationCanceledException or IOException or UnauthorizedAccessException or NotSupportedException)
 			{
-				Logger.Log(Logger.Level.Debug, $"Display matrix probe skipped for '{Path.GetFileName(localPath)}': {ex.Message}");
+				Logger.Log(Logger.Level.Debug, $"Display matrix not read for '{Path.GetFileName(localPath)}': {ex.Message}");
 				return VideoTransform.None;
 			}
 		}

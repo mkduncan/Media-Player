@@ -1041,10 +1041,7 @@ namespace MediaPlayer
 				if (!SkipFileExistenceCheckForTests || System.IO.File.Exists(file.FilePath))
 				{
 					var fingerprintTask = ContentFingerprintHelper.ComputeFingerprintsForFileAsync(file.FilePath);
-					var orientationTask = VideoOrientationTransform.ProbeContainerOrientationAsync(
-						file.FilePath,
-						VideoOrientationTransform.DefaultProbeTimeout,
-						_formCts.Token);
+					var orientationTask = VideoOrientationTransform.ReadContainerOrientationAsync(file.FilePath, cancellationToken: _formCts.Token);
 					(contentFingerprint, legacyFingerprint) = await fingerprintTask.ConfigureAwait(true);
 					mediaOrientation = await orientationTask.ConfigureAwait(true);
 				}

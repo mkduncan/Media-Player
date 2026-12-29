@@ -8692,6 +8692,75 @@ public static class DriveEject {
     Close-Cleanly -Proc $p4t -Hwnd $hwnd4t
     } # session 4t
 
+    # Session 4u: a mirrored video of a front camera is upright with neither FFmpeg nor ffprobe on PATH (still saved with Shift+S)
+    if (Test-SessionSelected '4u') {
+    Write-UiaLog "Starting Session 4u (Mirrored video without FFmpeg on PATH)..."
+    $s4uProfile = Join-Path $workRoot 's4u_profile'
+    $s4uMedia = Join-Path $workRoot 's4u_media'
+    $s4uStills = Join-Path $workRoot 's4u_stills'
+    New-Item -ItemType Directory -Force -Path $s4uProfile, $s4uMedia, $s4uStills | Out-Null
+    # Red, green / blue, white. The matrix turns the picture by a quarter and mirrors it: white, green / blue, red.
+    $s4uBase = Join-Path $s4uMedia 'base.mp4'
+    $s4uClip = Join-Path $s4uMedia 'front_camera.mp4'
+    & $ffmpegCmd.Source -y -hide_banner -loglevel error -f lavfi -i 'color=c=black:s=160x128:r=30:d=20' -vf "format=rgb24,geq=r='if(lt(X,80),if(lt(Y,64),235,16),if(lt(Y,64),16,235))':g='if(lt(X,80),16,235)':b='if(lt(Y,64),16,235)',format=yuv420p" -c:v libx264 -preset ultrafast -g 30 -pix_fmt yuv420p $s4uBase
+    if ($LASTEXITCODE -ne 0) { throw "[S4u] Failed to generate the test video." }
+    & $ffmpegCmd.Source -y -hide_banner -loglevel error -display_rotation 90 -display_hflip -i $s4uBase -c copy $s4uClip
+    if ($LASTEXITCODE -ne 0) { throw "[S4u] Failed to generate the mirrored test video." }
+    $s4uSettings = @{ SettingsVersion = '11'; PlayOnAdd = $true; ResumePlayback = $false; SnapshotDirectory = $s4uStills } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText((Join-Path $s4uProfile 'settings.json'), $s4uSettings, (New-Object System.Text.UTF8Encoding($false)))
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4uProfile, 'Process')
+
+    $path4u = $env:PATH
+    try {
+        $env:PATH = [Environment]::SystemDirectory
+        foreach ($tool in 'ffmpeg', 'ffprobe') {
+            if (Get-Command $tool -ErrorAction SilentlyContinue) { throw "[S4u] $tool is still on PATH." }
+        }
+        $p4u = Start-Process -FilePath $resolvedExe -ArgumentList "`"$s4uClip`"" -PassThru
+    }
+    finally {
+        $env:PATH = $path4u
+    }
+    $spawnedProcs.Add($p4u)
+    $hwnd4u = Wait-UntilReady -Proc $p4u -ProfileDir $s4uProfile -TimeoutSeconds 60
+    $main4u = Get-MainAutomationElement -Hwnd $hwnd4u -ProcessId $p4u.Id
+    $seekCond4u = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Seek')
+    $help4u = ''
+    $playDl4u = [DateTime]::UtcNow.AddSeconds(30)
+    while ([DateTime]::UtcNow -lt $playDl4u -and $help4u -notmatch '^00:(0[1-9]|1[0-9])\s*/\s*00:20') {
+        $seekEl4u = $main4u.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $seekCond4u)
+        if ($seekEl4u) { $help4u = [string]$seekEl4u.Current.HelpText }
+        Start-Sleep -Milliseconds 150
+    }
+    if ($help4u -notmatch '^00:(0[1-9]|1[0-9])\s*/\s*00:20') { throw "[S4u] The video does not play; HelpText='$help4u'." }
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4u)
+    [UiaWin32Helper]::SendCtrlKey(0x50) # Ctrl+P -> pause
+    Start-Sleep -Milliseconds 400
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4u)
+    [UiaWin32Helper]::SendShiftKey(0x53) # Shift+S -> Save Still Frame
+    [void](Wait-StatusBarContains -MainEl $main4u -Substring 'Saved still frame' -Context 'S4u Still saved')
+    $still4u = @(Get-ChildItem -LiteralPath $s4uStills -Filter '*.png' -File)
+    if ($still4u.Count -ne 1) { throw "[S4u] Expected one still, found $($still4u.Count)." }
+    $bmp4u = New-Object System.Drawing.Bitmap($still4u[0].FullName)
+    try {
+        $size4u = "$($bmp4u.Width)x$($bmp4u.Height)"
+        $corners4u = ''
+        foreach ($y in 0.18, 0.82) {
+            foreach ($x in 0.18, 0.82) {
+                $c = $bmp4u.GetPixel([int]($bmp4u.Width * $x), [int]($bmp4u.Height * $y))
+                $bright = "$([int]($c.R -gt 150))$([int]($c.G -gt 150))$([int]($c.B -gt 150))"
+                $corners4u += switch ($bright) { '100' { 'R' } '010' { 'G' } '001' { 'B' } '111' { 'W' } default { '?' } }
+            }
+        }
+    }
+    finally {
+        $bmp4u.Dispose()
+    }
+    if ($size4u -ne '128x160' -or $corners4u -ne 'WGBR') { throw "[S4u] The still is $size4u with the corners $corners4u instead of 128x160 with WGBR." }
+    Close-Cleanly -Proc $p4u -Hwnd $hwnd4u
+    Write-UiaLog "MIRRORED_WITHOUT_FFMPEG_UIA_OK=True STILL=$size4u CORNERS=$corners4u"
+    } # session 4u
+
     if ($OnlySession) {
         if (-not $script:selectedSessionRan) { throw "There is no session '$OnlySession'." }
         Write-UiaLog "SESSION$($OnlySession.ToUpperInvariant())_ONLY_PASS=True"
