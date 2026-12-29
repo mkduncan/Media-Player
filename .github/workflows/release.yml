@@ -556,17 +556,8 @@ jobs:
                         -Repository '${{ github.repository }}' `
                         -WorkflowPath '.github/workflows/ci.yml' `
                         -TreeSha $prevTreeSha `
-                        -RequiredJobs @('Build and test', 'Media measurements', 'Face accuracy floor check', 'Publish and smoke-test win-x64') `
+                        -RequiredJobs @(& ./tools/Get-RequiredCiJobs.ps1 -ReleaseTag $prevTagName) `
                         -ExcludeRunId $prevCiRunId
-                      if ($LASTEXITCODE -ne 0 -or -not ($samePrevOut | Where-Object { $_ -eq 'SAME_TREE_RUN_FOUND=True' })) {
-                        # Pre-1.18 releases did not have the 'Media measurements' job.
-                        $samePrevOut = & ./tools/Find-SameTreeRun.ps1 `
-                          -Repository '${{ github.repository }}' `
-                          -WorkflowPath '.github/workflows/ci.yml' `
-                          -TreeSha $prevTreeSha `
-                          -RequiredJobs @('Build and test', 'Face accuracy floor check', 'Publish and smoke-test win-x64') `
-                          -ExcludeRunId $prevCiRunId
-                      }
                     }
                     catch {
                       Write-Warning "Previous-release same-tree lookup failed: $($_.Exception.Message)"

@@ -209,8 +209,7 @@ namespace MediaPlayer
 		private string? _pendingHoverBookmarkName;
 		private bool _isMouseOverSeekBar;
 		private long _seekPreviewRequestGen;
-		private long _lastPreviewPictureBucket = -1;
-		private string? _lastPreviewPicturePath;
+		private (string Path, long PlaceMs, long PictureTimeMs)? _shownSeekPreview;
 		private ToolStripMenuItem _faceAnalysisEnableMenuItem = null!;
 		private ToolStripMenuItem _faceAnalysisShowBoxesMenuItem = null!;
 		private ToolStripMenuItem _faceAnalysisAgeGenderMenuItem = null!;

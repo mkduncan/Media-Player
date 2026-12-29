@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- **The picture above the seek bar is within half a second of its place.** In `1.18.0` it could be almost a second off: one stored picture served half a second of the bar, but was made for the first place that was asked for. The pictures stored by `1.18.0` are made again when they are needed. At the end of a file, behind its last picture, one from up to half a second earlier is shown. **Known limit:** where one picture stays longer than half a second, as in slides, the next one is shown.
+
 ## [1.18.0] - 2026-12-28
 
 **Find the moment, keep the moment: preview pictures above the seek bar, save a marked clip as its own video, and play mirrored front-camera videos upright.** No new dependencies. The database format is the one of `1.14.0`.

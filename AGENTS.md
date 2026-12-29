@@ -12,7 +12,7 @@ Instructions for coding agents working in this repository. Everything in [README
 ## Verify Every Change
 
 - Full solution builds, full test suites, benchmarks, and measurements run in GitHub Actions CI only — never build `MediaPlayer.sln` or run the full test suite locally on this workstation.
-- Push exclusively through `pwsh -NonInteractive -NoProfile -File tools/Push-Checked.ps1`, which runs `git diff --check`, `tools/Test-DocsParity.ps1`, and compiles `src/MediaPlayer/MediaPlayer.csproj` with `-m:1` when C# files change (never building `MediaPlayer.sln` or running tests).
+- Push exclusively through `pwsh -NonInteractive -NoProfile -File tools/Push-Checked.ps1`, which runs `git diff --check`, `tools/Test-DocsParity.ps1`, and compiles the program and both test projects, one at a time with `-m:1`, when C# files change (never building `MediaPlayer.sln` or running tests).
 - The CI build must finish with 0 warnings (`TreatWarningsAsErrors` is enabled).
 - All tests must pass (`0` skipped; exact test counts and Cobertura coverage are reported by CI).
 - For UI or playback changes, CI exercises live LibVLC integration tests, slow media measurements (`Media measurements`), `FaceEval` accuracy floors, and clean-profile Windows UI Automation sessions on `windows-2025`. Owner manual checklists (Windows 11 and screen-reader listening passes) are tracked in [docs/manual-testing.md](docs/manual-testing.md).

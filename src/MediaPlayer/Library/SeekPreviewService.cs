@@ -31,6 +31,37 @@ namespace MediaPlayer
 			long next = currentBaseMs + (direction < 0 ? -step : step);
 			return Math.Clamp(next, 0L, durationMs);
 		}
+
+		internal const long HalfSecondMs = 500L;
+		internal const long KeyframeToleranceMs = 450L;
+
+		/// <summary>The half second of the seek bar that a place belongs to. Its middle is at this number times <see cref="HalfSecondMs"/>.</summary>
+		internal static long GetHalfSecond(long timeMs) => (Math.Max(0L, timeMs) + (HalfSecondMs / 2)) / HalfSecondMs;
+
+		/// <summary>
+		/// The time that the picture for a place is made for: the nearest keyframe when it is at most
+		/// <see cref="KeyframeToleranceMs"/> away (it needs no decoding of other pictures), otherwise the
+		/// middle of the half second.
+		/// </summary>
+		internal static long ChoosePictureTimeMs(long timeMs, double[]? keyframes, out double? keyframeSeconds)
+		{
+			long placeMs = Math.Max(0L, timeMs);
+			keyframeSeconds = Mp4KeyframeIndex.FindNearestWithin(keyframes, placeMs / 1000.0, KeyframeToleranceMs / 1000.0);
+			return keyframeSeconds.HasValue
+				? (long)Math.Round(keyframeSeconds.Value * 1000.0)
+				: GetHalfSecond(placeMs) * HalfSecondMs;
+		}
+
+		/// <summary>Whether the picture that is shown for one place may stay when the pointer moves to another place.</summary>
+		internal static bool CanKeepPicture(long shownForMs, long pictureTimeMs, long timeMs) =>
+			GetHalfSecond(shownForMs) == GetHalfSecond(timeMs) &&
+			Math.Abs(pictureTimeMs - timeMs) <= KeyframeToleranceMs;
+	}
+
+	/// <summary>An upright preview picture and the time in the video that it was made for.</summary>
+	internal sealed record SeekPreviewPicture(Bitmap Bitmap, long TimeMs) : IDisposable
+	{
+		public void Dispose() => Bitmap.Dispose();
 	}
 
 	/// <summary>
@@ -41,8 +72,8 @@ namespace MediaPlayer
 	/// </summary>
 	internal sealed class SeekPreviewService : IDisposable
 	{
-		private const double KeyframeSnapToleranceSeconds = 0.485;
 		private const long MaxBmpBytes = 8L * 1024 * 1024;
+		private const int BmpHeaderBytes = 54;
 		private static readonly TimeSpan ExtractTimeout = TimeSpan.FromSeconds(5);
 
 		// Upright, right shape (no padding), fast bilinear downscale. FFmpeg auto-rotates Display Matrix before -vf.
@@ -54,6 +85,8 @@ namespace MediaPlayer
 		private readonly SemaphoreSlim _processGate = new(1, 1);
 		private readonly object _cancelLock = new();
 		private readonly ConcurrentDictionary<(string Path, long Ticks), double[]?> _keyframeIndexCache = new();
+		// Behind the last picture of a file: the time that was asked for, and the earlier one that has a picture.
+		private readonly ConcurrentDictionary<(string Path, long Ticks, long AskedMs), long> _earlierPictureTimes = new();
 		private readonly CancellationTokenSource _disposeCts = new();
 		private CancellationTokenSource? _activeRequestCts;
 		private long _latestRequestId;
@@ -65,6 +98,7 @@ namespace MediaPlayer
 		internal int MaxConcurrentProcessesForTests => Volatile.Read(ref _maxConcurrentProcessesForTests);
 		internal ProcessPriorityClass? LastProcessPriorityForTests => _lastProcessPriorityForTests;
 		internal int ActiveProcessCountForTests => Volatile.Read(ref _activeProcessCount);
+		internal Action? KeyframesReadForTests { get; set; }
 
 		public SeekPreviewService(ThumbnailCache? cache)
 		{
@@ -135,10 +169,10 @@ namespace MediaPlayer
 		}
 
 		/// <summary>
-		/// Returns an upright preview bitmap for <paramref name="timeMs"/> (caller owns and must dispose it),
+		/// Returns an upright preview picture for <paramref name="timeMs"/> (caller owns and must dispose it),
 		/// or <see langword="null"/> if superseded, canceled, or FFmpeg is unavailable.
 		/// </summary>
-		internal async Task<Bitmap?> RequestPreviewAsync(
+		internal async Task<SeekPreviewPicture?> RequestPreviewAsync(
 			string filePath,
 			long timeMs,
 			CancellationToken cancellationToken = default)
@@ -157,22 +191,6 @@ namespace MediaPlayer
 				return null;
 			}
 
-			string? cachePath = _cache?.ComputeSeekPreviewCachePath(normPath, lastWriteUtc, clampedTimeMs);
-			if (!string.IsNullOrEmpty(cachePath))
-			{
-				var cachedBitmap = _cache!.TryLoadSeekPreviewBitmap(cachePath);
-				if (cachedBitmap != null)
-				{
-					return cachedBitmap;
-				}
-			}
-
-			var ffmpegPath = FfmpegBinaryResolver.GetFfmpegPath();
-			if (string.IsNullOrWhiteSpace(ffmpegPath) || !File.Exists(ffmpegPath))
-			{
-				return null;
-			}
-
 			long requestId = Interlocked.Increment(ref _latestRequestId);
 			CancelActiveRequestCore();
 
@@ -183,9 +201,34 @@ namespace MediaPlayer
 				_activeRequestCts = requestCts;
 			}
 
+			SeekPreviewPicture? UnlessSuperseded(SeekPreviewPicture picture)
+			{
+				if (!_disposed && requestId == Volatile.Read(ref _latestRequestId) && !requestCts.IsCancellationRequested) return picture;
+				picture.Dispose();
+				return null;
+			}
+
 			bool gateAcquired = false;
 			try
 			{
+				double[]? keyframes = await Task.Run(() => GetOrReadKeyframes(normPath, lastWriteUtc.Ticks), requestCts.Token).ConfigureAwait(false);
+				KeyframesReadForTests?.Invoke();
+				long askedMs = SeekPreviewMath.ChoosePictureTimeMs(clampedTimeMs, keyframes, out double? snapKeyframe);
+				long pictureTimeMs = askedMs;
+				if (_earlierPictureTimes.TryGetValue((normPath, lastWriteUtc.Ticks, askedMs), out long earlierMs))
+				{
+					pictureTimeMs = earlierMs;
+					snapKeyframe = null;
+				}
+				var cached = TryLoadStoredPicture(normPath, lastWriteUtc, pictureTimeMs);
+				if (cached != null) return UnlessSuperseded(cached);
+
+				var ffmpegPath = FfmpegBinaryResolver.GetFfmpegPath();
+				if (string.IsNullOrWhiteSpace(ffmpegPath) || !File.Exists(ffmpegPath))
+				{
+					return null;
+				}
+
 				await _processGate.WaitAsync(requestCts.Token).ConfigureAwait(false);
 				gateAcquired = true;
 
@@ -194,51 +237,42 @@ namespace MediaPlayer
 					return null;
 				}
 
-				double targetSeconds = clampedTimeMs / 1000.0;
-				double[]? keyframes = await Task.Run(() => GetOrReadKeyframes(normPath, lastWriteUtc.Ticks), requestCts.Token).ConfigureAwait(false);
-				double? snapKeyframe = Mp4KeyframeIndex.FindNearestWithin(keyframes, targetSeconds, KeyframeSnapToleranceSeconds);
-				var args = BuildFfmpegArguments(normPath, targetSeconds, snapKeyframe);
-
-				int current = Interlocked.Increment(ref _activeProcessCount);
-				UpdateMaxConcurrency(current);
-				FfmpegProcessRunner.ProcessBytesResult res;
-				try
+				var pictureBytes = await ExtractPictureAsync(
+					ffmpegPath,
+					BuildFfmpegArguments(normPath, pictureTimeMs / 1000.0, snapKeyframe),
+					requestCts.Token).ConfigureAwait(false);
+				// Behind the last picture of the file there is nothing to decode. A quarter of a second earlier is
+				// still at most half a second from every place that the picture is for.
+				for (int step = 1; step <= 2 && pictureBytes == null && pictureTimeMs > 0; step++)
 				{
-					res = await FfmpegProcessRunner.RunForBytesAsync(
+					pictureTimeMs = Math.Max(0L, askedMs - (step * SeekPreviewMath.HalfSecondMs / 2));
+					cached = TryLoadStoredPicture(normPath, lastWriteUtc, pictureTimeMs);
+					if (cached != null)
+					{
+						_earlierPictureTimes[(normPath, lastWriteUtc.Ticks, askedMs)] = pictureTimeMs;
+						return UnlessSuperseded(cached);
+					}
+					pictureBytes = await ExtractPictureAsync(
 						ffmpegPath,
-						args,
-						MaxBmpBytes,
-						ExtractTimeout,
-						requestCts.Token,
-						priorityClass: ProcessPriorityClass.BelowNormal,
-						onProcessStarted: pid =>
-						{
-							try
-							{
-								using var proc = Process.GetProcessById(pid);
-								_lastProcessPriorityForTests = proc.PriorityClass;
-							}
-							catch
-							{
-								_lastProcessPriorityForTests = ProcessPriorityClass.BelowNormal;
-							}
-						}).ConfigureAwait(false);
-				}
-				finally
-				{
-					Interlocked.Decrement(ref _activeProcessCount);
+						BuildFfmpegArguments(normPath, pictureTimeMs / 1000.0, snapKeyframeSeconds: null),
+						requestCts.Token).ConfigureAwait(false);
 				}
 
-				if (_disposed || requestId != Volatile.Read(ref _latestRequestId) || res.ExitCode != 0 || res.StandardOutput.Length < 54)
+				if (_disposed || requestId != Volatile.Read(ref _latestRequestId) || pictureBytes == null)
 				{
 					return null;
 				}
+				if (pictureTimeMs != askedMs)
+				{
+					_earlierPictureTimes[(normPath, lastWriteUtc.Ticks, askedMs)] = pictureTimeMs;
+				}
+				string? cachePath = _cache?.ComputeSeekPreviewCachePath(normPath, lastWriteUtc, pictureTimeMs);
 
 				Bitmap displayBitmap;
 				Bitmap? bitmapForCache = null;
 				try
 				{
-					using var ms = new MemoryStream(res.StandardOutput, writable: false);
+					using var ms = new MemoryStream(pictureBytes, writable: false);
 					using var decoded = new Bitmap(ms);
 					displayBitmap = new Bitmap(decoded);
 					if (_cache != null && !string.IsNullOrEmpty(cachePath))
@@ -277,7 +311,7 @@ namespace MediaPlayer
 					}, CancellationToken.None);
 				}
 
-				return displayBitmap;
+				return new SeekPreviewPicture(displayBitmap, pictureTimeMs);
 			}
 			catch (OperationCanceledException)
 			{
@@ -298,6 +332,44 @@ namespace MediaPlayer
 						_activeRequestCts = null;
 					}
 				}
+			}
+		}
+
+		private SeekPreviewPicture? TryLoadStoredPicture(string normPath, DateTime lastWriteUtc, long pictureTimeMs)
+		{
+			var bitmap = _cache?.TryLoadSeekPreviewBitmap(_cache.ComputeSeekPreviewCachePath(normPath, lastWriteUtc, pictureTimeMs));
+			return bitmap == null ? null : new SeekPreviewPicture(bitmap, pictureTimeMs);
+		}
+
+		private async Task<byte[]?> ExtractPictureAsync(string ffmpegPath, IReadOnlyList<string> args, CancellationToken cancellationToken)
+		{
+			UpdateMaxConcurrency(Interlocked.Increment(ref _activeProcessCount));
+			try
+			{
+				var res = await FfmpegProcessRunner.RunForBytesAsync(
+					ffmpegPath,
+					args,
+					MaxBmpBytes,
+					ExtractTimeout,
+					cancellationToken,
+					priorityClass: ProcessPriorityClass.BelowNormal,
+					onProcessStarted: pid =>
+					{
+						try
+						{
+							using var proc = Process.GetProcessById(pid);
+							_lastProcessPriorityForTests = proc.PriorityClass;
+						}
+						catch
+						{
+							_lastProcessPriorityForTests = ProcessPriorityClass.BelowNormal;
+						}
+					}).ConfigureAwait(false);
+				return res.ExitCode == 0 && res.StandardOutput.Length >= BmpHeaderBytes ? res.StandardOutput : null;
+			}
+			finally
+			{
+				Interlocked.Decrement(ref _activeProcessCount);
 			}
 		}
 

@@ -2072,6 +2072,12 @@ namespace MediaPlayer
 			}
 		}
 
+		private bool CanKeepSeekPreviewPicture(long timeMs) =>
+			_shownSeekPreview is { } shown &&
+			string.Equals(shown.Path, _activeMediaFilePath, StringComparison.OrdinalIgnoreCase) &&
+			SeekPreviewMath.CanKeepPicture(shown.PlaceMs, shown.PictureTimeMs, timeMs) &&
+			_seekPreviewForm!.HasPicture;
+
 		private void HandleSeekBarHoverMove(int clientX)
 		{
 			if (_isClosing || _isSeekBarDragging || _playbackBackend == null || !_playbackBackend.HasMedia)
@@ -2106,10 +2112,7 @@ namespace MediaPlayer
 			_pendingHoverBookmarkName = bookmarkName;
 
 			EnsureSeekPreviewComponents();
-			long bucket = Math.Max(0L, (long)Math.Round(hoverTimeMs / 500.0));
-			bool sameBucket = string.Equals(_lastPreviewPicturePath, _activeMediaFilePath, StringComparison.OrdinalIgnoreCase) &&
-				_lastPreviewPictureBucket == bucket &&
-				_seekPreviewForm!.HasPictureForTests;
+			bool keepPicture = CanKeepSeekPreviewPicture(hoverTimeMs);
 			bool hasFfmpeg = HasFfmpegForSeekPreview();
 
 			_seekPreviewForm!.ShowPreview(
@@ -2118,7 +2121,7 @@ namespace MediaPlayer
 				hoverTimeMs,
 				picture: null,
 				bookmarkName,
-				replacePicture: !sameBucket || !hasFfmpeg);
+				replacePicture: !keepPicture || !hasFfmpeg);
 
 			if (!hasFfmpeg || string.IsNullOrWhiteSpace(_activeMediaFilePath))
 			{
@@ -2126,7 +2129,7 @@ namespace MediaPlayer
 				return;
 			}
 
-			if (!sameBucket)
+			if (!keepPicture)
 			{
 				_seekPreviewService?.CancelPending();
 				if (_seekHoverDwellTimer != null)
@@ -2164,10 +2167,7 @@ namespace MediaPlayer
 
 			EnsureSeekPreviewComponents();
 			_seekHoverDwellTimer?.Stop();
-			long bucket = Math.Max(0L, (long)Math.Round(nextMs / 500.0));
-			bool sameBucket = string.Equals(_lastPreviewPicturePath, _activeMediaFilePath, StringComparison.OrdinalIgnoreCase) &&
-				_lastPreviewPictureBucket == bucket &&
-				_seekPreviewForm!.HasPictureForTests;
+			bool keepPicture = CanKeepSeekPreviewPicture(nextMs);
 			bool hasFfmpeg = HasFfmpegForSeekPreview();
 			_seekPreviewForm!.ShowPreview(
 				_seekBar,
@@ -2175,14 +2175,14 @@ namespace MediaPlayer
 				nextMs,
 				picture: null,
 				bookmarkName,
-				replacePicture: !sameBucket || !hasFfmpeg);
+				replacePicture: !keepPicture || !hasFfmpeg);
 
 			string announcement = string.IsNullOrWhiteSpace(bookmarkName)
 				? UiStrings.Format("SeekPreview_AnnounceTime", VideoFileInfo.FormatTime(nextMs), VideoFileInfo.FormatTime(length))
 				: UiStrings.Format("SeekPreview_AnnounceBookmark", VideoFileInfo.FormatTime(nextMs), bookmarkName);
 			_seekBar.AnnounceAccessibilityMessage(announcement);
 
-			if (!sameBucket && hasFfmpeg && !string.IsNullOrWhiteSpace(_activeMediaFilePath))
+			if (!keepPicture && hasFfmpeg && !string.IsNullOrWhiteSpace(_activeMediaFilePath))
 			{
 				_ = RequestSeekPreviewPictureAsync(anchorX, nextMs, bookmarkName, isKeyboard: true);
 			}
@@ -2207,7 +2207,7 @@ namespace MediaPlayer
 			}
 
 			long gen = Interlocked.Increment(ref _seekPreviewRequestGen);
-			var bitmap = await _seekPreviewService.RequestPreviewAsync(filePath, timeMs, _formCts.Token).ConfigureAwait(true);
+			var picture = await _seekPreviewService.RequestPreviewAsync(filePath, timeMs, _formCts.Token).ConfigureAwait(true);
 
 			bool stillValid = !_isClosing &&
 				!_isSeekBarDragging &&
@@ -2217,21 +2217,19 @@ namespace MediaPlayer
 
 			if (!stillValid || _seekPreviewForm == null || _seekPreviewForm.IsDisposed)
 			{
-				bitmap?.Dispose();
+				picture?.Dispose();
 				return;
 			}
 
-			if (bitmap == null)
+			if (picture == null)
 			{
-				_lastPreviewPicturePath = null;
-				_lastPreviewPictureBucket = -1;
+				_shownSeekPreview = null;
 				_seekPreviewForm.ShowPreview(_seekBar, anchorX, timeMs, picture: null, bookmarkName, replacePicture: true);
 				return;
 			}
 
-			_lastPreviewPicturePath = filePath;
-			_lastPreviewPictureBucket = Math.Max(0L, (long)Math.Round(timeMs / 500.0));
-			_seekPreviewForm.ShowPreview(_seekBar, anchorX, timeMs, bitmap, bookmarkName, replacePicture: true);
+			_shownSeekPreview = (filePath, timeMs, picture.TimeMs);
+			_seekPreviewForm.ShowPreview(_seekBar, anchorX, timeMs, picture.Bitmap, bookmarkName, replacePicture: true);
 		}
 
 		internal void HideSeekPreview()
@@ -2240,8 +2238,7 @@ namespace MediaPlayer
 			_seekHoverDwellTimer?.Stop();
 			_seekPreviewService?.CancelPending();
 			_keyboardSeekPreviewMs = null;
-			_lastPreviewPictureBucket = -1;
-			_lastPreviewPicturePath = null;
+			_shownSeekPreview = null;
 			if (_seekBar != null && !_seekBar.IsDisposed)
 			{
 				_seekBar.SetKeyboardPreviewMarker(null, 0);
