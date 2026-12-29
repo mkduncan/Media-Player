@@ -210,12 +210,12 @@ namespace MediaPlayer.Tests
 				"-vf", "format=rgb24,geq=r='if(lt(X,80),if(lt(Y,64),235,16),if(lt(Y,64),16,235))':g='if(lt(X,80),16,235)':b='if(lt(Y,64),16,235)',format=yuv420p",
 				"-c:v", "libx264", "-g", "30", "-pix_fmt", "yuv420p", baseMp4);
 
-			var cases = new (string Name, string[] DisplayArgs, VideoTransform ExpectedOrient, string ExpectedCorners)[]
+			var cases = new (string Name, string[] DisplayArgs, VideoTransform ExpectedOrient)[]
 			{
-				("rot0_hflip", new[] { "-display_hflip" }, VideoTransform.HFlip, "GR/WB"),
-				("rot90_hflip", new[] { "-display_rotation", "90", "-display_hflip" }, VideoTransform.AntiTranspose, "WG/BR"),
-				("rot180_hflip", new[] { "-display_rotation", "180", "-display_hflip" }, VideoTransform.VFlip, "BW/RG"),
-				("rot270_hflip", new[] { "-display_rotation", "270", "-display_hflip" }, VideoTransform.Transpose, "RB/GW"),
+				("rot0_hflip", new[] { "-display_hflip" }, VideoTransform.HFlip),
+				("rot90_hflip", new[] { "-display_rotation", "90", "-display_hflip" }, VideoTransform.AntiTranspose),
+				("rot180_hflip", new[] { "-display_rotation", "180", "-display_hflip" }, VideoTransform.VFlip),
+				("rot270_hflip", new[] { "-display_rotation", "270", "-display_hflip" }, VideoTransform.Transpose),
 			};
 
 			using var cache = new ThumbnailCache(Path.Combine(_dir, "thumbs"));
@@ -237,9 +237,13 @@ namespace MediaPlayer.Tests
 				};
 				var thumbPath = await cache.GetThumbnailPathAsync(info, CancellationToken.None);
 				Assert.NotNull(thumbPath);
-				using var thumb = new Bitmap(thumbPath!);
-				var box = FindNonBlackBox(thumb);
-				Assert.Equal(c.ExpectedCorners, ReadCorners(thumb, box));
+				foreach (var rotation in Enum.GetValues<VideoRotation>())
+				{
+					using var stored = new Bitmap(thumbPath!);
+					using var thumb = ThumbnailCache.CreateShownThumbnail(stored, rotation);
+					var expected = VideoOrientationTransform.Compose(VideoOrientationTransform.FromUserRotation(rotation), c.ExpectedOrient);
+					Assert.Equal(ApplyCorners(expected, "RG/BW"), ReadCorners(thumb, FindNonBlackBox(thumb)));
+				}
 			}
 		}
 
@@ -299,7 +303,7 @@ namespace MediaPlayer.Tests
 			return $"{At(0.18, 0.18)}{At(0.82, 0.18)}/{At(0.18, 0.82)}{At(0.82, 0.82)}";
 		}
 
-		private static void RunFfmpeg(string ffmpeg, params string[] args)
+		internal static void RunFfmpeg(string ffmpeg, params string[] args)
 		{
 			var psi = new ProcessStartInfo
 			{

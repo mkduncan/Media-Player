@@ -1099,4 +1099,5 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="SeekPreview_WindowTitle" xml:space="preserve"><value>Seek preview</value></data>
   <data name="SeekPreview_AnnounceTime" xml:space="preserve"><value>Preview {0} of {1}</value></data>
   <data name="SeekPreview_AnnounceBookmark" xml:space="preserve"><value>Preview {0}, bookmark {1}</value></data>
+  <data name="SeekPreview_AnnounceChapter" xml:space="preserve"><value>Preview {0} of {1}, {2}</value></data>
 </root>

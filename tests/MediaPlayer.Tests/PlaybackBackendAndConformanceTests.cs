@@ -137,7 +137,12 @@ namespace MediaPlayer.Tests
 
 		public IReadOnlyList<MediaTrackInfo> GetSubtitleTracks() => SubtitleTracks;
 		public IReadOnlyList<MediaTrackInfo> GetAudioTracks() => AudioTracks;
-		public IReadOnlyList<MediaChapterInfo> GetChapters() => Chapters;
+		public int GetChaptersCalls { get; private set; }
+		public IReadOnlyList<MediaChapterInfo> GetChapters()
+		{
+			GetChaptersCalls++;
+			return Chapters;
+		}
 		public bool NextChapter()
 		{
 			if (Chapters.Count == 0) return false;

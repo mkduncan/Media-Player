@@ -7,7 +7,7 @@ namespace MediaPlayer
 {
 	/// <summary>
 	/// Top-level, non-activating, click-through popup window that displays a seek-bar preview picture,
-	/// formatted time, and optional bookmark name cleanly above VLC's native video surface.
+	/// formatted time, and the name of the bookmark or chapter cleanly above VLC's native video surface.
 	/// </summary>
 	internal sealed class SeekPreviewForm : Form
 	{
@@ -20,16 +20,16 @@ namespace MediaPlayer
 
 		private Bitmap? _picture;
 		private string _timeText = string.Empty;
-		private string? _bookmarkName;
+		private string? _name;
 		private long _timeMs;
 		private ThemeColors _theme = ThemeManager.GetThemeColors(UITheme.ModernDark);
 		private Font _timeFont;
-		private Font _bookmarkFont;
+		private Font _nameFont;
 		private long _pictureShownTickCount;
 
 		internal long CurrentTimeMsForTests => _timeMs;
 		internal string CurrentTimeTextForTests => _timeText;
-		internal string? CurrentBookmarkNameForTests => _bookmarkName;
+		internal string? CurrentNameForTests => _name;
 		internal bool HasPicture => _picture != null;
 		internal Size CurrentPictureSizeForTests => _picture?.Size ?? Size.Empty;
 		internal Bitmap? DisplayBitmapForTests => _picture;
@@ -50,7 +50,7 @@ namespace MediaPlayer
 			UpdateStyles();
 
 			_timeFont = CreateTimeFont();
-			_bookmarkFont = CreateBookmarkFont();
+			_nameFont = CreateNameFont();
 		}
 
 		protected override bool ShowWithoutActivation => true;
@@ -109,17 +109,17 @@ namespace MediaPlayer
 		internal void RefreshFonts()
 		{
 			var oldTime = _timeFont;
-			var oldBookmark = _bookmarkFont;
+			var oldName = _nameFont;
 			_timeFont = CreateTimeFont();
-			_bookmarkFont = CreateBookmarkFont();
+			_nameFont = CreateNameFont();
 			oldTime.Dispose();
-			oldBookmark.Dispose();
+			oldName.Dispose();
 		}
 
 		private static Font CreateTimeFont() =>
 			new(Constants.DefaultFontFamily, Math.Max(8.5f, 9f * UiTextScale.ScaleFactor), FontStyle.Bold);
 
-		private static Font CreateBookmarkFont() =>
+		private static Font CreateNameFont() =>
 			new(Constants.DefaultFontFamily, Math.Max(8f, 8.5f * UiTextScale.ScaleFactor), FontStyle.Regular);
 
 		/// <summary>Updates content and positions the popup above <paramref name="anchorControl"/> at <paramref name="anchorClientX"/>.</summary>
@@ -128,7 +128,7 @@ namespace MediaPlayer
 			int anchorClientX,
 			long timeMs,
 			Bitmap? picture,
-			string? bookmarkName,
+			string? name,
 			bool replacePicture)
 		{
 			ArgumentNullException.ThrowIfNull(anchorControl);
@@ -140,10 +140,10 @@ namespace MediaPlayer
 
 			_timeMs = Math.Max(0L, timeMs);
 			_timeText = VideoFileInfo.FormatTime(_timeMs);
-			_bookmarkName = string.IsNullOrWhiteSpace(bookmarkName) ? null : bookmarkName.Trim();
-			AccessibleDescription = string.IsNullOrEmpty(_bookmarkName)
+			_name = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+			AccessibleDescription = string.IsNullOrEmpty(_name)
 				? _timeText
-				: $"{_timeText} — {_bookmarkName}";
+				: $"{_timeText} — {_name}";
 
 			if (replacePicture)
 			{
@@ -191,7 +191,7 @@ namespace MediaPlayer
 			var old = _picture;
 			_picture = null;
 			old?.Dispose();
-			_bookmarkName = null;
+			_name = null;
 			if (Visible)
 			{
 				Hide();
@@ -211,11 +211,11 @@ namespace MediaPlayer
 				height += _picture.Height + SectionGap;
 			}
 
-			if (!string.IsNullOrEmpty(_bookmarkName))
+			if (!string.IsNullOrEmpty(_name))
 			{
-				var bmSize = TextRenderer.MeasureText(_bookmarkName, _bookmarkFont, new Size(maxTextWidth, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-				width = Math.Max(width, Math.Min(bmSize.Width, maxTextWidth));
-				height += bmSize.Height + SectionGap;
+				var nameSize = TextRenderer.MeasureText(_name, _nameFont, new Size(maxTextWidth, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+				width = Math.Max(width, Math.Min(nameSize.Width, maxTextWidth));
+				height += nameSize.Height + SectionGap;
 			}
 
 			return new Size(width + (OuterPadding * 2), height + (OuterPadding * 2));
@@ -249,14 +249,14 @@ namespace MediaPlayer
 			TextRenderer.DrawText(g, _timeText, _timeFont, timeRect, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
 			y += timeSize.Height + SectionGap;
 
-			if (!string.IsNullOrEmpty(_bookmarkName))
+			if (!string.IsNullOrEmpty(_name))
 			{
-				var bmRect = new Rectangle(OuterPadding, y, innerWidth, Math.Max(1, Height - OuterPadding - y));
+				var nameRect = new Rectangle(OuterPadding, y, innerWidth, Math.Max(1, Height - OuterPadding - y));
 				TextRenderer.DrawText(
 					g,
-					_bookmarkName,
-					_bookmarkFont,
-					bmRect,
+					_name,
+					_nameFont,
+					nameRect,
 					fg,
 					TextFormatFlags.HorizontalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 			}
@@ -269,7 +269,7 @@ namespace MediaPlayer
 				_picture?.Dispose();
 				_picture = null;
 				_timeFont.Dispose();
-				_bookmarkFont.Dispose();
+				_nameFont.Dispose();
 			}
 			base.Dispose(disposing);
 		}

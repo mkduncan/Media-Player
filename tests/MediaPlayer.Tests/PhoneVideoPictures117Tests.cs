@@ -84,22 +84,27 @@ namespace MediaPlayer.Tests
 			var info = new VideoFileInfo { FilePath = phone, Filename = Path.GetFileName(phone), Directory = _dir, DurationMs = DurationMs };
 			var path = await cache.GetThumbnailPathAsync(info, CancellationToken.None);
 			Assert.NotNull(path);
-			using var thumbnail = new Bitmap(path);
-			Assert.Equal(new Size(Constants.ThumbnailWidth, Constants.ThumbnailHeight), thumbnail.Size);
-			using var expected = FfmpegPicture(phone, 1_000, "null");
 			int wide = pixelShape == "2/1" ? 2 : 1;
-			var shape = turn.EndsWith(" 90", StringComparison.Ordinal) ? new Size(expected.Width, expected.Height * wide) : new Size(expected.Width * wide, expected.Height);
-			var picture = Fit(shape, thumbnail.Size);
-			Assert.Null(Difference(thumbnail, picture, expected));
-			for (int x = 0; x < picture.Left - 1; x++)
+			foreach (var rotation in Enum.GetValues<VideoRotation>())
 			{
-				Assert.Equal(0, thumbnail.GetPixel(x, thumbnail.Height / 2).ToArgb() & 0xFFFFFF);
-				Assert.Equal(0, thumbnail.GetPixel(thumbnail.Width - 1 - x, thumbnail.Height / 2).ToArgb() & 0xFFFFFF);
-			}
-			for (int y = 0; y < picture.Top - 1; y++)
-			{
-				Assert.Equal(0, thumbnail.GetPixel(thumbnail.Width / 2, y).ToArgb() & 0xFFFFFF);
-				Assert.Equal(0, thumbnail.GetPixel(thumbnail.Width / 2, thumbnail.Height - 1 - y).ToArgb() & 0xFFFFFF);
+				using var stored = new Bitmap(path);
+				using var thumbnail = ThumbnailCache.CreateShownThumbnail(stored, rotation);
+				Assert.Equal(new Size(Constants.ThumbnailWidth, Constants.ThumbnailHeight), thumbnail.Size);
+				using var expected = FfmpegPicture(phone, 1_000, VideoOrientationTransform.ToFfmpegFilter(VideoOrientationTransform.FromUserRotation(rotation)) ?? "null");
+				bool wideIsUpright = turn.EndsWith(" 90", StringComparison.Ordinal) != (rotation is VideoRotation.Rotate90 or VideoRotation.Rotate270);
+				var shape = wideIsUpright ? new Size(expected.Width, expected.Height * wide) : new Size(expected.Width * wide, expected.Height);
+				var picture = Fit(shape, thumbnail.Size);
+				Assert.Null(Difference(thumbnail, picture, expected));
+				for (int x = 0; x < picture.Left - 1; x++)
+				{
+					Assert.Equal(0, thumbnail.GetPixel(x, thumbnail.Height / 2).ToArgb() & 0xFFFFFF);
+					Assert.Equal(0, thumbnail.GetPixel(thumbnail.Width - 1 - x, thumbnail.Height / 2).ToArgb() & 0xFFFFFF);
+				}
+				for (int y = 0; y < picture.Top - 1; y++)
+				{
+					Assert.Equal(0, thumbnail.GetPixel(thumbnail.Width / 2, y).ToArgb() & 0xFFFFFF);
+					Assert.Equal(0, thumbnail.GetPixel(thumbnail.Width / 2, thumbnail.Height - 1 - y).ToArgb() & 0xFFFFFF);
+				}
 			}
 		}
 

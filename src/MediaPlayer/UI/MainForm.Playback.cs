@@ -2026,6 +2026,7 @@ namespace MediaPlayer
 		internal SeekPreviewForm? SeekPreviewFormForTests => _seekPreviewForm;
 		internal SeekPreviewService? SeekPreviewServiceForTests => _seekPreviewService;
 		internal long? KeyboardSeekPreviewMsForTests => _keyboardSeekPreviewMs;
+		internal string? FindSeekPreviewChapterNameForTests(long timeMs) => FindSeekPreviewChapterName(timeMs);
 		[System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
 		internal Func<string?>? ResolveFfmpegPathForTests { get; set; }
 
@@ -2049,7 +2050,7 @@ namespace MediaPlayer
 		{
 			HandleSeekBarHoverMove(clientX);
 			_seekHoverDwellTimer?.Stop();
-			await RequestSeekPreviewPictureAsync(_pendingHoverClientX, _pendingHoverTimeMs, _pendingHoverBookmarkName, isKeyboard: false).ConfigureAwait(true);
+			await RequestSeekPreviewPictureAsync(_pendingHoverClientX, _pendingHoverTimeMs, _pendingHoverName, isKeyboard: false).ConfigureAwait(true);
 		}
 
 		internal bool IsSeekPreviewVisible =>
@@ -2067,6 +2068,15 @@ namespace MediaPlayer
 				_seekPreviewForm = new SeekPreviewForm { Owner = this };
 				_seekPreviewForm.ApplyTheme(_themeColors);
 			}
+		}
+
+		private string? FindSeekPreviewChapterName(long timeMs)
+		{
+			if (_seekPreviewChapters.Generation != _activeMediaGeneration || _seekPreviewChapters.Chapters.Count == 0)
+			{
+				_seekPreviewChapters = (_activeMediaGeneration, _playbackBackend!.GetChapters());
+			}
+			return SeekPreviewMath.FindChapterName(_seekPreviewChapters.Chapters, timeMs);
 		}
 
 		private bool CanKeepSeekPreviewPicture(long timeMs) =>
@@ -2095,18 +2105,19 @@ namespace MediaPlayer
 			_seekBar.SetKeyboardPreviewMarker(null, 0);
 
 			long hoverTimeMs = _seekBar.ClientXToTimeMs(clientX, length);
-			string? bookmarkName = null;
+			string? name = null;
 			int anchorX = clientX;
 			if (_seekBar.HitTestBookmarkMarker(clientX) is { } marker)
 			{
 				hoverTimeMs = marker.PositionMs;
-				bookmarkName = marker.Name;
+				name = marker.Name;
 				anchorX = _seekBar.TimeMsToClientX(marker.PositionMs, length);
 			}
+			name ??= FindSeekPreviewChapterName(hoverTimeMs);
 
 			_pendingHoverClientX = anchorX;
 			_pendingHoverTimeMs = hoverTimeMs;
-			_pendingHoverBookmarkName = bookmarkName;
+			_pendingHoverName = name;
 
 			EnsureSeekPreviewComponents();
 			bool keepPicture = CanKeepSeekPreviewPicture(hoverTimeMs);
@@ -2117,7 +2128,7 @@ namespace MediaPlayer
 				anchorX,
 				hoverTimeMs,
 				picture: null,
-				bookmarkName,
+				name,
 				replacePicture: !keepPicture || !hasFfmpeg);
 
 			if (!hasFfmpeg || string.IsNullOrWhiteSpace(_activeMediaFilePath))
@@ -2141,7 +2152,7 @@ namespace MediaPlayer
 		{
 			_seekHoverDwellTimer?.Stop();
 			if (_isClosing || _isSeekBarDragging || !_isMouseOverSeekBar || _keyboardSeekPreviewMs.HasValue) return;
-			await RequestSeekPreviewPictureAsync(_pendingHoverClientX, _pendingHoverTimeMs, _pendingHoverBookmarkName, isKeyboard: false).ConfigureAwait(true);
+			await RequestSeekPreviewPictureAsync(_pendingHoverClientX, _pendingHoverTimeMs, _pendingHoverName, isKeyboard: false).ConfigureAwait(true);
 		}
 
 		private void StepSeekPreviewMarker(int direction)
@@ -2161,6 +2172,7 @@ namespace MediaPlayer
 			{
 				bookmarkName = marker.Name;
 			}
+			string? name = bookmarkName ?? FindSeekPreviewChapterName(nextMs);
 
 			EnsureSeekPreviewComponents();
 			_seekHoverDwellTimer?.Stop();
@@ -2171,17 +2183,20 @@ namespace MediaPlayer
 				anchorX,
 				nextMs,
 				picture: null,
-				bookmarkName,
+				name,
 				replacePicture: !keepPicture || !hasFfmpeg);
 
-			string announcement = string.IsNullOrWhiteSpace(bookmarkName)
-				? UiStrings.Format("SeekPreview_AnnounceTime", VideoFileInfo.FormatTime(nextMs), VideoFileInfo.FormatTime(length))
-				: UiStrings.Format("SeekPreview_AnnounceBookmark", VideoFileInfo.FormatTime(nextMs), bookmarkName);
+			string time = VideoFileInfo.FormatTime(nextMs);
+			string announcement = bookmarkName != null
+				? UiStrings.Format("SeekPreview_AnnounceBookmark", time, bookmarkName)
+				: name != null
+					? UiStrings.Format("SeekPreview_AnnounceChapter", time, VideoFileInfo.FormatTime(length), name)
+					: UiStrings.Format("SeekPreview_AnnounceTime", time, VideoFileInfo.FormatTime(length));
 			_seekBar.AnnounceAccessibilityMessage(announcement);
 
 			if (!keepPicture && hasFfmpeg && !string.IsNullOrWhiteSpace(_activeMediaFilePath))
 			{
-				_ = RequestSeekPreviewPictureAsync(anchorX, nextMs, bookmarkName, isKeyboard: true);
+				_ = RequestSeekPreviewPictureAsync(anchorX, nextMs, name, isKeyboard: true);
 			}
 		}
 
@@ -2193,7 +2208,7 @@ namespace MediaPlayer
 			await GoToTimeMsAsync(targetMs, null, _activeMediaGeneration).ConfigureAwait(true);
 		}
 
-		private async Task RequestSeekPreviewPictureAsync(int anchorX, long timeMs, string? bookmarkName, bool isKeyboard)
+		private async Task RequestSeekPreviewPictureAsync(int anchorX, long timeMs, string? name, bool isKeyboard)
 		{
 			var filePath = _activeMediaFilePath;
 			if (_isClosing || _isSeekBarDragging || string.IsNullOrWhiteSpace(filePath)) return;
@@ -2221,12 +2236,14 @@ namespace MediaPlayer
 			if (picture == null)
 			{
 				_shownSeekPreview = null;
-				_seekPreviewForm.ShowPreview(_seekBar, anchorX, timeMs, picture: null, bookmarkName, replacePicture: true);
+				_seekPreviewForm.ShowPreview(_seekBar, anchorX, timeMs, picture: null, name, replacePicture: true);
 				return;
 			}
 
 			_shownSeekPreview = (filePath, timeMs, picture.TimeMs);
-			_seekPreviewForm.ShowPreview(_seekBar, anchorX, timeMs, picture.Bitmap, bookmarkName, replacePicture: true);
+			// The stored picture is upright. It is turned here, so that another rotation does not need another picture.
+			picture.Bitmap.RotateFlip(VideoOrientationTransform.ToRotateFlipType(VideoOrientationTransform.FromUserRotation(_videoRotation)));
+			_seekPreviewForm.ShowPreview(_seekBar, anchorX, timeMs, picture.Bitmap, name, replacePicture: true);
 		}
 
 		internal void HideSeekPreview()

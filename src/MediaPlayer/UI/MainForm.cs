@@ -209,10 +209,11 @@ namespace MediaPlayer
 		private long? _keyboardSeekPreviewMs;
 		private int _pendingHoverClientX;
 		private long _pendingHoverTimeMs;
-		private string? _pendingHoverBookmarkName;
+		private string? _pendingHoverName;
 		private bool _isMouseOverSeekBar;
 		private long _seekPreviewRequestGen;
 		private (string Path, long PlaceMs, long PictureTimeMs)? _shownSeekPreview;
+		private (long Generation, IReadOnlyList<MediaChapterInfo> Chapters) _seekPreviewChapters = (-1, Array.Empty<MediaChapterInfo>());
 		private ToolStripMenuItem _faceAnalysisEnableMenuItem = null!;
 		private ToolStripMenuItem _faceAnalysisShowBoxesMenuItem = null!;
 		private ToolStripMenuItem _faceAnalysisAgeGenderMenuItem = null!;

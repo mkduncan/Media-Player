@@ -214,12 +214,12 @@ namespace MediaPlayer.Tests
 				preview.ApplyTheme(ThemeManager.GetThemeColors(UITheme.ModernDark));
 				Assert.Equal(UiStrings.Get("SeekPreview_WindowTitle"), preview.Text);
 
-				preview.ShowPreview(bar, 150, 42_000, picture: null, bookmarkName: "Chorus", replacePicture: true);
+				preview.ShowPreview(bar, 150, 42_000, picture: null, name: "Chorus", replacePicture: true);
 				Application.DoEvents();
 
 				Assert.True(preview.Visible);
 				Assert.Equal("00:42", preview.CurrentTimeTextForTests);
-				Assert.Equal("Chorus", preview.CurrentBookmarkNameForTests);
+				Assert.Equal("Chorus", preview.CurrentNameForTests);
 				Assert.False(preview.HasPicture);
 				Assert.True(preview.Bottom <= bar.PointToScreen(Point.Empty).Y + 2,
 					$"Expected preview above seek bar (preview.Bottom={preview.Bottom}, bar.Top={bar.PointToScreen(Point.Empty).Y}).");
@@ -269,7 +269,7 @@ namespace MediaPlayer.Tests
 					Assert.NotNull(preview);
 					Assert.True(preview!.Visible);
 					Assert.Equal("00:25", preview.CurrentTimeTextForTests);
-					Assert.Equal("Guitar Solo", preview.CurrentBookmarkNameForTests);
+					Assert.Equal("Guitar Solo", preview.CurrentNameForTests);
 					Assert.False(preview.HasPicture);
 
 					// 2) Dragging hides the preview window (shows drag tooltip only).
@@ -293,7 +293,7 @@ namespace MediaPlayer.Tests
 					Assert.Equal(25_000, form.KeyboardSeekPreviewMsForTests);
 					Assert.True(preview.Visible);
 					Assert.Equal("00:25", preview.CurrentTimeTextForTests);
-					Assert.Equal("Guitar Solo", preview.CurrentBookmarkNameForTests);
+					Assert.Equal("Guitar Solo", preview.CurrentNameForTests);
 					Assert.Contains("Guitar Solo", seekBar.LastAccessibilityAnnouncementForTests ?? string.Empty, StringComparison.Ordinal);
 
 					// Pressing '.' again advances cleanly past the bookmark (never gets stuck on it!).
