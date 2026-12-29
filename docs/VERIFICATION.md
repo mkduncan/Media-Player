@@ -883,6 +883,13 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-28 | `96c2ad2` | Mutation testing (`v1.18.0`) | https://github.com/mkduncan/Media-Player/actions/runs/52254300285 | 11/11 (attempt 2) | `3373/3724` killed (`90.57%`), `171` timeouts; "database recovery reads" was stopped at 60 minutes in attempt 1 |
 | 2026-12-28 | `96c2ad2` | Release (dry run, then `v1.18.0`) | https://github.com/mkduncan/Media-Player/actions/runs/52272304770, https://github.com/mkduncan/Media-Player/actions/runs/52276526941 | pass, pass | Published 10:55 UTC; the zip's digest matches `SHA256SUMS` |
 | 2026-12-28 | `96c2ad2` | CodeQL and Mutation testing (scheduled) | https://github.com/mkduncan/Media-Player/actions/runs/52305062393, https://github.com/mkduncan/Media-Player/actions/runs/52325684625 | pass, 11/11 | `3392/3724` killed (`91.08%`), `154` timeouts |
+| 2026-12-29 | `37b0c9f` | CI (PR #154, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52441401439 | pass | Previews within half a second of their place; before the repair of the clips |
+| 2026-12-29 | `132fd98` | CI + CodeQL (PR #154, ready) | https://github.com/mkduncan/Media-Player/actions/runs/52449550801, https://github.com/mkduncan/Media-Player/actions/runs/52449550688 | 5/5, pass | `1036/1036` passed (`0` skipped); lines `84.28%` (`26194/31078`), branches `71.91%`; `Media measurements` and all UI Automation sessions passed |
+| 2026-12-29 | `7643c00` | UI Automation session 4u alone (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52452865449 | pass | Twice in a row in one job |
+| 2026-12-29 | `ffa3e41`, `aa12e4d` | UI Automation session 4v alone (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52456331025, https://github.com/mkduncan/Media-Player/actions/runs/52456840186 | fail, fail | Two faults of the script: it waited for a message that is not shown when nothing is marked, and expected milliseconds in whole seconds |
+| 2026-12-29 | `1a1e25c` | UI Automation session 4v alone (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52457511374 | pass | Twice in a row in one job |
+| 2026-12-29 | `10c4b29` | CI (PR #155, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52452896260 | fail | Two new clip tests counted from the file's first packet; FFmpeg 7.1.1 writes a Matroska file 21 ms late when its sound begins before 0 |
+| 2026-12-29 | `c223543` | CI + CodeQL (PR #155, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52455311120, https://github.com/mkduncan/Media-Player/actions/runs/52455310985 | pass, pass | The tests count from the first picture |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
