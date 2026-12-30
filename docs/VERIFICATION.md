@@ -892,6 +892,11 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-29 | `c223543` | CI + CodeQL (PR #155, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52455311120, https://github.com/mkduncan/Media-Player/actions/runs/52455310985 | pass, pass | The tests count from the first picture |
 | 2026-12-29 | `4a2b84e` | CI (PR #155, ready) | https://github.com/mkduncan/Media-Player/actions/runs/52457850697 | fail | 1,041 of 1,042 tests passed. A display matrix took longer to read than the half second that the program allowed; now three seconds |
 | 2026-12-29 | `0930864` | CI (PR #155, ready; same tree merged as `f2a9981`) | https://github.com/mkduncan/Media-Player/actions/runs/52459597249 | pass | 5 of 5 jobs, among them every UI Automation check of the release zip and the media measurements |
+| 2026-12-29 | `ae1d981` | CI (PR #156, ready; same tree merged as `1bac3dc`) | https://github.com/mkduncan/Media-Player/actions/runs/52467516935 | pass | 1,052 of 1,052 tests; 84.53% of lines, 72.34% of branches; clean-profile and measurement jobs passed |
+| 2026-12-29 | `1bac3dc` | CI (`main`, #156 merged) | https://github.com/mkduncan/Media-Player/actions/runs/52471581661 | pass | Points to the full run of the same tree |
+| 2026-12-29 | `1bac3dc` | Mutation testing | https://github.com/mkduncan/Media-Player/actions/runs/52471582016 | 13/13 | 3,376 of 3,724 mutants killed (90.66%), 163 stopped by the time limit, 148 survived; 95.03% detected. Longest part 41:39 |
+| 2026-12-29 | `1bac3dc` | Release (dry run of `v1.19.0`) | https://github.com/mkduncan/Media-Player/actions/runs/52479117614 | pass | Nothing published |
+| 2026-12-29 | `1bac3dc` | Release (`v1.19.0`) | https://github.com/mkduncan/Media-Player/actions/runs/52483250560 | attempt 2 passed | Attempt 1 failed in `DisplayMatrix119Tests`: another test pointed the whole process at an empty `ffmpeg.exe` meanwhile. That test now runs alone |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 

@@ -7,6 +7,7 @@ using MediaPlayer;
 
 namespace MediaPlayer.Tests
 {
+	[Collection("Logger")]
 	public class NegativeTests : IDisposable
 	{
 		private readonly string _testLogPath;
