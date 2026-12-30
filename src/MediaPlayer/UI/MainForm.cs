@@ -950,6 +950,13 @@ namespace MediaPlayer
 			toolsMenu.DropDownItems.Add(_cancelBackgroundWorkMenuItem);
 
 			_menuStrip.Items.AddRange(new ToolStripItem[] { fileMenu, playbackMenu, viewMenu, toolsMenu, BuildHelpMenu() });
+			Application.AddMessageFilter(new MenuTrace());
+			playbackMenu.DropDownOpening += (_, __) => MenuTrace.Say("opening");
+			playbackMenu.DropDownOpened += (_, __) => MenuTrace.Say("opened");
+			playbackMenu.DropDown.Closing += (_, e) => MenuTrace.Say($"closing {e.CloseReason} {Environment.StackTrace}");
+			playbackMenu.DropDown.Closed += (_, e) => MenuTrace.Say($"closed {e.CloseReason}");
+			_menuStrip.MenuActivate += (_, __) => MenuTrace.Say("activate");
+			_menuStrip.MenuDeactivate += (_, __) => MenuTrace.Say($"deactivate {Environment.StackTrace}");
 			SetupPlaylistFilterMenuItems();
 		}
 
@@ -1882,6 +1889,33 @@ namespace MediaPlayer
 		{
 			var msg = default(Message);
 			return ProcessCmdKey(ref msg, keyData);
+		}
+
+		protected override void WndProc(ref Message m)
+		{
+			if (m.Msg is 0x0006 or 0x0007 or 0x0008 or 0x000A or 0x001C or 0x001F or 0x0086 or 0x0112 or 0x0211 or 0x0212 or 0x0120)
+			{
+				MenuTrace.Say($"form {m.Msg:X4} {m.WParam:X} {m.LParam:X}");
+			}
+			base.WndProc(ref m);
+		}
+
+		private sealed class MenuTrace : IMessageFilter
+		{
+			[System.Runtime.InteropServices.DllImport("user32.dll")]
+			private static extern IntPtr GetFocus();
+
+			public static void Say(string what) =>
+				Logger.Log(Logger.Level.Error, $"TRACE focus={GetFocus():X} {what.ReplaceLineEndings(" | ")}");
+
+			public bool PreFilterMessage(ref Message m)
+			{
+				if (m.Msg is >= 0x0100 and <= 0x0109 || m.Msg is >= 0x0201 and <= 0x0209 || m.Msg is >= 0x00A1 and <= 0x00A9)
+				{
+					Say($"{m.Msg:X4} to {m.HWnd:X} {m.WParam:X} {m.LParam:X}");
+				}
+				return false;
+			}
 		}
 
 		protected override bool ProcessCmdKey(ref Message msg, Keys keyData)

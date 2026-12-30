@@ -6831,6 +6831,12 @@ print(json.dumps({"page": media_page, "tp_count": len(tp_rows)}))
         $all = @(Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $null)
         $why.Add("second Alt+P: popups=$($all.Count) names=$(($all | ForEach-Object { $_.Names -join ',' }) -join ' / '): " + (& $see))
         foreach ($l in $why) { Write-UiaLog "WHY $l" }
+        foreach ($file in @(Get-ChildItem -Path $s4mProfile -Recurse -Filter 'app.log')) {
+            $stream = [System.IO.File]::Open($file.FullName, 'Open', 'Read', 'ReadWrite')
+            $text = (New-Object System.IO.StreamReader($stream)).ReadToEnd()
+            $stream.Dispose()
+            foreach ($l in @($text -split "`r?`n" | Select-Object -Last 90)) { Write-UiaLog "WHY log $l" }
+        }
         throw "[S4m] Alt+P did not open Playback dropdown containing '$RequiredItem'."
     }
 

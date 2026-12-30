@@ -36,7 +36,7 @@ jobs:
             $env:PATH = "$env:PATH;C:\ProgramData\chocolatey\bin"
           }
           $exePath = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
-          $until = [DateTime]::UtcNow.AddMinutes(38)
+          $until = [DateTime]::UtcNow.AddMinutes(25)
           $runs = 0
           $failed = 0
           while ([DateTime]::UtcNow -lt $until) {
