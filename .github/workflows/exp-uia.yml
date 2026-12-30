@@ -1,0 +1,42 @@
+# Temporary: one session of the UI Automation script, alone and twice. Never merged.
+name: exp-uia
+on:
+  push:
+    branches: [exp/1.20.0-uia-4v]
+permissions:
+  contents: read
+concurrency:
+  group: exp-uia-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  session:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            $env:PATH = "$env:PATH;C:\ProgramData\chocolatey\bin"
+          }
+          $exePath = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          foreach ($i in 1, 2) {
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $exePath -OnlySession 4v
+            if ($LASTEXITCODE -ne 0) { throw "Session 4v failed in turn $i." }
+          }
