@@ -363,6 +363,8 @@ namespace MediaPlayer.Tests
 			Assert.DoesNotContain("-noaccurate_seek", accArgs);
 			Assert.Contains("-flags2", accArgs);
 			Assert.Contains("fast", accArgs);
+			Assert.Contains("noref", accArgs);
+			Assert.DoesNotContain("noref", keyArgs);
 		}
 
 		[Fact]

@@ -390,6 +390,24 @@ namespace MediaPlayer.Tests
 
 				foreach (var (track, line, delaySteps, wantedMs) in new[] { (1, 3, 0, 9_200L), (1, 0, 0, 1_700L), (0, 4, 3, 11_250L), (2, 1, 0, 4_650L) })
 				{
+					Jump(track, line, delaySteps, wantedMs);
+				}
+
+				// A rotation starts VLC again with the same video, and the list stays.
+				StaTestHelper.WaitPumping(form.ApplyRotationForTestsAsync(VideoRotation.Rotate90));
+				StaTestHelper.WaitPumping(form.ApplyRotationForTestsAsync(VideoRotation.Rotate0));
+				Assert.NotSame(backend, form.PlaybackBackendForTests);
+				backend = form.PlaybackBackendForTests!;
+				Assert.Same(dialog, form.FindSubtitlesFormForTests);
+				Assert.True(WaitUntil(() => form.IsPausedPictureAlignedForTests, 20_000));
+				Jump(1, 3, 0, 9_200);
+
+				// The list goes with its video.
+				StaTestHelper.WaitPumping(form.StopPlaybackForTestsAsync());
+				Assert.True(WaitUntil(() => form.FindSubtitlesFormForTests == null, 5_000));
+
+				void Jump(int track, int line, int delaySteps, long wantedMs)
+				{
 					Select(track);
 					form.AdjustSubtitleDelayForTests(delaySteps);
 					dialog.SearchTextBoxForTests.Text = Tidy[line];
@@ -401,10 +419,6 @@ namespace MediaPlayer.Tests
 					form.AdjustSubtitleDelayForTests(-delaySteps);
 					dialog.SearchTextBoxForTests.Text = string.Empty;
 				}
-
-				// The list goes with its video.
-				StaTestHelper.WaitPumping(form.StopPlaybackForTestsAsync());
-				Assert.True(WaitUntil(() => form.FindSubtitlesFormForTests == null, 5_000));
 
 				void Select(int track)
 				{

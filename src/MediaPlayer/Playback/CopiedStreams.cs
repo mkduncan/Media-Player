@@ -297,12 +297,15 @@ namespace MediaPlayer
 				args.AddRange(new[] { "-ss", Seconds(_subtitleFileBegins) });
 			}
 			args.AddRange(new[] { "-i", sourceFilePath });
+			// FFmpeg writes a broken Matroska file when no track has anything in it, as in a range without subtitles.
+			if (_toMatroska) args.AddRange(new[] { "-f", "lavfi", "-t", "0.1", "-i", "anullsrc=r=8000:cl=mono" });
 			foreach (var stream in streams)
 			{
 				args.Add("-map");
 				args.Add(string.Create(CultureInfo.InvariantCulture, $"0:{stream.Index}"));
 			}
 			args.AddRange(new[] { "-map_chapters", "-1", "-c", "copy" });
+			if (_toMatroska) args.AddRange(new[] { "-map", "1:a", "-c:a", "pcm_s16le" });
 			for (int i = 0; i < streams.Count; i++)
 			{
 				if (IsConverted(streams[i])) args.AddRange(new[] { string.Create(CultureInfo.InvariantCulture, $"-c:{i}"), "srt" });

@@ -68,11 +68,11 @@ namespace MediaPlayer.Tests
 		/// 12 seconds with a number in each picture, a key frame every 2 seconds, B-frames, a cover picture, the subtitles of
 		/// <see cref="Lines"/>, and two sound tracks of which the second is the one to be played.
 		/// </summary>
-		private static async Task<string> CreateSourceAsync(string dir, string extension, string videoCodec = "libx264", string subtitleCodec = "srt")
+		private static async Task<string> CreateSourceAsync(string dir, string extension, string videoCodec = "libx264", string subtitleCodec = "srt", int lines = 4)
 		{
 			static string Time(double seconds) => TimeSpan.FromSeconds(seconds).ToString(@"hh\:mm\:ss\,fff", CultureInfo.InvariantCulture);
 			var subtitles = Path.Combine(dir, "lines.srt");
-			await File.WriteAllTextAsync(subtitles, string.Concat(Lines.Select((l, i) => $"{i + 1}\n{Time(l.Start)} --> {Time(l.End)}\n{l.Text}\n\n")));
+			await File.WriteAllTextAsync(subtitles, string.Concat(Lines.Take(lines).Select((l, i) => $"{i + 1}\n{Time(l.Start)} --> {Time(l.End)}\n{l.Text}\n\n")));
 			var cover = Path.Combine(dir, "front.jpg");
 			RunFfmpeg("-f", "lavfi", "-i", "color=c=red:s=64x64:d=1", "-frames:v", "1", "-c:v", "mjpeg", "-pix_fmt", "yuvj420p", cover);
 			var source = Path.Combine(dir, "film" + extension);
@@ -161,6 +161,36 @@ namespace MediaPlayer.Tests
 					await AssertLinesAsync(label, LinesOf(sourceBegins, start, 8.0, begins - start).ToList(), clip);
 				}
 				Assert.Empty(Directory.GetFiles(Path.GetTempPath(), "mp-subtitles-*"));
+			}
+			finally
+			{
+				DeleteDir(dir);
+			}
+		}
+
+		[Theory]
+		[InlineData(".mp4", "mov_text", ".mp4")]
+		[InlineData(".mp4", "mov_text", ".mkv")]
+		[InlineData(".mkv", "srt", ".mkv")]
+		[InlineData(".mkv", "ass", ".mkv")]
+		public async Task AClipWithoutSubtitles_IsSavedAndKeepsTheirTrack(string sourceExtension, string subtitleCodec, string clipExtension)
+		{
+			var dir = CreateTempDir("silent");
+			try
+			{
+				var source = await CreateSourceAsync(dir, sourceExtension, subtitleCodec: subtitleCodec, lines: 2);
+				var label = $"{subtitleCodec} to {clipExtension}";
+				var clip = Path.Combine(dir, "clip" + clipExtension);
+				var saved = await ClipExporter.ExportAsync(source, clip, 8_100, 9_900, false, CancellationToken.None);
+				Assert.True(saved.Succeeded, $"{label}: {saved.Message} ({ClipExporter.LastVerifyDetailsForTests})");
+				await AssertLinesAsync(label, Array.Empty<Line>(), clip);
+
+				var clips = new[] { await PlanAsync(source, 8_100, 9_900), await PlanAsync(source, 6_100, 7_900) };
+				var file = Path.Combine(dir, "joined" + clipExtension);
+				var joined = await ClipJoiner.ExportAsync(clips, file, null, CancellationToken.None);
+				Assert.True(joined.Succeeded, $"{label}, joined: {joined.Message} ({ClipExporter.LastVerifyDetailsForTests})");
+				var got = Assert.Single(ReadPackets(file, "s:0"), p => clipExtension != ".mp4" || p.Size > 2);
+				Assert.InRange(got.Duration, 0.45, 0.55);
 			}
 			finally
 			{

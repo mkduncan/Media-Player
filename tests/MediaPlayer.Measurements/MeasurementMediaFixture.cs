@@ -19,6 +19,7 @@ namespace MediaPlayer.Measurements
 	/// Supplies the four 30-second numbered-frame measurement videos created by FFmpeg
 	/// (1080p H.264, 1080p VFR H.264, 1080p rotated 90 degrees, and 4K HEVC).
 	/// Reads <c>MEDIAPLAYER_MEASUREMENT_MEDIA_DIR</c> when prepared by CI, or generates them on demand.
+	/// The MKV and WebM videos for the previews above the seek bar are always generated on demand.
 	/// </summary>
 	public sealed class MeasurementMediaFixture : IDisposable
 	{
@@ -33,6 +34,9 @@ namespace MediaPlayer.Measurements
 		public string Vfr_1080p { get; }
 		public string Rotated90_1080p { get; }
 		public string Hevc_4k { get; }
+		public string Mkv_KeyframeEvery2s { get; }
+		public string Mkv_KeyframeEvery10s { get; }
+		public string Webm_KeyframeEvery10s { get; }
 
 		public IReadOnlyList<(string Name, string Path)> AllFourFiles =>
 		[
@@ -61,6 +65,9 @@ namespace MediaPlayer.Measurements
 			Vfr_1080p = Path.Combine(MediaDirectory, "vfr_1080p.mp4");
 			Rotated90_1080p = Path.Combine(MediaDirectory, "rotated90_1080p.mp4");
 			Hevc_4k = Path.Combine(MediaDirectory, "hevc_4k.mp4");
+			Mkv_KeyframeEvery2s = Path.Combine(MediaDirectory, "h264_2s.mkv");
+			Mkv_KeyframeEvery10s = Path.Combine(MediaDirectory, "h264_10s.mkv");
+			Webm_KeyframeEvery10s = Path.Combine(MediaDirectory, "vp9_10s.webm");
 
 			EnsureGenerated();
 		}
@@ -116,6 +123,34 @@ namespace MediaPlayer.Measurements
 					"-c:a", "aac", "-b:a", "64k",
 					"-shortest",
 					Hevc_4k);
+			}
+		}
+
+		/// <summary>1080p with noise, so that a picture is as much work as one of a film: H.264 at 8 Mbit/s, VP9 at 4 Mbit/s.</summary>
+		internal void EnsureMkvAndWebm()
+		{
+			if (!File.Exists(Mkv_KeyframeEvery2s)) RunFfmpeg("-i", H264_1080p, "-c", "copy", Mkv_KeyframeEvery2s);
+			string noisy = $"{NumberBars},scale=1920:1080:flags=neighbor,noise=alls=6:allf=t";
+			if (!File.Exists(Mkv_KeyframeEvery10s))
+			{
+				RunFfmpeg(
+					"-f", "lavfi", "-i", $"color=c=black:s=160x90:r=30000/1001:d={DurationSeconds}",
+					"-vf", noisy,
+					"-c:v", "libx264", "-preset", "veryfast", "-g", "300", "-keyint_min", "300", "-bf", "3", "-sc_threshold", "0",
+					"-b:v", "8M", "-maxrate", "8M", "-bufsize", "16M",
+					"-pix_fmt", "yuv420p",
+					Mkv_KeyframeEvery10s);
+			}
+
+			if (!File.Exists(Webm_KeyframeEvery10s))
+			{
+				RunFfmpeg(
+					"-f", "lavfi", "-i", $"color=c=black:s=160x90:r=30000/1001:d={DurationSeconds}",
+					"-vf", noisy,
+					"-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "7", "-row-mt", "1", "-g", "300", "-keyint_min", "300",
+					"-b:v", "4M",
+					"-pix_fmt", "yuv420p",
+					Webm_KeyframeEvery10s);
 			}
 		}
 

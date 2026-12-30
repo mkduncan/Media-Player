@@ -83,7 +83,7 @@ namespace MediaPlayer
 	{
 		private const long MaxBmpBytes = 8L * 1024 * 1024;
 		private const int BmpHeaderBytes = 54;
-		private static readonly TimeSpan ExtractTimeout = TimeSpan.FromSeconds(5);
+		private static readonly TimeSpan ExtractTimeout = TimeSpan.FromSeconds(10);
 
 		// Upright, right shape (no padding), fast bilinear downscale. FFmpeg auto-rotates Display Matrix before -vf.
 		internal static readonly string PreviewScaleFilter = string.Create(
@@ -138,11 +138,12 @@ namespace MediaPlayer
 				"-hide_banner",
 				"-loglevel", "error",
 				"-nostdin",
-				"-threads", "2"
+				"-threads"
 			};
 
 			if (snapKeyframeSeconds.HasValue)
 			{
+				args.Add("2");
 				double seekSec = snapKeyframeSeconds.Value > 0.0005
 					? snapKeyframeSeconds.Value + 0.0005
 					: 0.0;
@@ -152,6 +153,11 @@ namespace MediaPlayer
 			}
 			else
 			{
+				// Every picture from the keyframe before the place on has to be decoded, except those that no other
+				// one needs. The picture shown is then a frame or two later.
+				args.Add(Math.Clamp(Environment.ProcessorCount, 2, 4).ToString(CultureInfo.InvariantCulture));
+				args.Add("-skip_frame");
+				args.Add("noref");
 				args.Add("-flags2");
 				args.Add("fast");
 				args.Add("-ss");
