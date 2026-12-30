@@ -1,0 +1,29 @@
+# Temporary: measurements for 1.20.0. Never merged.
+name: exp-probes
+on:
+  push:
+    branches: [exp/1.20.0-probes]
+permissions:
+  contents: read
+concurrency:
+  group: exp-probes-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [join, preview]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg --version=7.1.1 -y --no-progress }
+          $real = Get-ChildItem 'C:\ProgramData\chocolatey\lib\ffmpeg\tools' -Filter ffmpeg.exe -Recurse -File | Select-Object -First 1
+          if ($real) { $env:PATH = $real.DirectoryName + ';' + $env:PATH }
+          python -m pip install --quiet numpy
+          $env:PYTHONIOENCODING = 'utf-8'
+          python probe/${{ matrix.script }}.py
+          exit $LASTEXITCODE
