@@ -32,6 +32,7 @@ namespace MediaPlayer.Tests
 			public VlcMediaPlayer? NativePlayer => _inner.NativePlayer;
 			public bool HasMedia => _inner.HasMedia;
 			public bool IsPlaying { get => _inner.IsPlaying; set => _inner.IsPlaying = value; }
+			public bool IsPaused => _inner.IsPaused;
 			public bool IsActive => _inner.IsActive;
 			public bool IsSeekable => true;
 			public long Length => MediaLength;

@@ -17,12 +17,23 @@ namespace MediaPlayer.Tests
 	{
 		public VlcMediaPlayer? NativePlayer => null;
 		public bool IsPlaying { get; set; }
+		public bool IsPaused { get; set; }
 		public bool IsActive => IsPlaying;
 		public bool IsSeekable { get; set; } = true;
 		public bool HasMedia { get; set; }
 		public long Length { get; set; } = 120_000;
 		public long CurrentMediaDuration => Length;
-		public long Time { get; set; }
+		public long Time
+		{
+			get => _time;
+			set
+			{
+				_time = value;
+				TimeWrites.Add(value);
+			}
+		}
+		private long _time;
+		public List<long> TimeWrites { get; } = new();
 		public float Position
 		{
 			get => _position;
