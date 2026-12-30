@@ -314,6 +314,7 @@ namespace MediaPlayer
 			FinalizePendingTrackPreferencesIfComplete();
 			RecordAndPersistSubtitleTrackPreference(trackId);
 			SetStatus(trackId < 0 ? UiStrings.Get("Status_SubtitlesOff") : UiStrings.Format("Status_SubtitleTrackSelected", trackId));
+			if (trackId >= 0) _ = _findSubtitlesForm?.ReloadAsync();
 		}
 
 		private void PopulateAudioTrackMenu()
@@ -1371,7 +1372,7 @@ namespace MediaPlayer
 				{
 					_pendingExternalSubtitleRestore = false;
 				}
-				else if (_attachedSidecarSubtitlePaths.Contains(validExt))
+				else if (_attachedSidecarSubtitlePaths.Contains(validExt, StringComparer.OrdinalIgnoreCase))
 				{
 					var subTracks = backend.GetSubtitleTracks();
 					int? targetExtId = MediaTrackSelectionHelper.ResolveTrackId(
@@ -4089,6 +4090,9 @@ namespace MediaPlayer
 					break;
 				case Keys.Control | Keys.Shift | Keys.T:
 					PromptLoadExternalSubtitle();
+					break;
+				case Keys.Control | Keys.Shift | Keys.L:
+					ShowFindSubtitlesDialog();
 					break;
 				case Keys.G:
 					AdjustSubtitleDelay(-1);

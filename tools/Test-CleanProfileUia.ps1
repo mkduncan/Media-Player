@@ -2285,13 +2285,13 @@ function Invoke-PseudoLocaleSession {
         if ($groupsPseudoOk -ne 5) {
             throw "[S5] Expected 5 pseudo-localized shortcut group headers, found $groupsPseudoOk (rows=$rowCount)."
         }
-        if ($shortcutsPseudoOk -ne 50) {
-            throw "[S5] Expected 50 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
+        if ($shortcutsPseudoOk -ne 51) {
+            throw "[S5] Expected 51 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
         }
         [void][UiaWin32Helper]::SetForegroundWindow($scWin.Hwnd)
         [UiaWin32Helper]::SendKey(0x1B)
         Start-Sleep -Milliseconds 200
-        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/50 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
+        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/51 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
 
         if ($clippedAll.Count -gt 0) {
             throw "[S5] Found $($clippedAll.Count) clipped text control(s): $($clippedAll -join '; ')"
@@ -8951,6 +8951,104 @@ public static class DriveEject {
     Close-Cleanly -Proc $p4v -Hwnd $hwnd4v
     Write-UiaLog "SAVE_CLIPS_150_UIA_OK=True FILES=$names4v LIST='$items4v' CLIPPED=0"
     } # session 4v
+
+    # Session 4w: a line of the subtitles, from the keyboard alone at 150% text size
+    if (Test-SessionSelected '4w') {
+    Write-UiaLog "Starting Session 4w (Find in Subtitles via keyboard at 150% text size)..."
+    $s4wProfile = Join-Path $workRoot 's4w_profile'
+    $s4wMedia = Join-Path $workRoot 's4w_media'
+    New-Item -ItemType Directory -Force -Path $s4wProfile, $s4wMedia | Out-Null
+    $s4wEnglish = Join-Path $s4wMedia 'english.txt'
+    $s4wGerman = Join-Path $s4wMedia 'german.txt'
+    [System.IO.File]::WriteAllText($s4wEnglish, "1`n00:00:02,000 --> 00:00:04,000`nThe boat leaves at dawn`n`n2`n00:00:07,000 --> 00:00:09,000`nThere is no wind`n`n3`n00:00:12,000 --> 00:00:14,000`nTonight we reach the harbour`n`n")
+    [System.IO.File]::WriteAllText($s4wGerman, "1`n00:00:02,000 --> 00:00:04,000`nDas Boot legt ab`n`n2`n00:00:12,000 --> 00:00:14,000`nHeute Abend sind wir im Hafen`n`n")
+    $s4wSource = Join-Path $s4wMedia 'two_subtitles.mkv'
+    & $ffmpegCmd.Source -y -hide_banner -loglevel error -f lavfi -i 'testsrc=size=320x240:rate=30:duration=20' -f srt -i $s4wEnglish -f srt -i $s4wGerman -map 0:v -map 1:s -map 2:s -c:v libx264 -preset ultrafast -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:s srt -metadata:s:s:0 language=eng -metadata:s:s:1 language=ger $s4wSource
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $s4wSource)) { throw "[S4w] Failed to generate test video." }
+
+    $s4wSettings = @{ SettingsVersion = '11'; PlayOnAdd = $true; ResumePlayback = $false; TextSizePercent = 150 } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText((Join-Path $s4wProfile 'settings.json'), $s4wSettings, (New-Object System.Text.UTF8Encoding($false)))
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4wProfile, 'Process')
+    $p4w = Start-Process -FilePath $resolvedExe -ArgumentList "`"$s4wSource`"" -PassThru
+    $spawnedProcs.Add($p4w)
+    $hwnd4w = Wait-UntilReady -Proc $p4w -ProfileDir $s4wProfile -TimeoutSeconds 60
+    $main4w = Get-MainAutomationElement -Hwnd $hwnd4w -ProcessId $p4w.Id
+    Start-Sleep -Milliseconds 1200
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4w)
+    [UiaWin32Helper]::SendCtrlKey(0x50) # Ctrl+P -> pause
+    Start-Sleep -Milliseconds 400
+
+    [UiaWin32Helper]::SendCtrlShiftKey(0x4C) # Ctrl+Shift+L
+    $dlg4w = [IntPtr]::Zero
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    while ([DateTime]::UtcNow -lt $deadline -and $dlg4w -eq [IntPtr]::Zero) {
+        $win = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4w.Id) | Where-Object { $_.Title -eq 'Find in Subtitles' } | Select-Object -First 1
+        if ($win) { $dlg4w = $win.Hwnd } else { Start-Sleep -Milliseconds 100 }
+    }
+    if ($dlg4w -eq [IntPtr]::Zero) { throw "[S4w] Ctrl+Shift+L did not open 'Find in Subtitles' within 15s." }
+    [void][UiaWin32Helper]::SetForegroundWindow($dlg4w)
+    $dlgEl4w = [System.Windows.Automation.AutomationElement]::FromHandle($dlg4w)
+    $lines4w = {
+        $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+        $list = $dlgEl4w.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.AndCondition(
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Subtitle lines')),
+            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::List)))))
+        if (-not $list) { return '' }
+        return @($list.FindAll([System.Windows.Automation.TreeScope]::Children, $cond) | ForEach-Object { [string]$_.Current.Name }) -join ' | '
+    }
+    $expectedLines4w = '00:02  The boat leaves at dawn | 00:07  There is no wind | 00:12  Tonight we reach the harbour'
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    while ([DateTime]::UtcNow -lt $deadline -and (& $lines4w) -ne $expectedLines4w) { Start-Sleep -Milliseconds 150 }
+    if ((& $lines4w) -ne $expectedLines4w) { throw "[S4w] The list holds [$(& $lines4w)]." }
+
+    $heard4w = New-Object System.Collections.Generic.List[string]
+    $listener4w = New-Object UiaNotificationListener ($dlg4w)
+    $hear4w = {
+        param([string]$Expected)
+        $deadline = [DateTime]::UtcNow.AddSeconds(8)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            $new = @($listener4w.DrainMessages())
+            foreach ($msg in $new) { $heard4w.Add($msg) }
+            if ($new -contains $Expected) { return }
+            Start-Sleep -Milliseconds 100
+        }
+        throw "[S4w] '$Expected' was not announced (heard: $($heard4w -join ' | '))."
+    }
+    try {
+        # The search field has the focus. A word leads to its line, and Enter to its place in the video.
+        [UiaWin32Helper]::SendText('HARBOUR')
+        & $hear4w 'Lines: 1 of 3 00:12  Tonight we reach the harbour'
+        [UiaWin32Helper]::SendKey(0x0D) # Enter
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            $clock4w = Get-ElapsedSecondsFromUi -MainEl $main4w
+            if ($clock4w.Elapsed -eq 12) { break }
+            Start-Sleep -Milliseconds 120
+        }
+        if ($clock4w.Elapsed -ne 12) { throw "[S4w] Enter did not jump to 00:12 (clock: $($clock4w.Raw))." }
+        if (-not [UiaWin32Helper]::IsWindowVisible($dlg4w)) { throw "[S4w] The window closed after the jump." }
+
+        # The other subtitles, with the same word and without it.
+        [UiaWin32Helper]::SendAltKey(0x53) # Alt+S -> Subtitles
+        [UiaWin32Helper]::SendKey(0x28) # Down
+        & $hear4w 'No line has this text.'
+        [UiaWin32Helper]::SendAltKey(0x54) # Alt+T -> Search the text
+        [UiaWin32Helper]::SendCtrlKey(0x41) # Ctrl+A
+        [UiaWin32Helper]::SendText('hafen')
+        & $hear4w 'Lines: 1 of 2 00:12  Heute Abend sind wir im Hafen'
+        $clipIssues4w = @(Test-NoCaptionClipping -RootEl $dlgEl4w -Walker $walker -ContextLabel 'FindSubtitles150' -FontSizePt 13.5)
+        if ($clipIssues4w.Count -gt 0) { throw "[S4w] Find in Subtitles @ 150% clipping: $($clipIssues4w -join '; ')" }
+    }
+    finally {
+        $listener4w.Dispose()
+    }
+    [UiaWin32Helper]::SendKey(0x1B) # Esc
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $deadline -and [UiaWin32Helper]::IsWindowVisible($dlg4w)) { Start-Sleep -Milliseconds 100 }
+    if ([UiaWin32Helper]::IsWindowVisible($dlg4w)) { throw "[S4w] Esc did not close the window." }
+    Close-Cleanly -Proc $p4w -Hwnd $hwnd4w
+    Write-UiaLog "FIND_SUBTITLES_150_UIA_OK=True CLOCK='$($clock4w.Raw)' ANNOUNCED=$($heard4w.Count) CLIPPED=0"
+    } # session 4w
 
     if ($OnlySession) {
         if (-not $script:selectedSessionRan) { throw "There is no session '$OnlySession'." }

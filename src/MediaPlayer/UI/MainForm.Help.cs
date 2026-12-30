@@ -50,6 +50,7 @@ namespace MediaPlayer
 				new(grpPlayback, "Shift+B", UiStrings.Get("Shortcut_MarkAbB")),
 				new(grpPlayback, "Shift+C", UiStrings.Get("Shortcut_ClearAb")),
 				new(grpPlayback, "Ctrl+Shift+T", UiStrings.Get("Shortcut_LoadSubtitle")),
+				new(grpPlayback, "Ctrl+Shift+L", UiStrings.Get("Shortcut_FindSubtitles")),
 				new(grpPlayback, "G  /  H", UiStrings.Get("Shortcut_SubtitleDelay")),
 				new(grpPlayback, "J  /  K", UiStrings.Get("Shortcut_AudioDelay")),
 				new(grpPlayback, "Shift+D", UiStrings.Get("Shortcut_ResetDelays")),
