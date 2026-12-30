@@ -139,9 +139,11 @@ namespace MediaPlayer
 				{
 					colorsOff = SwitchColorsOffForCapture(backend);
 					shown = await CaptureAfterSeekAsync(backend, cts.Token).ConfigureAwait(true);
-					if (shown != null || known != null) return;
-					backend.Time = targetMs;
-					shown = await CaptureAfterSeekAsync(backend, cts.Token).ConfigureAwait(true);
+					for (int repeat = 0; shown == null && known == null && repeat < MaxRepeatedSeeks; repeat++)
+					{
+						backend.Time = targetMs;
+						shown = await CaptureAfterSeekAsync(backend, cts.Token).ConfigureAwait(true);
+					}
 				}).ConfigureAwait(true);
 				// VLC shows nothing for a while when the next picture is seconds away. A seek to an earlier one brings it back.
 				var references = known;

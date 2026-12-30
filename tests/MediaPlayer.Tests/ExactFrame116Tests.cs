@@ -243,7 +243,7 @@ namespace MediaPlayer.Tests
 					var picture = new Bitmap(256, 192);
 					using var graphics = Graphics.FromImage(picture);
 					graphics.Clear(Color.FromArgb(175, 175, 175)); // The frames from 368 to 375 have a luma of 166.
-					if (!isDamage || backend.TimeWrites.Count == seeksBefore + 1) graphics.FillRectangle(Brushes.White, 0, 0, 64, 64);
+					if (!isDamage || backend.TimeWrites.Count <= seeksBefore + 2) graphics.FillRectangle(Brushes.White, 0, 0, 64, 64);
 					return picture;
 				};
 				using var form = new MainForm();
@@ -260,7 +260,8 @@ namespace MediaPlayer.Tests
 					seeksBefore = backend.TimeWrites.Count;
 					StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(12_412, null, form.ActiveMediaGenerationForTests));
 					Assert.True(form.IsPausedPictureAlignedForTests);
-					Assert.Equal(new long[] { 12_412, 12_412 }, backend.TimeWrites.Skip(seeksBefore));
+					// A step of the player is a write too, and each seek needs one to show its picture.
+					Assert.Equal(new long[] { 12_412, 12_445, 12_412, 12_445 }, backend.TimeWrites.Skip(seeksBefore));
 				}
 				finally
 				{
