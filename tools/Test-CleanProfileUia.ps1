@@ -6754,17 +6754,18 @@ print(json.dumps({"page": media_page, "tp_count": len(tp_rows)}))
     $s4mSubEng = Join-Path $s4mMediaDir 'eng.srt'
     $s4mSubSpa = Join-Path $s4mMediaDir 'spa.srt'
     $utf8NoBom4m = New-Object System.Text.UTF8Encoding($false)
-    [System.IO.File]::WriteAllText($s4mSubEng, "1`n00:00:00,000 --> 00:00:10,000`nEnglish line`n", $utf8NoBom4m)
-    [System.IO.File]::WriteAllText($s4mSubSpa, "1`n00:00:00,000 --> 00:00:10,000`nLinea espanola`n", $utf8NoBom4m)
+    [System.IO.File]::WriteAllText($s4mSubEng, "1`n00:00:00,000 --> 00:01:00,000`nEnglish line`n", $utf8NoBom4m)
+    [System.IO.File]::WriteAllText($s4mSubSpa, "1`n00:00:00,000 --> 00:01:00,000`nLinea espanola`n", $utf8NoBom4m)
     $s4mNewClip = Join-Path $s4mMediaDir 'pref_new.mkv'
     $s4mOtherClip = Join-Path $s4mMediaDir 'pref_other.mkv'
     $s4mNoRememberClip = Join-Path $s4mMediaDir 'pref_no_remember.mkv'
 
+    # Long enough that no session, which goes on where the last one stopped, reaches the end.
     foreach ($outMkv in @($s4mNewClip, $s4mOtherClip, $s4mNoRememberClip)) {
         & $ffmpegCmd.Source -y -hide_banner -loglevel error `
-            -f lavfi -i 'color=c=black:s=160x120:r=5:d=10' `
-            -f lavfi -i 'sine=frequency=440:duration=10' `
-            -f lavfi -i 'sine=frequency=660:duration=10' `
+            -f lavfi -i 'color=c=black:s=160x120:r=5:d=60' `
+            -f lavfi -i 'sine=frequency=440:duration=60' `
+            -f lavfi -i 'sine=frequency=660:duration=60' `
             -i $s4mSubEng -i $s4mSubSpa `
             -map 0:v -map 1:a -map 2:a -map 3:s -map 4:s `
             -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 5 `
