@@ -1878,14 +1878,16 @@ namespace MediaPlayer
 		internal void SimulateColumnWidthChangedForTests(int columnIndex) =>
 			OnPlaylistColumnWidthChanged(_playlistView, new ColumnWidthChangedEventArgs(columnIndex));
 
-		internal bool SimulateProcessCmdKeyForTests(Keys keyData)
-		{
-			var msg = default(Message);
-			return ProcessCmdKey(ref msg, keyData);
-		}
+		internal bool SimulateProcessCmdKeyForTests(Keys keyData, Message msg = default) => ProcessCmdKey(ref msg, keyData);
+
+		private bool _keyCameWithAlt;
 
 		protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
 		{
+			// When a program sends Alt and a letter at once, Alt can be up again by now, and keyData is without it.
+			const int WmSysKeyDown = 0x0104;
+			const long AltIsDown = 1L << 29;
+			_keyCameWithAlt = msg.Msg == WmSysKeyDown && (msg.LParam.ToInt64() & AltIsDown) != 0;
 			if (IsReady && !UiInputFocus.ShouldDeferToFocusedEditor(ActiveControl))
 			{
 				if (keyData == (Keys.Control | Keys.Shift | Keys.Left))

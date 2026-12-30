@@ -181,6 +181,23 @@ namespace MediaPlayer.Tests
 					form.InvokeKeyDownForTests(new KeyEventArgs(Keys.M));
 					Assert.False(form.IsMutedForTests);
 
+					// Alt+M is not M, also when Alt is up again before the player gets to it. F10 comes the same way, without Alt.
+					const int keyDown = 0x0100, sysKeyDown = 0x0104, altIsDown = 1 << 29;
+					foreach (var (message, lParam, isPlainKey) in new[]
+					{
+						(sysKeyDown, altIsDown | 1, false), (keyDown, 1, true), (sysKeyDown, 1, true), (keyDown, altIsDown | 1, true),
+					})
+					{
+						var before = form.IsMutedForTests;
+						form.SimulateProcessCmdKeyForTests(Keys.M, Message.Create(IntPtr.Zero, message, (IntPtr)Keys.M, (IntPtr)lParam));
+						var m = new KeyEventArgs(Keys.M);
+						form.InvokeKeyDownForTests(m);
+						Assert.Equal(isPlainKey, m.Handled);
+						Assert.Equal(isPlainKey, form.IsMutedForTests != before);
+					}
+					form.InvokeKeyDownForTests(new KeyEventArgs(Keys.M));
+					Assert.False(form.IsMutedForTests);
+
 					form.InvokeKeyDownForTests(new KeyEventArgs(Keys.OemCloseBrackets));
 					Assert.True(form.PlaybackRateForTests > 1.0f);
 					form.InvokeKeyDownForTests(new KeyEventArgs(Keys.OemOpenBrackets));

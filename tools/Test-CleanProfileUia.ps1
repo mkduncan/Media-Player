@@ -369,19 +369,23 @@ public static class UiaWin32Helper
         }
     }
 
+    // One key after another, as a person presses them. A window that has just come to the front can get keys that are all
+    // sent at once when Alt is already up again, and then no menu opens.
     public static void SendAltKey(ushort vk)
     {
-        var inputs = new[]
+        foreach (var input in new[]
         {
             MakeKeyInput(VK_MENU, false),
             MakeKeyInput(vk, false),
             MakeKeyInput(vk, true),
             MakeKeyInput(VK_MENU, true)
-        };
-        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
-        if (sent != inputs.Length)
+        })
         {
-            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "SendInput failed for Alt+" + vk);
+            if (SendInput(1, new[] { input }, Marshal.SizeOf(typeof(INPUT))) != 1)
+            {
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "SendInput failed for Alt+" + vk);
+            }
+            System.Threading.Thread.Sleep(60);
         }
     }
 

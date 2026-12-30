@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 - **A subtitle that is on the screen at the beginning of a clip is in the clip:** `1.19.0` left it out. It begins with the clip, and none is longer than the clip any more. **Known limit:** subtitles that are pictures still begin with the first one inside the clip.
 - **A jump while paused shows the whole picture:** now and then the picture kept blocks of the one before, or had no subtitle. The player notices this now and jumps once more.
+- **Alt and a letter that another program sends at once, such as a macro, do not count as the letter alone:** just after the window had come to the front, `Alt+P` could play the previous video.
 
 ## [1.19.0] - 2026-12-29
 
