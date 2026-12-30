@@ -130,7 +130,7 @@ namespace MediaPlayer.Measurements
 		internal void EnsureMkvAndWebm()
 		{
 			if (!File.Exists(Mkv_KeyframeEvery2s)) RunFfmpeg("-i", H264_1080p, "-c", "copy", Mkv_KeyframeEvery2s);
-			string noisy = $"{NumberBars},scale=1920:1080:flags=neighbor,noise=alls=12:allf=t";
+			string noisy = $"{NumberBars},scale=1920:1080:flags=neighbor,noise=alls=6:allf=t";
 			if (!File.Exists(Mkv_KeyframeEvery10s))
 			{
 				RunFfmpeg(
