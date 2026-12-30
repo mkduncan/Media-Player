@@ -36,8 +36,23 @@ namespace MediaPlayer.Tests
 						Assert.True(form.IsPausedPictureAlignedForTests, $"round {round}, {target} ms" + Environment.NewLine + "TRACE " + string.Join(Environment.NewLine + "TRACE ", MainForm.TraceForTests));
 						int width = -1;
 						bool wanted = target / 1000 % 2 == 0;
-						Assert.True(WaitUntil(() => ((width = SubtitleWidth(backend)) > 0) == wanted, 1_500), $"{target} ms: the subtitle is {width} pixels wide");
-						Assert.Equal(FrameAt(target), Frame(backend));
+						bool subtitle = WaitUntil(() => ((width = SubtitleWidth(backend)) > 0) == wanted, 1_500);
+						int frame = Frame(backend);
+						if (!subtitle || frame != FrameAt(target))
+						{
+							var text = $"round {round}, {target} ms: the subtitle is {width} pixels wide, frame {frame} of {FrameAt(target)}, clock {backend.Time}" + Environment.NewLine + "TRACE " + string.Join(Environment.NewLine + "TRACE ", MainForm.TraceForTests);
+							var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "mp_jump")).FullName;
+							var name = Guid.NewGuid().ToString("N")[..8];
+							for (int i = 0; i < 5; i++)
+							{
+								using (var picture = Snapshot(backend)) picture.Save(Path.Combine(folder, $"{name}_{target}_{i}.png"));
+								text += Environment.NewLine + $"TRACE {name} later: frame {Frame(backend)}, subtitle {SubtitleWidth(backend)}, clock {backend.Time}";
+							}
+							MainForm.TraceForTests.Clear();
+							StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(target, null, form.ActiveMediaGenerationForTests));
+							text += Environment.NewLine + $"TRACE again: aligned {form.IsPausedPictureAlignedForTests}, frame {Frame(backend)}, subtitle {SubtitleWidth(backend)}" + Environment.NewLine + "TRACE " + string.Join(Environment.NewLine + "TRACE ", MainForm.TraceForTests);
+							Assert.Fail(text);
+						}
 						if (!wanted) continue;
 						Assert.Equal(width, widths.GetValueOrDefault(target, width));
 						widths[target] = width;

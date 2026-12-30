@@ -19,8 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        load: [0, 3, 6]
-        part: [1, 2]
+        load: [0, 3]
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -43,7 +43,15 @@ jobs:
           while ((Get-Date) -lt $end) {
             $runs++
             $out = dotnet test tests/MediaPlayer.Tests -c Release --no-build --filter "FullyQualifiedName~PausedJumps117Tests.Jump_ShowsTheTextSubtitleOfThatMoment" 2>&1 | Out-String
-            if ($LASTEXITCODE -ne 0) { $bad++; Write-Host "== run $runs"; $out -split "`n" | Where-Object { $_ -match 'TRACE|round|Assert|Expected|Actual|subtitle is|cs:line' } | Select-Object -First 60 | ForEach-Object { Write-Host $_ } }
+            if ($LASTEXITCODE -ne 0) { $bad++; Write-Host "== run $runs"; $out -split "`n" | Where-Object { $_ -match 'TRACE|round|Assert|Expected|Actual|subtitle is|cs:line' } | Select-Object -First 90 | ForEach-Object { Write-Host $_ } }
           }
           Write-Host "RESULT busy=${{ matrix.load }} runs=$runs failed=$bad"
           $busy | Stop-Process -Force
+          $made = Join-Path ([IO.Path]::GetTempPath()) mp_jump
+          if (Test-Path $made) { Copy-Item $made pictures -Recurse }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures-${{ matrix.load }}-${{ matrix.part }}
+          path: pictures
+          if-no-files-found: ignore

@@ -93,6 +93,22 @@ namespace MediaPlayer
 		/// <paramref name="wanted"/>, that index is returned, also when other frames look the same. A damaged picture is
 		/// none of them, although one is always the most similar.
 		/// </summary>
+		public string DescribeForTests(FramePixels shown, int wanted)
+		{
+			var frame = Frames[wanted].Rgb;
+			var rows = new int[8];
+			int far = 0;
+			for (int i = 0; i < shown.Rgb.Length; i += 3)
+			{
+				bool isFar = false;
+				for (int c = i; c < i + 3; c++) isFar |= Math.Abs(shown.Rgb[c] - frame[c]) > MaxPixelDifference;
+				if (!isFar) continue;
+				far++;
+				rows[i / 3 / Width * 8 / Height]++;
+			}
+			return $"far {far * 100.0 / (Width * Height):F1} % ({string.Join(' ', rows)}), distance {Distance(shown.Rgb, frame):F0}";
+		}
+
 		public int FindShown(FramePixels shown, int wanted)
 		{
 			if (shown.Width != Width || shown.Height != Height) return -1;

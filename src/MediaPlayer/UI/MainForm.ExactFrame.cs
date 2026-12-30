@@ -77,6 +77,7 @@ namespace MediaPlayer
 
 		private void HoldPausedClock(IPlaybackBackend backend, long targetMs)
 		{
+			Trace($"hold {targetMs}: state {_playerState}, playing {backend.IsPlaying}");
 			if (!IsPausedOnMedia(backend)) return;
 			SetPausedClock(targetMs);
 			Volatile.Write(ref _awaitingFrameStepPause, backend.IsPlaying);
@@ -125,6 +126,7 @@ namespace MediaPlayer
 		{
 			var backend = _playbackBackend;
 			var path = _activeMediaFilePath;
+			Trace($"begin {targetMs}: seek target {Volatile.Read(ref _pausedTargetIsSeek)}");
 			if (backend == null || string.IsNullOrWhiteSpace(path) || !Volatile.Read(ref _pausedTargetIsSeek)) return false;
 			if (string.IsNullOrWhiteSpace(FfmpegBinaryResolver.GetFfmpegPath())) return false;
 
@@ -160,6 +162,7 @@ namespace MediaPlayer
 			}
 			catch (OperationCanceledException)
 			{
+				Trace("cancelled");
 				return false;
 			}
 			catch (Exception ex) when (IsReferenceFailure(ex))
@@ -212,7 +215,7 @@ namespace MediaPlayer
 				{
 					int index = references.FindShown(shown, wanted);
 					reached = index == wanted;
-					Trace($"attempt {attempt} step {step}: index {index} of {wanted}, unchanged {unchanged}, clock {backend.Time}");
+					Trace($"attempt {attempt} step {step}: index {index} of {wanted}, unchanged {unchanged}, clock {backend.Time}, {references.DescribeForTests(shown, wanted)}");
 					// Now and then VLC shows the right picture and leaves its clock at the key frame. The subtitle is
 					// missing then, and another seek brings it.
 					if (reached && attempt == 0 && backend.SubtitleTrackId >= 0 && backend.Time < seekMs - 100)
