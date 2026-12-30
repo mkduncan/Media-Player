@@ -97,6 +97,13 @@ namespace MediaPlayer.Tests
 			return source;
 		}
 
+		/// <summary>The packets of a source with the times that the program shows. Sound can begin before the first picture.</summary>
+		private static async Task<List<Packet>> ReadSourceAsync(string source, string track)
+		{
+			double origin = (await FfmpegProcessRunner.AnalyseMediaAsync(source, CancellationToken.None)).StartTimeSeconds;
+			return ReadPackets(source, track).ConvertAll(p => p with { Pts = p.Pts - origin, Dts = p.Dts - origin });
+		}
+
 		/// <summary>
 		/// The lines that are on the screen from <paramref name="start"/> to <paramref name="end"/>, moved by <paramref name="by"/>.
 		/// The first picture of the source is at <paramref name="sourceBegins"/>, and its lines are as much later.
@@ -141,7 +148,7 @@ namespace MediaPlayer.Tests
 			try
 			{
 				var source = await CreateSourceAsync(dir, sourceExtension, subtitleCodec: subtitleCodec);
-				double sourceBegins = ReadPackets(source, "V:0").Min(p => p.Pts);
+				double sourceBegins = (await ReadSourceAsync(source, "V:0")).Min(p => p.Pts);
 				foreach (var exact in new[] { false, true })
 				{
 					var label = $"{subtitleCodec} to {clipExtension}, {(exact ? "exact" : "copied")}";
@@ -201,7 +208,7 @@ namespace MediaPlayer.Tests
 			var times = ReadPackets(file, "V:0").Select(p => p.Pts).Order().ToList();
 			var numbers = ReadPictureNumbers(file);
 			Assert.True(times.Count == numbers.Count, $"{label}: {times.Count} packets and {numbers.Count} pictures");
-			var original = ReadPackets(source, "V:0");
+			var original = await ReadSourceAsync(source, "V:0");
 			double sourceBegins = original.Min(p => p.Pts);
 			double latest = original.Max(p => p.Pts - p.Dts);
 
@@ -232,7 +239,7 @@ namespace MediaPlayer.Tests
 			// Each sound packet is one of the original's that belongs to these pictures, at the same distance from them.
 			foreach (var track in new[] { "a:0", "a:1" })
 			{
-				var sound = ReadPackets(source, track);
+				var sound = await ReadSourceAsync(source, track);
 				var joined = ReadPackets(file, track);
 				double length = sound.Max(p => p.Duration);
 				int packet = 0;

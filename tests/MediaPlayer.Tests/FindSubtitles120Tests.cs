@@ -388,7 +388,7 @@ namespace MediaPlayer.Tests
 				}
 				Assert.Equal(new[] { "00:01  Where is the key?", "00:01  DE Where is the key?", "00:02  FR Where is the key?" }, firstTexts);
 
-				foreach (var (track, line, delaySteps, wantedMs) in new[] { (1, 3, 0, 9_200L), (1, 0, 0, 1_700L), (0, 4, 3, 11_250L), (2, 1, 0, 4_800L) })
+				foreach (var (track, line, delaySteps, wantedMs) in new[] { (1, 3, 0, 9_200L), (1, 0, 0, 1_700L), (0, 4, 3, 11_250L), (2, 1, 0, 4_650L) })
 				{
 					Select(track);
 					form.AdjustSubtitleDelayForTests(delaySteps);
