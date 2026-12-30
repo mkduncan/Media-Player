@@ -4001,6 +4001,7 @@ namespace MediaPlayer
 
 		private void OnMainFormKeyDown(object? sender, KeyEventArgs e)
 		{
+			MenuTrace.Say($"KEYDOWN {e.KeyData} ready={IsReady}");
 			if (!IsReady) return;
 			if (e.KeyData == (Keys.Control | Keys.F))
 			{

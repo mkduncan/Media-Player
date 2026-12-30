@@ -1904,9 +1904,13 @@ namespace MediaPlayer
 		{
 			[System.Runtime.InteropServices.DllImport("user32.dll")]
 			private static extern IntPtr GetFocus();
+			[System.Runtime.InteropServices.DllImport("user32.dll")]
+			private static extern short GetKeyState(int key);
+			[System.Runtime.InteropServices.DllImport("user32.dll")]
+			private static extern short GetAsyncKeyState(int key);
 
 			public static void Say(string what) =>
-				Logger.Log(Logger.Level.Error, $"TRACE focus={GetFocus():X} {what.ReplaceLineEndings(" | ")}");
+				Logger.Log(Logger.Level.Error, $"TRACE focus={GetFocus():X} alt={(ushort)GetKeyState(0x12):X}/{(ushort)GetAsyncKeyState(0x12):X} {what.ReplaceLineEndings(" | ")}");
 
 			public bool PreFilterMessage(ref Message m)
 			{

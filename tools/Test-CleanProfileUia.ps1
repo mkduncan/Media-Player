@@ -371,6 +371,15 @@ public static class UiaWin32Helper
 
     public static void SendAltKey(ushort vk)
     {
+        if (Environment.GetEnvironmentVariable("SLOW_KEYS") == "1")
+        {
+            foreach (var one in new[] { MakeKeyInput(VK_MENU, false), MakeKeyInput(vk, false), MakeKeyInput(vk, true), MakeKeyInput(VK_MENU, true) })
+            {
+                SendInput(1, new[] { one }, Marshal.SizeOf(typeof(INPUT)));
+                System.Threading.Thread.Sleep(40);
+            }
+            return;
+        }
         var inputs = new[]
         {
             MakeKeyInput(VK_MENU, false),
