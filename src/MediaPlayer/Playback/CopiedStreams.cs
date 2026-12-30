@@ -318,8 +318,6 @@ namespace MediaPlayer
 					$"setts=pts='max(PTS,{from}/TB)':dts='max(DTS,{from}/TB)':duration='min(PTS+DURATION,{to}/TB)-max(PTS,{from}/TB)'"
 				});
 			}
-			// A plain MP4 file has no track for subtitles of which there are none in the range.
-			if (!_toMatroska) args.AddRange(new[] { "-movflags", "+frag_keyframe+empty_moov+default_base_moof" });
 			args.Add(_subtitleFilePath);
 			var result = await FfmpegProcessRunner.RunAsync(ffmpegPath, args, SubtitleTimeout, cancellationToken).ConfigureAwait(false);
 			if (result.ExitCode != 0)
