@@ -920,6 +920,9 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-30 | `03f06c9` | Session 4m again and again (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52765254235 | fail | 2 of 146 runs failed with keys sent at once, none of 146 with keys 40 ms apart. In both failures Alt was up again when the player read P: the key counted as P alone, which plays the previous video |
 | 2026-12-30 | `aec5d98` | Session 4m again and again, with the repair of `f3d390e` (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52773090409 | pass | None of 281 runs failed, after 2 of 146 without the repair |
 | 2026-12-30 | `f3d390e` | Quick checks of #159 | https://github.com/mkduncan/Media-Player/actions/runs/52773228212 | pass | - |
+| 2026-12-30 | `848d57d` | CI (PR #159, ready) | https://github.com/mkduncan/Media-Player/actions/runs/52778340506 | 5/5 | 1,095 of 1,095 tests; 84.96% of lines, 72.98% of branches. Merged as `136c5fe` |
+| 2026-12-30 | `2627c36`, `0bafea1`, `0bafea1`, `f3d390e`, `848d57d` | How long pictures of MKV and WebM took in the CI runs of #159 | https://github.com/mkduncan/Media-Player/actions/runs/52707537466, https://github.com/mkduncan/Media-Player/actions/runs/52740236107, https://github.com/mkduncan/Media-Player/actions/runs/52743803151, https://github.com/mkduncan/Media-Player/actions/runs/52773228212, https://github.com/mkduncan/Media-Player/actions/runs/52778340506 | - | 95% within: MKV, key frame every 2 s: 147, 117, 155, 130, 134 ms; WebM: 227, 163, 238, 194, 195 ms; MKV, every 10 s: 834, 597, 905, 715, 711 ms, the slowest 911, 641, 960, 757, 765 ms. The notes had named only the fastest run |
+| 2026-12-30 | `136c5fe` | Mutation and dry run of the release | https://github.com/mkduncan/Media-Player/actions/runs/52788312666, https://github.com/mkduncan/Media-Player/actions/runs/52788568570 | cancelled | Ended when these times had to be corrected; both begin again on the corrected commit |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
@@ -1085,6 +1088,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | `feat/exact-frame-goto` | `cdcdfbc` | none | Deleted unmerged: would have to be written again on the frame clock of #133 |
 | `test/raise-branch-coverage-72` | `009d811` | none | Deleted unmerged: tests only, of code that has changed since |
 | `test/prove-recovery-code` | `276e912` | #132 | `SqliteBtreeFallbackReader` Stryker suite (`329/379` `86.81%`), strict 10-job mutation release gate + `-MinReports 10`, Session 4f Part 4 `TRACK_PREFS_RECOVERY_UIA_OK=True`, Codex P1 resolved; merged to `main` (`e65caeb`); remote branch deleted |
+| `fix/1.20.0-tests-of-the-process`, `feat/1.20.0-one-clip-of-many`, `feat/1.20.0-previews` | `733eccb`, `16a7751`, `848d57d` | #157, #158, #159 | Merged to `main` (`05f2f64`, `927ac24`, `136c5fe`); deleted |
+| Ten branches `exp/1.20.0-*` | see #160 | #160 | Experiments, never merged; #160 is closed and keeps their commits; deleted |
 
 ### Hosted-Runner `FaceEval` Per-Clip Timing (2026-12-18)
 
