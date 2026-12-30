@@ -6806,14 +6806,31 @@ print(json.dumps({"page": media_page, "tp_count": len(tp_rows)}))
         [void][UiaWin32Helper]::SetForegroundWindow($Hwnd)
         if ($stopEl) { try { $stopEl.SetFocus() } catch { } }
         Start-Sleep -Milliseconds 60
+        $why = New-Object System.Collections.Generic.List[string]
+        $see = {
+            $f = $null
+            try { $f = [System.Windows.Automation.AutomationElement]::FocusedElement } catch { }
+            $w = @([UiaWin32Helper]::GetVisibleWindowsForProcess($PidVal) | ForEach-Object { "$($_.Hwnd):$($_.ClassName)" }) -join ' '
+            $fText = if ($f) { "$($f.Current.Name)|$($f.Current.ClassName)|$($f.Current.ProcessId)" } else { 'none' }
+            "$([DateTime]::UtcNow.ToString('HH:mm:ss.fff')) fg=$([UiaWin32Helper]::GetForegroundWindow()) main=$Hwnd focused=$fText windows=$w"
+        }
+        $why.Add("before: " + (& $see))
         [UiaWin32Helper]::SendAltKey(0x50) # Alt+P -> Playback
         $dl = [DateTime]::UtcNow.AddSeconds(5)
+        $n = 0
         while ([DateTime]::UtcNow -lt $dl) {
-            $pop = @(Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $null) |
-                Where-Object { $_.Names -contains $RequiredItem } | Select-Object -First 1
+            $all = @(Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $null)
+            $pop = $all | Where-Object { $_.Names -contains $RequiredItem } | Select-Object -First 1
             if ($pop) { return $pop }
+            if ($n -lt 12 -or $n % 10 -eq 0) { $why.Add("poll $n popups=$($all.Count) names=$(($all | ForEach-Object { $_.Names -join ',' }) -join ' / '): " + (& $see)) }
+            $n++
             Start-Sleep -Milliseconds 100
         }
+        [UiaWin32Helper]::SendAltKey(0x50)
+        Start-Sleep -Milliseconds 700
+        $all = @(Get-PopupMenuItems -MainHwnd $Hwnd -ProcessId $PidVal -ExcludeHwnds $null)
+        $why.Add("second Alt+P: popups=$($all.Count) names=$(($all | ForEach-Object { $_.Names -join ',' }) -join ' / '): " + (& $see))
+        foreach ($l in $why) { Write-UiaLog "WHY $l" }
         throw "[S4m] Alt+P did not open Playback dropdown containing '$RequiredItem'."
     }
 
