@@ -488,12 +488,11 @@ namespace MediaPlayer
 				_ = _findSubtitlesForm.ReloadAsync();
 				return;
 			}
-			long mediaGeneration = _activeMediaGeneration;
 			_findSubtitlesForm = new FindSubtitlesForm(
 				token => FindSubtitleSourcesAsync(mediaPath, token),
 				(source, token) => source.ReadAsync(mediaPath, FfmpegBinaryResolver.GetFfmpegPath(), token),
 				GetPlaybackTimeMs,
-				timeMs => _ = GoToTimeMsAsync(timeMs, mediaPath, mediaGeneration),
+				timeMs => _ = GoToTimeMsAsync(timeMs, mediaPath),
 				_subtitleDelayMs,
 				_themeColors);
 			_findSubtitlesForm.FormClosed += (_, __) => _findSubtitlesForm = null;
