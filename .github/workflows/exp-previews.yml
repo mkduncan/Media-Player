@@ -1,0 +1,171 @@
+name: exp-previews
+on:
+  push:
+    branches: [exp/1.20.0-previews]
+permissions:
+  contents: read
+jobs:
+  previews:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 3
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Restore
+        run: dotnet restore MediaPlayer.sln
+
+      - name: Vulnerable package gate
+        shell: pwsh
+        run: |
+          $report = dotnet list MediaPlayer.sln package --vulnerable --include-transitive --format json | ConvertFrom-Json
+          $hits = @($report.projects.frameworks.topLevelPackages.vulnerabilities) + @($report.projects.frameworks.transitivePackages.vulnerabilities) | Where-Object { $_ }
+          if ($hits.Count -gt 0) {
+            dotnet list MediaPlayer.sln package --vulnerable --include-transitive
+            throw "Vulnerable packages found ($($hits.Count) advisories)."
+          }
+          Write-Host 'No known vulnerable packages.'
+
+      - name: Build (warnings are errors)
+        run: dotnet build MediaPlayer.sln -c Release --no-restore
+
+      - name: Cache verified ONNX models
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/AppData/Local/MediaPlayer/Models
+          key: windows-${{ env.FACE_MODELS_CACHE_KEY }}
+
+      - name: Ensure SHA-256-verified ONNX models
+        shell: pwsh
+        run: pwsh tools/Ensure-FaceModels.ps1
+
+      - name: Ensure pinned FFmpeg on PATH for chapter integration tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+          ffmpeg -version | Select-Object -First 1
+
+      - name: Test with coverage
+        run: >
+          dotnet test MediaPlayer.sln -c Release --no-build --filter "FullyQualifiedName~SeekPreviews"
+          --collect:"XPlat Code Coverage"
+          --logger "trx;LogFileName=results.trx"
+          --results-directory TestResults
+
+      - name: Verify zero skipped tests in results.trx
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $trxPath = 'TestResults/results.trx'
+          if (-not (Test-Path $trxPath)) { throw "Missing $trxPath" }
+          [xml]$trx = Get-Content $trxPath
+          $counters = $trx.TestRun.ResultSummary.Counters
+          $total = [int]$counters.total
+          $passed = [int]$counters.passed
+          $failed = [int]$counters.failed
+          $skipped = $total - $passed - $failed
+          Write-Host "TRX summary: total=$total passed=$passed failed=$failed skipped=$skipped"
+          if ($total -le 0) { throw "No tests executed in $trxPath." }
+          if ($failed -ne 0) { throw "$failed test(s) failed." }
+          if ($skipped -ne 0) { throw "$skipped test(s) were skipped; zero skipped tests are required." }
+
+      - name: Summarize code coverage (report only)
+        shell: pwsh
+        run: pwsh tools/Write-CoverageSummary.ps1 -ResultsDirectory TestResults
+
+      - name: Upload test results and coverage
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results
+          path: TestResults
+          retention-days: 14
+
+  measurements:
+    name: Media measurements
+    needs: [gate, build-test]
+    if: needs.gate.outputs.skip_code_jobs != 'true'
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Ensure real FFmpeg binary first on PATH (not Chocolatey shim)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+          }
+          $realBinDir = $null
+          $chocoToolsRoot = 'C:\ProgramData\chocolatey\lib\ffmpeg\tools'
+          if (Test-Path $chocoToolsRoot) {
+            $realExe = Get-ChildItem -Path $chocoToolsRoot -Filter 'ffmpeg.exe' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($realExe) { $realBinDir = $realExe.DirectoryName }
+          }
+          if (-not $realBinDir -and (Test-Path 'C:\ProgramData\chocolatey\lib')) {
+            $realExe = Get-ChildItem -Path 'C:\ProgramData\chocolatey\lib' -Filter 'ffmpeg.exe' -Recurse -File -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -like '*\tools\*' } |
+              Select-Object -First 1
+            if ($realExe) { $realBinDir = $realExe.DirectoryName }
+          }
+          if (-not $realBinDir) {
+            $cmd = Get-Command ffmpeg -ErrorAction Stop
+            $realBinDir = Split-Path -Parent $cmd.Source
+          }
+          if ($realBinDir -ieq 'C:\ProgramData\chocolatey\bin') {
+            throw "Resolved FFmpeg directory '$realBinDir' is the Chocolatey shim folder; expected real binary under C:\ProgramData\chocolatey\lib\ffmpeg\tools."
+          }
+          Write-Host "REAL_FFMPEG_DIR=$realBinDir"
+          $realBinDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:PATH = "$realBinDir;$env:PATH"
+          Write-Host "FFMPEG_RESOLVED=$((Get-Command ffmpeg).Source)"
+          Write-Host "FFPROBE_RESOLVED=$((Get-Command ffprobe).Source)"
+          ffmpeg -version | Select-Object -First 1
+
+      - name: Generate 30-second numbered-frame measurement media
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $mediaDir = Join-Path $PWD 'artifacts/measurement-media'
+          pwsh -NonInteractive -NoProfile -File tools/New-MeasurementMedia.ps1 -OutputDirectory $mediaDir
+          "MEDIAPLAYER_MEASUREMENT_MEDIA_DIR=$mediaDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Restore measurements project
+        run: dotnet restore tests/MediaPlayer.Measurements/MediaPlayer.Measurements.csproj
+
+      - name: Build measurements project (warnings are errors)
+        run: dotnet build tests/MediaPlayer.Measurements/MediaPlayer.Measurements.csproj -c Release --no-restore
+
+      - name: Run media measurements (zero skipped, excluded from coverage)
+        run: >
+          dotnet test tests/MediaPlayer.Measurements/MediaPlayer.Measurements.csproj -c Release --no-build --filter "FullyQualifiedName~SeekPreviews"
+          --logger "trx;LogFileName=measurements.trx" --logger "console;verbosity=detailed"
+          --results-directory MeasurementResults
+
+      - run: git checkout HEAD~2 -- src/MediaPlayer/Library/SeekPreviewService.cs
+      - name: Before, build measurements project (warnings are errors)
+        run: dotnet build tests/MediaPlayer.Measurements/MediaPlayer.Measurements.csproj -c Release --no-restore
+
+      - name: Before, run media measurements (zero skipped, excluded from coverage)
+        run: >
+          dotnet test tests/MediaPlayer.Measurements/MediaPlayer.Measurements.csproj -c Release --no-build --filter "FullyQualifiedName~SeekPreviews"
+          --logger "trx;LogFileName=measurements.trx" --logger "console;verbosity=detailed"
+          --results-directory MeasurementResults
+
