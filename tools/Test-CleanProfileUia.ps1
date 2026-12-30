@@ -8948,8 +8948,52 @@ public static class DriveEject {
         if ($LASTEXITCODE -ne 0) { throw "[S4v] FFmpeg cannot decode clip $n." }
     }
     if (& $saveClipItem4v $false) { throw "[S4v] Saved clips are still in the list." }
+
+    # Two ranges as one file, the later one first.
+    foreach ($range4v in @(@('00:01.000', '00:02.500', 1), @('00:08.000', '00:09.500', 2))) {
+        & $mark4v $range4v[0] $range4v[1]
+        $dlg4v = & $saveClipItem4v $true
+        $listener4v = New-Object UiaNotificationListener ($dlg4v)
+        try {
+            [UiaWin32Helper]::SendAltKey(0x41) # Alt+A
+            & $hear4v $listener4v "Added. Clips in the list: $($range4v[2])"
+            if ($range4v[2] -eq 2) {
+                [UiaWin32Helper]::SendAltKey(0x46) # Alt+F -> one file
+                & $hear4v $listener4v 'Fast copy: each part starts at its key frame and may end a few pictures later.'
+                $clipIssues4v = @(Test-NoCaptionClipping -RootEl ([System.Windows.Automation.AutomationElement]::FromHandle($dlg4v)) -Walker $walker -ContextLabel 'JoinClips150' -FontSizePt 13.5)
+                if ($clipIssues4v.Count -gt 0) { throw "[S4v] Save Clip as one file @ 150% clipping: $($clipIssues4v -join '; ')" }
+                [UiaWin32Helper]::SendAltKey(0x50) # Alt+P -> the list
+                [UiaWin32Helper]::SendKey(0x23) # End
+                [UiaWin32Helper]::SendAltKey(0x26) # Alt+Up
+                & $hear4v $listener4v 'Moved up to place 1 of 2'
+                $joined4v = (& $listItems4v $dlg4v) -join ' | '
+                if ($joined4v -ne '00:08 to 00:09.500, starts at 00:08 | 00:01 to 00:02.500, starts at 00:00') { throw "[S4v] The list to join holds [$joined4v]." }
+                [UiaWin32Helper]::SendAltKey(0x4C) # Alt+L -> Save All...
+                $file4v = & $waitWindow4v 'Save Clip' $true
+                Start-Sleep -Milliseconds 700
+                [UiaWin32Helper]::SendKey(0x0D) # Enter -> the name that is offered
+                & $waitClosed4v $file4v 'The question for the file' 10
+            }
+            else {
+                [UiaWin32Helper]::SendKey(0x1B) # Esc
+            }
+        }
+        finally {
+            $listener4v.Dispose()
+        }
+        & $waitClosed4v $dlg4v 'Save Clip' 60
+        if ($range4v[2] -eq 2) { [void](Wait-StatusBarContains -MainEl $main4v -Substring 'Saved 2 clips as clip_src_clips.mp4' -Context 'S4v joined') }
+        [UiaWin32Helper]::SendShiftKey(0x43) # Shift+C
+        [void](Wait-StatusBarContains -MainEl $main4v -Substring 'A-B repeat cleared' -Context 'S4v clear after joining')
+    }
+    $joinedFile4v = Join-Path $s4vMedia 'clip_src_clips.mp4'
+    & $ffmpegCmd.Source -v error -xerror -i $joinedFile4v -f null -
+    if ($LASTEXITCODE -ne 0) { throw "[S4v] FFmpeg cannot decode the joined clips." }
+    $left4v = @(Get-ChildItem -LiteralPath $s4vMedia -File | Where-Object { $_.Name -like '*.tmp.*' } | ForEach-Object Name)
+    if ($left4v.Count -gt 0) { throw "[S4v] Left behind: $($left4v -join ', ')" }
+    if (& $saveClipItem4v $false) { throw "[S4v] Joined clips are still in the list." }
     Close-Cleanly -Proc $p4v -Hwnd $hwnd4v
-    Write-UiaLog "SAVE_CLIPS_150_UIA_OK=True FILES=$names4v LIST='$items4v' CLIPPED=0"
+    Write-UiaLog "SAVE_CLIPS_150_UIA_OK=True FILES=$names4v LIST='$items4v' JOINED='$joined4v' CLIPPED=0"
     } # session 4v
 
     # Session 4w: a line of the subtitles, from the keyboard alone at 150% text size
