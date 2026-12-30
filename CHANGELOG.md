@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Find a line in the subtitles (`Playback > Find in Subtitles...`, `Ctrl+Shift+L`):** a window lists every line of the subtitles with its time. Type a word or a part of a line, ignoring capitals and accents, and press Enter to jump there; the window stays open for the next one. It begins at the line that is on screen, follows the subtitle delay, and can search each subtitle track of the video. Subtitles inside a video need FFmpeg; `.srt`, `.vtt`, `.ass`, and `.ssa` files beside it do not. Subtitles that are pictures, as on DVDs and Blu-rays, have no text to search, and the window says so.
+
 ## [1.19.0] - 2026-12-29
 
 **Save several clips of a video in one go, and keep everything in them: the cover picture, every subtitle, and sound that begins with the picture.** No new dependencies. The database format is the one of `1.14.0`.

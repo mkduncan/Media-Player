@@ -95,7 +95,8 @@ namespace MediaPlayer
 		private int _pendingSubtitleApplyAttempts;
 		private long _lastAbLoopSeekTick;
 		private List<string>? _pendingSidecarSubtitlePaths;
-		private readonly HashSet<string> _attachedSidecarSubtitlePaths = new(StringComparer.OrdinalIgnoreCase);
+		// In the order in which LibVLC got them.
+		private readonly List<string> _attachedSidecarSubtitlePaths = new();
 		private string? _lastPlayedToolsFilePath;
 		private bool _hasPausedFrameStepTarget;
 		private bool _awaitingFrameStepPause;
@@ -131,6 +132,8 @@ namespace MediaPlayer
 		private ToolStripMenuItem _saveStillFrameMenuItem = null!;
 		private ToolStripMenuItem _setSnapshotFolderMenuItem = null!;
 		private ToolStripMenuItem _saveClipMenuItem = null!;
+		private ToolStripMenuItem _findSubtitlesMenuItem = null!;
+		private FindSubtitlesForm? _findSubtitlesForm;
 		private ToolStripMenuItem _abRepeatMenu = null!;
 		private ToolStripMenuItem _delayMenu = null!;
 		private ToolStripMenuItem _openFileMenuItem = null!;
@@ -732,6 +735,11 @@ namespace MediaPlayer
 			_subtitleTrackMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Subtitles"));
 			_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoActiveMedia")) { Enabled = false });
 			_subtitleTrackMenu.DropDownOpening += (_, __) => PopulateSubtitleTrackMenu();
+			_findSubtitlesMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_FindSubtitles"), null, (_, __) => ShowFindSubtitlesDialog())
+			{
+				ShortcutKeyDisplayString = "Ctrl+Shift+L",
+				AccessibleName = UiStrings.Get("Menu_Playback_FindSubtitles")
+			};
 			_audioTrackMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_AudioTrack"));
 			_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoActiveMedia")) { Enabled = false });
 			_audioTrackMenu.DropDownOpening += (_, __) => PopulateAudioTrackMenu();
@@ -753,6 +761,7 @@ namespace MediaPlayer
 			playbackMenu.DropDownItems.Add(_chaptersMenu);
 			playbackMenu.DropDownItems.Add(_bookmarksMenu);
 			playbackMenu.DropDownItems.Add(_subtitleTrackMenu);
+			playbackMenu.DropDownItems.Add(_findSubtitlesMenuItem);
 			playbackMenu.DropDownItems.Add(_audioTrackMenu);
 			playbackMenu.DropDownItems.Add(audioMenu);
 			playbackMenu.DropDownItems.Add(rotationMenu);

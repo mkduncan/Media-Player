@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -26,6 +27,8 @@ namespace MediaPlayer
 		internal string? SnapshotDirectoryForTests { get => _snapshotDirectory; set => _snapshotDirectory = value; }
 		internal ToolStripStatusLabel PlaybackToolsStatusLabelForTests => _playbackToolsStatusLabel;
 		internal ToolStripMenuItem SaveClipMenuItemForTests => _saveClipMenuItem;
+		internal FindSubtitlesForm? FindSubtitlesFormForTests => _findSubtitlesForm;
+		internal void ShowFindSubtitlesDialogForTests() => ShowFindSubtitlesDialog();
 
 		internal void InvokeMarkAbRepeatForTests(bool markA, long timeMs)
 		{
@@ -455,7 +458,7 @@ namespace MediaPlayer
 			List<string>? remaining = null;
 			foreach (var path in pending)
 			{
-				if (string.IsNullOrWhiteSpace(path) || _attachedSidecarSubtitlePaths.Contains(path)) continue;
+				if (string.IsNullOrWhiteSpace(path) || _attachedSidecarSubtitlePaths.Contains(path, StringComparer.OrdinalIgnoreCase)) continue;
 				if (backend.AddSubtitleFile(path, select: selectNext))
 				{
 					_attachedSidecarSubtitlePaths.Add(path);
@@ -471,9 +474,61 @@ namespace MediaPlayer
 			_pendingSidecarSubtitlePaths = remaining;
 		}
 
+		private void ShowFindSubtitlesDialog()
+		{
+			var mediaPath = _activeMediaFilePath;
+			if (_playbackBackend is not { HasMedia: true } || string.IsNullOrWhiteSpace(mediaPath))
+			{
+				SetStatus(UiStrings.Get("Status_OpenVideoBeforeFindSubtitles"));
+				return;
+			}
+			if (_findSubtitlesForm != null)
+			{
+				_findSubtitlesForm.Activate();
+				_ = _findSubtitlesForm.ReloadAsync();
+				return;
+			}
+			_findSubtitlesForm = new FindSubtitlesForm(
+				token => FindSubtitleSourcesAsync(mediaPath, token),
+				(source, token) => source.ReadAsync(mediaPath, FfmpegBinaryResolver.GetFfmpegPath(), token),
+				GetPlaybackTimeMs,
+				timeMs => _ = GoToTimeMsAsync(timeMs, mediaPath),
+				_subtitleDelayMs,
+				_themeColors);
+			_findSubtitlesForm.FormClosed += (_, __) => _findSubtitlesForm = null;
+			_findSubtitlesForm.Show(this);
+		}
+
+		/// <summary>The subtitle tracks as LibVLC lists them. With the subtitles off, the first one with text is chosen.</summary>
+		private async Task<FindSubtitlesForm.Choice> FindSubtitleSourcesAsync(string mediaPath, CancellationToken cancellationToken)
+		{
+			IReadOnlyList<MediaStreamInfo>? streams = null;
+			if (!string.IsNullOrWhiteSpace(FfmpegBinaryResolver.GetFfprobePath()))
+			{
+				try
+				{
+					var probe = await FfmpegProcessRunner.AnalyseMediaAsync(mediaPath, cancellationToken).ConfigureAwait(true);
+					streams = probe.Streams.Where(s => s.Type == "subtitle").ToList();
+				}
+				catch (Exception ex) when (ex is not OperationCanceledException)
+				{
+					Logger.Log(Logger.Level.Warning, $"Could not ask for the subtitle streams of {mediaPath}: {ex.Message}");
+				}
+			}
+			var backend = _playbackBackend;
+			var tracks = backend is { HasMedia: true }
+				? backend.GetSubtitleTracks().Where(t => t.Id >= 0).ToList()
+				: new List<MediaTrackInfo>();
+			var sources = SubtitleSource.FromTracks(tracks, streams, _attachedSidecarSubtitlePaths);
+			int selected = tracks.FindIndex(t => t.Id == backend!.SubtitleTrackId);
+			if (selected < 0) selected = Math.Max(0, sources.ToList().FindIndex(s => s.IsText));
+			return new FindSubtitlesForm.Choice(sources, selected);
+		}
+
 		private void AdjustSubtitleDelay(int deltaSteps)
 		{
 			_subtitleDelayMs = PlaybackDelayPolicy.Step(_subtitleDelayMs, deltaSteps);
+			_findSubtitlesForm?.SetDelay(_subtitleDelayMs);
 			if (_playbackBackend != null && _playbackBackend.HasMedia)
 			{
 				_playbackBackend.SubtitleDelayUs = _subtitleDelayMs * 1000L;
@@ -498,6 +553,7 @@ namespace MediaPlayer
 		private void ResetDelays()
 		{
 			_subtitleDelayMs = 0;
+			_findSubtitlesForm?.SetDelay(0);
 			_audioDelayMs = 0;
 			if (_playbackBackend != null && _playbackBackend.HasMedia)
 			{
@@ -512,6 +568,7 @@ namespace MediaPlayer
 		private void ResetPerFilePlaybackTools()
 		{
 			HideSeekPreview();
+			_findSubtitlesForm?.Close();
 			_abRepeatLoop.Clear();
 			_clipsToSave.Clear();
 			_subtitleDelayMs = 0;

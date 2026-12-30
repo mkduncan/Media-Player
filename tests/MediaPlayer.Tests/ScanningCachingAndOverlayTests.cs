@@ -240,62 +240,6 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void FfmpegBinaryResolverAndProcessRunner_ResolvesExplicitDirBuildsHdrAndAdaptiveFiltersAndHandlesTimeouts()
-		{
-			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_ffmpeg_res_{Guid.NewGuid():N}");
-			Directory.CreateDirectory(tempDir);
-			try
-			{
-				var fakeFfprobe = Path.Combine(tempDir, "ffprobe.exe");
-				var fakeFfmpeg = Path.Combine(tempDir, "ffmpeg.exe");
-				File.WriteAllBytes(fakeFfprobe, Array.Empty<byte>());
-				File.WriteAllBytes(fakeFfmpeg, Array.Empty<byte>());
-
-				FfmpegBinaryResolver.ResetForTests();
-				FfmpegBinaryResolver.Initialize(tempDir);
-				Assert.Equal(Path.GetFullPath(fakeFfprobe), FfmpegBinaryResolver.GetFfprobePath());
-				Assert.Equal(Path.GetFullPath(fakeFfmpeg), FfmpegBinaryResolver.GetFfmpegPath());
-
-				var hdrHlgProbe = new MediaProbeResult
-				{
-					ColorTransfer = "arib-std-b67",
-					ColorPrimaries = "bt2020",
-					ColorRange = "tv"
-				};
-				var sampleHdr = FfmpegProcessRunner.BuildSampleFramesFilter(1.5, 1280, hdrHlgProbe, disableHdrToneMap: false);
-				Assert.Contains("zscale=tin=arib-std-b67", sampleHdr, StringComparison.Ordinal);
-				Assert.Contains("tonemap=tonemap=hable", sampleHdr, StringComparison.Ordinal);
-
-				var adaptiveHdr = FfmpegProcessRunner.BuildAdaptiveSampleFramesFilter(2.5, 1280, "pts.txt", hdrHlgProbe, disableHdrToneMap: false);
-				Assert.Contains("gt(scene,0.22)", adaptiveHdr, StringComparison.Ordinal);
-				Assert.Contains("zscale=tin=arib-std-b67", adaptiveHdr, StringComparison.Ordinal);
-
-				var adaptiveSdrArgs = FfmpegProcessRunner.BuildAdaptiveSampleFramesArguments(
-					@"C:\videos\demo.mp4",
-					durationMs: 45_000,
-					maxCandidateFrames: 16,
-					maxWidth: 1280,
-					outputPattern: "frame_%03d.bmp",
-					metadataFileName: "pts.txt",
-					probe: null,
-					disableHdrToneMap: true);
-				Assert.Contains("frame_%03d.bmp", adaptiveSdrArgs);
-
-				var parsedPts = FfmpegProcessRunner.ParseMetadataPtsTimesMs("frame:0    pts:1234 pts_time:1.250  other:x\npts_time:invalid\npts_time:12.5");
-				Assert.Equal(new[] { 1250L, 12_500L }, parsedPts);
-
-				// Empty PATH returns null cleanly.
-				FfmpegBinaryResolver.ResetForTests();
-				Assert.Null(FfmpegBinaryResolver.ResolveBinary("missing_bin.exe", @"C:\definitely_missing_dir", "relative_dir;.\\bin"));
-			}
-			finally
-			{
-				FfmpegBinaryResolver.ResetForTests();
-				try { Directory.Delete(tempDir, recursive: true); } catch { }
-			}
-		}
-
-		[Fact]
 		public async Task FaceOnnxModelManager_ValidatesStructureFailsClosedOnUnknownOrCorruptAndHandlesDownloadErrors()
 		{
 			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_onnx_mgr_{Guid.NewGuid():N}");
@@ -352,6 +296,67 @@ namespace MediaPlayer.Tests
 			}
 		}
 
+	}
+
+	// Points the whole process at another ffmpeg.
+	[Collection("DiskDatabase")]
+	public sealed class FfmpegResolverAndRunnerTests
+	{
+		[Fact]
+		public void FfmpegBinaryResolverAndProcessRunner_ResolvesExplicitDirBuildsHdrAndAdaptiveFiltersAndHandlesTimeouts()
+		{
+			var tempDir = Path.Combine(Path.GetTempPath(), $"mp_ffmpeg_res_{Guid.NewGuid():N}");
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				var fakeFfprobe = Path.Combine(tempDir, "ffprobe.exe");
+				var fakeFfmpeg = Path.Combine(tempDir, "ffmpeg.exe");
+				File.WriteAllBytes(fakeFfprobe, Array.Empty<byte>());
+				File.WriteAllBytes(fakeFfmpeg, Array.Empty<byte>());
+
+				FfmpegBinaryResolver.ResetForTests();
+				FfmpegBinaryResolver.Initialize(tempDir);
+				Assert.Equal(Path.GetFullPath(fakeFfprobe), FfmpegBinaryResolver.GetFfprobePath());
+				Assert.Equal(Path.GetFullPath(fakeFfmpeg), FfmpegBinaryResolver.GetFfmpegPath());
+
+				var hdrHlgProbe = new MediaProbeResult
+				{
+					ColorTransfer = "arib-std-b67",
+					ColorPrimaries = "bt2020",
+					ColorRange = "tv"
+				};
+				var sampleHdr = FfmpegProcessRunner.BuildSampleFramesFilter(1.5, 1280, hdrHlgProbe, disableHdrToneMap: false);
+				Assert.Contains("zscale=tin=arib-std-b67", sampleHdr, StringComparison.Ordinal);
+				Assert.Contains("tonemap=tonemap=hable", sampleHdr, StringComparison.Ordinal);
+
+				var adaptiveHdr = FfmpegProcessRunner.BuildAdaptiveSampleFramesFilter(2.5, 1280, "pts.txt", hdrHlgProbe, disableHdrToneMap: false);
+				Assert.Contains("gt(scene,0.22)", adaptiveHdr, StringComparison.Ordinal);
+				Assert.Contains("zscale=tin=arib-std-b67", adaptiveHdr, StringComparison.Ordinal);
+
+				var adaptiveSdrArgs = FfmpegProcessRunner.BuildAdaptiveSampleFramesArguments(
+					@"C:\videos\demo.mp4",
+					durationMs: 45_000,
+					maxCandidateFrames: 16,
+					maxWidth: 1280,
+					outputPattern: "frame_%03d.bmp",
+					metadataFileName: "pts.txt",
+					probe: null,
+					disableHdrToneMap: true);
+				Assert.Contains("frame_%03d.bmp", adaptiveSdrArgs);
+
+				var parsedPts = FfmpegProcessRunner.ParseMetadataPtsTimesMs("frame:0    pts:1234 pts_time:1.250  other:x\npts_time:invalid\npts_time:12.5");
+				Assert.Equal(new[] { 1250L, 12_500L }, parsedPts);
+
+				// Empty PATH returns null cleanly.
+				FfmpegBinaryResolver.ResetForTests();
+				Assert.Null(FfmpegBinaryResolver.ResolveBinary("missing_bin.exe", @"C:\definitely_missing_dir", "relative_dir;.\\bin"));
+			}
+			finally
+			{
+				FfmpegBinaryResolver.ResetForTests();
+				try { Directory.Delete(tempDir, recursive: true); } catch { }
+			}
+		}
 	}
 
 	[Collection("Logger")]

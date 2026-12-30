@@ -593,7 +593,7 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Col_faceScanHash" xml:space="preserve"><value>Face Scan Hash</value></data>
   <data name="Col_metadata" xml:space="preserve"><value>Metadata</value></data>
 
-  <!-- Keyboard Shortcuts dialog & all 40 entries -->
+  <!-- Keyboard Shortcuts dialog -->
   <data name="Shortcuts_Title" xml:space="preserve"><value>Keyboard Shortcuts</value></data>
   <data name="Shortcuts_ListAcc" xml:space="preserve"><value>Keyboard shortcuts</value></data>
   <data name="Shortcuts_ColShortcut" xml:space="preserve"><value>Shortcut</value></data>
@@ -1100,4 +1100,27 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="SeekPreview_AnnounceTime" xml:space="preserve"><value>Preview {0} of {1}</value></data>
   <data name="SeekPreview_AnnounceBookmark" xml:space="preserve"><value>Preview {0}, bookmark {1}</value></data>
   <data name="SeekPreview_AnnounceChapter" xml:space="preserve"><value>Preview {0} of {1}, {2}</value></data>
+  <data name="Menu_Playback_FindSubtitles" xml:space="preserve"><value>Find in Subtitles...</value></data>
+  <data name="Shortcut_FindSubtitles" xml:space="preserve"><value>Find a line in the subtitles</value></data>
+  <data name="Status_OpenVideoBeforeFindSubtitles" xml:space="preserve"><value>Open a video before you search its subtitles</value></data>
+  <data name="FindSubtitles_Title" xml:space="preserve"><value>Find in Subtitles</value></data>
+  <data name="FindSubtitles_SearchLabel" xml:space="preserve"><value>Search the &amp;text:</value></data>
+  <data name="FindSubtitles_SearchPlaceholder" xml:space="preserve"><value>Type a word or a part of a line...</value></data>
+  <data name="FindSubtitles_SearchAcc" xml:space="preserve"><value>Search the subtitles</value></data>
+  <data name="FindSubtitles_ListAcc" xml:space="preserve"><value>Subtitle lines</value></data>
+  <data name="FindSubtitles_TrackLabel" xml:space="preserve"><value>&amp;Subtitles:</value></data>
+  <data name="FindSubtitles_TrackAcc" xml:space="preserve"><value>Subtitle track to search</value></data>
+  <data name="FindSubtitles_JumpMnemonic" xml:space="preserve"><value>&amp;Jump There</value></data>
+  <data name="FindSubtitles_JumpAcc" xml:space="preserve"><value>Jump to the selected line</value></data>
+  <data name="FindSubtitles_Loading" xml:space="preserve"><value>Reading the subtitles...</value></data>
+  <data name="FindSubtitles_CountAll" xml:space="preserve"><value>Lines: {0}</value></data>
+  <data name="FindSubtitles_CountFiltered" xml:space="preserve"><value>Lines: {0} of {1}</value></data>
+  <data name="FindSubtitles_NoMatches" xml:space="preserve"><value>No line has this text.</value></data>
+  <data name="FindSubtitles_NoTracks" xml:space="preserve"><value>This video has no subtitles.</value></data>
+  <data name="FindSubtitles_NoLines" xml:space="preserve"><value>These subtitles have no lines.</value></data>
+  <data name="FindSubtitles_IsCut" xml:space="preserve"><value>Something was left out, because these subtitles are too long.</value></data>
+  <data name="FindSubtitles_IsPicture" xml:space="preserve"><value>These subtitles are pictures. They have no text to search.</value></data>
+  <data name="FindSubtitles_UnknownKind" xml:space="preserve"><value>Subtitles of this kind cannot be listed. For files, .srt, .vtt, .ass, and .ssa can.</value></data>
+  <data name="FindSubtitles_NeedsFfmpeg" xml:space="preserve"><value>FFmpeg is needed to list subtitles that are inside a video.</value></data>
+  <data name="FindSubtitles_Unreadable" xml:space="preserve"><value>The subtitles could not be read. Details were written to the log.</value></data>
 </root>

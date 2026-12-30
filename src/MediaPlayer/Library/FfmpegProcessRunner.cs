@@ -254,7 +254,10 @@ namespace MediaPlayer
 
 		public readonly record struct ProcessBytesResult(int ExitCode, byte[] StandardOutput, string StandardError);
 
-		/// <summary>Runs a process that writes binary data to standard output, and fails when it writes more than <paramref name="maxOutputBytes"/>.</summary>
+		/// <summary>
+		/// Runs a process that writes binary data to standard output. When it writes more than <paramref name="maxOutputBytes"/>,
+		/// that is an error, or, with <paramref name="keepsBeginning"/>, the process is ended and so much of it is returned.
+		/// </summary>
 		internal static async Task<ProcessBytesResult> RunForBytesAsync(
 			string executablePath,
 			IEnumerable<string> arguments,
@@ -262,7 +265,8 @@ namespace MediaPlayer
 			TimeSpan timeout,
 			CancellationToken cancellationToken,
 			ProcessPriorityClass? priorityClass = null,
-			Action<int>? onProcessStarted = null)
+			Action<int>? onProcessStarted = null,
+			bool keepsBeginning = false)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
 			var startInfo = CreateStartInfo(executablePath, workingDirectory: null);
@@ -303,6 +307,12 @@ namespace MediaPlayer
 				{
 					if (output.Length + read > maxOutputBytes)
 					{
+						if (keepsBeginning)
+						{
+							output.Write(buffer, 0, (int)(maxOutputBytes - output.Length));
+							TryKillProcess(pid);
+							break;
+						}
 						throw new InvalidDataException($"{Path.GetFileName(executablePath)} wrote more than {maxOutputBytes} bytes.");
 					}
 					output.Write(buffer, 0, read);

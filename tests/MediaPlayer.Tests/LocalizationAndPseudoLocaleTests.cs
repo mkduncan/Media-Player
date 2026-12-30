@@ -185,9 +185,9 @@ namespace MediaPlayer.Tests
 				using var resOverride = UiStrings.OverrideResolverForTests(key =>
 					neutral.TryGetValue(key, out var val) ? PseudoLocalizer.Transform(val) : key);
 
-				// All 50 keyboard shortcuts must have pseudo-localized group and action strings
+				// All 51 keyboard shortcuts must have pseudo-localized group and action strings
 				var shortcuts = MainForm.KeyboardShortcuts;
-				Assert.Equal(50, shortcuts.Count);
+				Assert.Equal(51, shortcuts.Count);
 				Assert.All(shortcuts, s =>
 				{
 					Assert.True(IsPseudoLocalized(s.Group), $"Shortcut group not pseudo-localized: '{s.Group}'");
@@ -243,7 +243,7 @@ namespace MediaPlayer.Tests
 							Assert.True(measured <= lv.Columns[1].Width,
 								$"Shortcut action clipped ({measured}px > {lv.Columns[1].Width}px): '{actionText}'");
 						}
-						Assert.Equal(50, actionRows);
+						Assert.Equal(51, actionRows);
 					}
 
 					using (var db = new PlaylistDatabase(Path.Combine(tempDir, "playlist.db")))
@@ -261,6 +261,16 @@ namespace MediaPlayer.Tests
 							Application.DoEvents();
 							Assert.True(IsPseudoLocalized(findBmDlg.Text));
 							AssertNoClippingOrOverlap(findBmDlg, "FindBookmarksForm");
+						}
+						using (var findSubDlg = new FindSubtitlesForm(
+							_ => System.Threading.Tasks.Task.FromResult(new FindSubtitlesForm.Choice(new[] { new SubtitleSource("a", null, 1, "subrip"), new SubtitleSource("b", null, 2, "subrip") }, 0)),
+							(_, _) => System.Threading.Tasks.Task.FromResult(new SubtitleReading(new SubtitleLineList(new[] { new SubtitleLine(1_000, "One line") }, true), SubtitleProblem.None)),
+							() => 0, _ => { }, 0, theme))
+						{
+							findSubDlg.Show();
+							Application.DoEvents();
+							Assert.True(IsPseudoLocalized(findSubDlg.Text));
+							AssertNoClippingOrOverlap(findSubDlg, "FindSubtitlesForm");
 						}
 						using (var relinkDlg = new RelinkMovedFolderForm(db, Array.Empty<string>(), theme, (_, __) => System.Threading.Tasks.Task.FromResult(default(FolderRelinkResult))))
 						{
@@ -377,6 +387,15 @@ namespace MediaPlayer.Tests
 								findBmDlg150.Show();
 								Application.DoEvents();
 								AssertNoClippingOrOverlap(findBmDlg150, "FindBookmarksForm@150");
+							}
+							using (var findSubDlg150 = new FindSubtitlesForm(
+								_ => System.Threading.Tasks.Task.FromResult(new FindSubtitlesForm.Choice(new[] { new SubtitleSource("a", null, 1, "subrip"), new SubtitleSource("b", null, 2, "subrip") }, 0)),
+								(_, _) => System.Threading.Tasks.Task.FromResult(new SubtitleReading(new SubtitleLineList(new[] { new SubtitleLine(1_000, "One line") }, true), SubtitleProblem.None)),
+								() => 0, _ => { }, 0, theme))
+							{
+								findSubDlg150.Show();
+								Application.DoEvents();
+								AssertNoClippingOrOverlap(findSubDlg150, "FindSubtitlesForm@150");
 							}
 							using (var relinkDlg150 = new RelinkMovedFolderForm(db150, Array.Empty<string>(), theme, (_, __) => System.Threading.Tasks.Task.FromResult(default(FolderRelinkResult))))
 							{
