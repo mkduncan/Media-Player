@@ -239,6 +239,11 @@ namespace MediaPlayer
 
 		protected virtual void OnSearchTextChanged() => ApplyFilter();
 
+		/// <summary>Called before an entry is opened or the selection moves: the list has to fit the search field by then.</summary>
+		protected virtual void FinishSearch()
+		{
+		}
+
 		/// <summary>The selection moved in the list, but the focus stayed in the search field.</summary>
 		protected virtual void OnSelectionMovedFromSearch()
 		{
@@ -272,22 +277,22 @@ namespace MediaPlayer
 				await OpenSelectedAsync();
 				return;
 			}
+			if (e.KeyCode is not (Keys.Down or Keys.Up or Keys.PageDown or Keys.PageUp)) return;
+			FinishSearch();
 			int last = _resultsList.Items.Count - 1;
 			if (last < 0) return;
 			int page = Math.Max(1, _resultsList.ClientSize.Height / Math.Max(1, _resultsList.ItemHeight));
 			int selected = _resultsList.SelectedIndex;
-			int? target = e.KeyCode switch
+			int target = e.KeyCode switch
 			{
 				Keys.Down => Math.Min(last, selected + 1),
 				Keys.Up => Math.Max(0, selected - 1),
 				Keys.PageDown => Math.Min(last, Math.Max(0, selected) + page),
-				Keys.PageUp => Math.Max(0, Math.Max(0, selected) - page),
-				_ => null
+				_ => Math.Max(0, Math.Max(0, selected) - page)
 			};
-			if (target == null) return;
 			e.Handled = true;
 			e.SuppressKeyPress = true;
-			_resultsList.SelectedIndex = target.Value;
+			_resultsList.SelectedIndex = target;
 			OnSelectionMovedFromSearch();
 		}
 
@@ -406,6 +411,7 @@ namespace MediaPlayer
 
 		internal async Task<bool> OpenSelectedAsync()
 		{
+			FinishSearch();
 			var selected = SelectedEntry;
 			if (_isOpening || selected == null) return false;
 

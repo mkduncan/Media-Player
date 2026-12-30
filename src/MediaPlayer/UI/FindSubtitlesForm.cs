@@ -109,6 +109,7 @@ namespace MediaPlayer
 			};
 			Disposed += (_, __) =>
 			{
+				if (_readingCts.IsCancellationRequested) return; // The form was disposed of before.
 				_readingCts.Cancel();
 				_readingCts.Dispose();
 				_filterTimer.Dispose();
@@ -217,6 +218,13 @@ namespace MediaPlayer
 			}
 			_filterTimer.Stop();
 			_filterTimer.Start();
+		}
+
+		protected override void FinishSearch()
+		{
+			if (!_filterTimer.Enabled) return;
+			_filterTimer.Stop();
+			FilterAndAnnounce();
 		}
 
 		private void FilterAndAnnounce()

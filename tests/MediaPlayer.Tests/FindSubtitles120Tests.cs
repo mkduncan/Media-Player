@@ -212,7 +212,7 @@ namespace MediaPlayer.Tests
 				Assert.Equal(SubtitleProblem.None, reading.Problem);
 				Assert.Equal(i == 0 ? Tidy : Tidy.Select(text => "DE " + text), reading.List!.Lines.Select(l => l.Text));
 				// An MP4 file has empty packets where nothing is shown.
-				var times = ClipChecks.ReadPackets(clip, $"s:{i}").Where(p => p.Size > 2).Select(p => p.Pts * 1000).ToList();
+				var times = ClipChecks.ReadPackets(clip, $"s:{i}").Where(p => extension != "mp4" || p.Size > 2).Select(p => p.Pts * 1000).ToList();
 				Assert.Equal(times.Count, reading.List.Lines.Count);
 				Assert.All(times.Zip(reading.List.Lines), pair => Assert.InRange(pair.Second.StartMs, pair.First - 11, pair.First + 11));
 				Assert.Equal(SubtitleProblem.NeedsFfmpeg, (await sources[i].ReadAsync(clip, null, CancellationToken.None)).Problem);
@@ -332,11 +332,12 @@ namespace MediaPlayer.Tests
 			var lines = Enumerable.Range(0, SubtitleLineParser.MaxLines).Select(i => new SubtitleLine(i * 10L, $"Line {i}")).ToList();
 			StaTestHelper.Run(() =>
 			{
+				var jumps = new List<long>();
 				using var form = new FindSubtitlesForm(
 					_ => Task.FromResult(new FindSubtitlesForm.Choice(new[] { new SubtitleSource("First", null, 2, "subrip") }, 0)),
 					(_, _) => Task.FromResult(new SubtitleReading(new SubtitleLineList(lines, true), SubtitleProblem.None)),
 					() => 0,
-					_ => { },
+					jumps.Add,
 					delayMs: 0,
 					ThemeManager.GetThemeColors(UITheme.ModernDark));
 				form.Show();
@@ -346,6 +347,15 @@ namespace MediaPlayer.Tests
 				form.SearchTextBoxForTests.Text = "Line 12345";
 				Assert.Equal(lines.Count, form.ResultsListBoxForTests.Items.Count);
 				Assert.True(WaitUntil(() => form.ResultsListBoxForTests.Items.Count == 11, 10_000), $"{form.ResultsListBoxForTests.Items.Count} lines");
+
+				// Enter and the arrow keys do not wait for the pause.
+				form.SearchTextBoxForTests.Text = "Line 54321";
+				Press(form, Keys.Enter);
+				Assert.Equal(new[] { 543_210L }, jumps);
+				form.SearchTextBoxForTests.Text = "Line 6543";
+				Press(form, Keys.Down);
+				Press(form, Keys.Enter);
+				Assert.Equal(654_300L, jumps[1]);
 			}, TimeSpan.FromMinutes(3));
 		}
 
@@ -360,6 +370,10 @@ namespace MediaPlayer.Tests
 			var numbers = FrameNumbers(clip);
 			WithPausedVideo(clip, (form, backend) =>
 			{
+				// As in the program, code goes on in the window's thread after an await. DoEvents ends that otherwise.
+				WindowsFormsSynchronizationContext.AutoInstall = false;
+				using var context = new WindowsFormsSynchronizationContext();
+				SynchronizationContext.SetSynchronizationContext(context);
 				form.ShowFindSubtitlesDialogForTests();
 				var dialog = form.FindSubtitlesFormForTests!;
 				Assert.True(WaitUntil(() => !dialog.IsReadingForTests, 30_000));
