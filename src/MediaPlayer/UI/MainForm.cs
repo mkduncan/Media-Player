@@ -1910,7 +1910,7 @@ namespace MediaPlayer
 			private static extern short GetAsyncKeyState(int key);
 
 			public static void Say(string what) =>
-				Logger.Log(Logger.Level.Error, $"TRACE focus={GetFocus():X} alt={(ushort)GetKeyState(0x12):X}/{(ushort)GetAsyncKeyState(0x12):X} {what.ReplaceLineEndings(" | ")}");
+				Logger.Log(Logger.Level.Error, $"TRACE focus={GetFocus():X} alt={GetKeyState(0x12) & 0xFFFF:X}/{GetAsyncKeyState(0x12) & 0xFFFF:X} {what.ReplaceLineEndings(" | ")}");
 
 			public bool PreFilterMessage(ref Message m)
 			{
