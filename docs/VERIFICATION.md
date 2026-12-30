@@ -897,6 +897,18 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-29 | `1bac3dc` | Mutation testing | https://github.com/mkduncan/Media-Player/actions/runs/52471582016 | 13/13 | 3,376 of 3,724 mutants killed (90.66%), 163 stopped by the time limit, 148 survived; 95.03% detected. Longest part 41:39 |
 | 2026-12-29 | `1bac3dc` | Release (dry run of `v1.19.0`) | https://github.com/mkduncan/Media-Player/actions/runs/52479117614 | pass | Nothing published |
 | 2026-12-29 | `1bac3dc` | Release (`v1.19.0`) | https://github.com/mkduncan/Media-Player/actions/runs/52483250560 | attempt 2 passed | Attempt 1 failed in `DisplayMatrix119Tests`: another test pointed the whole process at an empty `ffmpeg.exe` meanwhile. That test now runs alone |
+| 2026-12-30 | `7db14c0` | Where the time of a preview goes in MKV and WebM (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52658837685 | pass | Decoding takes it, not finding the key frame, so there is no reader for Matroska's cues |
+| 2026-12-30 | `fc8d778` | UI Automation session 4w alone (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52684494959 | pass | Twice in a row in one job |
+| 2026-12-30 | `f979fb4` | CI (PR #157, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52684534127 | fail | 5 of 1,069 tests failed: Enter opened a line of the list from before the last letters, and four tests expected other times than the program shows |
+| 2026-12-30 | `ab5268d` | CI (PR #157, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52687008433 | fail | 2 of 1,069 tests failed: the test expected the second French line at the wrong time |
+| 2026-12-30 | `ae7652e` | CI (PR #157, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52689236228 | pass | 1,069 of 1,069 tests; 84.80% of lines, 72.85% of branches |
+| 2026-12-30 | `d726e22`, `61b5538` | The tests of clips alone (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52688139815, https://github.com/mkduncan/Media-Player/actions/runs/52688923156 | fail, fail | At the seams of a joined copy the sound began before its picture; repaired in `167a377`, and two expectations of the tests were wrong |
+| 2026-12-30 | `f643d36` | The tests of clips alone (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52689372190 | pass | Every kind of joined file |
+| 2026-12-30 | `6523569` | UI Automation session 4v alone (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52689527426 | pass | Twice in a row in one job |
+| 2026-12-30 | `733eccb` | CI (PR #157, ready) | https://github.com/mkduncan/Media-Player/actions/runs/52694405876 | fail | 4 of 5 jobs passed. Session 4m of the release zip was too slow for its two-second clips: they had ended before it read the chosen tracks. The pull request was merged as `05f2f64` before this was noticed |
+| 2026-12-30 | `05f2f64` | CI (`main`, #157 merged) | https://github.com/mkduncan/Media-Player/actions/runs/52698101676 | fail | The same session. `16a7751` gives it longer clips |
+| 2026-12-30 | `16a7751` | CI (PR #158, ready) | https://github.com/mkduncan/Media-Player/actions/runs/52700282812 | P158 | 1,087 of 1,087 tests; 84.92% of lines, 72.89% of branches |
+| 2026-12-30 | `68f0614`, `c2fa705` | Previews of MKV and WebM (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52702916259, https://github.com/mkduncan/Media-Player/actions/runs/52704101030 | fail, pass | The first could not read the numbers in its own noisy video. MKV, key frame every 2 s: 95% within 117 ms; every 10 s: 609 ms (before: 887 ms); WebM, every 10 s: 161 ms |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 

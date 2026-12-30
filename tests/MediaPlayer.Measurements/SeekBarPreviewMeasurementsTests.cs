@@ -127,12 +127,12 @@ namespace MediaPlayer.Measurements
 		public async Task SeekPreviews_MkvAndWebm_AreWithinHalfSecond()
 		{
 			_media.EnsureMkvAndWebm();
-			// With ten seconds between keyframes, up to 300 pictures are decoded for one. That cannot be done in 400 ms.
+			// With ten seconds between keyframes, up to 300 pictures are decoded for one. For H.264 that takes longer than 400 ms.
 			foreach (var (name, path, limitMs) in new[]
 			{
 				("mkv_keyframe_every_2s", _media.Mkv_KeyframeEvery2s, 400.0),
 				("mkv_keyframe_every_10s", _media.Mkv_KeyframeEvery10s, 4_000.0),
-				("webm_keyframe_every_10s", _media.Webm_KeyframeEvery10s, 4_000.0)
+				("webm_keyframe_every_10s", _media.Webm_KeyframeEvery10s, 400.0)
 			})
 			{
 				using var service = new SeekPreviewService(cache: null);

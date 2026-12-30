@@ -6,9 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.20.0] - 2026-12-30
+
+**Find a line in the subtitles and jump to it, and save several parts of a video as one file.** No new dependencies. The database format is the one of `1.14.0`.
+
 ### Added
 - **Find a line in the subtitles (`Playback > Find in Subtitles...`, `Ctrl+Shift+L`):** a window lists every line of the subtitles with its time. Type a word or a part of a line, ignoring capitals and accents, and press Enter to jump there; the window stays open for the next one. It begins at the line that is on screen, follows the subtitle delay, and can search each subtitle track of the video. Subtitles inside a video need FFmpeg; `.srt`, `.vtt`, `.ass`, and `.ssa` files beside it do not. Subtitles that are pictures, as on DVDs and Blu-rays, have no text to search, and the window says so.
 - **Several parts of a video as one file (`Playback > Save Clip...`):** with **One file with all of them, in this order** (`Alt+F`), **Save All...** joins the parts in the list. That is how a break is cut out of a recording: add what is before it and what is after it. **Move Up** and **Move Down** (`Alt+Up`, `Alt+Down` in the list) change the order. Every sound track, the subtitles, and the cover are kept, and each part becomes a chapter that names its time in the original. A fast copy begins each part at its key frame; when one part has an exact start, or the video cannot be joined as a copy, the video of all parts is encoded again, and the dialog says so before you save. This needs `ffprobe` beside FFmpeg.
+
+### Changed
+- **Pictures above the seek bar come sooner where key frames are far apart,** as in many MKV files: FFmpeg uses up to four threads instead of two and leaves out pictures that it does not need, and a slow one gets ten seconds instead of five. Measured on a CI computer with 1080p video, the pause of 55 ms included, 95% of the pictures are there within 0.12 seconds for an H.264 MKV file with a key frame every two seconds, and within 0.17 seconds for a VP9 WebM file with one every ten seconds. All are within 0.3 seconds of their place. **Known limit:** an H.264 MKV file with a key frame every ten seconds takes up to 0.65 seconds. In `1.19.0` it took up to one second.
 
 ### Fixed
 - **A subtitle that is on the screen at the beginning of a clip is in the clip:** `1.19.0` left it out. It begins with the clip, and none is longer than the clip any more. **Known limit:** subtitles that are pictures still begin with the first one inside the clip.
