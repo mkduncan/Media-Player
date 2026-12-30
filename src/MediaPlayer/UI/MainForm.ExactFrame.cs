@@ -14,6 +14,7 @@ namespace MediaPlayer
 		private const int ColorsOffDelayMs = 200;
 		private const int ShownFrameWidth = 256;
 		private const int MaxAlignAttempts = 3;
+		private const int MaxRepeatedSeeks = 3;
 
 		private double _pausedClockMs;
 		private bool _pausedTargetIsSeek;
@@ -69,8 +70,9 @@ namespace MediaPlayer
 		{
 			PlayerState state;
 			lock (_stateLock) state = _playerState;
-			// A seek while paused can leave the state at Buffering, because VLC reports the pause only once.
-			return backend.HasMedia && (state == PlayerState.Paused || (state == PlayerState.Buffering && !backend.IsPlaying));
+			// A seek while paused can leave the state at Buffering, because VLC reports the pause only once. Right after a
+			// pause, VLC has stopped and its report is still on the way.
+			return backend.HasMedia && (state == PlayerState.Paused || (state == PlayerState.Buffering && !backend.IsPlaying) || backend.IsPaused);
 		}
 
 		private void HoldPausedClock(IPlaybackBackend backend, long targetMs)
@@ -137,6 +139,11 @@ namespace MediaPlayer
 				{
 					colorsOff = SwitchColorsOffForCapture(backend);
 					shown = await CaptureAfterSeekAsync(backend, cts.Token).ConfigureAwait(true);
+					for (int repeat = 0; shown == null && known == null && repeat < MaxRepeatedSeeks; repeat++)
+					{
+						backend.Time = targetMs;
+						shown = await CaptureAfterSeekAsync(backend, cts.Token).ConfigureAwait(true);
+					}
 				}).ConfigureAwait(true);
 				// VLC shows nothing for a while when the next picture is seconds away. A seek to an earlier one brings it back.
 				var references = known;
@@ -182,21 +189,25 @@ namespace MediaPlayer
 		/// <summary>
 		/// Each step takes the playback lock for itself, so that playing or seeking goes first and ends the search.
 		/// VLC sometimes passes a frame without showing it, or shows a damaged picture; then the search starts again a
-		/// little earlier.
+		/// little earlier. When the picture has blocks of the one before, or its subtitle is missing, the same seek once
+		/// more brings the right one. If it brings the same picture again, that is how it looks.
 		/// </summary>
 		private async Task<bool> StepToReferenceAsync(
 			IPlaybackBackend backend, FramePixels? shown, long seekMs, ExactFrameReferences references, int wanted, int version, CancellationToken cancellationToken)
 		{
 			bool reached = false;
+			int repeats = 0;
+			FramePixels? doubted = null;
 			for (int attempt = 0; attempt < MaxAlignAttempts && !reached; attempt++)
 			{
-				if (attempt > 0 && !await RunWhilePausedAsync(version, async () =>
+				if ((attempt > 0 || repeats > 0) && !await RunWhilePausedAsync(version, async () =>
 				{
-					backend.Time = GetEarlierSeekMs(references, wanted, attempt);
+					backend.Time = attempt > 0 ? GetEarlierSeekMs(references, wanted, attempt) : seekMs;
 					_nextStepNeedsCheck = true;
 					shown = await CaptureAfterSeekAsync(backend, cancellationToken).ConfigureAwait(true);
 				}).ConfigureAwait(true)) return false;
 
+				bool again = false;
 				int unchanged = 0;
 				// The wanted frame is not further away than this, so more steps mean that VLC passed it without showing it.
 				for (int step = 0; shown != null && step < wanted + 5; step++)
@@ -204,9 +215,14 @@ namespace MediaPlayer
 					int index = references.FindShown(shown, wanted);
 					reached = index == wanted;
 					// Now and then VLC shows the right picture and leaves its clock at the key frame. The subtitle is
-					// missing then, and another seek brings it.
-					if (reached && attempt == 0 && backend.SubtitleTrackId >= 0 && backend.Time < seekMs - 100)
+					// missing then.
+					bool noSubtitle = reached && attempt == 0 && backend.SubtitleTrackId >= 0 && backend.Time < seekMs - 100;
+					bool isMixed = (reached || step == 0) && repeats < MaxRepeatedSeeks
+						&& references.HasOtherContent(shown, index) && doubted?.SameAs(shown) != true;
+					if (noSubtitle || isMixed)
 					{
+						again = repeats < MaxRepeatedSeeks;
+						doubted = shown;
 						reached = false;
 						break;
 					}
@@ -220,6 +236,11 @@ namespace MediaPlayer
 						_nextStepNeedsCheck = false;
 					}).ConfigureAwait(true)) return false;
 					unchanged = shown != null && shown.SameAs(before) ? unchanged + 1 : 0;
+				}
+				if (again)
+				{
+					repeats++;
+					attempt--;
 				}
 			}
 

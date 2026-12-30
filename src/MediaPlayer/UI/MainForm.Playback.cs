@@ -4016,7 +4016,7 @@ namespace MediaPlayer
 				return;
 
 			// Alt combinations belong to menu mnemonics; Ctrl/Shift combinations are listed explicitly.
-			if (e.Alt) return;
+			if (e.Alt || _keyCameWithAlt) return;
 
 			var playlistFocused = _playlistView != null && _playlistView.Focused;
 			var seekBarFocused = _seekBar != null && _seekBar.Focused;

@@ -131,6 +131,24 @@ namespace MediaPlayer
 			return grey * 8 > shown.Length / 3;
 		}
 
+		/// <summary>
+		/// Whether more than a twentieth of the picture is something else than this frame. VLC sometimes leaves blocks of
+		/// the picture before a seek in the new one. A large subtitle looks the same here.
+		/// </summary>
+		public bool HasOtherContent(FramePixels shown, int index)
+		{
+			if (index < 0) return false;
+			byte[] frame = Frames[index].Rgb;
+			int other = 0;
+			for (int i = 0; i < shown.Rgb.Length; i += 3)
+			{
+				if (Math.Abs(shown.Rgb[i] - frame[i]) > MaxPixelDifference
+					|| Math.Abs(shown.Rgb[i + 1] - frame[i + 1]) > MaxPixelDifference
+					|| Math.Abs(shown.Rgb[i + 2] - frame[i + 2]) > MaxPixelDifference) other++;
+			}
+			return other * 20 > shown.Rgb.Length / 3;
+		}
+
 		private static double Distance(byte[] a, byte[] b)
 		{
 			double sum = 0;

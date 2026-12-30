@@ -20,6 +20,7 @@ namespace MediaPlayer
 	{
 		VlcMediaPlayer? NativePlayer { get; }
 		bool IsPlaying { get; }
+		bool IsPaused { get; }
 		bool IsActive { get; }
 		bool IsSeekable { get; }
 		bool HasMedia { get; }
@@ -157,6 +158,7 @@ namespace MediaPlayer
 
 		public VlcMediaPlayer? NativePlayer => _player;
 		public bool IsPlaying => !_disposed && !_isRepairingTiming && _player.IsPlaying;
+		public bool IsPaused => !_disposed && _player.State == VLCState.Paused;
 		public bool IsActive => !_disposed && _player.State is VLCState.Playing or VLCState.Paused or VLCState.Opening or VLCState.Buffering;
 		public bool IsSeekable => !_disposed && _player.IsSeekable;
 		public bool HasMedia { get { lock (_mediaLock) { return _currentMedia != null; } } }

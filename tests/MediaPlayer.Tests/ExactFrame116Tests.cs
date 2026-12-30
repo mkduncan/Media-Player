@@ -226,6 +226,75 @@ namespace MediaPlayer.Tests
 			});
 		}
 
+		/// <summary>The first picture after a seek has a white block that is not in the frame. Without it after the next seek, it was damage.</summary>
+		[Theory]
+		[InlineData(true)]
+		[InlineData(false)]
+		public void PausedJump_ToAPictureWithOtherContent_SeeksOnceMore(bool isDamage)
+		{
+			var clip = MakeNumberedClip("levels.mp4", "-vf", "geq=lum='16+25*mod(floor(N/8),8)':cb=128:cr=128", "-c:v", "libx264");
+			using var scope = AppPaths.OverrideDataDirectoryForTests(Path.Combine(_dir, "data"));
+			StaTestHelper.Run(() =>
+			{
+				using var backend = new FakePlaybackBackend();
+				int seeksBefore = 0;
+				backend.SnapshotOverride = () =>
+				{
+					var picture = new Bitmap(256, 192);
+					using var graphics = Graphics.FromImage(picture);
+					graphics.Clear(Color.FromArgb(175, 175, 175)); // The frames from 368 to 375 have a luma of 166.
+					if (!isDamage || backend.TimeWrites.Count <= seeksBefore + 2) graphics.FillRectangle(Brushes.White, 0, 0, 64, 64);
+					return picture;
+				};
+				using var form = new MainForm();
+				form.InitializeForTestsWithBackend(backend);
+				form.Show();
+				try
+				{
+					form.SetPlaylistForTests(new[]
+					{
+						new VideoFileInfo { FilePath = clip, Filename = Path.GetFileName(clip), Directory = _dir, DurationMs = DurationMs, FrameRate = 30 }
+					});
+					StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0, allowResume: false));
+					StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
+					seeksBefore = backend.TimeWrites.Count;
+					StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(12_412, null, form.ActiveMediaGenerationForTests));
+					Assert.True(form.IsPausedPictureAlignedForTests);
+					// A step of the player is a write too, and each seek needs one to show its picture.
+					Assert.Equal(new long[] { 12_412, 12_445, 12_412, 12_445 }, backend.TimeWrites.Skip(seeksBefore));
+				}
+				finally
+				{
+					form.Close();
+					Application.DoEvents();
+				}
+			});
+		}
+
+		[Fact]
+		public void Jump_BeforeThePauseIsReported_KeepsItsTime()
+		{
+			StaTestHelper.Run(() =>
+			{
+				using var scope = AppPaths.OverrideDataDirectoryForTests(Path.Combine(_dir, "data"));
+				using var backend = new FakePlaybackBackend();
+				using var form = new MainForm();
+				form.InitializeForTestsWithBackend(backend);
+				var clip = Path.Combine(_dir, "none.mp4");
+				File.WriteAllBytes(clip, new byte[16]);
+				form.SetPlaylistForTests(new[]
+				{
+					new VideoFileInfo { FilePath = clip, Filename = "none.mp4", Directory = _dir, DurationMs = DurationMs, FrameRate = 30 }
+				});
+				StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0, allowResume: false));
+				backend.IsPlaying = false;
+				backend.IsPaused = true;
+				StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(12_412, null, form.ActiveMediaGenerationForTests));
+				backend.Time = 12_300; // VLC's clock is often a little early.
+				Assert.Equal(12_412, form.ReportedPlaybackTimeMsForTests);
+			});
+		}
+
 		/// <summary>The player changes between two dark pictures for ever and never shows the bright frame.</summary>
 		[Fact]
 		public void PausedJump_ToAFrameThatThePlayerNeverShows_EndsAfterAFewSteps()
@@ -437,6 +506,18 @@ namespace MediaPlayer.Tests
 			Assert.Equal(2, references.FindShown(new FramePixels(2, 2, Flat(41)), 2));
 			Assert.Equal(3, references.FindShown(new FramePixels(2, 2, Flat(85)), 1));
 			Assert.Equal(-1, references.FindShown(new FramePixels(2, 1, Flat(41)), 2));
+		}
+
+		[Fact]
+		public void References_TellWhetherAPictureHasOtherContent()
+		{
+			static byte[] Pixels(int others, byte other) =>
+				Enumerable.Range(0, 200 * 3).Select(i => i / 3 < others ? other : (byte)(i % 3 == 0 ? 60 : 90)).ToArray();
+			var references = new ExactFrameReferences(20, 10, new[] { new ReferenceFrame(0, Pixels(0, 0)) });
+			Assert.False(references.HasOtherContent(new FramePixels(20, 10, Pixels(10, 255)), 0));
+			Assert.True(references.HasOtherContent(new FramePixels(20, 10, Pixels(11, 255)), 0));
+			Assert.False(references.HasOtherContent(new FramePixels(20, 10, Pixels(200, 60)), 0));
+			Assert.False(references.HasOtherContent(new FramePixels(20, 10, Pixels(200, 255)), -1));
 		}
 
 		[Fact]

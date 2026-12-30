@@ -124,6 +124,43 @@ namespace MediaPlayer.Measurements
 		}
 
 		[Fact]
+		public async Task SeekPreviews_MkvAndWebm_AreWithinHalfSecond()
+		{
+			_media.EnsureMkvAndWebm();
+			// With ten seconds between keyframes, up to 300 pictures are decoded for one. For H.264 that takes longer than 400 ms.
+			foreach (var (name, path, limitMs) in new[]
+			{
+				("mkv_keyframe_every_2s", _media.Mkv_KeyframeEvery2s, 400.0),
+				("mkv_keyframe_every_10s", _media.Mkv_KeyframeEvery10s, 4_000.0),
+				("webm_keyframe_every_10s", _media.Webm_KeyframeEvery10s, 400.0)
+			})
+			{
+				using var service = new SeekPreviewService(cache: null);
+				var latenciesMs = new List<double>();
+				double worstErrorMs = 0;
+				for (int i = 0; i < 40; i++)
+				{
+					long placeMs = 400 + (i * 733);
+					var sw = Stopwatch.StartNew();
+					await Task.Delay(Constants.SeekPreviewHoverDwellMs);
+					using var picture = await service.RequestPreviewAsync(path, placeMs, CancellationToken.None);
+					latenciesMs.Add(sw.Elapsed.TotalMilliseconds);
+					Assert.True(picture != null, $"{name} at {placeMs} ms has no picture.");
+					double shownMs = MeasurementMediaFixture.FrameNumberToTimeMs(MeasurementMediaFixture.ReadFrameNumber(picture!.Bitmap));
+					worstErrorMs = Math.Max(worstErrorMs, Math.Abs(shownMs - placeMs));
+				}
+
+				latenciesMs.Sort();
+				double p95 = latenciesMs[37];
+				_output.WriteLine(
+					$"SEEK_PREVIEW_{name}: p50={latenciesMs[20]:F0}ms p95={p95:F0}ms max={latenciesMs[^1]:F0}ms " +
+					$"under400={latenciesMs.Count(v => v < 400.0)}/40 worst={worstErrorMs:F0}ms");
+				Assert.True(worstErrorMs <= 500.0, $"{name}: a picture is {worstErrorMs:F0} ms from its place.");
+				Assert.True(p95 < limitMs, $"{name}: 95% of the pictures appeared within {p95:F0} ms, more than {limitMs:F0} ms.");
+			}
+		}
+
+		[Fact]
 		public async Task SeekPreviews_StoredPictures_AtBothEdgesOfAHalfSecond_AreWithinHalfSecond()
 		{
 			foreach (var (name, path) in _media.AllFourFiles)
