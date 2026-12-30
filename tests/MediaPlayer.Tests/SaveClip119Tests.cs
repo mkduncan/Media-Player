@@ -442,7 +442,7 @@ namespace MediaPlayer.Tests
 			{
 				var theme = ThemeManager.GetThemeColors(UITheme.ModernDark);
 				var clips = new List<ClipToSave>();
-				using (var dialog = new SaveClipForm(SamplePlan(5_000, 9_000), clips, theme, (_, _) => Task.FromResult<ClipExportResult?>(null), _ => Task.FromResult<ClipListResult?>(null), () => { }))
+				using (var dialog = new SaveClipForm(SamplePlan(5_000, 9_000), clips, theme, (_, _) => Task.FromResult<ClipExportResult?>(null), (_, _) => Task.FromResult<ClipListResult?>(null), () => { }))
 				{
 					dialog.Show();
 					Application.DoEvents();
@@ -481,7 +481,7 @@ namespace MediaPlayer.Tests
 					clips,
 					theme,
 					(_, _) => Task.FromResult<ClipExportResult?>(null),
-					p => { progress = p; return done.Task; },
+					(_, p) => { progress = p; return done.Task; },
 					() =>
 					{
 						clips.RemoveRange(0, 2);

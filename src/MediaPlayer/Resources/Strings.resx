@@ -1064,6 +1064,19 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="SaveClip_RemoveAcc" xml:space="preserve"><value>Remove clip from the list</value></data>
   <data name="SaveClip_SaveAllMnemonic" xml:space="preserve"><value>Save A&amp;ll...</value></data>
   <data name="SaveClip_SaveAllAcc" xml:space="preserve"><value>Save all clips in the list</value></data>
+  <data name="SaveClip_MoveUpMnemonic" xml:space="preserve"><value>Move &amp;Up</value></data>
+  <data name="SaveClip_MoveUpAcc" xml:space="preserve"><value>Move clip up</value></data>
+  <data name="SaveClip_MoveDownMnemonic" xml:space="preserve"><value>Move &amp;Down</value></data>
+  <data name="SaveClip_MoveDownAcc" xml:space="preserve"><value>Move clip down</value></data>
+  <data name="SaveClip_MovedUp" xml:space="preserve"><value>Moved up to place {0} of {1}</value></data>
+  <data name="SaveClip_MovedDown" xml:space="preserve"><value>Moved down to place {0} of {1}</value></data>
+  <data name="SaveClip_JoinCheckBox" xml:space="preserve"><value>One &amp;file with all of them, in this order</value></data>
+  <data name="SaveClip_JoinAcc" xml:space="preserve"><value>One file with all of them, in this order</value></data>
+  <data name="SaveClip_EachItsFile" xml:space="preserve"><value>Each clip becomes a file of its own.</value></data>
+  <data name="SaveClip_JoinCopied" xml:space="preserve"><value>Fast copy: each part starts at its key frame and may end a few pictures later.</value></data>
+  <data name="SaveClip_JoinEncodedExact" xml:space="preserve"><value>Because one has an exact start, all parts are re-encoded and start exactly.</value></data>
+  <data name="SaveClip_JoinEncodedVideo" xml:space="preserve"><value>This video cannot be joined as a copy here: all parts are re-encoded and start exactly.</value></data>
+  <data name="SaveClip_ChapterTitle" xml:space="preserve"><value>{0} to {1}</value></data>
   <data name="SaveClip_Added" xml:space="preserve"><value>Added. Clips in the list: {0}</value></data>
   <data name="SaveClip_AlreadyInList" xml:space="preserve"><value>This range is in the list already.</value></data>
   <data name="SaveClip_Removed" xml:space="preserve"><value>Removed. Clips in the list: {0}</value></data>
@@ -1091,6 +1104,9 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Status_SaveClipSaved" xml:space="preserve"><value>Saved clip to {0}</value></data>
   <data name="Status_SaveClipListProgress" xml:space="preserve"><value>Saving clip {0} of {1}... {2}%</value></data>
   <data name="Status_SaveClipListSaved" xml:space="preserve"><value>Saved {0} clips in {1}</value></data>
+  <data name="Status_SaveClipJoinProgress" xml:space="preserve"><value>Joining the parts... {0}%</value></data>
+  <data name="Status_SaveClipJoined" xml:space="preserve"><value>Saved {0} clips as {1}</value></data>
+  <data name="Status_SaveClipJoinNeedsFfprobe" xml:space="preserve"><value>Saving clips as one file needs ffprobe beside FFmpeg</value></data>
   <data name="Status_SaveClipListStopped" xml:space="preserve"><value>Saved: {1} of {2}. The others stay in the list. {0}</value></data>
   <data name="Status_SaveClipCanceled" xml:space="preserve"><value>Clip save canceled</value></data>
   <data name="Status_SaveClipFailed" xml:space="preserve"><value>Could not save clip. Details were written to the log.</value></data>

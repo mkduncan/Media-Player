@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text.Json;
 
 namespace MediaPlayer
@@ -115,16 +116,17 @@ namespace MediaPlayer
 			{
 				CollectTags(tagsElement, tags, overwriteExisting: true);
 			}
-			bool attachedPicture = stream.TryGetProperty("disposition", out var disposition) &&
-				disposition.ValueKind == JsonValueKind.Object &&
-				GetIntProperty(disposition, "attached_pic") == 1;
+			var set = stream.TryGetProperty("disposition", out var disposition) && disposition.ValueKind == JsonValueKind.Object
+				? disposition.EnumerateObject().Select(flag => flag.Name).Where(name => GetIntProperty(disposition, name) == 1).ToList()
+				: new List<string>();
 			return new MediaStreamInfo(
 				GetIntProperty(stream, "index"),
 				type,
 				GetStringProperty(stream, "codec_name"),
-				attachedPicture,
+				set.Contains("attached_pic"),
 				tags.GetValueOrDefault("filename", string.Empty),
-				tags.GetValueOrDefault("mimetype", string.Empty));
+				tags.GetValueOrDefault("mimetype", string.Empty),
+				string.Join('+', set));
 		}
 
 		private static void CollectTags(JsonElement tagsElement, Dictionary<string, string> target, bool overwriteExisting)

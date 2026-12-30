@@ -30,7 +30,8 @@ namespace MediaPlayer
 		string OutputExtension,
 		bool ContainerChanged,
 		MediaProbeResult? Probe,
-		double? ActualStartDtsSeconds = null);
+		double? ActualStartDtsSeconds = null,
+		bool CanFollowAnotherCopy = false);
 
 	internal sealed record ClipExportResult(
 		bool Succeeded,
@@ -343,7 +344,124 @@ namespace MediaPlayer
 				ContainerChanged: containerChanged,
 				Probe: probe,
 				ActualStartDtsSeconds: actualStartDtsSec);
-			return (plan, null);
+			return (plan with { CanFollowAnotherCopy = await CanFollowAnotherCopyAsync(ffmpegPath, plan, cancellationToken).ConfigureAwait(false) }, null);
+		}
+
+		/// <summary>
+		/// Whether a copy from the key frame on can stand behind another one in the same file. A decoder has to forget the
+		/// pictures before the key frame there, or it sorts the new ones among them. With H.264 and HEVC only some key frames
+		/// (IDR pictures) do that.
+		/// </summary>
+		private static async Task<bool> CanFollowAnotherCopyAsync(string ffmpegPath, ClipKeyframePlan plan, CancellationToken cancellationToken)
+		{
+			if (plan.Probe is not { } probe) return false;
+			var videos = probe.Streams.Where(s => s.Type == "video" && !s.IsAttachedPicture).ToList();
+			if (videos.Count == 0) return true;
+			if (videos.Count > 1 || !plan.HasExactKeyframeInfo || probe.DisplayOrientation != VideoTransform.None) return false;
+			var idrUnits = videos[0].Codec switch
+			{
+				"h264" => "5",
+				"hevc" => "19-20",
+				_ => null
+			};
+			if (idrUnits == null) return videos[0].Codec is "mpeg1video" or "mpeg2video" or "mpeg4" or "vp8" or "vp9" or "av1" or "mjpeg" or "prores";
+
+			var (inputSeekSec, outputSeekSec) = SeekToKeyframe(plan);
+			var args = new List<string> { "-hide_banner", "-nostdin", "-loglevel", "error" };
+			if (inputSeekSec > 0.0) args.AddRange(new[] { "-ss", Seconds(inputSeekSec) });
+			args.AddRange(new[] { "-i", plan.SourceFilePath });
+			if (outputSeekSec > 0.0) args.AddRange(new[] { "-ss", Seconds(outputSeekSec) });
+			args.AddRange(new[]
+			{
+				"-t", Seconds(KeyframeMarginSeconds(plan) + (plan.FrameDurationMs / 2000.0)),
+				"-map", "0:V:0", "-c", "copy", "-frames:v", "1",
+				"-bsf:v", $"filter_units=pass_types={idrUnits}",
+				"-f", videos[0].Codec, "pipe:1"
+			});
+			try
+			{
+				var result = await FfmpegProcessRunner.RunForBytesAsync(ffmpegPath, args, maxOutputBytes: 1024, ProbeTimeout, cancellationToken, keepsBeginning: true).ConfigureAwait(false);
+				return result.StandardOutput.Length > 0;
+			}
+			catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
+			{
+				Logger.Log(Logger.Level.Warning, $"Could not look at the key frame of {plan.SourceFilePath}: {ex.Message}");
+				return false;
+			}
+		}
+
+		private static string Seconds(double seconds) => seconds.ToString("F6", CultureInfo.InvariantCulture);
+
+		private static double KeyframeMarginSeconds(ClipKeyframePlan plan) =>
+			Math.Min(0.002, Math.Max(0.0005, (plan.FrameDurationMs / 1000.0) * 0.25));
+
+		/// <summary>
+		/// The options <c>-ss</c> before and after the source with which a copy begins at the key frame of the plan.
+		/// For stream copy, FFmpeg's output -ss filters by packet DTS (which for B-frame video leads PTS by 1-3 frames),
+		/// Matroska cue points may sit seconds before a mid-cluster keyframe, and unindexed containers (such as MPEG-TS) seek
+		/// by byte estimate and can overshoot if input -ss is right next to the keyframe. Using a 2-second input lead plus
+		/// exact output -ss anchored 2 ms before min(PTS, DTS) seeks fast while guaranteeing the clip starts on the exact
+		/// promised keyframe across all containers.
+		/// </summary>
+		private static (double Input, double Output) SeekToKeyframe(ClipKeyframePlan plan)
+		{
+			double anchorSec = plan.ActualStartDtsSeconds.HasValue
+				? Math.Min(plan.ActualStartSeconds, plan.ActualStartDtsSeconds.Value)
+				: plan.ActualStartSeconds;
+			double marginSec = KeyframeMarginSeconds(plan);
+			double cutStartSec = anchorSec > marginSec ? anchorSec - marginSec : 0.0;
+			double inputSeekSec = cutStartSec > 2.0 ? cutStartSec - 2.0 : 0.0;
+			return (inputSeekSec, cutStartSec - inputSeekSec);
+		}
+
+		/// <summary>
+		/// The first time from B on at which a copied video can end: all pictures before it, and no others, are decoded by
+		/// then. Behind the last picture it is the time at which that ends.
+		/// </summary>
+		internal static async Task<double> FindEndOfCopyAsync(string ffprobePath, ClipKeyframePlan plan, CancellationToken cancellationToken)
+		{
+			double endSec = plan.RequestedEndMs / 1000.0;
+			double formatStartSec = plan.Probe?.StartTimeSeconds ?? 0.0;
+			double from = Math.Max(0.0, formatStartSec + endSec - 3.0);
+			var result = await FfmpegProcessRunner.RunAsync(
+				ffprobePath,
+				new[]
+				{
+					"-v", "error",
+					"-select_streams", "v:0",
+					"-read_intervals", string.Create(CultureInfo.InvariantCulture, $"{from:F3}%{formatStartSec + endSec + 5.0:F3}"),
+					"-show_entries", "packet=pts_time,dts_time",
+					"-of", "json",
+					plan.SourceFilePath
+				},
+				ProbeTimeout,
+				cancellationToken).ConfigureAwait(false);
+			if (result.ExitCode != 0) throw new InvalidOperationException($"ffprobe could not read the pictures around B (exit {result.ExitCode}).");
+			using var doc = JsonDocument.Parse(result.StandardOutput);
+			var times = new List<double>();
+			foreach (var packet in doc.RootElement.GetProperty("packets").EnumerateArray())
+			{
+				if (TryReadPacketTimestampsSeconds(packet, out var pts, out _)) times.Add(pts - formatStartSec);
+			}
+			return FindEndOfCopy(times, endSec, plan.FrameDurationMs / 1000.0);
+		}
+
+		/// <param name="times">The times at which pictures are shown, in the order in which they are decoded.</param>
+		/// <param name="endSeconds">B.</param>
+		/// <param name="frameSeconds">How long a picture is shown.</param>
+		internal static double FindEndOfCopy(IReadOnlyList<double> times, double endSeconds, double frameSeconds)
+		{
+			const double toleranceSec = 0.0005;
+			var earliestAfter = new double[times.Count + 1];
+			earliestAfter[times.Count] = double.PositiveInfinity;
+			for (int i = times.Count - 1; i >= 0; i--) earliestAfter[i] = Math.Min(times[i], earliestAfter[i + 1]);
+			double latest = double.NegativeInfinity;
+			for (int i = 0; i < times.Count; i++)
+			{
+				if (earliestAfter[i] >= endSeconds - toleranceSec && latest < earliestAfter[i]) return earliestAfter[i];
+				latest = Math.Max(latest, times[i]);
+			}
+			return Math.Max(endSeconds, latest + frameSeconds);
 		}
 
 		internal static async Task<double?> FindPrecedingKeyframeSecondsAsync(
@@ -539,7 +657,8 @@ namespace MediaPlayer
 		internal static IReadOnlyList<string> BuildStreamCopyArguments(
 			ClipKeyframePlan plan,
 			string tempOutPath,
-			CopiedStreams streams)
+			CopiedStreams streams,
+			double? videoEndSeconds = null)
 		{
 			var args = new List<string>
 			{
@@ -551,7 +670,8 @@ namespace MediaPlayer
 				"-progress", "pipe:1"
 			};
 
-			double endSec = plan.RequestedEndMs / 1000.0;
+			double endSec = videoEndSeconds ?? plan.RequestedEndMs / 1000.0;
+			string? keptPictures = null;
 			if (!plan.HasExactKeyframeInfo)
 			{
 				// Without an exact keyframe timestamp from ffprobe, rely on demuxer backward keyframe seeking
@@ -572,20 +692,15 @@ namespace MediaPlayer
 			}
 			else
 			{
-				// For stream copy, FFmpeg's output -ss filters by packet DTS (which for B-frame video leads PTS by
-				// 1-3 frames), Matroska cue points may sit seconds before a mid-cluster keyframe, and unindexed
-				// containers (such as MPEG-TS) seek by byte estimate and can overshoot if input -ss is right next to
-				// the keyframe. Using a 2-second input lead plus exact output -ss anchored 2 ms before min(PTS, DTS)
-				// seeks fast while guaranteeing the clip starts on the exact promised keyframe across all containers.
-				double anchorSec = plan.ActualStartDtsSeconds.HasValue
-					? Math.Min(plan.ActualStartSeconds, plan.ActualStartDtsSeconds.Value)
-					: plan.ActualStartSeconds;
-				double marginSec = Math.Min(0.002, Math.Max(0.0005, (plan.FrameDurationMs / 1000.0) * 0.25));
-				double cutStartSec = anchorSec > marginSec ? anchorSec - marginSec : 0.0;
+				var (inputSeekSec, outputSeekSec) = SeekToKeyframe(plan);
+				double cutStartSec = inputSeekSec + outputSeekSec;
 				double durationSec = Math.Max(0.05, endSec - cutStartSec);
-
-				double inputSeekSec = cutStartSec > 2.0 ? cutStartSec - 2.0 : 0.0;
-				double outputSeekSec = cutStartSec - inputSeekSec;
+				if (videoEndSeconds.HasValue)
+				{
+					// Pictures that are decoded after the key frame but shown before it would step back behind another part.
+					double quarter = plan.FrameDurationMs / 4000.0;
+					keptPictures = $"noise=drop='lt(pts,{Seconds(plan.ActualStartSeconds - cutStartSec - quarter)}/tb)+gte(pts,{Seconds(endSec - cutStartSec - quarter)}/tb)'";
+				}
 
 				if (inputSeekSec > 0.0)
 				{
@@ -605,6 +720,7 @@ namespace MediaPlayer
 			}
 
 			streams.AddStreams(args);
+			if (keptPictures != null) args.AddRange(new[] { "-bsf:v", keptPictures });
 			args.Add("-map_metadata");
 			args.Add("0");
 			args.Add("-avoid_negative_ts");
@@ -820,52 +936,18 @@ namespace MediaPlayer
 				tempOutPath = Path.Combine(destDir, $"{destStem}.tmp.{Guid.NewGuid():N}{destExt}");
 				long expectedDurationMs = Math.Max(50L, expectedEndMs - expectedStartMs);
 
-				using var streams = await CopiedStreams.CreateAsync(ffmpegPath, normSource, plan.Probe, tempOutPath, cancellationToken).ConfigureAwait(false);
+				var range = RangeOf(plan, exactStart, expectedEndMs / 1000.0);
+				using var streams = await CopiedStreams.CreateAsync(ffmpegPath, normSource, plan.Probe, tempOutPath, cancellationToken, range).ConfigureAwait(false);
 				var args = exactStart
 					? BuildExactStartArguments(plan, encoderChoice, tempOutPath, streams)
 					: BuildStreamCopyArguments(plan, tempOutPath, streams);
-
-				var progress = new FfmpegProgressReader(expectedDurationMs, percentProgress);
-				var result = await FfmpegProcessRunner.RunWithProgressAsync(
-					ffmpegPath,
-					args,
-					StallTimeout,
-					progress.ReadLine,
-					cancellationToken).ConfigureAwait(false);
-
-				if (result.ExitCode != 0)
+				if (!await RunToFileAsync(ffmpegPath, args, tempOutPath, expectedDurationMs, percentProgress, cancellationToken).ConfigureAwait(false))
 				{
-					var stderr = string.IsNullOrWhiteSpace(result.StandardError)
-						? "(no stderr)"
-						: result.StandardError.Trim();
-					Logger.Log(Logger.Level.Warning, $"Clip export failed for {normDest} (ffmpeg exit {result.ExitCode}): {stderr}");
 					return new ClipExportResult(false, null, expectedStartMs, expectedEndMs, exactStart, UiStrings.Get("Status_SaveClipFailed"));
 				}
-
-				if (!File.Exists(tempOutPath) || new FileInfo(tempOutPath).Length == 0)
+				if (!await BeginsAsPromisedAsync(ffmpegPath, plan, exactStart, tempOutPath, cancellationToken).ConfigureAwait(false))
 				{
-					Logger.Log(Logger.Level.Warning, $"Clip export produced no output file for {normDest}.");
-					return new ClipExportResult(false, null, expectedStartMs, expectedEndMs, exactStart, UiStrings.Get("Status_SaveClipFailed"));
-				}
-
-				// Verify the finished clip's first picture matches the source within one frame of what was promised.
-				bool hasVideo = plan.Probe == null || !string.IsNullOrWhiteSpace(plan.Probe.VideoCodec);
-				if (hasVideo && (exactStart || plan.HasExactKeyframeInfo))
-				{
-					var (verified, verifyReason) = await VerifyFirstPictureAsync(
-						ffmpegPath,
-						normSource,
-						tempOutPath,
-						expectedStartMs,
-						plan.FrameDurationMs,
-						cancellationToken,
-						formatStartTimeSeconds: plan.Probe?.StartTimeSeconds ?? 0.0).ConfigureAwait(false);
-					LastVerifyDetailsForTests = verifyReason;
-					if (!verified)
-					{
-						Logger.Log(Logger.Level.Warning, $"Clip start verification failed for {normDest}: {verifyReason}");
-						return new ClipExportResult(false, null, expectedStartMs, expectedEndMs, exactStart, UiStrings.Get("Status_SaveClipStartMismatch"));
-					}
+					return new ClipExportResult(false, null, expectedStartMs, expectedEndMs, exactStart, UiStrings.Get("Status_SaveClipStartMismatch"));
 				}
 
 				File.Move(tempOutPath, normDest, overwrite: true);
@@ -888,6 +970,65 @@ namespace MediaPlayer
 					TryDeleteFile(tempOutPath);
 				}
 			}
+		}
+
+		internal static CopiedStreams.Range RangeOf(ClipKeyframePlan plan, bool exactStart, double endSeconds) => new(
+			exactStart || !plan.HasExactKeyframeInfo ? plan.RequestedStartMs / 1000.0 : plan.ActualStartSeconds,
+			endSeconds);
+
+		/// <summary>Runs FFmpeg. False when it failed or left no file.</summary>
+		internal static async Task<bool> RunToFileAsync(
+			string ffmpegPath,
+			IReadOnlyList<string> args,
+			string outputFilePath,
+			long durationMs,
+			IProgress<int>? percentProgress,
+			CancellationToken cancellationToken)
+		{
+			var progress = new FfmpegProgressReader(durationMs, percentProgress);
+			var result = await FfmpegProcessRunner.RunWithProgressAsync(
+				ffmpegPath,
+				args,
+				StallTimeout,
+				progress.ReadLine,
+				cancellationToken).ConfigureAwait(false);
+			if (result.ExitCode != 0)
+			{
+				var stderr = string.IsNullOrWhiteSpace(result.StandardError)
+					? "(no stderr)"
+					: result.StandardError.Trim();
+				Logger.Log(Logger.Level.Warning, $"Clip export failed for {outputFilePath} (ffmpeg exit {result.ExitCode}): {stderr}");
+				return false;
+			}
+			if (!File.Exists(outputFilePath) || new FileInfo(outputFilePath).Length == 0)
+			{
+				Logger.Log(Logger.Level.Warning, $"Clip export produced no output file for {outputFilePath}.");
+				return false;
+			}
+			return true;
+		}
+
+		/// <summary>Whether the finished clip's first picture matches the source within one frame of what was promised.</summary>
+		internal static async Task<bool> BeginsAsPromisedAsync(
+			string ffmpegPath,
+			ClipKeyframePlan plan,
+			bool exactStart,
+			string clipPath,
+			CancellationToken cancellationToken)
+		{
+			bool hasVideo = plan.Probe == null || !string.IsNullOrWhiteSpace(plan.Probe.VideoCodec);
+			if (!hasVideo || !(exactStart || plan.HasExactKeyframeInfo)) return true;
+			var (verified, verifyReason) = await VerifyFirstPictureAsync(
+				ffmpegPath,
+				plan.SourceFilePath,
+				clipPath,
+				exactStart ? plan.RequestedStartMs : plan.ActualStartMs,
+				plan.FrameDurationMs,
+				cancellationToken,
+				formatStartTimeSeconds: plan.Probe?.StartTimeSeconds ?? 0.0).ConfigureAwait(false);
+			LastVerifyDetailsForTests = verifyReason;
+			if (!verified) Logger.Log(Logger.Level.Warning, $"Clip start verification failed for {clipPath}: {verifyReason}");
+			return verified;
 		}
 
 		/// <summary>
@@ -1110,7 +1251,7 @@ namespace MediaPlayer
 			return sum / (double)a.Length;
 		}
 
-		private static void TryDeleteFile(string path)
+		internal static void TryDeleteFile(string path)
 		{
 			for (int attemptsLeft = 10; ; attemptsLeft--)
 			{

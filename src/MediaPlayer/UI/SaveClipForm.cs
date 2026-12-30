@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Windows.Forms.Automation;
@@ -13,7 +14,7 @@ namespace MediaPlayer
 		private readonly ClipKeyframePlan? _plan;
 		private readonly List<ClipToSave> _clips;
 		private readonly Func<bool, IProgress<int>, Task<ClipExportResult?>> _onSaveClip;
-		private readonly Func<IProgress<ClipListProgress>, Task<ClipListResult?>> _onSaveClips;
+		private readonly Func<bool, IProgress<ClipListProgress>, Task<ClipListResult?>> _onSaveClips;
 		private readonly Action _onCancelSave;
 
 		private readonly Label _rangeLabel;
@@ -22,7 +23,11 @@ namespace MediaPlayer
 		private readonly Label _sidecarNoticeLabel;
 		private readonly ListBox _clipList;
 		private readonly Button _addButton;
+		private readonly Button _moveUpButton;
+		private readonly Button _moveDownButton;
 		private readonly Button _removeButton;
+		private readonly CheckBox _joinCheckBox;
+		private readonly Label _joinInfoLabel;
 		private readonly Button _saveAllButton;
 		private readonly ProgressBar _progressBar;
 		private readonly Label _statusLabel;
@@ -38,6 +43,10 @@ namespace MediaPlayer
 		internal ListBox ClipListForTests => _clipList;
 		internal Button AddButtonForTests => _addButton;
 		internal Button RemoveButtonForTests => _removeButton;
+		internal Button MoveUpButtonForTests => _moveUpButton;
+		internal Button MoveDownButtonForTests => _moveDownButton;
+		internal CheckBox JoinCheckBoxForTests => _joinCheckBox;
+		internal Label JoinInfoLabelForTests => _joinInfoLabel;
 		internal Button SaveAllButtonForTests => _saveAllButton;
 		internal Button SaveButtonForTests => _saveButton;
 		internal Button CancelButtonForTests => _cancelButton;
@@ -46,13 +55,14 @@ namespace MediaPlayer
 		internal ClipExportResult? LastResult { get; private set; }
 
 		/// <param name="plan">The marked range, or null when none is marked and the dialog only shows the list.</param>
-		/// <param name="clips">The list. The dialog adds to it and removes from it.</param>
+		/// <param name="clips">The list. The dialog adds to it, removes from it, and changes its order.</param>
+		/// <param name="onSaveClips">Saves the list, as one file if its first argument is true.</param>
 		internal SaveClipForm(
 			ClipKeyframePlan? plan,
 			List<ClipToSave> clips,
 			ThemeColors theme,
 			Func<bool, IProgress<int>, Task<ClipExportResult?>> onSaveClip,
-			Func<IProgress<ClipListProgress>, Task<ClipListResult?>> onSaveClips,
+			Func<bool, IProgress<ClipListProgress>, Task<ClipListResult?>> onSaveClips,
 			Action onCancelSave)
 		{
 			ArgumentNullException.ThrowIfNull(clips);
@@ -94,6 +104,9 @@ namespace MediaPlayer
 				? UiStrings.Get("SaveClip_ContainerMkvNotice")
 				: UiStrings.Get("SaveClip_SidecarNotice");
 
+			string joinText = UiStrings.Get("SaveClip_JoinCheckBox");
+			var joinInfos = new[] { "SaveClip_EachItsFile", "SaveClip_JoinCopied", "SaveClip_JoinEncodedExact", "SaveClip_JoinEncodedVideo" }.Select(UiStrings.Get).ToList();
+
 			const TextFormatFlags singleLineFlags = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
 			int widestLabel = Math.Max(
 				Math.Max(
@@ -104,6 +117,7 @@ namespace MediaPlayer
 					Math.Max(
 						TextRenderer.MeasureText(sidecarText, Font, Size.Empty, singleLineFlags).Width,
 						TextRenderer.MeasureText(checkText, Font, Size.Empty, singleLineFlags).Width + 28)));
+			widestLabel = Math.Max(widestLabel, joinInfos.Max(text => TextRenderer.MeasureText(text, Font, Size.Empty, singleLineFlags).Width));
 
 			int maxWorkingWidth = Math.Max(460, (Screen.PrimaryScreen?.WorkingArea.Width ?? 1280) - 48);
 			int maxContentWidth = Math.Max(260, maxWorkingWidth - Padding.Horizontal - 8);
@@ -241,6 +255,10 @@ namespace MediaPlayer
 			_addButton.Click += (_, __) => AddRange();
 			_saveButton = CreateButton("SaveClip_SaveAsMnemonic", "SaveClip_SaveAsAcc");
 			_saveButton.Click += async (_, __) => await StartSaveAsync();
+			_moveUpButton = CreateButton("SaveClip_MoveUpMnemonic", "SaveClip_MoveUpAcc");
+			_moveUpButton.Click += (_, __) => MoveSelected(-1);
+			_moveDownButton = CreateButton("SaveClip_MoveDownMnemonic", "SaveClip_MoveDownAcc");
+			_moveDownButton.Click += (_, __) => MoveSelected(1);
 			_removeButton = CreateButton("SaveClip_RemoveMnemonic", "SaveClip_RemoveAcc");
 			_removeButton.Click += (_, __) => RemoveSelected();
 			_saveAllButton = CreateButton("SaveClip_SaveAllMnemonic", "SaveClip_SaveAllAcc");
@@ -274,9 +292,40 @@ namespace MediaPlayer
 			_clipList.SelectedIndexChanged += (_, __) => UpdateButtons();
 			_clipList.KeyDown += (_, e) =>
 			{
-				if (e.KeyCode != Keys.Delete || _clipList.SelectedIndex < 0) return;
+				if (_clipList.SelectedIndex < 0) return;
+				if (e.KeyData == Keys.Delete) RemoveSelected();
+				else if (e.KeyData == (Keys.Alt | Keys.Up)) MoveSelected(-1);
+				else if (e.KeyData == (Keys.Alt | Keys.Down)) MoveSelected(1);
+				else return;
 				e.Handled = true;
-				RemoveSelected();
+				e.SuppressKeyPress = true;
+			};
+
+			_joinCheckBox = new CheckBox
+			{
+				Text = joinText,
+				AccessibleName = UiStrings.Get("SaveClip_JoinAcc"),
+				AutoSize = true,
+				MaximumSize = new Size(contentWidth, 0),
+				BackColor = theme.Background,
+				ForeColor = theme.Foreground,
+				Margin = new Padding(0, 0, 0, 4),
+				TabStop = true
+			};
+			_joinCheckBox.CheckedChanged += (_, __) =>
+			{
+				UpdateButtons();
+				Tell(_joinInfoLabel!.Text, AutomationNotificationKind.ActionCompleted);
+			};
+			_joinInfoLabel = new Label
+			{
+				Text = joinInfos[0],
+				AutoSize = true,
+				MinimumSize = new Size(contentWidth, joinInfos.Max(text => TextRenderer.MeasureText(text, Font, new Size(contentWidth, int.MaxValue), TextFormatFlags.WordBreak).Height) + 2),
+				MaximumSize = new Size(contentWidth, 0),
+				BackColor = theme.Background,
+				ForeColor = theme.Foreground,
+				Margin = new Padding(0, 0, 0, 4)
 			};
 
 			layout.Controls.Add(_rangeLabel, 0, 0);
@@ -286,10 +335,13 @@ namespace MediaPlayer
 			layout.Controls.Add(CreateButtonRow(_addButton, _saveButton), 0, 4);
 			layout.Controls.Add(listLabel, 0, 5);
 			layout.Controls.Add(_clipList, 0, 6);
-			layout.Controls.Add(CreateButtonRow(_removeButton, _saveAllButton), 0, 7);
-			layout.Controls.Add(_progressBar, 0, 8);
-			layout.Controls.Add(_statusLabel, 0, 9);
-			layout.Controls.Add(CreateButtonRow(_cancelButton), 0, 10);
+			layout.Controls.Add(CreateButtonRow(_moveUpButton, _moveDownButton, _removeButton), 0, 7);
+			layout.Controls.Add(_joinCheckBox, 0, 8);
+			layout.Controls.Add(_joinInfoLabel, 0, 9);
+			layout.Controls.Add(CreateButtonRow(_saveAllButton), 0, 10);
+			layout.Controls.Add(_progressBar, 0, 11);
+			layout.Controls.Add(_statusLabel, 0, 12);
+			layout.Controls.Add(CreateButtonRow(_cancelButton), 0, 13);
 
 			Controls.Add(layout);
 			CancelButton = _cancelButton;
@@ -358,6 +410,15 @@ namespace MediaPlayer
 			_exactStartCheckBox.Enabled = !_isSaving;
 			_clipList.Enabled = !_isSaving;
 			_removeButton.Enabled = !_isSaving && _clipList.SelectedIndex >= 0;
+			_moveUpButton.Enabled = !_isSaving && _clipList.SelectedIndex > 0;
+			_moveDownButton.Enabled = !_isSaving && _clipList.SelectedIndex >= 0 && _clipList.SelectedIndex < _clips.Count - 1;
+			_joinCheckBox.Enabled = !_isSaving && _clips.Count > 1;
+			_joinInfoLabel.Text = UiStrings.Get(!JoinsClips ? "SaveClip_EachItsFile" : ClipJoiner.ModeFor(_clips) switch
+			{
+				ClipJoinMode.Copied => "SaveClip_JoinCopied",
+				ClipJoinMode.EncodedForExactStart => "SaveClip_JoinEncodedExact",
+				_ => "SaveClip_JoinEncodedVideo"
+			});
 			_saveAllButton.Enabled = !_isSaving && _clips.Count > 0;
 			AcceptButton = _plan != null ? _saveButton : _saveAllButton;
 			if (_isSaving) return;
@@ -401,6 +462,19 @@ namespace MediaPlayer
 			Tell(UiStrings.Format("SaveClip_Removed", _clips.Count), AutomationNotificationKind.ItemRemoved);
 		}
 
+		private bool JoinsClips => _joinCheckBox.Checked && _clips.Count > 1;
+
+		private void MoveSelected(int by)
+		{
+			int from = _clipList.SelectedIndex, to = from + by;
+			if (from < 0 || to < 0 || to >= _clips.Count) return;
+			(_clips[from], _clips[to]) = (_clips[to], _clips[from]);
+			ShowClips(to);
+			// A button that has just been disabled would leave the focus nowhere.
+			if (ActiveControl is not { Enabled: true }) _clipList.Focus();
+			Tell(UiStrings.Format(by < 0 ? "SaveClip_MovedUp" : "SaveClip_MovedDown", to + 1, _clips.Count), AutomationNotificationKind.ActionCompleted);
+		}
+
 		private void Tell(string message, AutomationNotificationKind kind)
 		{
 			_statusLabel.Text = message;
@@ -420,12 +494,18 @@ namespace MediaPlayer
 
 		internal Task StartSaveAllAsync() => RunSaveAsync(async () =>
 		{
+			bool joins = JoinsClips;
 			var progress = new Progress<ClipListProgress>(p => ShowProgress(
-				((p.Number - 1) * 100 + p.Percent) / p.Count,
-				UiStrings.Format("Status_SaveClipListProgress", p.Number, p.Count, p.Percent)));
-			var result = await _onSaveClips(progress).ConfigureAwait(true);
+				((p.Number - 1) * 100 + p.Percent) / (joins ? p.Count + 1 : p.Count),
+				FormatListProgress(p)));
+			var result = await _onSaveClips(joins, progress).ConfigureAwait(true);
 			return result == null ? null : (result.Succeeded, result.Message);
 		});
+
+		/// <summary>After the last clip comes one more step, in which they are joined.</summary>
+		internal static string FormatListProgress(ClipListProgress progress) => progress.Number > progress.Count
+			? UiStrings.Format("Status_SaveClipJoinProgress", progress.Percent)
+			: UiStrings.Format("Status_SaveClipListProgress", progress.Number, progress.Count, progress.Percent);
 
 		private void ShowProgress(int percent, string text)
 		{
