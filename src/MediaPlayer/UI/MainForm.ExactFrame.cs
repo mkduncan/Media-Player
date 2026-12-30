@@ -30,6 +30,8 @@ namespace MediaPlayer
 		private IPlaybackBackend? _colorsOffBackend;
 
 		internal bool IsPausedPictureAlignedForTests => _shownReferences != null;
+		internal static readonly System.Collections.Concurrent.ConcurrentQueue<string> TraceForTests = new();
+		private static void Trace(string text) => TraceForTests.Enqueue($"{Environment.TickCount64 % 1_000_000} {text}");
 		internal Task StepFrameBackForTestsAsync() => StepFrameBackAsync();
 		internal static int ShownFrameCapturesForTests { get; set; }
 		internal void CancelExactFrameSearchForTests() => _alignCts?.Cancel();
@@ -77,6 +79,7 @@ namespace MediaPlayer
 
 		private void HoldPausedClock(IPlaybackBackend backend, long targetMs)
 		{
+			Trace($"hold {targetMs}: state {_playerState}, playing {backend.IsPlaying}, paused {backend.IsPaused}");
 			if (!IsPausedOnMedia(backend)) return;
 			SetPausedClock(targetMs);
 			Volatile.Write(ref _awaitingFrameStepPause, backend.IsPlaying);
@@ -125,6 +128,7 @@ namespace MediaPlayer
 		{
 			var backend = _playbackBackend;
 			var path = _activeMediaFilePath;
+			Trace($"begin {targetMs}: seek target {Volatile.Read(ref _pausedTargetIsSeek)}");
 			if (backend == null || string.IsNullOrWhiteSpace(path) || !Volatile.Read(ref _pausedTargetIsSeek)) return false;
 			if (string.IsNullOrWhiteSpace(FfmpegBinaryResolver.GetFfmpegPath())) return false;
 
@@ -143,6 +147,7 @@ namespace MediaPlayer
 					{
 						backend.Time = targetMs;
 						shown = await CaptureAfterSeekAsync(backend, cts.Token).ConfigureAwait(true);
+						Trace($"RESCUE no picture, repeat {repeat}: {(shown == null ? "null" : "ok")}");
 					}
 				}).ConfigureAwait(true);
 				// VLC shows nothing for a while when the next picture is seconds away. A seek to an earlier one brings it back.
@@ -151,6 +156,7 @@ namespace MediaPlayer
 				{
 					references = await LoadReferencesAsync(backend, path, targetMs, shown.Width, shown.Height, cts.Token).ConfigureAwait(true);
 				}
+				Trace($"search {targetMs}: shown {(shown == null ? "null" : "ok")}, references {references?.Frames.Count ?? -1}");
 				if (references == null) return false;
 
 				int wanted = references.IndexFor(targetMs);
@@ -164,10 +170,12 @@ namespace MediaPlayer
 			}
 			catch (OperationCanceledException)
 			{
+				Trace("cancelled");
 				return false;
 			}
 			catch (Exception ex) when (IsReferenceFailure(ex))
 			{
+				Trace($"reference failure: {ex}");
 				Logger.Log(Logger.Level.Warning, $"Exact frame at {targetMs} ms: {ex.Message}");
 				return false;
 			}
@@ -205,7 +213,12 @@ namespace MediaPlayer
 					backend.Time = attempt > 0 ? GetEarlierSeekMs(references, wanted, attempt) : seekMs;
 					_nextStepNeedsCheck = true;
 					shown = await CaptureAfterSeekAsync(backend, cancellationToken).ConfigureAwait(true);
-				}).ConfigureAwait(true)) return false;
+					Trace($"RESCUE attempt {attempt}, repeat {repeats}: {(shown == null ? "null" : "ok")}");
+				}).ConfigureAwait(true))
+				{
+					Trace("no longer paused (seek)");
+					return false;
+				}
 
 				bool again = false;
 				int unchanged = 0;
@@ -214,6 +227,7 @@ namespace MediaPlayer
 				{
 					int index = references.FindShown(shown, wanted);
 					reached = index == wanted;
+					Trace($"attempt {attempt} step {step}: index {index} of {wanted}, unchanged {unchanged}, clock {backend.Time}, other content {references.HasOtherContent(shown, index)}");
 					// Now and then VLC shows the right picture and leaves its clock at the key frame. The subtitle is
 					// missing then.
 					bool noSubtitle = reached && attempt == 0 && backend.SubtitleTrackId >= 0 && backend.Time < seekMs - 100;
@@ -221,6 +235,7 @@ namespace MediaPlayer
 						&& references.HasOtherContent(shown, index) && doubted?.SameAs(shown) != true;
 					if (noSubtitle || isMixed)
 					{
+						Trace($"RESCUE again: no subtitle {noSubtitle}, mixed {isMixed}");
 						again = repeats < MaxRepeatedSeeks;
 						doubted = shown;
 						reached = false;
@@ -228,13 +243,21 @@ namespace MediaPlayer
 					}
 					if (reached || index < 0 || index > wanted) break;
 					// VLC cannot step into the last frames of a file: it shows them only when it plays to the end.
-					if (unchanged > wanted - index + 2) return false;
+					if (unchanged > wanted - index + 2)
+					{
+						Trace("RESCUE none: the picture does not change");
+						return false;
+					}
 					var before = shown;
 					if (!await RunWhilePausedAsync(version, async () =>
 					{
 						shown = await StepAndCaptureAsync(backend, before, cancellationToken).ConfigureAwait(true);
 						_nextStepNeedsCheck = false;
-					}).ConfigureAwait(true)) return false;
+					}).ConfigureAwait(true))
+					{
+						Trace("no longer paused (step)");
+						return false;
+					}
 					unchanged = shown != null && shown.SameAs(before) ? unchanged + 1 : 0;
 				}
 				if (again)
