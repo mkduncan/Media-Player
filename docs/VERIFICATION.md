@@ -918,6 +918,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-30 | `2e22e67`, `5253207` | Session 4m again and again (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52748362555, https://github.com/mkduncan/Media-Player/actions/runs/52755248492 | fail | The first Alt+P after a start opened nothing in 22 of 284 runs, and in 2 of 176 with a trace. The keys arrived 60 ms after the window came to the front |
 | 2026-12-30 | `8dc6162` | Session 4m again and again (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52760421615 | fail | The trace ended the player at each start: a cast that overflowed. No other result |
 | 2026-12-30 | `03f06c9` | Session 4m again and again (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52765254235 | fail | 2 of 146 runs failed with keys sent at once, none of 146 with keys 40 ms apart. In both failures Alt was up again when the player read P: the key counted as P alone, which plays the previous video |
+| 2026-12-30 | `aec5d98` | Session 4m again and again, with the repair of `f3d390e` (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52773090409 | pass | None of 281 runs failed, after 2 of 146 without the repair |
+| 2026-12-30 | `f3d390e` | Quick checks of #159 | https://github.com/mkduncan/Media-Player/actions/runs/52773228212 | pass | - |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
