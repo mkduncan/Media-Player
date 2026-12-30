@@ -31,8 +31,9 @@ namespace MediaPlayer.Tests
 				{
 					foreach (long target in new long[] { 4_500, 2_500, 6_300, 5_500, 8_400, 400, 7_100 })
 					{
+						MainForm.TraceForTests.Clear();
 						StaTestHelper.WaitPumping(form.GoToTimeMsForTestsAsync(target, null, form.ActiveMediaGenerationForTests));
-						Assert.True(form.IsPausedPictureAlignedForTests);
+						Assert.True(form.IsPausedPictureAlignedForTests, $"round {round}, {target} ms" + Environment.NewLine + "TRACE " + string.Join(Environment.NewLine + "TRACE ", MainForm.TraceForTests));
 						int width = -1;
 						bool wanted = target / 1000 % 2 == 0;
 						Assert.True(WaitUntil(() => ((width = SubtitleWidth(backend)) > 0) == wanted, 1_500), $"{target} ms: the subtitle is {width} pixels wide");

@@ -29,6 +29,8 @@ namespace MediaPlayer
 		private IPlaybackBackend? _colorsOffBackend;
 
 		internal bool IsPausedPictureAlignedForTests => _shownReferences != null;
+		internal static readonly System.Collections.Concurrent.ConcurrentQueue<string> TraceForTests = new();
+		private static void Trace(string text) => TraceForTests.Enqueue($"{Environment.TickCount64 % 1_000_000} {text}");
 		internal Task StepFrameBackForTestsAsync() => StepFrameBackAsync();
 		internal static int ShownFrameCapturesForTests { get; set; }
 		internal void CancelExactFrameSearchForTests() => _alignCts?.Cancel();
@@ -144,6 +146,7 @@ namespace MediaPlayer
 				{
 					references = await LoadReferencesAsync(backend, path, targetMs, shown.Width, shown.Height, cts.Token).ConfigureAwait(true);
 				}
+				Trace($"search {targetMs}: shown {(shown == null ? "null" : "ok")}, references {references?.Frames.Count ?? -1}");
 				if (references == null) return false;
 
 				int wanted = references.IndexFor(targetMs);
@@ -161,6 +164,7 @@ namespace MediaPlayer
 			}
 			catch (Exception ex) when (IsReferenceFailure(ex))
 			{
+				Trace($"reference failure: {ex}");
 				Logger.Log(Logger.Level.Warning, $"Exact frame at {targetMs} ms: {ex.Message}");
 				return false;
 			}
@@ -195,7 +199,12 @@ namespace MediaPlayer
 					backend.Time = GetEarlierSeekMs(references, wanted, attempt);
 					_nextStepNeedsCheck = true;
 					shown = await CaptureAfterSeekAsync(backend, cancellationToken).ConfigureAwait(true);
-				}).ConfigureAwait(true)) return false;
+					Trace($"attempt {attempt} from {GetEarlierSeekMs(references, wanted, attempt)}: shown {(shown == null ? "null" : "ok")}");
+				}).ConfigureAwait(true))
+				{
+					Trace("no longer paused (seek)");
+					return false;
+				}
 
 				int unchanged = 0;
 				// The wanted frame is not further away than this, so more steps mean that VLC passed it without showing it.
@@ -203,6 +212,7 @@ namespace MediaPlayer
 				{
 					int index = references.FindShown(shown, wanted);
 					reached = index == wanted;
+					Trace($"attempt {attempt} step {step}: index {index} of {wanted}, unchanged {unchanged}, clock {backend.Time}");
 					// Now and then VLC shows the right picture and leaves its clock at the key frame. The subtitle is
 					// missing then, and another seek brings it.
 					if (reached && attempt == 0 && backend.SubtitleTrackId >= 0 && backend.Time < seekMs - 100)
@@ -218,7 +228,11 @@ namespace MediaPlayer
 					{
 						shown = await StepAndCaptureAsync(backend, before, cancellationToken).ConfigureAwait(true);
 						_nextStepNeedsCheck = false;
-					}).ConfigureAwait(true)) return false;
+					}).ConfigureAwait(true))
+					{
+						Trace("no longer paused (step)");
+						return false;
+					}
 					unchanged = shown != null && shown.SameAs(before) ? unchanged + 1 : 0;
 				}
 			}

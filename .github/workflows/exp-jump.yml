@@ -1,0 +1,49 @@
+name: Experiment (never merged)
+
+on:
+  push:
+    branches: ['exp/1.20.0-paused-jump']
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  loop:
+    name: Loop (${{ matrix.load }} busy, part ${{ matrix.part }})
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        load: [0, 3, 6]
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Ensure pinned FFmpeg on PATH
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+      - run: dotnet build tests/MediaPlayer.Tests -c Release
+      - name: Loop
+        shell: pwsh
+        run: |
+          (Get-CimInstance Win32_Processor).Name
+          $busy = @(1..6 | Select-Object -First ${{ matrix.load }} | ForEach-Object { Start-Process pwsh -ArgumentList '-NoProfile', '-Command', 'while ($true) { }' -PassThru })
+          $bad = 0; $runs = 0; $end = (Get-Date).AddMinutes(28)
+          while ((Get-Date) -lt $end) {
+            $runs++
+            $out = dotnet test tests/MediaPlayer.Tests -c Release --no-build --filter "FullyQualifiedName~PausedJumps117Tests.Jump_ShowsTheTextSubtitleOfThatMoment" 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) { $bad++; Write-Host "== run $runs"; $out -split "`n" | Where-Object { $_ -match 'TRACE|round|Assert|Expected|Actual|subtitle is|cs:line' } | Select-Object -First 60 | ForEach-Object { Write-Host $_ } }
+          }
+          Write-Host "RESULT busy=${{ matrix.load }} runs=$runs failed=$bad"
+          $busy | Stop-Process -Force
