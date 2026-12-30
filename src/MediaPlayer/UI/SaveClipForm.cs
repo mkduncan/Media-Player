@@ -413,12 +413,13 @@ namespace MediaPlayer
 			_moveUpButton.Enabled = !_isSaving && _clipList.SelectedIndex > 0;
 			_moveDownButton.Enabled = !_isSaving && _clipList.SelectedIndex >= 0 && _clipList.SelectedIndex < _clips.Count - 1;
 			_joinCheckBox.Enabled = !_isSaving && _clips.Count > 1;
-			_joinInfoLabel.Text = UiStrings.Get(!JoinsClips ? "SaveClip_EachItsFile" : ClipJoiner.ModeFor(_clips) switch
+			var joinInfoKey = !JoinsClips ? "SaveClip_EachItsFile" : ClipJoiner.ModeFor(_clips) switch
 			{
 				ClipJoinMode.Copied => "SaveClip_JoinCopied",
 				ClipJoinMode.EncodedForExactStart => "SaveClip_JoinEncodedExact",
 				_ => "SaveClip_JoinEncodedVideo"
-			});
+			};
+			_joinInfoLabel.Text = UiStrings.Get(joinInfoKey);
 			_saveAllButton.Enabled = !_isSaving && _clips.Count > 0;
 			AcceptButton = _plan != null ? _saveButton : _saveAllButton;
 			if (_isSaving) return;
@@ -468,10 +469,12 @@ namespace MediaPlayer
 		{
 			int from = _clipList.SelectedIndex, to = from + by;
 			if (from < 0 || to < 0 || to >= _clips.Count) return;
+			var button = by < 0 ? _moveUpButton : _moveDownButton;
+			bool hadFocus = ActiveControl == button;
 			(_clips[from], _clips[to]) = (_clips[to], _clips[from]);
 			ShowClips(to);
-			// A button that has just been disabled would leave the focus nowhere.
-			if (ActiveControl is not { Enabled: true }) _clipList.Focus();
+			// Once the clip is at the end, the focus would go to the next button, which moves it back.
+			if (hadFocus && !button.Enabled) _clipList.Focus();
 			Tell(UiStrings.Format(by < 0 ? "SaveClip_MovedUp" : "SaveClip_MovedDown", to + 1, _clips.Count), AutomationNotificationKind.ActionCompleted);
 		}
 

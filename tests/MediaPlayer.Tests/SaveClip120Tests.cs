@@ -97,8 +97,12 @@ namespace MediaPlayer.Tests
 			return source;
 		}
 
-		/// <summary>The lines that are on the screen from <paramref name="start"/> to <paramref name="end"/>, moved by <paramref name="by"/>.</summary>
-		private static IEnumerable<Line> LinesOf(double start, double end, double by) => Lines
+		/// <summary>
+		/// The lines that are on the screen from <paramref name="start"/> to <paramref name="end"/>, moved by <paramref name="by"/>.
+		/// The first picture of the source is at <paramref name="sourceBegins"/>, and its lines are as much later.
+		/// </summary>
+		private static IEnumerable<Line> LinesOf(double sourceBegins, double start, double end, double by) => Lines
+			.Select(l => new Line(l.Start + sourceBegins, l.End + sourceBegins, l.Text))
 			.Where(l => l.End > start + 0.001 && l.Start < end - 0.001)
 			.Select(l => new Line(Math.Max(l.Start, start) + by, Math.Min(l.End, end) + by, l.Text));
 
@@ -137,6 +141,7 @@ namespace MediaPlayer.Tests
 			try
 			{
 				var source = await CreateSourceAsync(dir, sourceExtension, subtitleCodec: subtitleCodec);
+				double sourceBegins = ReadPackets(source, "V:0").Min(p => p.Pts);
 				foreach (var exact in new[] { false, true })
 				{
 					var label = $"{subtitleCodec} to {clipExtension}, {(exact ? "exact" : "copied")}";
@@ -144,9 +149,9 @@ namespace MediaPlayer.Tests
 					var result = await ClipExporter.ExportAsync(source, clip, 3_200, 8_000, exact, CancellationToken.None);
 					Assert.True(result.Succeeded, $"{label}: {result.Message} ({ClipExporter.LastVerifyDetailsForTests})");
 
-					double start = exact ? 3.2 : 2.0;
+					double start = exact ? 3.2 : 2.0 + sourceBegins;
 					double begins = ReadPackets(clip, "V:0").Min(p => p.Pts);
-					await AssertLinesAsync(label, LinesOf(start, 8.0, begins - start).ToList(), clip);
+					await AssertLinesAsync(label, LinesOf(sourceBegins, start, 8.0, begins - start).ToList(), clip);
 				}
 				Assert.Empty(Directory.GetFiles(Path.GetTempPath(), "mp-subtitles-*"));
 			}
@@ -197,7 +202,7 @@ namespace MediaPlayer.Tests
 			var numbers = ReadPictureNumbers(file);
 			Assert.True(times.Count == numbers.Count, $"{label}: {times.Count} packets and {numbers.Count} pictures");
 			var original = ReadPackets(source, "V:0");
-			double originalBegins = original.Min(p => p.Pts);
+			double sourceBegins = original.Min(p => p.Pts);
 			double latest = original.Max(p => p.Pts - p.Dts);
 
 			// The pictures of each range, all of them and in their order.
@@ -206,13 +211,14 @@ namespace MediaPlayer.Tests
 			foreach (var clip in clips)
 			{
 				double start = (encoded ? clip.Plan.RequestedStartMs : clip.Plan.ActualStartMs) / 1000.0, end = clip.Plan.RequestedEndMs / 1000.0;
-				int first = (int)Math.Ceiling((start / Frame) - 0.1), last = (int)Math.Ceiling((end / Frame) - 0.1) - 1;
+				int first = (int)Math.Ceiling(((start - sourceBegins) / Frame) - 0.1), last = (int)Math.Ceiling(((end - sourceBegins) / Frame) - 0.1) - 1;
 				int count = 0;
 				while (at + count < numbers.Count && numbers[at + count] == first + count) count++;
 				var seen = string.Join(' ', numbers.Skip(Math.Max(0, at - 3)).Take(count + 6));
 				Assert.True(first + count - 1 >= last, $"{label}: the range from picture {first} to {last} is not whole: {seen}");
 				Assert.True(first + count - 1 <= last + (encoded ? 0 : Math.Ceiling(latest / Frame)), $"{label}: the range from picture {first} to {last} is too long: {seen}");
-				ranges.Add((at, count, first * Frame, (first + count) * Frame, times[at] - (first * Frame)));
+				start = sourceBegins + (first * Frame);
+				ranges.Add((at, count, start, start + (count * Frame), times[at] - start));
 				at += count;
 			}
 			Assert.True(at == numbers.Count, $"{label}: {numbers.Count - at} pictures too many: {string.Join(' ', numbers.Skip(at))}");
@@ -238,7 +244,7 @@ namespace MediaPlayer.Tests
 					int before = packet;
 					for (; packet < joined.Count && joined[packet].Pts < next - (length / 2.0); packet++)
 					{
-						double wanted = joined[packet].Pts - by + originalBegins;
+						double wanted = joined[packet].Pts - by;
 						var same = sound.Where(p => p.Hash == joined[packet].Hash).Select(p => Math.Abs(p.Pts - wanted)).DefaultIfEmpty(double.PositiveInfinity).Min();
 						worst = Math.Max(worst, same);
 						Assert.True(same <= 0.04, $"{label}, {track}: packet {packet} at {joined[packet].Pts:F3} s is {same * 1000.0:F0} ms away from its pictures (range {i + 1})");
@@ -251,7 +257,7 @@ namespace MediaPlayer.Tests
 
 			await AssertLinesAsync(
 				label,
-				clips.SelectMany((clip, i) => LinesOf(ranges[i].Start, encoded ? clip.Plan.RequestedEndMs / 1000.0 : ranges[i].End, ranges[i].By)).ToList(),
+				clips.SelectMany((clip, i) => LinesOf(sourceBegins, ranges[i].Start, encoded ? clip.Plan.RequestedEndMs / 1000.0 : ranges[i].End, ranges[i].By)).ToList(),
 				file);
 
 			var chapters = ReadChapters(file);
@@ -445,6 +451,7 @@ namespace MediaPlayer.Tests
 
 				list.SelectedIndex = 1;
 				Assert.False(dialog.MoveDownButtonForTests.Enabled);
+				dialog.MoveUpButtonForTests.Focus();
 				dialog.MoveUpButtonForTests.PerformClick();
 				Assert.Equal(new[] { second, first }, clips);
 				Assert.Equal(clips.Select(SaveClipForm.FormatListItem), list.Items.Cast<string>());

@@ -671,7 +671,7 @@ namespace MediaPlayer
 			};
 
 			double endSec = videoEndSeconds ?? plan.RequestedEndMs / 1000.0;
-			string? keptPictures = null;
+			string? keptPictures = null, keptSound = null;
 			if (!plan.HasExactKeyframeInfo)
 			{
 				// Without an exact keyframe timestamp from ffprobe, rely on demuxer backward keyframe seeking
@@ -700,6 +700,8 @@ namespace MediaPlayer
 					// Pictures that are decoded after the key frame but shown before it would step back behind another part.
 					double quarter = plan.FrameDurationMs / 4000.0;
 					keptPictures = $"noise=drop='lt(pts,{Seconds(plan.ActualStartSeconds - cutStartSec - quarter)}/tb)+gte(pts,{Seconds(endSec - cutStartSec - quarter)}/tb)'";
+					// The key frame is decoded before it is shown. Sound from that time would hold the last picture of the part before.
+					keptSound = $"noise=drop='lt(pts+duration/2,{Seconds(plan.ActualStartSeconds - cutStartSec)}/tb)'";
 				}
 
 				if (inputSeekSec > 0.0)
@@ -721,6 +723,7 @@ namespace MediaPlayer
 
 			streams.AddStreams(args);
 			if (keptPictures != null) args.AddRange(new[] { "-bsf:v", keptPictures });
+			if (keptSound != null) args.AddRange(new[] { "-bsf:a", keptSound });
 			args.Add("-map_metadata");
 			args.Add("0");
 			args.Add("-avoid_negative_ts");
