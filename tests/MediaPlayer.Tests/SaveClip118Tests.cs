@@ -563,7 +563,7 @@ namespace MediaPlayer.Tests
 					foreach (var uiTheme in Enum.GetValues<UITheme>())
 					{
 						var colors = ThemeManager.GetThemeColors(uiTheme);
-						using var dlg = new SaveClipForm(plan, new(), colors, (_, _) => Task.FromResult<ClipExportResult?>(null), _ => Task.FromResult<ClipListResult?>(null), () => { });
+						using var dlg = new SaveClipForm(plan, new(), colors, (_, _) => Task.FromResult<ClipExportResult?>(null), (_, _) => Task.FromResult<ClipListResult?>(null), () => { });
 						dlg.Show();
 						Application.DoEvents();
 
@@ -591,7 +591,7 @@ namespace MediaPlayer.Tests
 						new(),
 						ThemeManager.GetThemeColors(UITheme.ModernDark),
 						(_, p) => { progress = p; return tcs.Task; },
-						_ => Task.FromResult<ClipListResult?>(null),
+						(_, _) => Task.FromResult<ClipListResult?>(null),
 						() => tcs.TrySetResult(canceled)))
 					{
 						dlg.Show();

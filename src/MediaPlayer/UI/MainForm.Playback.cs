@@ -3423,7 +3423,7 @@ namespace MediaPlayer
 				clips,
 				ThemeManager.GetThemeColors(_currentTheme),
 				(exactStart, progress) => PromptAndSaveClipCoreAsync(plan!, exactStart, progress),
-				progress => PromptAndSaveClipsCoreAsync(clips, progress),
+				(joins, progress) => joins ? PromptAndJoinClipsAsync(clips, progress) : PromptAndSaveClipsCoreAsync(clips, progress),
 				() => (_clipListCts ?? _clipExportCts)?.Cancel());
 			dialog.Owner = this;
 			dialog.ShowDialog(this);
@@ -3468,6 +3468,53 @@ namespace MediaPlayer
 			}
 			return await SaveClipsCoreAsync(clips, outputPaths, progress).ConfigureAwait(true);
 		}
+
+		/// <summary>Asks for one file for all clips of the list. They leave the list when it is whole.</summary>
+		private async Task<ClipListResult?> PromptAndJoinClipsAsync(List<ClipToSave> clips, IProgress<ClipListProgress> progress)
+		{
+			var output = PromptForClipFile(clips[0].Plan, ClipJoiner.BuildDefaultOutputPath(clips[0].Plan.SourceFilePath));
+			return output == null ? null : await JoinClipsCoreAsync(clips, output, progress).ConfigureAwait(true);
+		}
+
+		private async Task<ClipListResult> JoinClipsCoreAsync(List<ClipToSave> clips, string outputPath, IProgress<ClipListProgress> progress)
+		{
+			if (_chapterExportCts != null || _clipExportCts != null)
+			{
+				var msg = UiStrings.Get("Status_SaveClipAlreadyRunning");
+				SetStatus(msg);
+				return new ClipListResult(false, 0, msg);
+			}
+
+			using var exportCts = CancellationTokenSource.CreateLinkedTokenSource(_formCts.Token);
+			_clipExportCts = exportCts;
+			try
+			{
+				SetStatus(UiStrings.Get("Status_SaveClipStarting"));
+				var statusProgress = new Progress<ClipListProgress>(p =>
+				{
+					if (_clipExportCts != exportCts) return;
+					SetStatus(SaveClipForm.FormatListProgress(p));
+					progress.Report(p);
+				});
+				var export = ClipJoiner.ExportAsync(clips, outputPath, statusProgress, exportCts.Token);
+				_clipExportTask = export;
+				var result = await export.ConfigureAwait(true);
+				if (result.Succeeded) clips.Clear();
+				SetStatus(result.Message);
+				AnnouncePlaylistAction(result.Message);
+				return result;
+			}
+			finally
+			{
+				_clipExportCts = null;
+				_clipExportTask = null;
+			}
+		}
+
+		internal Task<ClipListResult> JoinClipsForTestsAsync(List<ClipToSave> clips, string outputPath, IProgress<ClipListProgress> progress) =>
+			JoinClipsCoreAsync(clips, outputPath, progress);
+
+		internal void CancelClipExportForTests() => _clipExportCts?.Cancel();
 
 		internal static (TaskDialogPage Page, TaskDialogButton Replace, TaskDialogButton Keep) BuildExistingClipsDialogPage(int existing, int count)
 		{
@@ -3539,30 +3586,35 @@ namespace MediaPlayer
 
 		internal void CancelClipListForTests() => _clipListCts?.Cancel();
 
-		private async Task<ClipExportResult?> PromptAndSaveClipCoreAsync(
-			ClipKeyframePlan plan,
-			bool exactStart,
-			IProgress<int> percentProgress)
+		private string? PromptForClipFile(ClipKeyframePlan plan, string defaultPath)
 		{
-			var defaultOut = ClipExporter.BuildDefaultOutputPath(plan.SourceFilePath);
 			using var dlg = new SaveFileDialog
 			{
 				Title = UiStrings.Get("SaveClip_DialogTitle"),
 				Filter = ClipExporter.BuildSaveDialogFilter(plan.OutputExtension),
 				FilterIndex = 1,
 				InitialDirectory = System.IO.Path.GetDirectoryName(plan.SourceFilePath) ?? string.Empty,
-				FileName = System.IO.Path.GetFileName(defaultOut),
+				FileName = System.IO.Path.GetFileName(defaultPath),
 				OverwritePrompt = true,
 				AddExtension = true
 			};
-			if (dlg.ShowDialog(this) != DialogResult.OK)
+			return dlg.ShowDialog(this) == DialogResult.OK ? dlg.FileName : null;
+		}
+
+		private async Task<ClipExportResult?> PromptAndSaveClipCoreAsync(
+			ClipKeyframePlan plan,
+			bool exactStart,
+			IProgress<int> percentProgress)
+		{
+			var output = PromptForClipFile(plan, ClipExporter.BuildDefaultOutputPath(plan.SourceFilePath));
+			if (output == null)
 			{
 				return null;
 			}
 
 			return await SaveClipCoreAsync(
 				plan.SourceFilePath,
-				dlg.FileName,
+				output,
 				plan.RequestedStartMs,
 				plan.RequestedEndMs,
 				exactStart,

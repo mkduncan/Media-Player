@@ -15,6 +15,12 @@ namespace MediaPlayer
 	/// </summary>
 	internal sealed class CopiedStreams : IDisposable
 	{
+		/// <summary>The part of the source, in seconds, to which its text subtitles are cut.</summary>
+		internal readonly record struct Range(double StartSeconds, double EndSeconds);
+
+		/// <summary>A subtitle that is on the screen when a clip begins is looked for so far before it.</summary>
+		private const double LongestSubtitleSeconds = 30.0;
+
 		private sealed record Cover(string FilePath, string FileName, string MimeType);
 
 		private static readonly TimeSpan CoverTimeout = TimeSpan.FromSeconds(20);
@@ -30,6 +36,18 @@ namespace MediaPlayer
 		private readonly List<Cover> _covers = new();
 		private readonly bool _toMatroska;
 		private string? _subtitleFilePath;
+		private double _subtitleFileBegins;
+		private bool _cutsSubtitles;
+
+		private CopiedStreams(MediaProbeResult probe, bool toMatroska)
+			: this(
+				probe.Streams
+					.Where(s => (s.Type is "video" or "audio" or "subtitle" || (s.Type == "attachment" && toMatroska)) && !s.IsAttachedPicture)
+					.OrderBy(s => s.Type == "attachment")
+					.ToList(),
+				toMatroska)
+		{
+		}
 
 		private CopiedStreams(IReadOnlyList<MediaStreamInfo> streams, bool toMatroska)
 		{
@@ -37,39 +55,24 @@ namespace MediaPlayer
 			_toMatroska = toMatroska;
 		}
 
+		/// <param name="range">
+		/// With it, a text subtitle that is on the screen at the beginning of the range begins there, and none is longer than
+		/// the range. FFmpeg by itself leaves out a subtitle that began before.
+		/// </param>
 		internal static async Task<CopiedStreams> CreateAsync(
 			string ffmpegPath,
 			string sourceFilePath,
 			MediaProbeResult? probe,
 			string outputFilePath,
-			CancellationToken cancellationToken)
+			CancellationToken cancellationToken,
+			Range? range = null)
 		{
 			if (probe == null) return Unknown;
-			var ext = Path.GetExtension(outputFilePath);
-			bool toMatroska = ext.ToUpperInvariant() is ".MKV" or ".MKA";
-			var result = new CopiedStreams(
-				probe.Streams
-					.Where(s => (s.Type is "video" or "audio" or "subtitle" || (s.Type == "attachment" && toMatroska)) && !s.IsAttachedPicture)
-					.ToList(),
-				toMatroska);
+			var result = new CopiedStreams(probe, IsMatroska(outputFilePath)) { _cutsSubtitles = range != null };
 			try
 			{
-				foreach (var stream in probe.Streams.Where(s => s.IsAttachedPicture))
-				{
-					var type = CoverType(stream.Codec);
-					// FFmpeg writes no cover to a .mov file, and only these three kinds to .mp4 and .m4v.
-					if (!toMatroska &&
-						(string.Equals(ext, ".mov", StringComparison.OrdinalIgnoreCase) || type.Extension is not (".jpg" or ".png" or ".bmp")))
-					{
-						Logger.Log(Logger.Level.Warning, $"The cover picture ({stream.Codec}) of {sourceFilePath} cannot be kept in {ext}.");
-						continue;
-					}
-					await result.ExtractCoverAsync(ffmpegPath, sourceFilePath, stream, type, cancellationToken).ConfigureAwait(false);
-				}
-				if (result._streams.Any(result.IsConverted))
-				{
-					await result.ConvertSubtitlesAsync(ffmpegPath, sourceFilePath, cancellationToken).ConfigureAwait(false);
-				}
+				await result.ExtractCoversAsync(ffmpegPath, sourceFilePath, probe, outputFilePath, cancellationToken).ConfigureAwait(false);
+				await result.WriteSubtitlesAsync(ffmpegPath, sourceFilePath, range, cancellationToken).ConfigureAwait(false);
 				return result;
 			}
 			catch
@@ -78,6 +81,50 @@ namespace MediaPlayer
 				throw;
 			}
 		}
+
+		/// <summary>The streams of one of several parts, which is a Matroska file. The covers come when the parts are joined.</summary>
+		internal static async Task<CopiedStreams> CreateForPartAsync(
+			string ffmpegPath,
+			string sourceFilePath,
+			MediaProbeResult probe,
+			Range range,
+			CancellationToken cancellationToken)
+		{
+			var result = new CopiedStreams(probe, toMatroska: true) { _cutsSubtitles = true };
+			try
+			{
+				await result.WriteSubtitlesAsync(ffmpegPath, sourceFilePath, range, cancellationToken).ConfigureAwait(false);
+				return result;
+			}
+			catch
+			{
+				result.Dispose();
+				throw;
+			}
+		}
+
+		/// <summary>The streams of the file into which such parts are joined, with <see cref="AddJoinedStreams"/>.</summary>
+		internal static async Task<CopiedStreams> CreateForJoinAsync(
+			string ffmpegPath,
+			string sourceFilePath,
+			MediaProbeResult probe,
+			string outputFilePath,
+			CancellationToken cancellationToken)
+		{
+			var result = new CopiedStreams(probe, IsMatroska(outputFilePath));
+			try
+			{
+				await result.ExtractCoversAsync(ffmpegPath, sourceFilePath, probe, outputFilePath, cancellationToken).ConfigureAwait(false);
+				return result;
+			}
+			catch
+			{
+				result.Dispose();
+				throw;
+			}
+		}
+
+		private static bool IsMatroska(string filePath) => Path.GetExtension(filePath).ToUpperInvariant() is ".MKV" or ".MKA";
 
 		/// <summary>The places of the copied video tracks among the streams of the output, as FFmpeg's stream specifiers.</summary>
 		internal IReadOnlyList<string> VideoSpecifiers => _streams.Count == 0
@@ -88,7 +135,7 @@ namespace MediaPlayer
 				.ToList();
 
 		/// <summary>
-		/// Adds the converted subtitles and the covers as inputs, after the source. The source is read from
+		/// Adds the subtitles that have a file of their own and the covers as inputs, after the source. The source is read from
 		/// <paramref name="seekSeconds"/> on (its option <c>-ss</c>), and <paramref name="cutSeconds"/> is the output option
 		/// <c>-ss</c>, which also drops a picture from before it.
 		/// </summary>
@@ -96,11 +143,17 @@ namespace MediaPlayer
 		{
 			if (_subtitleFilePath != null)
 			{
-				args.Add("-itsoffset");
-				args.Add((-seekSeconds).ToString("F6", CultureInfo.InvariantCulture));
+				// FFmpeg would move the first subtitle to the beginning.
+				args.AddRange(new[] { "-seek_timestamp", "1", "-itsoffset" });
+				args.Add((_subtitleFileBegins - seekSeconds).ToString("F6", CultureInfo.InvariantCulture));
 				args.Add("-i");
 				args.Add(_subtitleFilePath);
 			}
+			AddCoverInputs(args, cutSeconds);
+		}
+
+		private void AddCoverInputs(List<string> args, double cutSeconds)
+		{
 			if (_toMatroska) return;
 			foreach (var cover in _covers)
 			{
@@ -127,24 +180,61 @@ namespace MediaPlayer
 				return;
 			}
 
-			int converted = 0;
+			int written = 0;
 			foreach (var stream in _streams)
 			{
 				args.Add("-map");
-				args.Add(IsConverted(stream)
-					? string.Create(CultureInfo.InvariantCulture, $"1:{converted++}")
+				args.Add(HasOwnFile(stream)
+					? string.Create(CultureInfo.InvariantCulture, $"1:{written++}")
 					: string.Create(CultureInfo.InvariantCulture, $"0:{stream.Index}"));
 			}
-			if (!_toMatroska)
-			{
-				for (int i = 0; i < _covers.Count; i++)
-				{
-					args.Add("-map");
-					args.Add(string.Create(CultureInfo.InvariantCulture, $"{1 + i}:0"));
-				}
-			}
+			AddCoverMaps(args, firstInput: _subtitleFilePath == null ? 1 : 2);
 			args.Add("-c");
 			args.Add("copy");
+			AddCoverOptions(args);
+		}
+
+		/// <summary>
+		/// Adds the inputs that follow the parts (input 0, FFmpeg's list of files), the first part alone (1), and the
+		/// chapters (2), and the maps and codecs. FFmpeg's list has no attachments and forgets which track is the default.
+		/// </summary>
+		internal void AddJoinedStreams(List<string> args)
+		{
+			AddCoverInputs(args, cutSeconds: 0.0);
+			for (int i = 0; i < _streams.Count; i++)
+			{
+				args.Add("-map");
+				args.Add(string.Create(CultureInfo.InvariantCulture, $"{(_streams[i].Type == "attachment" ? 1 : 0)}:{i}"));
+			}
+			AddCoverMaps(args, firstInput: 3);
+			args.Add("-c");
+			args.Add("copy");
+			for (int i = 0; i < _streams.Count; i++)
+			{
+				if (_streams[i].Type == "attachment") continue;
+				if (_streams[i].Codec == "mov_text" && !_toMatroska)
+				{
+					args.Add(string.Create(CultureInfo.InvariantCulture, $"-c:{i}"));
+					args.Add("mov_text");
+				}
+				args.Add(string.Create(CultureInfo.InvariantCulture, $"-disposition:{i}"));
+				args.Add(_streams[i].Disposition.Length == 0 ? "0" : _streams[i].Disposition);
+			}
+			AddCoverOptions(args);
+		}
+
+		private void AddCoverMaps(List<string> args, int firstInput)
+		{
+			if (_toMatroska) return;
+			for (int i = 0; i < _covers.Count; i++)
+			{
+				args.Add("-map");
+				args.Add(string.Create(CultureInfo.InvariantCulture, $"{firstInput + i}:0"));
+			}
+		}
+
+		private void AddCoverOptions(List<string> args)
+		{
 			for (int i = 0; i < _covers.Count; i++)
 			{
 				int place = _streams.Count + i;
@@ -185,24 +275,78 @@ namespace MediaPlayer
 		/// <summary>Matroska has no subtitles of this kind.</summary>
 		private bool IsConverted(MediaStreamInfo stream) => _toMatroska && stream.Codec == "mov_text";
 
+		/// <summary>Picture subtitles are copied as they are.</summary>
+		private bool HasOwnFile(MediaStreamInfo stream) =>
+			IsConverted(stream) ||
+			(_cutsSubtitles && (_toMatroska ? stream.Codec is "subrip" or "ass" or "ssa" or "webvtt" : stream.Codec == "mov_text"));
+
 		/// <summary>
 		/// The subtitles are converted into a file of their own first. FFmpeg does not apply the output option <c>-ss</c> to
-		/// the times of subtitles it converts, and they would come too late in the clip.
+		/// the times of subtitles it converts, and they would come too late in the clip. Those of a range are cut to it on
+		/// the way.
 		/// </summary>
-		private async Task ConvertSubtitlesAsync(string ffmpegPath, string sourceFilePath, CancellationToken cancellationToken)
+		private async Task WriteSubtitlesAsync(string ffmpegPath, string sourceFilePath, Range? range, CancellationToken cancellationToken)
 		{
-			_subtitleFilePath = Path.Combine(Path.GetTempPath(), $"mp-subtitles-{Guid.NewGuid():N}.mkv");
-			var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-nostdin", "-i", sourceFilePath };
-			foreach (var stream in _streams.Where(IsConverted))
+			var streams = _streams.Where(HasOwnFile).ToList();
+			if (streams.Count == 0) return;
+			_subtitleFilePath = Path.Combine(Path.GetTempPath(), $"mp-subtitles-{Guid.NewGuid():N}{(_toMatroska ? ".mkv" : ".mp4")}");
+			var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-nostdin" };
+			if (range is { } cut)
+			{
+				_subtitleFileBegins = Math.Max(0.0, cut.StartSeconds - LongestSubtitleSeconds);
+				args.AddRange(new[] { "-ss", Seconds(_subtitleFileBegins) });
+			}
+			args.AddRange(new[] { "-i", sourceFilePath });
+			foreach (var stream in streams)
 			{
 				args.Add("-map");
 				args.Add(string.Create(CultureInfo.InvariantCulture, $"0:{stream.Index}"));
 			}
-			args.AddRange(new[] { "-map_chapters", "-1", "-c", "srt", _subtitleFilePath });
+			args.AddRange(new[] { "-map_chapters", "-1", "-c", "copy" });
+			for (int i = 0; i < streams.Count; i++)
+			{
+				if (IsConverted(streams[i])) args.AddRange(new[] { string.Create(CultureInfo.InvariantCulture, $"-c:{i}"), "srt" });
+			}
+			if (range is { } part)
+			{
+				string from = Seconds(part.StartSeconds - _subtitleFileBegins), to = Seconds(part.EndSeconds - _subtitleFileBegins);
+				args.AddRange(new[]
+				{
+					"-t", to,
+					"-bsf:s",
+					$"noise=drop='lte(pts+duration,{from}/tb)'," +
+					$"setts=pts='max(PTS,{from}/TB)':dts='max(DTS,{from}/TB)':duration='min(PTS+DURATION,{to}/TB)-max(PTS,{from}/TB)'"
+				});
+			}
+			args.Add(_subtitleFilePath);
 			var result = await FfmpegProcessRunner.RunAsync(ffmpegPath, args, SubtitleTimeout, cancellationToken).ConfigureAwait(false);
 			if (result.ExitCode != 0)
 			{
-				throw new InvalidOperationException($"The subtitles could not be converted (ffmpeg exit {result.ExitCode}): {result.StandardError?.Trim()}");
+				throw new InvalidOperationException($"The subtitles could not be written (ffmpeg exit {result.ExitCode}): {result.StandardError?.Trim()}");
+			}
+		}
+
+		private static string Seconds(double seconds) => seconds.ToString("F6", CultureInfo.InvariantCulture);
+
+		private async Task ExtractCoversAsync(
+			string ffmpegPath,
+			string sourceFilePath,
+			MediaProbeResult probe,
+			string outputFilePath,
+			CancellationToken cancellationToken)
+		{
+			var ext = Path.GetExtension(outputFilePath);
+			foreach (var stream in probe.Streams.Where(s => s.IsAttachedPicture))
+			{
+				var type = CoverType(stream.Codec);
+				// FFmpeg writes no cover to a .mov file, and only these three kinds to .mp4 and .m4v.
+				if (!_toMatroska &&
+					(string.Equals(ext, ".mov", StringComparison.OrdinalIgnoreCase) || type.Extension is not (".jpg" or ".png" or ".bmp")))
+				{
+					Logger.Log(Logger.Level.Warning, $"The cover picture ({stream.Codec}) of {sourceFilePath} cannot be kept in {ext}.");
+					continue;
+				}
+				await ExtractCoverAsync(ffmpegPath, sourceFilePath, stream, type, cancellationToken).ConfigureAwait(false);
 			}
 		}
 

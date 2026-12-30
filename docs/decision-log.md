@@ -124,5 +124,15 @@ Architectural and model choices for Media Player, backed by measured data from `
   - Full-frame `test_125` (`699/700` detected, `684` eligible): Race `81.1%` sel @ `74.8%` cov (`69.5%` E2E, ECE `0.033`); Gender `97.0%` sel @ `91.1%` cov (`92.4%` E2E, ECE `0.006`); Age `62.8%` sel @ `85.0%` cov (`58.9%` E2E, `94.8%` E2E / `96.9%` eligible ±1, MAE `4.72 yr`, ECE `0.028`).
   - Grouping (`PlaylistFaceScanner` `32 s+` synthetic clips): SFace (`1.28 FPS`, Apache-2.0) and ArcFace (`1.11 FPS`, non-commercial) both reached `100.0%` Pairwise/BCubed F1, `12/12` Pred/True, `0` unmatched/dropped/spurious, and `5/5` video edge cases; **all 21 restored floor checks passed**.
 
+---
 
+## ADR-009: Several Ranges Become One File Through Matroska Parts
 
+- **Context:** The list of the Save Clip dialog can be saved as one file (`1.20.0`). FFmpeg can take the ranges out of the source in one run (`inpoint` and `outpoint` in its list of files, or `trim` and `concat` filters), or join files that each hold one range.
+- **Decision:** Write each range to a Matroska file of its own, and join these with FFmpeg's list of files without encoding anything again.
+  - Matroska keeps a track that has nothing in a range. MP4 leaves it out, and the parts would no longer have the same tracks.
+  - The list says how long each part is. The next one begins where the last track of the part ends, so sound and picture stay together at every seam.
+  - The text subtitles are cut to the range before. One that lasts longer than its range would push the next part back.
+  - A copied part has only the pictures that are shown from its key frame to the first place from B on at which nothing is missing and nothing is left over. FFmpeg cuts by decoding time, and what it adds would be seen twice, or out of order.
+- **When the video is encoded again:** All parts need the same encoder settings, so one part with an exact start decides for all. A copy also needs a key frame at which the decoder forgets what was before (an IDR picture in H.264 and HEVC), one video track, and no rotation.
+- **Rejected:** `inpoint` and `outpoint` begin at key frames only and keep the pictures that are too many. The `trim` and `concat` filters cannot copy, and have no place for subtitles.

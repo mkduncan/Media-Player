@@ -336,7 +336,7 @@ namespace MediaPlayer.Tests
 						new List<ClipToSave> { new(sampleClipPlan, false), new(sampleClipPlan, true) },
 						theme,
 						(_, _) => System.Threading.Tasks.Task.FromResult<ClipExportResult?>(null),
-						_ => System.Threading.Tasks.Task.FromResult<ClipListResult?>(null),
+						(_, _) => System.Threading.Tasks.Task.FromResult<ClipListResult?>(null),
 						() => { });
 					using (var clipDlg = CreateSaveClipDialog(sampleClipPlan))
 					{

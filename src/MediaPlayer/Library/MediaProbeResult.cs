@@ -10,7 +10,8 @@ namespace MediaPlayer
 		string Codec,
 		bool IsAttachedPicture,
 		string FileName,
-		string MimeType);
+		string MimeType,
+		string Disposition = "");
 
 	internal sealed class MediaProbeResult
 	{

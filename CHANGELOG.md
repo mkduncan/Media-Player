@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - **Find a line in the subtitles (`Playback > Find in Subtitles...`, `Ctrl+Shift+L`):** a window lists every line of the subtitles with its time. Type a word or a part of a line, ignoring capitals and accents, and press Enter to jump there; the window stays open for the next one. It begins at the line that is on screen, follows the subtitle delay, and can search each subtitle track of the video. Subtitles inside a video need FFmpeg; `.srt`, `.vtt`, `.ass`, and `.ssa` files beside it do not. Subtitles that are pictures, as on DVDs and Blu-rays, have no text to search, and the window says so.
+- **Several parts of a video as one file (`Playback > Save Clip...`):** with **One file with all of them, in this order** (`Alt+F`), **Save All...** joins the parts in the list. That is how a break is cut out of a recording: add what is before it and what is after it. **Move Up** and **Move Down** (`Alt+Up`, `Alt+Down` in the list) change the order. Every sound track, the subtitles, and the cover are kept, and each part becomes a chapter that names its time in the original. A fast copy begins each part at its key frame; when one part has an exact start, or the video cannot be joined as a copy, the video of all parts is encoded again, and the dialog says so before you save. This needs `ffprobe` beside FFmpeg.
+
+### Fixed
+- **A subtitle that is on the screen at the beginning of a clip is in the clip:** `1.19.0` left it out. It begins with the clip, and none is longer than the clip any more. **Known limit:** subtitles that are pictures still begin with the first one inside the clip.
 
 ## [1.19.0] - 2026-12-29
 
