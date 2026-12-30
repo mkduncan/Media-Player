@@ -907,8 +907,9 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-30 | `6523569` | UI Automation session 4v alone (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52689527426 | pass | Twice in a row in one job |
 | 2026-12-30 | `733eccb` | CI (PR #157, ready) | https://github.com/mkduncan/Media-Player/actions/runs/52694405876 | fail | 4 of 5 jobs passed. Session 4m of the release zip was too slow for its two-second clips: they had ended before it read the chosen tracks. The pull request was merged as `05f2f64` before this was noticed |
 | 2026-12-30 | `05f2f64` | CI (`main`, #157 merged) | https://github.com/mkduncan/Media-Player/actions/runs/52698101676 | fail | The same session. `16a7751` gives it longer clips |
-| 2026-12-30 | `16a7751` | CI (PR #158, ready) | https://github.com/mkduncan/Media-Player/actions/runs/52700282812 | P158 | 1,087 of 1,087 tests; 84.92% of lines, 72.89% of branches |
+| 2026-12-30 | `16a7751` | CI (PR #158, ready) | https://github.com/mkduncan/Media-Player/actions/runs/52700282812 | 5/5 | 1,087 of 1,087 tests; 84.92% of lines, 72.89% of branches |
 | 2026-12-30 | `68f0614`, `c2fa705` | Previews of MKV and WebM (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52702916259, https://github.com/mkduncan/Media-Player/actions/runs/52704101030 | fail, pass | The first could not read the numbers in its own noisy video. MKV, key frame every 2 s: 95% within 117 ms; every 10 s: 609 ms (before: 887 ms); WebM, every 10 s: 161 ms |
+| 2026-12-30 | `583e61f` | The tests of clips alone (never merged) | https://github.com/mkduncan/Media-Player/actions/runs/52706812141 | pass | A range without subtitles, alone and joined: before, FFmpeg wrote an MKV file that nothing could read |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
