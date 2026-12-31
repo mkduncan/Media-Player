@@ -151,11 +151,11 @@ namespace MediaPlayer
 				return (now, before);
 			}, CorruptionHandling.RecoverAndRetry);
 
-		/// <summary>Puts the rows back as they were before the mark, except for videos that were played since.</summary>
-		internal Task<int> TakeBackWatchMarkAsync(string markedUtc, IReadOnlyList<WatchRowsBeforeMark> before) =>
-			RunLockedAsync("TakeBackWatchMark", 0, conn =>
+		/// <summary>Puts the rows back as they were before the mark, except for videos that were played since. Gives the paths of the others.</summary>
+		internal Task<List<string>> TakeBackWatchMarkAsync(string markedUtc, IReadOnlyList<WatchRowsBeforeMark> before) =>
+			RunLockedAsync("TakeBackWatchMark", new List<string>(), conn =>
 			{
-				int changed = 0;
+				var changed = new List<string>(before.Count);
 				using var txn = conn.BeginTransaction();
 				using var remove = new SqliteCommand("DELETE FROM WatchHistory WHERE FilePath = @Path AND UpdatedUtc = @MarkedUtc;", conn, txn);
 				var path = remove.Parameters.Add("@Path", SqliteType.Text);
@@ -164,7 +164,7 @@ namespace MediaPlayer
 				{
 					path.Value = rows.FilePath;
 					if (remove.ExecuteNonQuery() == 0) continue;
-					changed++;
+					changed.Add(rows.FilePath);
 					if (rows.History is { } history) InsertWatchHistory(conn, txn, new[] { history });
 					if (rows.Position is { } position) InsertPositions(conn, txn, new[] { position });
 				}

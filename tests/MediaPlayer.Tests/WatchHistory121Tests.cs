@@ -253,13 +253,13 @@ namespace MediaPlayer.Tests
 			Assert.All(all, path => Assert.Equal((WatchState.Seen, 0L), (entries[path].State, entries[path].PositionMs)));
 			Assert.Null(entries[New].LastPlayedUtc);
 			Assert.NotNull(entries[Half].LastPlayedUtc);
-			Assert.Equal(4, Wait(db.TakeBackWatchMarkAsync(markedUtc, before)));
+			Assert.Equal(4, Wait(db.TakeBackWatchMarkAsync(markedUtc, before)).Count);
 			Assert.Equal(rows, Rows());
 
 			(markedUtc, before) = Wait(db.MarkWatchedAsync(all, isSeen: false));
 			Assert.All(Wait(db.GetWatchEntriesAsync()).Values, entry => Assert.Equal(WatchState.New, entry.State));
 			Wait(db.SavePlaybackPositionAsync(Half, Film / 10, Film));
-			Assert.Equal(3, Wait(db.TakeBackWatchMarkAsync(markedUtc, before)));
+			Assert.Equal(3, Wait(db.TakeBackWatchMarkAsync(markedUtc, before)).Count);
 			entries = Wait(db.GetWatchEntriesAsync());
 			Assert.Equal((0.1, 0.25, WatchState.Seen), (entries[Half].Fraction, entries[Again].Fraction, entries[Seen].State));
 
@@ -506,9 +506,10 @@ namespace MediaPlayer.Tests
 		[InlineData("another video", "Seen")]
 		[InlineData("its mark as new", "Seen")]
 		[InlineData("its mark as seen", "Half seen, 50%")]
+		[InlineData("its mark as new, after it was played on", "Half seen, 50%")]
 		[InlineData("nothing, but the folder moved", "Seen")]
 		[InlineData("nothing, but VLC started again", "Seen")]
-		public void UndoWhilePlaying_TakesBackOnlyTheMarkThatIsUndone(string undone, string state) => InWindow((form, backend, _, folder) =>
+		public void UndoWhilePlaying_TakesBackOnlyTheMarkThatIsUndone(string undone, string state) => InWindow((form, backend, db, folder) =>
 		{
 			void Mark(string path, bool isSeen)
 			{
@@ -521,7 +522,8 @@ namespace MediaPlayer.Tests
 			backend.Time = Film / 2;
 			Mark(New, isSeen: true);
 			if (undone == "another video") Mark(Half, isSeen: true);
-			if (undone == "its mark as new") Mark(New, isSeen: false);
+			if (undone.StartsWith("its mark as new", StringComparison.Ordinal)) Mark(New, isSeen: false);
+			if (undone == "its mark as new, after it was played on") StaTestHelper.WaitPumping(db.SavePlaybackPositionAsync(New, Film / 3, Film));
 
 			var path = New;
 			if (undone == "nothing, but the folder moved")

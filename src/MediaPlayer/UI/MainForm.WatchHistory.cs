@@ -136,11 +136,10 @@ namespace MediaPlayer
 				_playlistUndoHistory.PushRedo(entry);
 			}
 			var mark = entry!.Mark!;
-			// The mark of another video says nothing about the one that plays.
-			if (mark.FilePaths.Contains(_activeMediaFilePath, StringComparer.OrdinalIgnoreCase)) _markedWhilePlayingPath = mark.HeldBefore;
-			int changed = _playlistDatabase == null ? 0 : await _playlistDatabase.TakeBackWatchMarkAsync(mark.MarkedUtc, mark.Before).ConfigureAwait(true);
 			// A video that was played after the mark keeps what the playing left.
-			await ShowMarkedAsync(mark.FilePaths, changed == 1 ? UiStrings.Get("Status_UndidMarkOne") : UiStrings.Format("Status_UndidMark", changed)).ConfigureAwait(true);
+			var changed = _playlistDatabase == null ? new List<string>() : await _playlistDatabase.TakeBackWatchMarkAsync(mark.MarkedUtc, mark.Before).ConfigureAwait(true);
+			if (changed.Contains(_activeMediaFilePath, StringComparer.OrdinalIgnoreCase)) _markedWhilePlayingPath = mark.HeldBefore;
+			await ShowMarkedAsync(mark.FilePaths, changed.Count == 1 ? UiStrings.Get("Status_UndidMarkOne") : UiStrings.Format("Status_UndidMark", changed.Count)).ConfigureAwait(true);
 			UpdateUndoMenuState();
 			return true;
 		}
