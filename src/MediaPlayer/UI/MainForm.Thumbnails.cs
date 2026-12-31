@@ -282,7 +282,7 @@ namespace MediaPlayer
 
 			if (!ct.IsCancellationRequested)
 			{
-				UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get("Status_ThumbnailsReady")), "ThumbnailsReady");
+				UiHelpers.SafeInvoke(this, () => SetBackgroundStatus(UiStrings.Get("Status_ThumbnailsReady")), "ThumbnailsReady");
 			}
 		}
 

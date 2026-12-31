@@ -156,6 +156,7 @@
   <data name="Menu_View_Theme" xml:space="preserve"><value>Theme</value></data>
   <data name="Menu_View_TextSize" xml:space="preserve"><value>&amp;Text Size</value></data>
   <data name="Menu_View_TextSizeAcc" xml:space="preserve"><value>Text Size</value></data>
+  <data name="Menu_View_WindowsMediaControls" xml:space="preserve"><value>Show in Windows Media Controls</value></data>
   <data name="Menu_View_TextSizePercent" xml:space="preserve"><value>{0}%</value></data>
   <data name="Menu_View_TextSizePercentDefault" xml:space="preserve"><value>{0}% (Default)</value></data>
   <data name="Menu_View_TextSizePercentAcc" xml:space="preserve"><value>Text size {0}%</value></data>
@@ -232,6 +233,8 @@
   <data name="Filter_Field_FaceRace" xml:space="preserve"><value>Face race/ethnicity</value></data>
 
   <!-- Main window containers & transport controls -->
+  <data name="VideoMenu_AccessibleName" xml:space="preserve"><value>Video menu</value></data>
+  <data name="VideoMenu_AspectRatio" xml:space="preserve"><value>Aspect Ratio</value></data>
   <data name="Panel_PlaylistContainer" xml:space="preserve"><value>Playlist container</value></data>
   <data name="Panel_VideoContainer" xml:space="preserve"><value>Video container</value></data>
   <data name="Panel_PlaybackControls" xml:space="preserve"><value>Playback controls</value></data>
@@ -614,6 +617,8 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Shortcut_Stop" xml:space="preserve"><value>Stop</value></data>
   <data name="Shortcut_Next" xml:space="preserve"><value>Next</value></data>
   <data name="Shortcut_Previous" xml:space="preserve"><value>Previous</value></data>
+  <data name="Shortcut_MediaKeysName" xml:space="preserve"><value>Media keys</value></data>
+  <data name="Shortcut_MediaKeys" xml:space="preserve"><value>Play / pause, stop, next, previous</value></data>
   <data name="Shortcut_Seek5s" xml:space="preserve"><value>Seek 5 seconds</value></data>
   <data name="Shortcut_Seek30s" xml:space="preserve"><value>Seek 30 seconds</value></data>
   <data name="Shortcut_Speed" xml:space="preserve"><value>Slower / faster</value></data>
@@ -643,6 +648,8 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Shortcut_PrevBookmark" xml:space="preserve"><value>Previous bookmark</value></data>
   <data name="Shortcut_Fullscreen" xml:space="preserve"><value>Full screen</value></data>
   <data name="Shortcut_LeaveFullscreen" xml:space="preserve"><value>Leave full screen</value></data>
+  <data name="Shortcut_ShowFullscreenControls" xml:space="preserve"><value>Show the controls (in full screen)</value></data>
+  <data name="Shortcut_VideoMenu" xml:space="preserve"><value>Menu of the video</value></data>
   <data name="Shortcut_FocusFilter" xml:space="preserve"><value>Focus playlist filter</value></data>
   <data name="Shortcut_PlaySelected" xml:space="preserve"><value>Play the selected file</value></data>
   <data name="Shortcut_RemoveSelected" xml:space="preserve"><value>Remove the selected file</value></data>

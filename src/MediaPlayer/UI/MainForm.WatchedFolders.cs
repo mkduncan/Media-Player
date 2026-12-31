@@ -258,7 +258,7 @@ namespace MediaPlayer
 		{
 			if (count == 0) return;
 			var text = count == 1 ? UiStrings.Format(message + "One", Path.GetFileName(path)) : UiStrings.Format(message + "Many", count);
-			SetStatus(text);
+			SetBackgroundStatus(text);
 			AnnouncePlaylistAction(text);
 		}
 	}

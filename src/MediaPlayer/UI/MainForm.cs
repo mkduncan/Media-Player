@@ -500,6 +500,8 @@ namespace MediaPlayer
 			SetupControlPanel();
 			SetupStatusStrip();
 			SetupContextMenus();
+			SetupVideoMouse();
+			SetupFullscreen();
 			SetupEventHandlers();
 			ApplyMenuIcons();
 			// Dock order: Fill first, bottom chrome, notice bar, top menu last — avoids client area overlapping the menu.
@@ -734,7 +736,7 @@ namespace MediaPlayer
 			audioMenu.DropDownItems.AddRange(new ToolStripItem[] { _audioNormNoneItem, _audioNormPeakItem, _audioNormLoudnessItem });
 			_subtitleTrackMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Subtitles"));
 			_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoActiveMedia")) { Enabled = false });
-			_subtitleTrackMenu.DropDownOpening += (_, __) => PopulateSubtitleTrackMenu();
+			_subtitleTrackMenu.DropDownOpening += (_, __) => PopulateSubtitleTrackMenu(_subtitleTrackMenu);
 			_findSubtitlesMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_FindSubtitles"), null, (_, __) => ShowFindSubtitlesDialog())
 			{
 				ShortcutKeyDisplayString = "Ctrl+Shift+L",
@@ -742,7 +744,7 @@ namespace MediaPlayer
 			};
 			_audioTrackMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_AudioTrack"));
 			_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoActiveMedia")) { Enabled = false });
-			_audioTrackMenu.DropDownOpening += (_, __) => PopulateAudioTrackMenu();
+			_audioTrackMenu.DropDownOpening += (_, __) => PopulateAudioTrackMenu(_audioTrackMenu);
 			var rotationMenu = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Rotation")), IconType.Rotate);
 			_rotation0Item = new ToolStripMenuItem("0°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate0));
 			_rotation90Item = new ToolStripMenuItem("90°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate90));
@@ -910,6 +912,11 @@ namespace MediaPlayer
 				textSizeMenu.DropDownItems.Add(item);
 			}
 			viewMenu.DropDownItems.Add(textSizeMenu);
+			_windowsMediaControlsMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_View_WindowsMediaControls"), null, (_, __) => SetShowInWindowsMediaControls(!_showInWindowsMediaControls))
+			{
+				Checked = _showInWindowsMediaControls
+			};
+			viewMenu.DropDownItems.Add(_windowsMediaControlsMenuItem);
 
 			var toolsMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Tools"));
 			_rescanMenuItem = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Tools_RescanLastFolder"), null, async (_, __) => await RescanLastDirectoryAsync()), IconType.Refresh);
@@ -1600,6 +1607,8 @@ namespace MediaPlayer
 			}
 
 			SyncPlaybackUiTimer();
+			if (state == PlayerState.Playing) NotePointerRestStart();
+			else if (state is PlayerState.Paused or PlayerState.Stopped or PlayerState.Error) ShowPointer();
 			SyncPlayPauseButtonIcon();
 			UpdatePlaybackUi();
 		}
@@ -1888,6 +1897,7 @@ namespace MediaPlayer
 			const int WmSysKeyDown = 0x0104;
 			const long AltIsDown = 1L << 29;
 			_keyCameWithAlt = msg.Msg == WmSysKeyDown && (msg.LParam.ToInt64() & AltIsDown) != 0;
+			if (TabIntoFullscreenBar(keyData)) return true;
 			if (IsReady && !UiInputFocus.ShouldDeferToFocusedEditor(ActiveControl))
 			{
 				if (keyData == (Keys.Control | Keys.Shift | Keys.Left))
@@ -2015,15 +2025,27 @@ namespace MediaPlayer
 			}
 		}
 
-		private void SetStatus(string message)
+		private void SetStatus(string message, string? spoken = null)
 		{
 			if (_statusLabel == null) return;
-			UiHelpers.SafeInvoke(this, () => _statusLabel.Text = message, "SetStatus");
+			UiHelpers.SafeInvoke(this, () =>
+			{
+				_statusLabel.Text = message;
+				ShowPictureMessage(message, spoken);
+			}, "SetStatus");
+		}
+
+		/// <summary>For work that goes on behind a film: in full screen it says nothing.</summary>
+		private void SetBackgroundStatus(string message)
+		{
+			if (_statusLabel == null) return;
+			UiHelpers.SafeInvoke(this, () => _statusLabel.Text = message, "SetBackgroundStatus");
 		}
 
 		private void OnFormClosing(object? sender, FormClosingEventArgs e)
 		{
 			_isClosing = true;
+			RemoveWindowsMediaControls();
 			_watchedFolderService.Dispose();
 			_watchedFolderMemory?.Save();
 			PersistActivePlaybackPositionSync();

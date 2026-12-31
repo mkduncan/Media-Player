@@ -876,6 +876,23 @@ public static class UiaWin32Helper
         Thread.Sleep(40);
     }
 
+    /// <summary>MOUSEEVENTF flags in turn at the place of the pointer: 0x2 and 0x4 for the left button, 0x8 and 0x10 for the right one, 0x800 for the wheel.</summary>
+    public static void SendMouse(int wheelDelta, params uint[] flags)
+    {
+        var inputs = new INPUT[flags.Length];
+        for (int i = 0; i < flags.Length; i++)
+        {
+            inputs[i].type = INPUT_MOUSE;
+            inputs[i].u.mi.mouseData = unchecked((uint)wheelDelta);
+            inputs[i].u.mi.dwFlags = flags[i];
+        }
+        if (SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT))) != inputs.Length)
+        {
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "SendInput failed for the mouse");
+        }
+        Thread.Sleep(40);
+    }
+
     public static IntPtr FindDialog(int pid, string titleContains)
     {
         foreach (var w in GetVisibleWindowsForProcess(pid))
@@ -1450,6 +1467,20 @@ function Get-ElapsedSecondsFromUi {
     return [pscustomobject]@{ Elapsed = -1; Duration = -1; Raw = "el='$elText' dur='$durText'" }
 }
 
+# The clip plays when its clock runs. On a busy computer that can take longer than a fixed pause, and a key that needs a
+# video does nothing before.
+function Wait-UntilClipPlays {
+    param([System.Windows.Automation.AutomationElement]$MainEl, [string]$Context)
+    $clock = $null
+    $dl = [DateTime]::UtcNow.AddSeconds(20)
+    while ([DateTime]::UtcNow -lt $dl) {
+        $clock = Get-ElapsedSecondsFromUi -MainEl $MainEl
+        if ($clock.Elapsed -ge 1 -and $clock.Duration -gt 0) { return }
+        Start-Sleep -Milliseconds 50
+    }
+    throw "[$Context] The clip does not play (clock: $($clock.Raw), status: [$((Get-StatusBarTexts -MainEl $MainEl) -join ' || ')])."
+}
+
 function Get-StatusBarTexts {
     param([System.Windows.Automation.AutomationElement]$MainEl)
     $sbCond = New-Object System.Windows.Automation.PropertyCondition(
@@ -1697,6 +1728,28 @@ function Get-PopupMenuItems {
     return $list
 }
 
+# Goes down an open menu until the item has the focus, as a screen reader reads it, and gives its name.
+function Move-ToMenuItem {
+    param([IntPtr]$MainHwnd, [int]$ProcessId, [string]$Pattern, [string]$SessionLabel)
+    $open = @()
+    $popup = $null
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $deadline -and -not $popup) {
+        $open = @(Get-PopupMenuItems -MainHwnd $MainHwnd -ProcessId $ProcessId -ExcludeHwnds $null)
+        $popup = $open | Where-Object { @($_.Names -match $Pattern).Count -gt 0 } | Select-Object -First 1
+        if (-not $popup) { Start-Sleep -Milliseconds 80 }
+    }
+    if (-not $popup) { throw "[$SessionLabel] No open menu has '$Pattern' (open: $(($open | ForEach-Object { $_.Names -join ', ' }) -join ' | '))." }
+    $item = $popup.Elements | Where-Object { $_.Current.Name -match $Pattern } | Select-Object -First 1
+    for ($k = 0; $k -lt 40 -and -not $item.Current.HasKeyboardFocus; $k++) {
+        [UiaWin32Helper]::SendKey(0x28) # Down
+        Start-Sleep -Milliseconds 60
+    }
+    $name = [string]$item.Current.Name
+    Assert-MenuItemFocused -TargetEl $item -ExpectedName $name -ProcessId $ProcessId -SessionLabel $SessionLabel -ActionLabel 'the next key'
+    return $name
+}
+
 function Test-IsPseudoLocalized {
     param([string]$Text)
     if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
@@ -1839,8 +1892,8 @@ function Invoke-TextSize150PseudoSession {
         Start-Sleep -Milliseconds 80
     }
     if (-not $viewPop) { throw "[S5h] Alt+V did not open View menu." }
-    # Text Size is the last item in the View menu (right below Theme).
-    $tsIdx = $viewPop.Elements.Count - 1
+    # Text Size is the last item but one in the View menu (below Theme, above Show in Windows Media Controls).
+    $tsIdx = $viewPop.Elements.Count - 2
     for ($k = 0; $k -lt 30; $k++) {
         if ($viewPop.Elements[$tsIdx].Current.HasKeyboardFocus) { break }
         [UiaWin32Helper]::SendKey(0x28)
@@ -2289,13 +2342,13 @@ function Invoke-PseudoLocaleSession {
         if ($groupsPseudoOk -ne 5) {
             throw "[S5] Expected 5 pseudo-localized shortcut group headers, found $groupsPseudoOk (rows=$rowCount)."
         }
-        if ($shortcutsPseudoOk -ne 51) {
-            throw "[S5] Expected 51 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
+        if ($shortcutsPseudoOk -ne 54) {
+            throw "[S5] Expected 54 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
         }
         [void][UiaWin32Helper]::SetForegroundWindow($scWin.Hwnd)
         [UiaWin32Helper]::SendKey(0x1B)
         Start-Sleep -Milliseconds 200
-        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/51 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
+        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/54 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
 
         if ($clippedAll.Count -gt 0) {
             throw "[S5] Found $($clippedAll.Count) clipped text control(s): $($clippedAll -join '; ')"
@@ -8370,8 +8423,7 @@ public static class DriveEject {
     $hwnd4s = Wait-UntilReady -Proc $p4s -ProfileDir $s4sProfile -TimeoutSeconds 60
     $main4s = Get-MainAutomationElement -Hwnd $hwnd4s -ProcessId $p4s.Id
 
-    # Wait briefly for playback to start, then pause.
-    Start-Sleep -Milliseconds 1200
+    Wait-UntilClipPlays -MainEl $main4s -Context 'S4s'
     [void][UiaWin32Helper]::SetForegroundWindow($hwnd4s)
     [UiaWin32Helper]::SendCtrlKey(0x50) # Ctrl+P -> pause
     Start-Sleep -Milliseconds 400
@@ -8388,7 +8440,7 @@ public static class DriveEject {
                 Where-Object { $_.Hwnd -ne $hwnd4s -and $_.Title -eq 'Go to Time' } | Select-Object -First 1
             if (-not $gtWin4s) { Start-Sleep -Milliseconds 80 }
         }
-        if (-not $gtWin4s) { throw "[S4s] Ctrl+G did not open Go to Time for '$TimeText'." }
+        if (-not $gtWin4s) { throw "[S4s] Ctrl+G did not open Go to Time for '$TimeText' (status: [$((Get-StatusBarTexts -MainEl $main4s) -join ' || ')])." }
         [void][UiaWin32Helper]::SetForegroundWindow($gtWin4s.Hwnd)
         Start-Sleep -Milliseconds 100
         [UiaWin32Helper]::SendCtrlKey(0x41) # Ctrl+A
@@ -8786,7 +8838,7 @@ public static class DriveEject {
     $spawnedProcs.Add($p4v)
     $hwnd4v = Wait-UntilReady -Proc $p4v -ProfileDir $s4vProfile -TimeoutSeconds 60
     $main4v = Get-MainAutomationElement -Hwnd $hwnd4v -ProcessId $p4v.Id
-    Start-Sleep -Milliseconds 1200
+    Wait-UntilClipPlays -MainEl $main4v -Context 'S4v'
     [void][UiaWin32Helper]::SetForegroundWindow($hwnd4v)
     [UiaWin32Helper]::SendCtrlKey(0x50) # Ctrl+P -> pause
     Start-Sleep -Milliseconds 400
@@ -9022,7 +9074,7 @@ public static class DriveEject {
     $spawnedProcs.Add($p4w)
     $hwnd4w = Wait-UntilReady -Proc $p4w -ProfileDir $s4wProfile -TimeoutSeconds 60
     $main4w = Get-MainAutomationElement -Hwnd $hwnd4w -ProcessId $p4w.Id
-    Start-Sleep -Milliseconds 1200
+    Wait-UntilClipPlays -MainEl $main4w -Context 'S4w'
     [void][UiaWin32Helper]::SetForegroundWindow($hwnd4w)
     [UiaWin32Helper]::SendCtrlKey(0x50) # Ctrl+P -> pause
     Start-Sleep -Milliseconds 400
@@ -9098,6 +9150,199 @@ public static class DriveEject {
     Close-Cleanly -Proc $p4w -Hwnd $hwnd4w
     Write-UiaLog "FIND_SUBTITLES_150_UIA_OK=True CLOCK='$($clock4w.Raw)' ANNOUNCED=$($heard4w.Count) CLIPPED=0"
     } # session 4w
+
+    # Session 4x: the mouse on the video, full screen, its messages and Windows' media controls, at 150% text size
+    if (Test-SessionSelected '4x') {
+    Write-UiaLog "Starting Session 4x (mouse, full screen and media controls at 150% text size)..."
+    $s4xProfile = Join-Path $workRoot 's4x_profile'
+    $s4xMedia = Join-Path $workRoot 's4x_media'
+    New-Item -ItemType Directory -Force -Path $s4xProfile, $s4xMedia | Out-Null
+    $screen4x = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $s4xSource = Join-Path $s4xMedia 'Film for the sofa.mkv'
+    # The film has the shape of the screen, so in full screen every row of the screen is film.
+    & $ffmpegCmd.Source -y -hide_banner -loglevel error -f lavfi -i "color=c=0x30B060:s=$([int]($screen4x.Width / 4) * 2)x$([int]($screen4x.Height / 4) * 2):r=30:d=180" -f lavfi -i 'sine=frequency=440:duration=180' -f lavfi -i 'sine=frequency=660:duration=180' -map 0:v -map 1:a -map 2:a -c:v libx264 -preset ultrafast -g 60 -pix_fmt yuv420p -c:a aac -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger $s4xSource
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $s4xSource)) { throw "[S4x] Failed to generate test video." }
+
+    # Windows' media controls as another program sees them.
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    $managerType4x = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+    $propertiesType4x = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties, Windows.Media.Control, ContentType = WindowsRuntime]
+    $asTask4x = @([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+    $waitFor4x = {
+        param($Operation, $Type)
+        $task = $asTask4x.MakeGenericMethod($Type).Invoke($null, @($Operation))
+        if (-not $task.Wait(10000)) { throw "[S4x] Windows' media controls did not answer." }
+        $task.Result
+    }
+    $manager4x = & $waitFor4x ($managerType4x::RequestAsync()) $managerType4x
+    $until4x = {
+        param([scriptblock]$Check, [int]$TimeoutMs, [string]$Failure)
+        $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            if (& $Check) { return }
+            Start-Sleep -Milliseconds 50
+        }
+        throw "[S4x] $Failure"
+    }
+
+    $s4xSettings = @{ SettingsVersion = '11'; PlayOnAdd = $true; ResumePlayback = $false; TextSizePercent = 150; VolumePercent = 50 } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText((Join-Path $s4xProfile 'settings.json'), $s4xSettings, (New-Object System.Text.UTF8Encoding($false)))
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4xProfile, 'Process')
+    $p4x = Start-Process -FilePath $resolvedExe -ArgumentList "`"$s4xSource`"" -PassThru
+    $spawnedProcs.Add($p4x)
+    $hwnd4x = Wait-UntilReady -Proc $p4x -ProfileDir $s4xProfile -TimeoutSeconds 60
+    $main4x = Get-MainAutomationElement -Hwnd $hwnd4x -ProcessId $p4x.Id
+    # Windows lets a program take the front only after an input of its own. No program uses F24.
+    [UiaWin32Helper]::SendKey(0x87)
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4x)
+    & $until4x { (Get-ElapsedSecondsFromUi -MainEl $main4x).Elapsed -ge 1 } 15000 'The film does not play.'
+
+    $byName4x = {
+        param([string]$Name)
+        $main4x.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $Name)))
+    }
+    $isBarShown4x = {
+        $bar = & $byName4x 'Playback controls'
+        $bar -and -not $bar.Current.IsOffscreen
+    }
+    $isFullScreen4x = {
+        $rect = New-Object UiaWin32Helper+WIN_RECT
+        [void][UiaWin32Helper]::GetWindowRect($hwnd4x, [ref]$rect)
+        $rect.Left -eq $screen4x.Left -and $rect.Top -eq $screen4x.Top -and $rect.Right -eq $screen4x.Right -and $rect.Bottom -eq $screen4x.Bottom -and -not (& $byName4x 'View')
+    }
+    $describe4x = {
+        $rect = New-Object UiaWin32Helper+WIN_RECT
+        [void][UiaWin32Helper]::GetWindowRect($hwnd4x, [ref]$rect)
+        $mid = New-Object UiaWin32Helper+WIN_POINT
+        $mid.X = $midX4x
+        $mid.Y = $midY4x
+        $under = [UiaWin32Helper]::WindowFromPoint($mid)
+        $view = & $byName4x 'View'
+        $viewText = if ($view) { "$($view.Current.ControlType.ProgrammaticName) $($view.Current.BoundingRectangle)" } else { 'none' }
+        "window $($rect.Left),$($rect.Top),$($rect.Right),$($rect.Bottom), screen $screen4x, click at $midX4x,$midY4x on window $under, video window $($video4x.Current.NativeWindowHandle), main window $hwnd4x, in front $([UiaWin32Helper]::GetForegroundWindow()), View menu $viewText"
+    }
+    $filmRows4x = {
+        $column = New-Object System.Drawing.Bitmap 1, $screen4x.Height
+        try {
+            $g = [System.Drawing.Graphics]::FromImage($column)
+            try { $g.CopyFromScreen($screen4x.Left + [int]($screen4x.Width / 2), $screen4x.Top, 0, 0, $column.Size) } finally { $g.Dispose() }
+            $rows = 0
+            for ($y = 0; $y -lt $screen4x.Height; $y++) {
+                $c = $column.GetPixel(0, $y)
+                if ([Math]::Abs($c.R - 0x30) -lt 24 -and [Math]::Abs($c.G - 0xB0) -lt 24 -and [Math]::Abs($c.B - 0x60) -lt 24) { $rows++ }
+            }
+            return $rows
+        }
+        finally { $column.Dispose() }
+    }
+    $focused4x = {
+        try {
+            $el = [System.Windows.Automation.AutomationElement]::FocusedElement
+            if ($el -and $el.Current.ProcessId -eq $p4x.Id) { return $el }
+        }
+        catch { }
+        return $null
+    }
+    $heard4x = New-Object System.Collections.Generic.List[string]
+    $listener4x = New-Object UiaNotificationListener ($hwnd4x)
+    $hear4x = {
+        param([string]$Pattern)
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            $new = @($listener4x.DrainMessages())
+            foreach ($msg in $new) { $heard4x.Add($msg) }
+            if (@($new -match $Pattern).Count -gt 0) { return }
+            Start-Sleep -Milliseconds 50
+        }
+        throw "[S4x] '$Pattern' was not announced (heard: $($heard4x -join ' | '))."
+    }
+    try {
+        # A double click on the video fills the screen; three seconds later nothing lies on the picture.
+        $video4x = & $byName4x 'Video'
+        if (-not $video4x) { $video4x = & $byName4x 'Video container' }
+        $videoRect4x = $video4x.Current.BoundingRectangle
+        $midX4x = [int]($videoRect4x.Left + $videoRect4x.Width / 2)
+        $midY4x = [int]($videoRect4x.Top + $videoRect4x.Height / 2)
+        [UiaWin32Helper]::SendMouseMove($midX4x, $midY4x)
+        Start-Sleep -Milliseconds 200
+        [UiaWin32Helper]::SendMouse(0, 0x2, 0x4, 0x2, 0x4)
+        try { & $until4x $isFullScreen4x 5000 'A double click on the video did not turn full screen on.' }
+        catch { throw "$($_.Exception.Message) ($(& $describe4x))" }
+        if (-not (& $isBarShown4x)) { throw "[S4x] The controls are not on the picture after the double click." }
+        & $until4x { -not (& $isBarShown4x) } 8000 'The controls did not go away.'
+        Start-Sleep -Milliseconds 300
+        $rows4x = & $filmRows4x
+        if ($rows4x -ne $screen4x.Height) { throw "[S4x] The picture has $rows4x rows of $($screen4x.Height)." }
+
+        # Every message of the picture is announced.
+        [UiaWin32Helper]::SendKey(0x26) # Up
+        & $hear4x '^Volume 55%$'
+        [UiaWin32Helper]::SendKey(0xDD) # ]
+        & $hear4x '^Speed: 1[.,]25'
+        [UiaWin32Helper]::SendKey(0x48) # H
+        & $hear4x '^Subtitle delay: \+50 ms$'
+        [UiaWin32Helper]::SendKey(0x4B) # K
+        & $hear4x '^Audio delay: \+50 ms$'
+        [UiaWin32Helper]::SendKey(0x43) # C
+        & $hear4x '^Crop: 16:9$'
+        [UiaWin32Helper]::SendKey(0x27) # Right
+        & $hear4x '^Jumped to \d'
+
+        # The menu of the video from the keyboard: the first command has the focus, and the other sound track is chosen.
+        [UiaWin32Helper]::SendShiftKey(0x79) # Shift+F10
+        & $until4x { @(Get-PopupMenuItems -MainHwnd $hwnd4x -ProcessId $p4x.Id -ExcludeHwnds $null | ForEach-Object { $_.Elements } | Where-Object { $_.Current.Name -eq 'Pause' -and $_.Current.HasKeyboardFocus }).Count -eq 1 } 5000 'Shift+F10 did not put the focus on Pause in the menu of the video.'
+        [void](Move-ToMenuItem -MainHwnd $hwnd4x -ProcessId $p4x.Id -Pattern '^Audio Track$' -SessionLabel 'S4x')
+        [UiaWin32Helper]::SendKey(0x27) # Right
+        Start-Sleep -Milliseconds 300
+        $track4x = Move-ToMenuItem -MainHwnd $hwnd4x -ProcessId $p4x.Id -Pattern '^Track 2' -SessionLabel 'S4x'
+        [UiaWin32Helper]::SendKey(0x0D) # Enter
+        & $hear4x '^Audio track selected'
+        if (-not (& $isFullScreen4x)) { throw "[S4x] The menu ended full screen." }
+
+        # Five steps of the wheel, as fast as a hand, are 25 percent. When all five come in the same moment, Windows itself
+        # now and then loses one, also for a window that only counts them.
+        foreach ($step in 1..5) { [UiaWin32Helper]::SendMouse(120, 0x800) }
+        & $hear4x '^Volume 80%$'
+
+        # Tab brings the controls, and they stay under the focus.
+        & $until4x { -not (& $isBarShown4x) } 8000 'The controls did not go away after the menu.'
+        [UiaWin32Helper]::SendKey(0x09) # Tab
+        & $until4x $isBarShown4x 3000 'Tab did not show the controls.'
+        $first4x = [string](& $focused4x).Current.Name
+        if ($first4x -ne 'Previous') { throw "[S4x] Tab came to '$first4x' and not to Previous." }
+        Start-Sleep -Milliseconds 4500
+        if (-not (& $isBarShown4x)) { throw "[S4x] The controls went away under the focus." }
+        [UiaWin32Helper]::SendKey(0x1B) # Esc
+        & $until4x { -not (& $isFullScreen4x) -and (& $byName4x 'View') } 5000 'Esc did not leave full screen.'
+        if (-not (& $focused4x)) { throw "[S4x] Nothing has the focus after full screen." }
+
+        # Windows shows the video, and its pause takes effect.
+        $sessions4x = @($manager4x.GetSessions())
+        if ($sessions4x.Count -ne 1) { throw "[S4x] Windows shows $($sessions4x.Count) videos in its media controls." }
+        $title4x = (& $waitFor4x ($sessions4x[0].TryGetMediaPropertiesAsync()) $propertiesType4x).Title
+        if ($title4x -ne 'Film for the sofa.mkv') { throw "[S4x] Windows shows the title '$title4x'." }
+        [void](& $waitFor4x ($sessions4x[0].TryPauseAsync()) ([bool]))
+        & $until4x { & $byName4x 'Play' } 3000 'The pause of Windows did nothing.'
+
+        # The setting, from the keyboard: the entry goes, and it is still off after a restart.
+        [UiaWin32Helper]::SendAltKey(0x56) # Alt+V
+        [void](Move-ToMenuItem -MainHwnd $hwnd4x -ProcessId $p4x.Id -Pattern '^Show in Windows Media Controls$' -SessionLabel 'S4x')
+        [UiaWin32Helper]::SendKey(0x0D) # Enter
+        & $until4x { @($manager4x.GetSessions()).Count -eq 0 } 5000 'The entry stays in the media controls of Windows.'
+    }
+    finally {
+        $listener4x.Dispose()
+    }
+    Close-Cleanly -Proc $p4x -Hwnd $hwnd4x
+    $p4x2 = Start-Process -FilePath $resolvedExe -ArgumentList "`"$s4xSource`"" -PassThru
+    $spawnedProcs.Add($p4x2)
+    $hwnd4x = Wait-UntilReady -Proc $p4x2 -ProfileDir $s4xProfile -TimeoutSeconds 60 -MinReadyCount 2
+    $main4x = Get-MainAutomationElement -Hwnd $hwnd4x -ProcessId $p4x2.Id
+    & $until4x { (Get-ElapsedSecondsFromUi -MainEl $main4x).Elapsed -ge 1 } 15000 'The film does not play after the restart.'
+    if (@($manager4x.GetSessions()).Count -ne 0) { throw "[S4x] The entry is back in the media controls of Windows after a restart." }
+    Close-Cleanly -Proc $p4x2 -Hwnd $hwnd4x
+    Write-UiaLog "SOFA_150_UIA_OK=True SCREEN=$($screen4x.Width)x$($screen4x.Height) FILM_ROWS=$rows4x TRACK='$track4x' TITLE='$title4x' ANNOUNCED=$($heard4x.Count)"
+    } # session 4x
 
     if ($OnlySession) {
         if (-not $script:selectedSessionRan) { throw "There is no session '$OnlySession'." }

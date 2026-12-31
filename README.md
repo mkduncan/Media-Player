@@ -44,8 +44,11 @@ A keyboard-friendly Windows (x64) desktop video player and media library browser
 - **Phone videos the right way up:** the rotation and mirror display matrix that a phone writes into MP4, MOV, M4V, and 3GP videos (including mirrored front-camera clips) are honoured on the screen, in still pictures, after exact jumps, in thumbnails, and above the seek bar, including with **Playback > Rotation** applied on top.
 - **Exact jumps:** while paused, **Go to Time** (`Ctrl+G`, to the millisecond), a bookmark and a chapter show the first frame at or after that time, checked against FFmpeg. Without FFmpeg, or in the last few frames of a file, VLC may stop a few frames beside it.
 - **Playback tools:** single-frame stepping while paused, forward (**Playback > Frame Step**, `E`) and, with FFmpeg on `PATH`, back (**Playback > Frame Step Back**, `Shift+E`), atomic non-overwriting PNG still-frame capture into a configurable folder (**Playback > Save Still Frame**, `Shift+S`, **Set Still Frame Folder...**), **A–B repeat** (**Playback > A-B Repeat**, `Shift+A` / `Shift+B` / `Shift+C`, survives seeks inside the loop and clears on file change), **Save Clip...** (**Playback > Save Clip...**, enabled when A and B are marked or the list of clips is not empty: writes the A–B part to a new file via FFmpeg stream copy with audio tracks, embedded subtitles, cover picture, and rotation preserved after showing where the key-frame start falls, or re-encodes video from A with **Exact start (slower)**; keeps MP4/M4V/MOV/MKV and saves other videos as MKV; refuses raw streams and picture files; external subtitle files beside the video are not included; a text subtitle that is on the screen at A begins with the clip; **Add to List** collects several ranges of a video, and **Save All...** writes them as numbered files into one folder, or, with **One file with all of them**, one after another into one file with a chapter for each, without encoding the video again where that is possible), and subtitle/audio delay in 50 ms steps (**Playback > Timing & Delay**, `G`/`H`, `J`/`K`, `Shift+D`, shown in the status bar, remembered per file in `playlist.db` across file changes and restarts, and reset to 0 ms with `Shift+D`).
+- **The mouse on the video:** a double click turns full screen on and off, the wheel changes the volume in steps of 5, and a right click, or `Shift+F10`, opens a menu with play and pause, previous and next, the sound and subtitle tracks, the aspect ratio, and full screen. The pointer goes away when it has not moved for three seconds while a video plays.
+- **Full screen** (`F`, `F11`, or a double click on the video): the picture takes the whole screen. The controls lie above its lower edge while the mouse moves or one of them has the keyboard focus, and go away three seconds later; `Tab` brings them back. Messages such as the volume appear in a corner of the picture for two seconds. The controls stay for someone who uses a screen reader, or who has told Windows to show notifications for longer than five seconds, and the messages then stay as long as Windows says.
+- **Media keys and Windows' media controls:** the play, pause, next, previous, and stop keys of a keyboard or a headset work while another program is in front, and Windows shows the video in its own media controls with title, place, and length. That means that **the name of the video can be seen there and on the lock screen**. **View > Show in Windows Media Controls** turns it off; then the keys work only while the player is in front.
 - **Larger text** (**View > Text Size**): the playlist and every dialog at up to 150%; the choice is saved.
-- Fit-to-window, stretch-to-fill, original-size, and borderless full-screen display modes.
+- Fit-to-window, stretch-to-fill, original-size, and full-screen display modes.
 - Shuffle all, random, repeat one, and repeat all modes with right-click and keyboard (`Shift+F10` / `Apps`) mode pickers, plus a FIFO **Play Next Queue** (`Q`, playlist context menu, and **Playback > Play Next Queue**) that plays queued entries next without changing the visible playlist order or filter.
 - Automatic failure recovery: unplayable files are skipped after a brief status notice, and playback stops after consecutive failures rather than looping indefinitely.
 
@@ -113,7 +116,7 @@ Press `Ctrl+F` to focus the filter input and choose a target column (or **All fi
 ![Media Player in Light theme showing themed title bar, crisp input borders, metadata columns, and live playback](docs/images/light-theme.png)
 
 ### Keyboard Shortcuts Reference (`F1`)
-![Keyboard Shortcuts dialog captured when 19 grouped keyboard bindings existed; the app dialog and table below list all 51](docs/images/keyboard-shortcuts.png)
+![Keyboard Shortcuts dialog captured when 19 grouped keyboard bindings existed; the app dialog and table below list all 54](docs/images/keyboard-shortcuts.png)
 
 ## Keyboard Shortcuts
 
@@ -125,6 +128,7 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playback | `Ctrl+Shift+S` | Stop |
 | Playback | `N` or `Ctrl+N` | Next |
 | Playback | `P` or `Ctrl+B` | Previous |
+| Playback | Media keys | Play / pause, stop, next, previous |
 | Playback | `Left` / `Right` | Seek 5 seconds |
 | Playback | `Shift+Left` / `Shift+Right` | Seek 30 seconds |
 | Playback | `, / .` | Preview seek bar position (on Seek bar; Enter to jump, Esc to close) |
@@ -158,6 +162,8 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playback | `Shift+F2` | Previous bookmark |
 | View | `F` or `F11` | Full screen |
 | View | `Esc` | Leave full screen |
+| View | `Tab` | Show the controls (in full screen) |
+| View | `Shift+F10` | Menu of the video |
 | Playlist | `Ctrl+F` | Focus playlist filter |
 | Playlist | `Enter` | Play the selected file |
 | Playlist | `Delete` | Remove the selected file |
@@ -204,7 +210,7 @@ All user data is stored per Windows user under `%LocalAppData%\MediaPlayer\` (wh
 
 | Path | Contents |
 |---|---|
-| `settings.json` | Window layout, theme, column order/visibility/widths, sort stack, consent flag, and playback/picture/crop/deinterlace/equalizer/snapshot/bookmark-tick/subtitle (including extra local subtitle folders) preferences, and the watched folders (`SettingsVersion = 11`) |
+| `settings.json` | Window layout, theme, column order/visibility/widths, sort stack, consent flag, and playback/picture/crop/deinterlace/equalizer/snapshot/bookmark-tick/subtitle (including extra local subtitle folders) preferences, whether Windows' media controls show the video, and the watched folders (`SettingsVersion = 11`) |
 | `watched-folders.json` | The files of the watched folders that have been in the playlist, so that a file you removed is not added again |
 | `playlist.db` | SQLite (`user_version = 9`) index of persistent playlist entries, `PlaybackPositions` resume timestamps, per-file `Bookmarks`, and `MediaTrackPreferences` (per-file audio/subtitle tracks and delays; all three keyed by file path plus a `v2` `ContentFingerprint` of file size and SHA-256 of 64 KiB samples at the start, 25%, 50%, 75%, and end for rename/move reattachment; legacy `v1:` rows re-key on next open; surviving bookmarks, resume positions, and track preferences are recovered when quarantining a corrupt database), indexed face-scan hashes/summaries, and `FaceSubjects` / `VideoFaceSubjects` tables storing DPAPI-encrypted embeddings (legacy plaintext blobs automatically re-encrypted on upgrade; subject names/summaries stored as plaintext for local search), subject names, merges, and structured attribute columns |
 | `DiskCache\*_cache.db` | Per-volume media probe, directory scan, and face-scan metadata cache (SQLite; WAL locally, TRUNCATE on network paths) |

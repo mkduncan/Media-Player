@@ -50,6 +50,7 @@ namespace MediaPlayer
 		public bool ResumePlayback { get; set; } = true;
 		public bool RememberTrackPreferences { get; set; } = true;
 		public bool ShowSeekBarBookmarkTicks { get; set; } = true;
+		public bool ShowInWindowsMediaControls { get; set; } = true;
 		public bool AutoLoadSidecarSubtitles { get; set; } = true;
 		public string PreferredAudioLanguage { get; set; } = string.Empty;
 		public string PreferredSubtitleLanguage { get; set; } = string.Empty;

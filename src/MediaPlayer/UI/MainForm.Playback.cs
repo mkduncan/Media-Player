@@ -28,6 +28,8 @@ namespace MediaPlayer
 			_playbackBackend = backend ?? throw new ArgumentNullException(nameof(backend));
 			_mediaPlayer = backend.NativePlayer;
 			WireMediaPlayerEvents();
+			// A made-up player plays nothing that Windows could show.
+			_hasNoWindowsMediaControls = true;
 			_ = Handle;
 			if (_menuStrip == null)
 			{
@@ -125,8 +127,8 @@ namespace MediaPlayer
 		internal void InvokeSeekBarScrollForTests() => SeekBar_Scroll(_seekBar, EventArgs.Empty);
 		internal void InvokeKeyDownForTests(KeyEventArgs e) => OnMainFormKeyDown(this, e);
 		internal Task SeekRelativeForTestsAsync(int seconds) => SeekRelativeCoreAsync(seconds);
-		internal void PopulateSubtitleTrackMenuForTests() => PopulateSubtitleTrackMenu();
-		internal void PopulateAudioTrackMenuForTests() => PopulateAudioTrackMenu();
+		internal void PopulateSubtitleTrackMenuForTests() => PopulateSubtitleTrackMenu(_subtitleTrackMenu);
+		internal void PopulateAudioTrackMenuForTests() => PopulateAudioTrackMenu(_audioTrackMenu);
 		internal string PreferredAudioLanguageForTests => _preferredAudioLanguage;
 		internal string PreferredSubtitleLanguageForTests => _preferredSubtitleLanguage;
 		internal bool RememberTrackPreferencesForTests => _rememberTrackPreferences;
@@ -155,14 +157,14 @@ namespace MediaPlayer
 		internal void StepPlaybackRateForTests(bool increase) => StepPlaybackRate(increase);
 		internal void SetPlaybackRateForTests(float rate) => SetPlaybackRate(rate);
 
-		private void PopulateSubtitleTrackMenu()
+		private void PopulateSubtitleTrackMenu(ToolStripMenuItem menu)
 		{
-			_subtitleTrackMenu.DropDownItems.Clear();
+			menu.DropDownItems.Clear();
 			var backend = _playbackBackend;
 			bool hasMedia = backend != null && backend.HasMedia;
 			if (!hasMedia)
 			{
-				_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoActiveMedia")) { Enabled = false });
+				menu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoActiveMedia")) { Enabled = false });
 			}
 			else
 			{
@@ -170,14 +172,14 @@ namespace MediaPlayer
 				var currentId = backend.SubtitleTrackId;
 				if (tracks.Count == 0)
 				{
-					_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoSubtitleTracks")) { Enabled = false });
+					menu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoSubtitleTracks")) { Enabled = false });
 				}
 				else
 				{
 					bool hasDisableEntry = tracks.Any(t => t.Id < 0);
 					if (!hasDisableEntry)
 					{
-						_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Common_Disable"), null, (_, __) => SelectSubtitleTrack(-1))
+						menu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Common_Disable"), null, (_, __) => SelectSubtitleTrack(-1))
 						{
 							Checked = currentId < 0
 						});
@@ -187,7 +189,7 @@ namespace MediaPlayer
 					{
 						int id = track.Id;
 						string name = track.Name;
-						_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, __) => SelectSubtitleTrack(id))
+						menu.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, __) => SelectSubtitleTrack(id))
 						{
 							Checked = id == currentId
 						});
@@ -195,8 +197,8 @@ namespace MediaPlayer
 				}
 			}
 
-			_subtitleTrackMenu.DropDownItems.Add(new ToolStripSeparator());
-			_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_LoadSubtitleFile"), null, (_, __) => PromptLoadExternalSubtitle())
+			menu.DropDownItems.Add(new ToolStripSeparator());
+			menu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_LoadSubtitleFile"), null, (_, __) => PromptLoadExternalSubtitle())
 			{
 				Enabled = hasMedia,
 				ShortcutKeyDisplayString = "Ctrl+Shift+T",
@@ -213,12 +215,12 @@ namespace MediaPlayer
 				_autoLoadSidecarSubtitles = autoLoadItem.Checked;
 				RequestSaveUserSettings();
 			};
-			_subtitleTrackMenu.DropDownItems.Add(autoLoadItem);
-			_subtitleTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ExtraSubtitleFolders"), null, (_, __) => BeginInvoke(ShowExtraSubtitleFoldersDialog))
+			menu.DropDownItems.Add(autoLoadItem);
+			menu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_ExtraSubtitleFolders"), null, (_, __) => BeginInvoke(ShowExtraSubtitleFoldersDialog))
 			{
 				AccessibleName = UiStrings.Get("Menu_Playback_ExtraSubtitleFolders")
 			});
-			_subtitleTrackMenu.DropDownItems.Add(BuildPreferredLanguageSubmenu(allowOff: true));
+			menu.DropDownItems.Add(BuildPreferredLanguageSubmenu(allowOff: true));
 		}
 
 		private ToolStripMenuItem BuildPreferredLanguageSubmenu(bool allowOff)
@@ -317,13 +319,13 @@ namespace MediaPlayer
 			if (trackId >= 0) _ = _findSubtitlesForm?.ReloadAsync();
 		}
 
-		private void PopulateAudioTrackMenu()
+		private void PopulateAudioTrackMenu(ToolStripMenuItem menu)
 		{
-			_audioTrackMenu.DropDownItems.Clear();
+			menu.DropDownItems.Clear();
 			var backend = _playbackBackend;
 			if (backend == null || !backend.HasMedia)
 			{
-				_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoActiveMedia")) { Enabled = false });
+				menu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoActiveMedia")) { Enabled = false });
 			}
 			else
 			{
@@ -331,7 +333,7 @@ namespace MediaPlayer
 				var currentId = backend.AudioTrackId;
 				if (tracks.Count == 0)
 				{
-					_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoAudioTracks")) { Enabled = false });
+					menu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoAudioTracks")) { Enabled = false });
 				}
 				else
 				{
@@ -339,7 +341,7 @@ namespace MediaPlayer
 					{
 						int id = track.Id;
 						string name = track.Name;
-						_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, __) => SelectAudioTrack(id))
+						menu.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, __) => SelectAudioTrack(id))
 						{
 							Checked = id == currentId
 						});
@@ -347,8 +349,8 @@ namespace MediaPlayer
 				}
 			}
 
-			_audioTrackMenu.DropDownItems.Add(new ToolStripSeparator());
-			_audioTrackMenu.DropDownItems.Add(BuildPreferredLanguageSubmenu(allowOff: false));
+			menu.DropDownItems.Add(new ToolStripSeparator());
+			menu.DropDownItems.Add(BuildPreferredLanguageSubmenu(allowOff: false));
 		}
 
 		internal void SelectAudioTrack(int trackId)
@@ -528,11 +530,14 @@ namespace MediaPlayer
 			dialog.ShowDialog(this);
 		}
 
-		private async Task TogglePlayPauseAsync()
+		private Task TogglePlayPauseAsync() => SetPlayingAsync(null);
+
+		/// <summary>Plays or pauses. Without a value it does whichever the video does not do now.</summary>
+		private async Task SetPlayingAsync(bool? play)
 		{
 			await RunPlaybackActionAsync(async () =>
 			{
-				if (_playbackBackend == null) return;
+				if (_playbackBackend == null || play == _playbackBackend.IsPlaying) return;
 				if (_playbackBackend.IsPlaying)
 				{
 					_playbackBackend.Pause();
@@ -1927,6 +1932,7 @@ namespace MediaPlayer
 					SyncMuteButtonImage();
 				}
 
+				SyncWindowsMediaControls();
 				SyncPlaybackUiTimer();
 			}, "UpdatePlaybackUi");
 		}
@@ -1942,6 +1948,7 @@ namespace MediaPlayer
 				UiHelpers.SafeInvoke(this, () => HighlightCurrentPlayingItem(reveal), "HighlightCurrentPlayingItem");
 				return;
 			}
+			SyncWindowsMediaControls();
 
 			string? currentFilePath = null;
 			lock (_stateLock)
@@ -2668,6 +2675,7 @@ namespace MediaPlayer
 		private void ShowModeContextMenu(Control anchor, Point location, Action<ContextMenuStrip> build)
 		{
 			var menu = BuildThemedContextMenu();
+			KeepBarWhileOpen(menu);
 			build(menu);
 			menu.Closed += (_, __) => BeginInvoke(new Action(() => menu.Dispose()));
 			menu.Show(anchor, location);
@@ -2812,7 +2820,12 @@ namespace MediaPlayer
 					break;
 				}
 			}
-			_pictureAdjustments.CropPreset = all[idx];
+			SetCropPreset(all[idx]);
+		}
+
+		private void SetCropPreset(VideoCropPreset preset)
+		{
+			_pictureAdjustments.CropPreset = preset;
 			ApplyVideoScaling();
 			SetStatus(UiStrings.Format("Status_Crop", VideoCropPresets.ToLabel(_pictureAdjustments.CropPreset)));
 			RequestSaveUserSettings();
@@ -3138,9 +3151,8 @@ namespace MediaPlayer
 				long announceLength = length > 0 ? length : _lastKnownDurationMs;
 				UiHelpers.SafeInvoke(this, () =>
 				{
-					SetStatus(message);
 					_seekBar.SetAccessiblePlaybackPosition(targetMs, announceLength);
-					_seekBar.AnnounceAccessibilityMessage(message);
+					SetStatusAndAnnounce(message);
 				}, "GoToTime");
 				jumped = true;
 				await Task.CompletedTask;
@@ -3284,8 +3296,7 @@ namespace MediaPlayer
 			if (started)
 			{
 				var announceText = BookmarkHelper.FormatNavigationAnnouncement(bookmark);
-				SetStatus(UiStrings.Format("Status_JumpedBookmark", bookmark.Name, VideoFileInfo.FormatTime(targetMs)));
-				UiHelpers.SafeInvoke(this, () => _seekBar?.AnnounceAccessibilityMessage(announceText), "OpenBookmarkAnnounce");
+				SetStatusAndAnnounce(UiStrings.Format("Status_JumpedBookmark", bookmark.Name, VideoFileInfo.FormatTime(targetMs)), announceText);
 			}
 			return started;
 		}
@@ -3493,7 +3504,7 @@ namespace MediaPlayer
 				var statusProgress = new Progress<ClipListProgress>(p =>
 				{
 					if (_clipExportCts != exportCts) return;
-					SetStatus(SaveClipForm.FormatListProgress(p));
+					SetBackgroundStatus(SaveClipForm.FormatListProgress(p));
 					progress.Report(p);
 				});
 				var export = ClipJoiner.ExportAsync(clips, outputPath, statusProgress, exportCts.Token);
@@ -3669,7 +3680,7 @@ namespace MediaPlayer
 				var statusProgress = new Progress<int>(percent =>
 				{
 					if (_clipExportCts != exportCts) return;
-					SetStatus(UiStrings.Format("Status_SaveClipProgress", percent));
+					SetBackgroundStatus(UiStrings.Format("Status_SaveClipProgress", percent));
 					percentProgress?.Report(percent);
 				});
 				var export = ClipExporter.ExportAsync(
@@ -3737,7 +3748,7 @@ namespace MediaPlayer
 				{
 					// Reports are posted, so the last one can arrive after the result.
 					if (_chapterExportCts != exportCts) return;
-					SetStatus(UiStrings.Format("Status_ExportChaptersProgress", percent));
+					SetBackgroundStatus(UiStrings.Format("Status_ExportChaptersProgress", percent));
 					percentProgress?.Report(percent);
 				});
 				var export = BookmarkChapterExporter.ExportAsync(
@@ -3817,12 +3828,8 @@ namespace MediaPlayer
 				UpdatePlaybackUi();
 				long announceLength = length > 0 ? length : _lastKnownDurationMs;
 				var announceText = BookmarkHelper.FormatNavigationAnnouncement(bookmark);
-				UiHelpers.SafeInvoke(this, () =>
-				{
-					_seekBar.SetAccessiblePlaybackPosition(targetMs, announceLength);
-					_seekBar.AnnounceAccessibilityMessage(announceText);
-				});
-				SetStatus(UiStrings.Format("Status_JumpedBookmark", bookmark.Name, VideoFileInfo.FormatTime(targetMs)));
+				UiHelpers.SafeInvoke(this, () => _seekBar.SetAccessiblePlaybackPosition(targetMs, announceLength));
+				SetStatusAndAnnounce(UiStrings.Format("Status_JumpedBookmark", bookmark.Name, VideoFileInfo.FormatTime(targetMs)), announceText);
 				jumpedToMs = targetMs;
 				await Task.CompletedTask;
 			}).ConfigureAwait(true);
@@ -3839,8 +3846,7 @@ namespace MediaPlayer
 			if (_activeFileBookmarks.Count == 0)
 			{
 				var msg = UiStrings.Get("Status_NoBookmarksForVideo");
-				SetStatus(msg);
-				UiHelpers.SafeInvoke(this, () => _seekBar?.AnnounceAccessibilityMessage(msg));
+				SetStatusAndAnnounce(msg);
 				return;
 			}
 			long currentMs = Math.Max(0L, ReportedPlaybackTimeMsForTests);
@@ -3848,8 +3854,7 @@ namespace MediaPlayer
 			if (target == null)
 			{
 				var msg = UiStrings.Get(forward ? "Status_NoNextBookmark" : "Status_NoPrevBookmark");
-				SetStatus(msg);
-				UiHelpers.SafeInvoke(this, () => _seekBar?.AnnounceAccessibilityMessage(msg));
+				SetStatusAndAnnounce(msg);
 				return;
 			}
 			await JumpToBookmarkAsync(target).ConfigureAwait(true);
@@ -3863,61 +3868,6 @@ namespace MediaPlayer
 			VideoDisplayMode.Fullscreen => UiStrings.Get("Display_Fullscreen"),
 			_ => mode.ToString()
 		};
-
-		private void ToggleFullscreen()
-		{
-			if (_isFullscreen)
-			{
-				ExitFullscreen();
-			}
-			else
-			{
-				EnterFullscreen();
-			}
-		}
-
-		private void EnterFullscreen()
-		{
-			if (_isFullscreen) return;
-			_panel1CollapsedBeforeFullscreen = _splitContainer.Panel1Collapsed;
-			_playlistViewModeBeforeFullscreen = _playlistViewMode;
-			_windowStateBeforeFullscreen = WindowState;
-			_previousBounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
-			// Going through Normal makes Windows re-evaluate the maximized size without the frame,
-			// so the borderless window covers the taskbar.
-			if (WindowState == FormWindowState.Maximized) WindowState = FormWindowState.Normal;
-			FormBorderStyle = FormBorderStyle.None;
-			WindowState = FormWindowState.Maximized;
-			_menuStrip.Visible = false;
-			_ffmpegNoticeVisibleBeforeFullscreen = _ffmpegNoticeBar.Visible;
-			_ffmpegNoticeBar.Visible = false;
-			_statusStrip.Visible = false;
-			_splitContainer.Panel1Collapsed = true;
-			_isFullscreen = true;
-			SyncMenuCheckedStates();
-			SyncFaceOverlayLayout();
-		}
-
-		private void ExitFullscreen()
-		{
-			if (!_isFullscreen) return;
-			FormBorderStyle = FormBorderStyle.Sizable;
-			WindowState = FormWindowState.Normal;
-			if (_previousBounds != Rectangle.Empty) Bounds = _previousBounds;
-			if (_windowStateBeforeFullscreen == FormWindowState.Maximized) WindowState = FormWindowState.Maximized;
-			_menuStrip.Visible = true;
-			_ffmpegNoticeBar.Visible = _ffmpegNoticeVisibleBeforeFullscreen && !_ffmpegNoticeDismissed;
-			_statusStrip.Visible = true;
-			_splitContainer.Panel1Collapsed = _playlistViewModeBeforeFullscreen == PlaylistViewMode.Hidden
-				|| _panel1CollapsedBeforeFullscreen;
-			_isFullscreen = false;
-			if (_displayMode == VideoDisplayMode.Fullscreen)
-			{
-				_displayMode = VideoDisplayMode.FitFrame;
-			}
-			SyncMenuCheckedStates();
-			SyncFaceOverlayLayout();
-		}
 
 		private int _consecutivePlaybackErrors;
 
@@ -4007,6 +3957,14 @@ namespace MediaPlayer
 				if (_isFullscreen) ExitFullscreen();
 				_filterSearchStrip.Focus();
 				_filterSearchStrip.SelectAll();
+				e.Handled = true;
+				e.SuppressKeyPress = true;
+				return;
+			}
+
+			// They write nothing, so they work from a text box too.
+			if (e.Modifiers == Keys.None && HandleMediaKey(e.KeyCode))
+			{
 				e.Handled = true;
 				e.SuppressKeyPress = true;
 				return;
@@ -4202,6 +4160,7 @@ namespace MediaPlayer
 				if (length > 0) newTime = Math.Min(length, newTime);
 				SeekToTime(_playbackBackend, newTime);
 				UpdatePlaybackUi();
+				UiHelpers.SafeInvoke(this, () => ShowPictureMessage(UiStrings.Format("Status_JumpedToTime", VideoFileInfo.FormatTime(newTime)), replacesLast: true), "SeekRelative");
 				await Task.CompletedTask;
 			});
 
@@ -4209,6 +4168,7 @@ namespace MediaPlayer
 		{
 			var newValue = Math.Max(_volumeBar.Minimum, Math.Min(_volumeBar.Maximum, _volumeBar.Value + delta));
 			_volumeBar.Value = newValue;
+			ShowPictureMessage(VolumeTrackBar.FormatAccessibleState(newValue, _isMuted), replacesLast: true);
 		}
 	}
 }

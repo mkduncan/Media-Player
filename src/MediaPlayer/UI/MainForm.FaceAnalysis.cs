@@ -134,7 +134,7 @@ namespace MediaPlayer
 					_faceOverlayForm.Visible = false;
 					_faceOverlayForm.Items = Array.Empty<FaceOverlayItem>();
 				}
-				_faceAnalysisSummaryBar.Visible = false;
+				SyncFaceSummaryBar();
 				SetStatus(statusMessage);
 				RequestSaveUserSettings();
 			}, "FaceAnalysisRevert");
@@ -165,13 +165,13 @@ namespace MediaPlayer
 						_faceOverlayForm.Items = Array.Empty<FaceOverlayItem>();
 					}
 
-					_faceAnalysisSummaryBar.Visible = false;
+					SyncFaceSummaryBar();
 				}, "FaceAnalysisDisable");
 				SetStatus(UiStrings.Get("Face_Disabled"));
 				return;
 			}
 
-			_faceAnalysisSummaryBar.Visible = true;
+			SyncFaceSummaryBar();
 			SetStatus(UiStrings.Get("Face_EnabledPreparing"));
 			EnsureFaceModelsAndStartLoop();
 		}
@@ -644,13 +644,13 @@ namespace MediaPlayer
 
 					if (!batchAnalyzer.HasWorkingDetector)
 					{
-						UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get("Face_NoDetectorModel")), "FaceScanNoDetector");
+						UiHelpers.SafeInvoke(this, () => SetBackgroundStatus(UiStrings.Get("Face_NoDetectorModel")), "FaceScanNoDetector");
 						return;
 					}
 
 					if (!batchAnalyzer.HasRecognitionModel)
 					{
-						UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get("Face_NoRecognitionModel")), "FaceScanNoRecognition");
+						UiHelpers.SafeInvoke(this, () => SetBackgroundStatus(UiStrings.Get("Face_NoRecognitionModel")), "FaceScanNoRecognition");
 						return;
 					}
 
@@ -703,17 +703,17 @@ namespace MediaPlayer
 				catch (OperationCanceledException)
 				{
 					await FlushScanRowUpdatesAsync().ConfigureAwait(false);
-					UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get("Face_ScanCancelled")), "FaceScanCancelled");
+					UiHelpers.SafeInvoke(this, () => SetBackgroundStatus(UiStrings.Get("Face_ScanCancelled")), "FaceScanCancelled");
 					throw;
 				}
 				catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or FileNotFoundException)
 				{
-					UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get("Face_ScanRequiresFfmpeg")), "FaceScanNoFfmpeg");
+					UiHelpers.SafeInvoke(this, () => SetBackgroundStatus(UiStrings.Get("Face_ScanRequiresFfmpeg")), "FaceScanNoFfmpeg");
 				}
 				catch (Exception ex)
 				{
 					Logger.Log(Logger.Level.Warning, $"Playlist face scan failed: {ex.Message}");
-					UiHelpers.SafeInvoke(this, () => SetStatus(UiStrings.Get("Face_ScanFailed")), "FaceScanFailed");
+					UiHelpers.SafeInvoke(this, () => SetBackgroundStatus(UiStrings.Get("Face_ScanFailed")), "FaceScanFailed");
 				}
 				finally
 				{
@@ -791,7 +791,7 @@ namespace MediaPlayer
 				}
 			}
 
-			UiHelpers.SafeInvoke(this, () => SetStatus(statusMessage), "FaceScanComplete");
+			UiHelpers.SafeInvoke(this, () => SetBackgroundStatus(statusMessage), "FaceScanComplete");
 		}
 
 		internal static string BuildFaceScanCompletionMessage(PlaylistFaceScanSummary summary, FaceScanOptions options)
@@ -920,11 +920,11 @@ namespace MediaPlayer
 				if (warnings.Count > 0)
 				{
 					RequestSaveUserSettings();
-					SetStatus(UiStrings.Format("Face_ReadyWithWarnings", string.Join("; ", warnings)));
+					SetBackgroundStatus(UiStrings.Format("Face_ReadyWithWarnings", string.Join("; ", warnings)));
 				}
 				else
 				{
-					SetStatus(UiStrings.Get("Face_Ready"));
+					SetBackgroundStatus(UiStrings.Get("Face_Ready"));
 				}
 				EnsureOverlayFormCreated();
 				bool show = _faceAnalysisEnabled && _faceAnalysisShowBoxes;
@@ -955,7 +955,7 @@ namespace MediaPlayer
 			// Primary detector is MIT-licensed OpenCV YuNet (~233 KB); buffalo_l (~288 MB) is only fetched
 			// when age/gender estimation (or playlist recognition scanning) is explicitly enabled.
 			void Progress(string msg) =>
-				UiHelpers.SafeInvoke(this, () => SetStatus(msg), "FaceModelProgress");
+				UiHelpers.SafeInvoke(this, () => SetBackgroundStatus(msg), "FaceModelProgress");
 
 			string? detectorPath = null;
 			if (!detectorReady)

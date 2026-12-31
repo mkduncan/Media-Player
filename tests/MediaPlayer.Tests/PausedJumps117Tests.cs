@@ -194,6 +194,45 @@ namespace MediaPlayer.Tests
 			});
 		}
 
+		[Fact]
+		public void Play_WhenVlcPlaysForTheRepairInThatMoment_IsToldOnce()
+		{
+			var srt = Path.Combine(_dir, "texts.srt");
+			File.WriteAllText(srt, "1\n00:00:00,100 --> 00:00:09,900\nWWWW\n\n");
+			WithPausedVideo(MakeClip("-i", srt, "-c:s", "srt"), (_, backend) =>
+			{
+				int playing = 0, repairs = 0;
+				backend.Playing += (_, _) => Interlocked.Increment(ref playing);
+				backend.TimingRepairPlays += (_, _) => Interlocked.Increment(ref repairs);
+				LibVlcPlaybackBackend.TimingRepairLimitMs = 0;
+				// VLC plays after Play was called, and before the repair has ended.
+				LibVlcPlaybackBackend.TimingRepairEndsForTests = () => SpinWait.SpinUntil(() => Volatile.Read(ref repairs) > 0, 3_000);
+				try
+				{
+					for (int round = 1; round <= 5; round++)
+					{
+						backend.NextFrame();
+						Pump(100);
+						Volatile.Write(ref repairs, 0);
+						Volatile.Write(ref playing, 0);
+						backend.Time = 1_000 * round;
+						Assert.True(backend.Play());
+						Assert.Equal(1, Volatile.Read(ref repairs));
+						Assert.True(WaitUntil(() => backend.IsPlaying && Volatile.Read(ref playing) > 0, 3_000), $"Round {round}: VLC plays, and nobody was told.");
+						Pump(200);
+						Assert.Equal(1, Volatile.Read(ref playing));
+						backend.Pause();
+						Assert.True(WaitUntil(() => backend.IsPaused, 3_000));
+					}
+				}
+				finally
+				{
+					LibVlcPlaybackBackend.TimingRepairEndsForTests = null;
+					LibVlcPlaybackBackend.TimingRepairLimitMs = 500;
+				}
+			});
+		}
+
 		private static int FrameAt(long timeMs) => (int)Math.Ceiling(timeMs * FramesPerSecond / 1000.0 - 0.001);
 
 		private string MakeClip(params string[] subtitles)
