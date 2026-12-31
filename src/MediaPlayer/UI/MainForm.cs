@@ -1616,7 +1616,7 @@ namespace MediaPlayer
 
 			SyncPlaybackUiTimer();
 			if (state == PlayerState.Playing) NotePointerRestStart();
-			else if (state is PlayerState.Stopped or PlayerState.Error) ShowPointer();
+			else if (state is PlayerState.Paused or PlayerState.Stopped or PlayerState.Error) ShowPointer();
 			SyncPlayPauseButtonIcon();
 			UpdatePlaybackUi();
 		}

@@ -95,6 +95,10 @@ namespace MediaPlayer.Tests
 				sessions.Press("stop");
 				Assert.True(WaitUntil(() => form.PlaybackBackendForTests is { HasMedia: false }, 5_000), "The stop of Windows did nothing.");
 				Assert.True(WaitUntil(() => sessions.List() is [{ Title: "Film 2 ä.mp4", Status: "Stopped" }], 3_000), string.Join("; ", sessions.List()));
+				form.SetShowInWindowsMediaControlsForTests(false);
+				Assert.True(WaitUntil(() => sessions.List().Count == 0, 3_000), string.Join("; ", sessions.List()));
+				form.SetShowInWindowsMediaControlsForTests(true);
+				Assert.True(WaitUntil(() => sessions.List() is [{ Title: "Film 2 ä.mp4", Status: "Stopped" }], 3_000), string.Join("; ", sessions.List()));
 				sessions.Press("play");
 				Assert.True(WaitUntil(() => Plays(form, 1), 10_000), "Play after Stop did nothing.");
 			});

@@ -936,6 +936,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-31 | `1e7c268` | Sofa probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52922386150 | 0/1 | Fail: session 4x, one of five steps of the wheel was lost in full screen |
 | 2026-12-31 | `2c204c5` | Sofa probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52935419488 | 1/1 | Five steps of the wheel at once, sent from the program itself: 60 of 60 rounds complete, with and without a listener |
 | 2026-12-31 | `1e06fa5` | Sofa probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52938062606 | 2/2 | The wheel from another thread: 91 of 91 rounds complete, 33 of them with single steps. Session 4x passed twice in a row |
+| 2026-12-31 | `2ac4715` | CI (PR #162, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52943804384 | fails | 1,104 of 1,110: a disposed window stayed in Windows' media controls (3), a 21:9 window lower than allowed (2), Play during a repair told to nobody. Repaired |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 

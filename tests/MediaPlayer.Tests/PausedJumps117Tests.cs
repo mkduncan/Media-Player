@@ -207,23 +207,30 @@ namespace MediaPlayer.Tests
 				try
 				{
 					var told = new List<int>();
-					// VLC begins to play for the repair a moment after the jump, so the call moves over that moment.
-					for (int round = 0; round < 40; round++)
+					// The call stays close to the moment when VLC begins to play for the repair: later when it came before that
+					// moment, earlier when it came after it.
+					double afterMs = 1, stepMs = 0.5;
+					bool? wasEarly = null;
+					for (int round = 0; round < 100; round++)
 					{
 						backend.NextFrame();
-						Pump(60);
+						Pump(30);
 						Volatile.Write(ref playing, 0);
 						backend.Time = 1_000 + round % 8 * 1_000;
 						var clock = Stopwatch.StartNew();
-						while (clock.Elapsed.TotalMilliseconds < round * 0.25) { }
+						while (clock.Elapsed.TotalMilliseconds < afterMs) { }
 						Assert.True(backend.Play());
-						Assert.True(WaitUntil(() => backend.IsPlaying, 3_000));
-						Pump(150);
+						bool isEarly = Volatile.Read(ref playing) == 0;
+						stepMs = isEarly == wasEarly ? Math.Min(1, stepMs * 1.5) : 0.03;
+						afterMs = Math.Max(0, afterMs + (isEarly ? stepMs : -stepMs));
+						wasEarly = isEarly;
+						WaitUntil(() => Volatile.Read(ref playing) > 0, 500);
+						Pump(20);
 						told.Add(Volatile.Read(ref playing));
 						backend.Pause();
 						Assert.True(WaitUntil(() => backend.IsPaused, 3_000));
 					}
-					Assert.True(told.TrueForAll(count => count == 1), string.Join(' ', told));
+					Assert.True(told.TrueForAll(count => count == 1), $"{string.Join(' ', told)}, at the end {afterMs:F2} ms after the jump");
 				}
 				finally
 				{
