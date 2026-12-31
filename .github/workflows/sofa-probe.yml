@@ -1,0 +1,135 @@
+name: Sofa probe
+
+on:
+  push:
+    branches: ['feat/1.21.0-sofa']
+    paths: ['.github/workflows/sofa-probe.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sofa-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  machine:
+    name: What the machine offers
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Display modes, screen reader state and media sessions
+        shell: powershell
+        run: |
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Collections.Generic;
+          using System.Runtime.InteropServices;
+          public static class Probe {
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+            public struct DevMode {
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+              public short SpecVersion, DriverVersion, Size, DriverExtra; public int Fields;
+              public int X, Y, Orientation, FixedOutput; public short Color, Duplex, YRes, TT, Collate;
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Form;
+              public short LogPixels; public int Bits, Width, Height, Flags, Frequency, A, B, C, D, E, F, G, H;
+            }
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool EnumDisplaySettings(string d, int n, ref DevMode m);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int ChangeDisplaySettings(ref DevMode m, int flags);
+            [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, out int v, uint f);
+            [DllImport("UIAutomationCore.dll")] public static extern bool UiaClientsAreListening();
+            public static string Modes() {
+              var seen = new SortedSet<string>(); var m = new DevMode { Size = (short)Marshal.SizeOf(typeof(DevMode)) };
+              for (int i = 0; EnumDisplaySettings(null, i, ref m); i++) seen.Add(m.Width.ToString("D5") + "x" + m.Height.ToString("D5"));
+              return string.Join(" ", seen);
+            }
+            public static int Set(int w, int h) {
+              var m = new DevMode { Size = (short)Marshal.SizeOf(typeof(DevMode)) }; EnumDisplaySettings(null, -1, ref m);
+              m.Width = w; m.Height = h; m.Fields = 0x80000 | 0x100000; return ChangeDisplaySettings(ref m, 0);
+            }
+          }
+          '@
+          Add-Type -AssemblyName System.Windows.Forms
+          function Show-State([string]$when) {
+            $v = 0; $d = 0
+            [void][Probe]::SystemParametersInfo(0x46, 0, [ref]$v, 0); [void][Probe]::SystemParametersInfo(0x2016, 0, [ref]$d, 0)
+            $n = Get-ItemProperty 'HKCU:\Software\Microsoft\Narrator\NoRoam' -ErrorAction SilentlyContinue
+            Write-Host "$when`: SPI_GETSCREENREADER=$v SPI_GETMESSAGEDURATION=$d UiaClientsAreListening=$([Probe]::UiaClientsAreListening()) RunningState=$($n.RunningState) narrator=$(@(Get-Process Narrator -ErrorAction SilentlyContinue).Count)"
+          }
+          Write-Host "Screens: $(([System.Windows.Forms.Screen]::AllScreens | ForEach-Object { $_.Bounds }) -join '; ')"
+          Write-Host "Modes: $([Probe]::Modes())"
+          foreach ($m in @(@(1920,1080), @(2560,1080), @(3440,1440), @(1680,720), @(1280,540))) {
+            $r = [Probe]::Set($m[0], $m[1]); Start-Sleep 1
+            Write-Host "Set $($m -join 'x'): result $r, now $([System.Windows.Forms.SystemInformation]::PrimaryMonitorSize)"
+          }
+          Show-State 'before Narrator'
+          try { Start-Process "$env:windir\System32\Narrator.exe" } catch { Write-Host "Narrator: $_" }
+          Start-Sleep 12
+          Show-State 'with Narrator'
+          Get-Process Narrator -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 3
+          Show-State 'after Narrator was killed'
+          try {
+            Add-Type -AssemblyName System.Runtime.WindowsRuntime
+            [void][Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+            $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+            $op = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()
+            $task = $asTask.MakeGenericMethod([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]).Invoke($null, @($op))
+            Write-Host "Session manager finished: $($task.Wait(20000)), sessions: $(@($task.Result.GetSessions()).Count)"
+          } catch { Write-Host "Session manager: $_" }
+
+  sofa:
+    name: Mouse and full screen
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Build the tests
+        run: dotnet build tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release
+
+      - name: Ensure pinned FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Run the tests while the screen is recorded
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force shots | Out-Null
+          $recorder = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', @'
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          for ($i = 0; $i -lt 900; $i++) {
+            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $p = [System.Drawing.Bitmap]::new($b.Width, $b.Height)
+            $g = [System.Drawing.Graphics]::FromImage($p); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $g.Dispose()
+            $s = [System.Drawing.Bitmap]::new($p, [System.Drawing.Size]::new($b.Width / 2, $b.Height / 2))
+            $s.Save("shots/$(Get-Date -Format 'HHmmss_fff').jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg); $s.Dispose(); $p.Dispose()
+            Start-Sleep -Milliseconds 700
+          }
+          '@
+          dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~Sofa121Tests" --logger "console;verbosity=detailed"
+          $code = $LASTEXITCODE
+          Stop-Process -Id $recorder.Id -Force -ErrorAction SilentlyContinue
+          exit $code
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shots
+          path: shots
+          retention-days: 3

@@ -132,6 +132,10 @@ namespace MediaPlayer
 			_libVlc = libVlc ?? throw new ArgumentNullException(nameof(libVlc));
 			_getVideoWindowHandle = getVideoWindowHandle;
 			_player = new VlcMediaPlayer(_libVlc);
+			// VLC disables its window on the video view only when it wants neither the mouse nor the keyboard. A disabled
+			// window lets both through to the view.
+			_player.EnableMouseInput = false;
+			_player.EnableKeyInput = false;
 			_player.EndReached += (_, _) => EndReached?.Invoke(this, EventArgs.Empty);
 			_player.Playing += (_, _) =>
 			{

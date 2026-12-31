@@ -232,6 +232,8 @@
   <data name="Filter_Field_FaceRace" xml:space="preserve"><value>Face race/ethnicity</value></data>
 
   <!-- Main window containers & transport controls -->
+  <data name="VideoMenu_AccessibleName" xml:space="preserve"><value>Video menu</value></data>
+  <data name="VideoMenu_AspectRatio" xml:space="preserve"><value>Aspect Ratio</value></data>
   <data name="Panel_PlaylistContainer" xml:space="preserve"><value>Playlist container</value></data>
   <data name="Panel_VideoContainer" xml:space="preserve"><value>Video container</value></data>
   <data name="Panel_PlaybackControls" xml:space="preserve"><value>Playback controls</value></data>

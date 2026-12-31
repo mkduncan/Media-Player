@@ -69,7 +69,7 @@ namespace MediaPlayer
 			_faceAnalysisLinkAcrossVideosMenuItem.Checked = _faceAnalysisLinkAcrossVideos;
 			_faceAnalysisEnabled = hasConsent && settings.FaceAnalysisEnabled;
 			_faceAnalysisEnableMenuItem.Checked = _faceAnalysisEnabled;
-			_faceAnalysisSummaryBar.Visible = _faceAnalysisEnabled;
+			SyncFaceSummaryBar();
 			_audioNormalization = settings.AudioNormalization;
 			_videoRotation = settings.VideoRotation;
 			_showExtendedPlaylistColumns = settings.ShowExtendedPlaylistColumns;
