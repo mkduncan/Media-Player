@@ -47,7 +47,6 @@ namespace MediaPlayer
 		{
 			_windowsMediaControls?.Dispose();
 			_windowsMediaControls = null;
-			_windowsMediaTitle = null;
 		}
 
 		/// <summary>Shows the video of now. The entry appears with the first video and stays after Stop, so that Play works again.</summary>
@@ -63,6 +62,7 @@ namespace MediaPlayer
 			}
 			if (name == null)
 			{
+				_windowsMediaTitle = null;
 				RemoveWindowsMediaControls();
 				return;
 			}
