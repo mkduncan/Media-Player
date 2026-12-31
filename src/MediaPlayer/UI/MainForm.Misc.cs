@@ -170,6 +170,7 @@ namespace MediaPlayer
 			}
 			if (_playlistDatabase == null) return 0;
 			int cleared = await _playlistDatabase.ClearAllPlaybackPositionsAsync().ConfigureAwait(true);
+			_markedWhilePlayingPath = null;
 			await ReloadWatchEntriesAsync().ConfigureAwait(true);
 			await _playlistDatabase.ClearAllBookmarksAsync().ConfigureAwait(true);
 			if (clearTrackPreferences)
@@ -348,6 +349,7 @@ namespace MediaPlayer
 			if (_playlistDatabase != null)
 			{
 				await _playlistDatabase.ClearAllPlaybackPositionsAsync().ConfigureAwait(false);
+				_markedWhilePlayingPath = null;
 				await ReloadWatchEntriesAsync().ConfigureAwait(false);
 				await _playlistDatabase.ClearAllBookmarksAsync().ConfigureAwait(false);
 				if (clearTrackPreferences)

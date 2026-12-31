@@ -507,6 +507,7 @@ namespace MediaPlayer.Tests
 		[InlineData("its mark as new", "Seen")]
 		[InlineData("its mark as seen", "Half seen, 50%")]
 		[InlineData("its mark as new, after it was played on", "Half seen, 50%")]
+		[InlineData("all of it, by cleaning up", "Half seen, 50%")]
 		[InlineData("nothing, but the folder moved", "Seen")]
 		[InlineData("nothing, but VLC started again", "Seen")]
 		public void UndoWhilePlaying_TakesBackOnlyTheMarkThatIsUndone(string undone, string state) => InWindow((form, backend, db, folder) =>
@@ -532,6 +533,11 @@ namespace MediaPlayer.Tests
 				Directory.Move(Path.GetDirectoryName(New)!, moved);
 				StaTestHelper.WaitPumping(form.RelinkMovedFolderAsync(Path.GetDirectoryName(New)!, moved));
 				path = Path.Combine(moved, Path.GetFileName(New));
+			}
+			else if (undone == "all of it, by cleaning up")
+			{
+				StaTestHelper.WaitPumping(form.ClearStoredPlaybackPositionsForTestsAsync());
+				Assert.Equal("New", State(form, New));
 			}
 			else if (undone == "nothing, but VLC started again")
 			{
