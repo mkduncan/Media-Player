@@ -171,6 +171,11 @@ namespace MediaPlayer.Tests
 				Assert.True(WaitUntil(() => ScreenInput.IsForeground(form), 5_000));
 				ScreenInput.Press(Keys.MediaPlayPause);
 				Assert.True(WaitUntil(() => !backend.IsPlaying, 5_000), "The key did not pause.");
+				form.FilterSearchTextBoxForTests.Focus();
+				Assert.True(form.FilterSearchTextBoxForTests.Focused);
+				ScreenInput.Press(Keys.MediaPlayPause);
+				Assert.True(WaitUntil(() => backend.IsPlaying, 5_000), "The key does not work from the search box.");
+				Assert.Empty(form.FilterSearchTextBoxForTests.Text);
 			});
 		}
 
