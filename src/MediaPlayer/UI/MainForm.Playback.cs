@@ -528,11 +528,14 @@ namespace MediaPlayer
 			dialog.ShowDialog(this);
 		}
 
-		private async Task TogglePlayPauseAsync()
+		private Task TogglePlayPauseAsync() => SetPlayingAsync(null);
+
+		/// <summary>Plays or pauses. Without a value it does whichever the video does not do now.</summary>
+		private async Task SetPlayingAsync(bool? play)
 		{
 			await RunPlaybackActionAsync(async () =>
 			{
-				if (_playbackBackend == null) return;
+				if (_playbackBackend == null || play == _playbackBackend.IsPlaying) return;
 				if (_playbackBackend.IsPlaying)
 				{
 					_playbackBackend.Pause();
@@ -1927,6 +1930,7 @@ namespace MediaPlayer
 					SyncMuteButtonImage();
 				}
 
+				SyncWindowsMediaControls();
 				SyncPlaybackUiTimer();
 			}, "UpdatePlaybackUi");
 		}
@@ -1942,6 +1946,7 @@ namespace MediaPlayer
 				UiHelpers.SafeInvoke(this, () => HighlightCurrentPlayingItem(reveal), "HighlightCurrentPlayingItem");
 				return;
 			}
+			SyncWindowsMediaControls();
 
 			string? currentFilePath = null;
 			lock (_stateLock)
@@ -4043,6 +4048,12 @@ namespace MediaPlayer
 					break;
 				case Keys.M:
 					ToggleMute();
+					break;
+				case Keys.MediaPlayPause:
+				case Keys.MediaStop:
+				case Keys.MediaNextTrack:
+				case Keys.MediaPreviousTrack:
+					handled = HandleMediaKey(e.KeyCode);
 					break;
 				case Keys.N:
 					_ = PlayNextAsync();

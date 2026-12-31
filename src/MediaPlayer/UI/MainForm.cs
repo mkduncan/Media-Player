@@ -912,6 +912,11 @@ namespace MediaPlayer
 				textSizeMenu.DropDownItems.Add(item);
 			}
 			viewMenu.DropDownItems.Add(textSizeMenu);
+			_windowsMediaControlsMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_View_WindowsMediaControls"), null, (_, __) => SetShowInWindowsMediaControls(!_showInWindowsMediaControls))
+			{
+				Checked = _showInWindowsMediaControls
+			};
+			viewMenu.DropDownItems.Add(_windowsMediaControlsMenuItem);
 
 			var toolsMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Tools"));
 			_rescanMenuItem = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Tools_RescanLastFolder"), null, async (_, __) => await RescanLastDirectoryAsync()), IconType.Refresh);
@@ -2040,6 +2045,7 @@ namespace MediaPlayer
 		private void OnFormClosing(object? sender, FormClosingEventArgs e)
 		{
 			_isClosing = true;
+			RemoveWindowsMediaControls();
 			_watchedFolderService.Dispose();
 			_watchedFolderMemory?.Save();
 			PersistActivePlaybackPositionSync();

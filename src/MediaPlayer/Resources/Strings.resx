@@ -156,6 +156,7 @@
   <data name="Menu_View_Theme" xml:space="preserve"><value>Theme</value></data>
   <data name="Menu_View_TextSize" xml:space="preserve"><value>&amp;Text Size</value></data>
   <data name="Menu_View_TextSizeAcc" xml:space="preserve"><value>Text Size</value></data>
+  <data name="Menu_View_WindowsMediaControls" xml:space="preserve"><value>Show in Windows Media Controls</value></data>
   <data name="Menu_View_TextSizePercent" xml:space="preserve"><value>{0}%</value></data>
   <data name="Menu_View_TextSizePercentDefault" xml:space="preserve"><value>{0}% (Default)</value></data>
   <data name="Menu_View_TextSizePercentAcc" xml:space="preserve"><value>Text size {0}%</value></data>
