@@ -81,7 +81,8 @@ namespace MediaPlayer
 			});
 			_videoMenu.Opening += (_, __) =>
 			{
-				_videoMenuPlayPauseItem.Text = UiStrings.Get(IsTransportPlaying() ? "Transport_Pause" : "Transport_Play");
+				bool isPlaying = IsTransportPlaying();
+				_videoMenuPlayPauseItem.Text = UiStrings.Get(isPlaying ? "Transport_Pause" : "Transport_Play");
 				_videoMenuFullscreenItem.Checked = _isFullscreen;
 			};
 			KeepBarWhileOpen(_videoMenu);
