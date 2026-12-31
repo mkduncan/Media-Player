@@ -36,6 +36,13 @@ namespace MediaPlayer
 			RequestSaveUserSettings();
 		}
 
+		/// <summary>Otherwise Windows goes on listing the video of a window that is gone.</summary>
+		protected override void OnHandleDestroyed(EventArgs e)
+		{
+			RemoveWindowsMediaControls();
+			base.OnHandleDestroyed(e);
+		}
+
 		private void RemoveWindowsMediaControls()
 		{
 			_windowsMediaControls?.Dispose();
@@ -46,7 +53,7 @@ namespace MediaPlayer
 		/// <summary>Shows the video of now. The entry appears with the first video and stays after Stop, so that Play works again.</summary>
 		private void SyncWindowsMediaControls()
 		{
-			if (!_showInWindowsMediaControls || _hasNoWindowsMediaControls || _isClosing || _isStoppingMedia) return;
+			if (!_showInWindowsMediaControls || _hasNoWindowsMediaControls || _isClosing || _isStoppingMedia || !IsHandleCreated) return;
 			string? name;
 			bool hasVideo;
 			lock (_stateLock)

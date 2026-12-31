@@ -194,6 +194,44 @@ namespace MediaPlayer.Tests
 			});
 		}
 
+		[Fact]
+		public void Play_WhileARepairWaits_IsToldOnce()
+		{
+			var srt = Path.Combine(_dir, "texts.srt");
+			File.WriteAllText(srt, "1\n00:00:00,100 --> 00:00:09,900\nWWWW\n\n");
+			WithPausedVideo(MakeClip("-i", srt, "-c:s", "srt"), (_, backend) =>
+			{
+				int playing = 0;
+				backend.Playing += (_, _) => Interlocked.Increment(ref playing);
+				LibVlcPlaybackBackend.TimingRepairLimitMs = 0;
+				try
+				{
+					var told = new List<int>();
+					// VLC begins to play for the repair a moment after the jump, so the call moves over that moment.
+					for (int round = 0; round < 40; round++)
+					{
+						backend.NextFrame();
+						Pump(60);
+						Volatile.Write(ref playing, 0);
+						backend.Time = 1_000 + round % 8 * 1_000;
+						var clock = Stopwatch.StartNew();
+						while (clock.Elapsed.TotalMilliseconds < round * 0.25) { }
+						Assert.True(backend.Play());
+						Assert.True(WaitUntil(() => backend.IsPlaying, 3_000));
+						Pump(150);
+						told.Add(Volatile.Read(ref playing));
+						backend.Pause();
+						Assert.True(WaitUntil(() => backend.IsPaused, 3_000));
+					}
+					Assert.True(told.TrueForAll(count => count == 1), string.Join(' ', told));
+				}
+				finally
+				{
+					LibVlcPlaybackBackend.TimingRepairLimitMs = 500;
+				}
+			});
+		}
+
 		private static int FrameAt(long timeMs) => (int)Math.Ceiling(timeMs * FramesPerSecond / 1000.0 - 0.001);
 
 		private string MakeClip(params string[] subtitles)

@@ -118,6 +118,8 @@ namespace MediaPlayer
 		private bool _steppedWhilePaused;
 		// Changed only with the other playback commands, and read by VLC's events.
 		private volatile bool _isRepairingTiming;
+		private readonly object _repairLock = new();
+		private bool _isPlayingHeldBack;
 		// The volume that was asked for. VLC reports a new one late, so its own value can still be the silence of a repair.
 		private int _volume;
 		internal static int TimingRepairLimitMs { get; set; } = 500;
@@ -139,7 +141,13 @@ namespace MediaPlayer
 			_player.EndReached += (_, _) => EndReached?.Invoke(this, EventArgs.Empty);
 			_player.Playing += (_, _) =>
 			{
-				if (_isRepairingTiming)
+				bool isRepair;
+				lock (_repairLock)
+				{
+					isRepair = _isRepairingTiming;
+					_isPlayingHeldBack |= isRepair;
+				}
+				if (isRepair)
 				{
 					TimingRepairPlays?.Invoke(this, EventArgs.Empty);
 					return;
@@ -563,9 +571,7 @@ namespace MediaPlayer
 		public bool Play()
 		{
 			if (_disposed) return false;
-			// The event of a late repair was held back, and VLC does not send it twice.
-			bool heldBack = _isRepairingTiming && _player.State == VLCState.Playing;
-			GiveUpTimingRepair();
+			bool heldBack = GiveUpTimingRepair();
 			bool started = _player.Play();
 			if (heldBack) Playing?.Invoke(this, EventArgs.Empty);
 			return started;
@@ -624,17 +630,24 @@ namespace MediaPlayer
 			EndTimingRepair();
 		}
 
-		private void EndTimingRepair()
+		/// <returns>Whether the event that VLC plays was held back. VLC does not send it twice.</returns>
+		private bool EndTimingRepair()
 		{
 			SendVolume(_volume);
-			_isRepairingTiming = false;
+			lock (_repairLock)
+			{
+				bool heldBack = _isPlayingHeldBack;
+				_isPlayingHeldBack = false;
+				_isRepairingTiming = false;
+				return heldBack;
+			}
 		}
 
 		/// <summary>Playing, stopping and closing come first: a repair that still waits for VLC is given up.</summary>
-		private void GiveUpTimingRepair()
+		private bool GiveUpTimingRepair()
 		{
-			if (_isRepairingTiming) EndTimingRepair();
 			_steppedWhilePaused = false;
+			return _isRepairingTiming && EndTimingRepair();
 		}
 
 		public bool AddSubtitleFile(string filePath, bool select = true)
