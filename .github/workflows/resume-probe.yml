@@ -1,0 +1,65 @@
+name: Resume probe
+
+on:
+  push:
+    branches: ['feat/1.21.0-seen']
+    paths: ['.github/workflows/resume-probe.yml']
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  resume:
+    name: The saved place after a jump just after the start (${{ matrix.ref }})
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ['v1.20.0', 'feat/1.21.0-sofa']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Ensure pinned FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: A hundred rounds
+        shell: pwsh
+        run: |
+          @'
+          import pathlib
+          p = pathlib.Path("tests/MediaPlayer.Tests/BookmarkMarkersAndFingerprint190Tests.cs")
+          t = p.read_bytes().decode("utf-8-sig").replace("\r\n", "\n")
+          o = "\t\t[Fact]\n\t\tpublic async Task LibVlcPlayback_RenamedAndMovedClip_KeepsBookmarksAndResume_AndEqualSizeDifferentFileDoesNotShare()\n\t\t{\n"
+          assert t.count(o) == 1
+          t = t.replace(o, "\t\tpublic static IEnumerable<object[]> Rounds => Enumerable.Range(0, 100).Select(i => new object[] { i });\n\n\t\t[Theory]\n\t\t[MemberData(nameof(Rounds))]\n\t\tpublic async Task Place(int round)\n\t\t{\n\t\t\tAssert.True(round >= 0);\n")
+          o = "\t\t\t\t\t\tThread.Sleep(200);\n\t\t\t\t\t\tApplication.DoEvents();\n\t\t\t\t\t}\n\t\t\t\t\tfinally\n\t\t\t\t\t{\n\t\t\t\t\t\tif (!form.IsDisposed) form.Close();"
+          assert t.count(o) >= 1
+          i = t.index(o, t.index("Failed to seek to 10 s before saving resume position"))
+          t = t[:i] + o.replace("Application.DoEvents();\n\t\t\t\t\t}", "Application.DoEvents();\n\t\t\t\t\t\tAssert.True(Math.Abs(backend.Time - 10_000) <= 400, $\"LOST_JUMP time={backend.Time} length={backend.Length} playing={backend.IsPlaying} paused={backend.IsPaused}\");\n\t\t\t\t\t}", 1) + t[i + len(o):]
+          p.write_bytes(t.replace("\n", "\r\n").encode("utf-8"))
+          '@ | Set-Content patch.py
+          python patch.py
+          if ($LASTEXITCODE) { exit 1 }
+          dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --filter "FullyQualifiedName~BookmarkMarkersAndFingerprint190Tests.Place" --logger "console;verbosity=normal" > out.txt
+          $code = $LASTEXITCODE
+          Get-Content out.txt | Select-String 'LOST_JUMP|Expected saved|error |Passed: |Failed: |Total tests' | Group-Object Line | ForEach-Object { "$($_.Count) x $($_.Name)" }
+          exit $code
