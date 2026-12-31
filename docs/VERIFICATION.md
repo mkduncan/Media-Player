@@ -964,6 +964,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-31 | `3544cc6` | Package probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53001212712 | 1/1 | Every packaging step on #163, session 4p in 405 ms |
 | 2026-12-31 | `796c6f0` | Bookmark probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52996565961 | 2/2 | 6 busy processes, 90 rounds on v1.20.0 and 83 here: the picture two frames early in 0 and 2, Play from 8 to 10 ms before the bookmark in 3 and 3 |
 | 2026-12-31 | `a7aff1e` | Mutation, 15 parts | https://github.com/mkduncan/Media-Player/actions/runs/53003037782 | fails | The part for the extended columns passed its 40 minutes. What was seen: 80.68% detected, so there are 19 more tests now |
+| 2026-12-31 | `961ce3e` | Bookmark probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53004211816 | 2/2 | Only the first jump after a start, 6 busy processes: the picture early in 2 of 346 rounds on v1.20.0 (by 2 and 4 pictures) and in 0 of 396 here |
+| 2026-12-31 | `75ed63a` | CI, full set | https://github.com/mkduncan/Media-Player/actions/runs/53011466290 | 5/5 | 1,183 of 1,183 tests, 85.79% of lines, 73.93% of branches; every packaging step, a profile of 1.21.0 in 1.20.0 and back |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
