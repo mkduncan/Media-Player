@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed behaviour
+- **Full screen is the picture alone:** the controls no longer have a strip of their own below it. They lie above its lower edge while the mouse moves or one of them has the keyboard focus, and go away three seconds later. `Tab` or a movement of the mouse brings them back.
+- **Full screen begins with the keyboard focus on the video,** where the arrow keys seek and change the volume. Before, it was on one of the controls. `Tab` goes to them.
+- **The mouse pointer goes away after three seconds without a movement while a video plays,** not after one as VLC did, in the window as well as in full screen. While playback is paused, it does not go away.
+- **The media keys of the keyboard and of headsets now control the player, also while another program is in front, and Windows shows the name of the video in its media controls and on the lock screen.** To keep the name off them, turn **View > Show in Windows Media Controls** off.
+
+### Added
+- **The mouse on the video:** a double click turns full screen on and off, the wheel changes the volume in steps of 5, and a right click opens a menu with play and pause, previous and next, the sound track, the subtitles, the aspect ratio, and full screen. `Shift+F10` or the menu key opens the same menu when the video has the keyboard focus. A single click does nothing.
+- **Messages on the picture in full screen:** the volume, the speed, the delays, the sound track, the aspect ratio, and the place after a jump appear in a corner for two seconds. When Windows is told to show notifications for longer than five seconds, they stay as long as that, and the controls then stay all the time. The controls also stay while a screen reader runs, and every message is announced to it.
+- **Windows' media controls:** they show the title, the place, and the length of the video, and have play, pause, stop, next, and previous. The media keys work through them. **View > Show in Windows Media Controls** turns this off; then the keys work only while the player is in front.
+
 ## [1.20.0] - 2026-12-30
 
 **Find a line in the subtitles and jump to it, and save several parts of a video as one file.** No new dependencies. The database format is the one of `1.14.0`.
