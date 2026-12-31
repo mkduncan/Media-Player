@@ -119,6 +119,29 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public void TheSavedLook_IsTheOneThatVlcStartsWith()
+		{
+			using var scope = AppPaths.OverrideDataDirectoryForTests(Path.Combine(_dir, "data"));
+			var look = new SubtitleLook { SizePercent = 200, Color = SubtitleColor.Yellow, Background = SubtitleBackground.Black };
+			new UserSettings { Subtitles = look }.Save();
+			StaTestHelper.Run(() =>
+			{
+				using var form = new MainForm();
+				form.Show();
+				try
+				{
+					Assert.True(WaitUntil(() => form.IsReady, 60_000));
+					Assert.Equal((look, 0), (form.RunningSubtitleLookForTests, form.EngineReinitCountForTests));
+				}
+				finally
+				{
+					form.Close();
+					Application.DoEvents();
+				}
+			});
+		}
+
+		[Fact]
 		public void TheLook_IsSaved_AndWrongValuesArePutRight()
 		{
 			var look = new SubtitleLook { SizePercent = 180, Color = SubtitleColor.Cyan, Background = SubtitleBackground.HalfTransparent };

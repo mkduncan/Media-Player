@@ -313,6 +313,7 @@ namespace MediaPlayer
 			var settings = await Task.Run(UserSettings.Load).ConfigureAwait(true);
 			_audioNormalization = settings.AudioNormalization;
 			_videoRotation = settings.VideoRotation;
+			_subtitleLook = (settings.Subtitles ?? new SubtitleLook()).Sanitized();
 
 			SetStatus(UiStrings.Get("MainForm_StatusInitializingVlc"));
 			var vlcInitialized = await InitializeVlcAsync(settings.AudioNormalization);
