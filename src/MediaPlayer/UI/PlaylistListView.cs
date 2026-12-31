@@ -10,8 +10,12 @@ namespace MediaPlayer
 {
 	internal sealed class PlaylistVirtualRow
 	{
+		private string[]? _columns;
+
 		public required VideoFileInfo File { get; set; }
-		public required string[] Columns { get; set; }
+		/// <summary>Makes the texts when the row is first shown. Most rows of a long list never are.</summary>
+		public Func<VideoFileInfo, string[]>? ColumnsFactory { get; init; }
+		public string[] Columns { get => _columns ??= ColumnsFactory?.Invoke(File) ?? Array.Empty<string>(); set => _columns = value; }
 		public string ImageKey { get; set; } = "default";
 	}
 

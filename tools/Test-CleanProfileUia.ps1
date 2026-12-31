@@ -9396,7 +9396,8 @@ public static class DriveEject {
         # Both are marked from the keyboard, and it is taken back.
         (& $byName4y 'Playlist').SetFocus()
         Start-Sleep -Milliseconds 200
-        [UiaWin32Helper]::SendCtrlKey(0x41) # Ctrl+A
+        [UiaWin32Helper]::SendKey(0x24) # Home
+        [UiaWin32Helper]::SendShiftKey(0x23) # Shift+End
         Start-Sleep -Milliseconds 200
         [UiaWin32Helper]::SendShiftKey(0x79) # Shift+F10
         [void](Move-ToMenuItem -MainHwnd $hwnd4y -ProcessId $p4y.Id -Pattern '^Mark as Seen$' -SessionLabel 'S4y')

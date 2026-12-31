@@ -572,7 +572,8 @@ namespace MediaPlayer
 
 		private ComboBox CreateSubtitleCombo(string accessibleNameKey, IEnumerable<string> labels)
 		{
-			var combo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = UiStrings.Get(accessibleNameKey), TabStop = true, Margin = new Padding(0, 2, 16, 2) };
+			// With the font of the dialog from the start, because the panel keeps the first height.
+			var combo = new ComboBox { Font = Font, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = UiStrings.Get(accessibleNameKey), TabStop = true, Margin = new Padding(0, 2, 16, 2) };
 			combo.Items.AddRange(labels.ToArray<object>());
 			combo.Width = MeasureComboWidth(combo, 100);
 			combo.SelectedIndexChanged += (_, __) => OnSubtitleControlChanged();

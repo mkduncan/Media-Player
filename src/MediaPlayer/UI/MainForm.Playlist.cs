@@ -1295,6 +1295,7 @@ namespace MediaPlayer
 			// Scans call this from worker threads; the view may only be read on the UI thread.
 			await UiHelpers.RunOnUiThreadAsync(this, () => isLargeIcon = _playlistView.View == View.LargeIcon, "RefreshPlaylistViewMode").ConfigureAwait(true);
 			const int backgroundBuildThreshold = 2_000;
+			Func<VideoFileInfo, string[]> columnsFactory = file => BuildPlaylistRowArray(file, visibleSpecs);
 
 			(List<PlaylistVirtualRow> rows, List<int>? selectedIndices, int focusIndex) BuildVirtualRows()
 			{
@@ -1314,7 +1315,7 @@ namespace MediaPlayer
 					rows.Add(new PlaylistVirtualRow
 					{
 						File = f,
-						Columns = BuildPlaylistRowArray(f, visibleSpecs),
+						ColumnsFactory = columnsFactory,
 						ImageKey = imgKey
 					});
 					if (selectedPathsToRestore != null && selectedPathsToRestore.Contains(f.FilePath))

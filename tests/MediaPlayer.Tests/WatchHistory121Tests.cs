@@ -487,9 +487,10 @@ namespace MediaPlayer.Tests
 			form.PlaylistViewForTests.ApplyTheme(ThemeManager.GetThemeColors(theme));
 			ScreenInput.BringToFront(form);
 			var view = form.PlaylistViewForTests;
-			foreach (var style in new[] { View.Details, View.LargeIcon })
+			foreach (var style in new[] { PlaylistViewMode.Details, PlaylistViewMode.Thumbnails })
 			{
-				view.View = style;
+				form.SetPlaylistViewModeForTests(style);
+				StaTestHelper.WaitPumping(System.Threading.Tasks.Task.Delay(500));
 				var seenColor = Color.Empty;
 				foreach (var (path, seen) in new[] { (Half, 0.5), (Again, 0.25), (Seen, 1.0), (New, 0.0) })
 				{
