@@ -1887,8 +1887,8 @@ function Invoke-TextSize150PseudoSession {
         Start-Sleep -Milliseconds 80
     }
     if (-not $viewPop) { throw "[S5h] Alt+V did not open View menu." }
-    # Text Size is the last item in the View menu (right below Theme).
-    $tsIdx = $viewPop.Elements.Count - 1
+    # Text Size is the last item but one in the View menu (below Theme, above Show in Windows Media Controls).
+    $tsIdx = $viewPop.Elements.Count - 2
     for ($k = 0; $k -lt 30; $k++) {
         if ($viewPop.Elements[$tsIdx].Current.HasKeyboardFocus) { break }
         [UiaWin32Helper]::SendKey(0x28)
