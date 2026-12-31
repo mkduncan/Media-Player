@@ -98,12 +98,13 @@ namespace MediaPlayer
 		private async Task<WatchMark?> MarkAsync(IReadOnlyList<string> paths, bool isSeen)
 		{
 			if (_playlistDatabase == null) return null;
+			var heldBefore = _markedWhilePlayingPath;
 			// Before the database, because the video that plays is saved every few seconds.
 			if (paths.Contains(_activeMediaFilePath, StringComparer.OrdinalIgnoreCase)) _markedWhilePlayingPath = isSeen ? _activeMediaFilePath : null;
 			var (markedUtc, before) = await _playlistDatabase.MarkWatchedAsync(paths, isSeen).ConfigureAwait(true);
 			if (before.Count == 0)
 			{
-				_markedWhilePlayingPath = null;
+				_markedWhilePlayingPath = heldBefore;
 				SetStatusAndAnnounce(UiStrings.Get("Status_MarkFailed"));
 				return null;
 			}
@@ -114,7 +115,7 @@ namespace MediaPlayer
 				(false, true) => UiStrings.Get("Status_MarkedNewOne"),
 				_ => UiStrings.Format("Status_MarkedNew", paths.Count)
 			}).ConfigureAwait(true);
-			return new WatchMark(paths, isSeen, markedUtc, before);
+			return new WatchMark(paths, isSeen, markedUtc, before, heldBefore);
 		}
 
 		private async Task ShowMarkedAsync(IReadOnlyList<string> paths, string message)
@@ -135,7 +136,8 @@ namespace MediaPlayer
 				_playlistUndoHistory.PushRedo(entry);
 			}
 			var mark = entry!.Mark!;
-			_markedWhilePlayingPath = null;
+			// The mark of another video says nothing about the one that plays.
+			if (mark.FilePaths.Contains(_activeMediaFilePath, StringComparer.OrdinalIgnoreCase)) _markedWhilePlayingPath = mark.HeldBefore;
 			int changed = _playlistDatabase == null ? 0 : await _playlistDatabase.TakeBackWatchMarkAsync(mark.MarkedUtc, mark.Before).ConfigureAwait(true);
 			// A video that was played after the mark keeps what the playing left.
 			await ShowMarkedAsync(mark.FilePaths, changed == 1 ? UiStrings.Get("Status_UndidMarkOne") : UiStrings.Format("Status_UndidMark", changed)).ConfigureAwait(true);

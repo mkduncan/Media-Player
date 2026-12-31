@@ -11,12 +11,16 @@ namespace MediaPlayer
 		MarkWatched
 	}
 
-	/// <summary>Videos that were marked as seen or as new, and what the database held about them before.</summary>
+	/// <summary>
+	/// Videos that were marked as seen or as new, what the database held about them before, and the playing video whose
+	/// mark as seen held at that time.
+	/// </summary>
 	internal sealed record WatchMark(
 		IReadOnlyList<string> FilePaths,
 		bool IsSeen,
 		string MarkedUtc,
-		IReadOnlyList<PlaylistDatabase.WatchRowsBeforeMark> Before);
+		IReadOnlyList<PlaylistDatabase.WatchRowsBeforeMark> Before,
+		string? HeldBefore);
 
 	internal sealed class PlaylistUndoEntry
 	{

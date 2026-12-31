@@ -503,6 +503,42 @@ namespace MediaPlayer.Tests
 		});
 
 		[Theory]
+		[InlineData("another video", "Seen")]
+		[InlineData("its mark as new", "Seen")]
+		[InlineData("its mark as seen", "Half seen, 50%")]
+		[InlineData("nothing, but the folder moved", "Seen")]
+		public void UndoWhilePlaying_TakesBackOnlyTheMarkThatIsUndone(string undone, string state) => InWindow((form, backend, _, folder) =>
+		{
+			void Mark(string path, bool isSeen)
+			{
+				form.PlaylistViewForTests.SelectedIndices.Clear();
+				form.PlaylistViewForTests.Items[Shown(form).IndexOf(path)].Selected = true;
+				StaTestHelper.WaitPumping(form.MarkSelectedForTestsAsync(isSeen));
+			}
+			StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(form.GetPlaylistSnapshotForTests().ToList().FindIndex(file => file.FilePath == New)));
+			backend.IsPlaying = true;
+			backend.Time = Film / 2;
+			Mark(New, isSeen: true);
+			if (undone == "another video") Mark(Half, isSeen: true);
+			if (undone == "its mark as new") Mark(New, isSeen: false);
+
+			var path = New;
+			if (undone == "nothing, but the folder moved")
+			{
+				var moved = Path.Combine(folder, "moved");
+				Directory.Move(Path.GetDirectoryName(New)!, moved);
+				StaTestHelper.WaitPumping(form.RelinkMovedFolderAsync(Path.GetDirectoryName(New)!, moved));
+				path = Path.Combine(moved, Path.GetFileName(New));
+			}
+			else
+			{
+				StaTestHelper.WaitPumping(form.UndoPlaylistEditForTestsAsync());
+			}
+			StaTestHelper.WaitPumping(form.StopPlaybackForTestsAsync());
+			Assert.Equal(state, State(form, path));
+		});
+
+		[Theory]
 		[InlineData(UITheme.ModernDark)]
 		[InlineData(UITheme.LightMinimal)]
 		public void TheBar_IsAsLongAsWhatWasSeen(UITheme theme) => InWindow((form, _, _, _) =>

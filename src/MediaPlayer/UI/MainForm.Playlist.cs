@@ -2375,6 +2375,7 @@ namespace MediaPlayer
 				string? activeRefreshPath = null;
 				if (!string.IsNullOrWhiteSpace(_activeMediaFilePath) && pathMap.TryGetValue(_activeMediaFilePath, out var newActivePath))
 				{
+					if (string.Equals(_markedWhilePlayingPath, _activeMediaFilePath, StringComparison.OrdinalIgnoreCase)) _markedWhilePlayingPath = newActivePath;
 					_activeMediaFilePath = newActivePath;
 					activeRefreshPath = newActivePath;
 					MediaTrackPreference? Relink(MediaTrackPreference? pref) => pref == null ? null : pref with
