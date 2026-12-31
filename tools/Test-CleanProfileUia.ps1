@@ -1783,6 +1783,15 @@ function Test-NoCaptionClipping {
             $rect = $el.Current.BoundingRectangle
             if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0) { continue }
             $sz = [System.Windows.Forms.TextRenderer]::MeasureText($caption, $font, [System.Drawing.Size]::Empty, $flags)
+            # A text on several lines has to fit into its height at its width.
+            if ($ct -eq [System.Windows.Automation.ControlType]::Text -and $rect.Height -gt 1.5 * $sz.Height) {
+                $wrapFlags = [System.Windows.Forms.TextFormatFlags]::WordBreak -bor [System.Windows.Forms.TextFormatFlags]::NoPrefix
+                $wrapped = [System.Windows.Forms.TextRenderer]::MeasureText($caption, $font, (New-Object System.Drawing.Size ([int]$rect.Width), ([int]::MaxValue)), $wrapFlags)
+                if ($wrapped.Width -gt $rect.Width + 2 -or $wrapped.Height -gt $rect.Height + 2) {
+                    $clipped.Add("$ContextLabel::$($ct.ProgrammaticName) '$caption' ($($wrapped.Width)x$($wrapped.Height)px > $([int]$rect.Width)x$([int]$rect.Height)px)")
+                }
+                continue
+            }
             # CheckBox adds ~20 px glyph; Button has horizontal padding; Group has border margins
             $availW = [double]$rect.Width
             if ($ct -eq [System.Windows.Automation.ControlType]::CheckBox) { $availW -= 16 }

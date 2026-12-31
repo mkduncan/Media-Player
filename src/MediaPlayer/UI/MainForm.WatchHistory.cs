@@ -16,8 +16,9 @@ namespace MediaPlayer
 
 		private async Task LoadWatchEntriesAsync()
 		{
-			if (_playlistDatabase == null) return;
-			var entries = await _playlistDatabase.GetWatchEntriesAsync().ConfigureAwait(true);
+			if (_playlistDatabase is not { } database) return;
+			// The database answers on the thread that asks, and it can be the one of the window.
+			var entries = await Task.Run(() => database.GetWatchEntriesAsync()).ConfigureAwait(true);
 			lock (_stateLock)
 			{
 				_watchEntries = entries;

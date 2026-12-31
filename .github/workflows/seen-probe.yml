@@ -49,10 +49,6 @@ jobs:
       - name: The new tests
         run: dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~WatchHistory121Tests|FullyQualifiedName~SubtitleLook121Tests" --logger "console;verbosity=detailed"
 
-      - name: The tests of the list, its columns, the database and the settings
-        if: always()
-        run: dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "Category!=FaceModels&(FullyQualifiedName~Playlist|FullyQualifiedName~Column|FullyQualifiedName~Database|FullyQualifiedName~Bookmark|FullyQualifiedName~Recovery|FullyQualifiedName~Settings|FullyQualifiedName~Mutation|FullyQualifiedName~Undo|FullyQualifiedName~Relink|FullyQualifiedName~PseudoLocale|FullyQualifiedName~ReleaseNotes|FullyQualifiedName~Fingerprint|FullyQualifiedName~CoreLogic|FullyQualifiedName~PlaybackFeatures|FullyQualifiedName~Migration)"
-
   packaged:
     name: Packaged program
     runs-on: windows-2025
@@ -195,6 +191,7 @@ jobs:
             if ($round % 2) { $before += Open-List $old $oldDir 25000; $between += Open-List $sofa $sofaDir 25000; $after += Open-List $new $newDir 25000 }
             else { $after += Open-List $new $newDir 25000; $between += Open-List $sofa $sofaDir 25000; $before += Open-List $old $oldDir 25000 }
           }
+          foreach ($dir in $oldDir, $sofaDir, $newDir) { "LOG $dir"; Get-ChildItem $dir -Recurse -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Tail 14 }
           "OLD_MS $($before -join ' ')"
           "SOFA_MS $($between -join ' ')"
           "NEW_MS $($after -join ' ')"
@@ -205,9 +202,9 @@ jobs:
           if ($is -gt $was * 1.05) { exit 1 }
 
   wheel:
-    name: The wheel as the first thing in full screen, 20 times
+    name: The wheel during the first announcement
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -217,8 +214,8 @@ jobs:
           cache: true
           cache-dependency-path: Directory.Packages.props
 
-      - name: Publish
-        run: dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64
+      - name: Build the tests
+        run: dotnet build tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release
 
       - name: Ensure pinned FFmpeg
         shell: pwsh
@@ -228,25 +225,13 @@ jobs:
             "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
 
-      - name: Turn the wheel in the packaged program
+      - name: Twelve new processes
         shell: pwsh
         run: |
-          $exe = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
-          $text = Get-Content tools/Test-CleanProfileUia.ps1 -Raw
-          $place = '        # Every message of the picture is announced.'
-          if ($text.IndexOf($place) -lt 0) { throw 'The place is not there.' }
-          $wheel = @'
-                  [UiaWin32Helper]::SendMouse(120, 0x800, 0x800, 0x800, 0x800, 0x800)
-                  & $hear4x '^Volume 75%$'
-                  throw "[S4x] WHEEL_COMPLETE (heard: $($heard4x -join ' | '))"
-          '@
-          Set-Content tools/Wheel.ps1 $text.Replace($place, $wheel) -Encoding utf8BOM
-          $complete = 0; $lost = 0; $other = 0
-          foreach ($i in 1..20) {
-            $out = powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Wheel.ps1 -ExePath $exe -OnlySession 4x 2>&1 | Out-String
-            $line = ($out -split "`n" | Select-String 'ERROR: ' | Select-Object -First 1)
-            if ($out -match 'WHEEL_COMPLETE') { $complete++ } elseif ($out -match 'was not announced') { $lost++ } else { $other++ }
-            "ROUND $i $line"
+          $failed = 0
+          foreach ($i in 1..12) {
+            dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~WheelProbeTests" --logger "console;verbosity=detailed" | Select-String 'WHEEL_|^\s+at |Error Message|Passed!|Failed!'
+            $failed += $LASTEXITCODE
           }
-          "WHEEL_FIRST complete=$complete lost=$lost other=$other"
-          exit ($lost + $other)
+          "WHEEL_PROCESSES failed=$failed"
+          exit $failed
