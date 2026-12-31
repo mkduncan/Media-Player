@@ -22,7 +22,7 @@ tools/                      Icon generator (New-AppIcon.ps1), changelog release-
 docs/                       Architecture, accessibility, face-analysis evaluation report, ADR decision log, manual testing record, and screenshots
 ```
 
-`MainForm` is organized into partial files by responsibility (`Playback`, `ExactFrame`, `VideoMouse`, `Fullscreen`, `MediaControls`, `Playlist`, `PlaylistColumns`, `WatchedFolders`, `Thumbnails`, `BackgroundWork`, `Settings`, `VlcEngine`, `MediaOptions`, `FaceAnalysis`, `Help`, `Icons`, and `Misc`). Logic that does not require WinForms lives in standalone types so it can be unit-tested directly.
+`MainForm` is organized into partial files by responsibility (`Playback`, `PlaybackTools`, `ExactFrame`, `VideoMouse`, `Fullscreen`, `MediaControls`, `Playlist`, `PlaylistColumns`, `WatchHistory`, `WatchedFolders`, `Thumbnails`, `BackgroundWork`, `Settings`, `VlcEngine`, `MediaOptions`, `FaceAnalysis`, `Help`, `Icons`, and `Misc`). Logic that does not require WinForms lives in standalone types so it can be unit-tested directly.
 
 ## Startup and Shutdown
 

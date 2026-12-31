@@ -3274,7 +3274,7 @@ try {
         throw "Failed to focus 'Play' button inside MainForm before sending Ctrl+E (fg=$([UiaWin32Helper]::GetForegroundWindow()), expected=$hwnd1)."
     }
 
-    # Open Picture & Sound dialog via keyboard (Ctrl+E), verify all 19 controls + focus + Esc close
+    # Open Picture & Sound dialog via keyboard (Ctrl+E), verify all 25 controls + focus + Esc close
     [void][UiaWin32Helper]::SetForegroundWindow($hwnd1)
     [UiaWin32Helper]::SendCtrlKey(0x45)
 
@@ -3337,6 +3337,9 @@ try {
         'Crop preset',
         'Zoom to fill',
         'Deinterlace mode',
+        'Subtitle size, in steps of 10 percent',
+        'Subtitle color',
+        'Behind the subtitle text',
         'Enable Equalizer',
         'Equalizer preset',
         'Equalizer preamp',
@@ -3662,12 +3665,12 @@ try {
     }
 
     $userVer = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('PRAGMA user_version').fetchone()[0])")
-    if ($userVer -ne 9) {
-        throw "Expected playlist.db user_version == 9, got $userVer."
+    if ($userVer -ne 10) {
+        throw "Expected playlist.db user_version == 10, got $userVer."
     }
-    $posTableExists = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM sqlite_master WHERE type=? AND name IN (?, ?, ?)', ('table', 'PlaybackPositions', 'Bookmarks', 'MediaTrackPreferences')).fetchone()[0])")
-    if ($posTableExists -ne 3) {
-        throw "Expected PlaybackPositions, Bookmarks, and MediaTrackPreferences tables in playlist.db (found $posTableExists)."
+    $posTableExists = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM sqlite_master WHERE type=? AND name IN (?, ?, ?, ?)', ('table', 'PlaybackPositions', 'Bookmarks', 'MediaTrackPreferences', 'WatchHistory')).fetchone()[0])")
+    if ($posTableExists -ne 4) {
+        throw "Expected PlaybackPositions, Bookmarks, MediaTrackPreferences, and WatchHistory tables in playlist.db (found $posTableExists)."
     }
 
     $s1Settings = Get-Content -Path $s1SettingsPath -Encoding UTF8 | ConvertFrom-Json
