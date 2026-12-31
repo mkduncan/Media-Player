@@ -1714,6 +1714,28 @@ function Get-PopupMenuItems {
     return $list
 }
 
+# Goes down an open menu until the item has the focus, as a screen reader reads it, and gives its name.
+function Move-ToMenuItem {
+    param([IntPtr]$MainHwnd, [int]$ProcessId, [string]$Pattern, [string]$SessionLabel)
+    $open = @()
+    $popup = $null
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $deadline -and -not $popup) {
+        $open = @(Get-PopupMenuItems -MainHwnd $MainHwnd -ProcessId $ProcessId -ExcludeHwnds $null)
+        $popup = $open | Where-Object { @($_.Names -match $Pattern).Count -gt 0 } | Select-Object -First 1
+        if (-not $popup) { Start-Sleep -Milliseconds 80 }
+    }
+    if (-not $popup) { throw "[$SessionLabel] No open menu has '$Pattern' (open: $(($open | ForEach-Object { $_.Names -join ', ' }) -join ' | '))." }
+    $item = $popup.Elements | Where-Object { $_.Current.Name -match $Pattern } | Select-Object -First 1
+    for ($k = 0; $k -lt 40 -and -not $item.Current.HasKeyboardFocus; $k++) {
+        [UiaWin32Helper]::SendKey(0x28) # Down
+        Start-Sleep -Milliseconds 60
+    }
+    $name = [string]$item.Current.Name
+    Assert-MenuItemFocused -TargetEl $item -ExpectedName $name -ProcessId $ProcessId -SessionLabel $SessionLabel -ActionLabel 'the next key'
+    return $name
+}
+
 function Test-IsPseudoLocalized {
     param([string]$Text)
     if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
@@ -9208,22 +9230,6 @@ public static class DriveEject {
         catch { }
         return $null
     }
-    # The arrow keys go down the open menu until the item has the focus, as a screen reader reads it.
-    $goToMenuItem4x = {
-        param([string]$Pattern)
-        $seen = New-Object System.Collections.Generic.List[string]
-        for ($i = 0; $i -lt 30; $i++) {
-            $el = & $focused4x
-            if ($el -and $el.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem) {
-                $seen.Add([string]$el.Current.Name)
-                if ($el.Current.Name -match $Pattern) { return [string]$el.Current.Name }
-            }
-            [UiaWin32Helper]::SendKey(0x28) # Down
-            Start-Sleep -Milliseconds 120
-        }
-        throw "[S4x] No menu item '$Pattern' (went over: $($seen -join ' | '))."
-    }
-
     $heard4x = New-Object System.Collections.Generic.List[string]
     $listener4x = New-Object UiaNotificationListener ($hwnd4x)
     $hear4x = {
@@ -9256,10 +9262,8 @@ public static class DriveEject {
         if ($rows4x -ne $screen4x.Height) { throw "[S4x] The picture has $rows4x rows of $($screen4x.Height)." }
 
         # Every message of the picture is announced.
-        [UiaWin32Helper]::SendMouse(120, 0x800, 0x800, 0x800, 0x800, 0x800)
-        & $hear4x '^Volume 75%$'
         [UiaWin32Helper]::SendKey(0x26) # Up
-        & $hear4x '^Volume 80%$'
+        & $hear4x '^Volume 55%$'
         [UiaWin32Helper]::SendKey(0xDD) # ]
         & $hear4x '^Speed: 1[.,]25'
         [UiaWin32Helper]::SendKey(0x48) # H
@@ -9273,14 +9277,18 @@ public static class DriveEject {
 
         # The menu of the video from the keyboard: the first command has the focus, and the other sound track is chosen.
         [UiaWin32Helper]::SendShiftKey(0x79) # Shift+F10
-        & $until4x { $el = & $focused4x; $el -and $el.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem -and $el.Current.Name -eq 'Pause' } 5000 'Shift+F10 did not put the focus on Pause in the menu of the video.'
-        [void](& $goToMenuItem4x '^Audio Track$')
+        & $until4x { @(Get-PopupMenuItems -MainHwnd $hwnd4x -ProcessId $p4x.Id -ExcludeHwnds $null | ForEach-Object { $_.Elements } | Where-Object { $_.Current.Name -eq 'Pause' -and $_.Current.HasKeyboardFocus }).Count -eq 1 } 5000 'Shift+F10 did not put the focus on Pause in the menu of the video.'
+        [void](Move-ToMenuItem -MainHwnd $hwnd4x -ProcessId $p4x.Id -Pattern '^Audio Track$' -SessionLabel 'S4x')
         [UiaWin32Helper]::SendKey(0x27) # Right
         Start-Sleep -Milliseconds 300
-        $track4x = & $goToMenuItem4x '^Track 2'
+        $track4x = Move-ToMenuItem -MainHwnd $hwnd4x -ProcessId $p4x.Id -Pattern '^Track 2' -SessionLabel 'S4x'
         [UiaWin32Helper]::SendKey(0x0D) # Enter
         & $hear4x '^Audio track selected'
         if (-not (& $isFullScreen4x)) { throw "[S4x] The menu ended full screen." }
+
+        # Five steps of the wheel in one go are 25 percent.
+        [UiaWin32Helper]::SendMouse(120, 0x800, 0x800, 0x800, 0x800, 0x800)
+        & $hear4x '^Volume 80%$'
 
         # Tab brings the controls, and they stay under the focus.
         & $until4x { -not (& $isBarShown4x) } 8000 'The controls did not go away after the menu.'
@@ -9304,7 +9312,7 @@ public static class DriveEject {
 
         # The setting, from the keyboard: the entry goes, and it is still off after a restart.
         [UiaWin32Helper]::SendAltKey(0x56) # Alt+V
-        [void](& $goToMenuItem4x '^Show in Windows Media Controls$')
+        [void](Move-ToMenuItem -MainHwnd $hwnd4x -ProcessId $p4x.Id -Pattern '^Show in Windows Media Controls$' -SessionLabel 'S4x')
         [UiaWin32Helper]::SendKey(0x0D) # Enter
         & $until4x { @($manager4x.GetSessions()).Count -eq 0 } 5000 'The entry stays in the media controls of Windows.'
     }

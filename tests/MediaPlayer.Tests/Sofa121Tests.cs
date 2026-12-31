@@ -90,13 +90,41 @@ namespace MediaPlayer.Tests
 			}
 		}
 
+		private delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
+
+		[System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+		private static extern IntPtr SetWindowsHookExW(int kind, HookProc proc, IntPtr module, uint thread);
+
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
+
+		[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+		private static extern uint GetCurrentThreadId();
+
 		[Theory]
-		[InlineData(false)]
-		[InlineData(true)]
-		public void TheWheel_LosesNoStepInFullScreen_AlsoWhenAnotherProgramListens(bool isListening)
+		[InlineData(false, 0)]
+		[InlineData(true, 0)]
+		[InlineData(true, 15)]
+		public void TheWheel_LosesNoStepInFullScreen_AlsoWhenAnotherProgramListens(bool isListening, int gapMs)
 		{
+			int rounds = int.Parse(Environment.GetEnvironmentVariable("SOFA_ROUNDS") ?? "25");
 			var counter = new WheelCounter();
-			WithFilm(MakeFilm(seconds: 120), (form, _) =>
+			var taken = new List<string>();
+			var elsewhere = new HashSet<string>();
+			// Every message that anything takes out of the queue of this thread, also the loop of a COM call that waits.
+			HookProc onTaken = (code, wParam, lParam) =>
+			{
+				if (code >= 0 && wParam == 1 && System.Runtime.InteropServices.Marshal.ReadInt32(lParam, IntPtr.Size) == 0x020A)
+				{
+					int delta = unchecked((short)(System.Runtime.InteropServices.Marshal.ReadInt64(lParam, IntPtr.Size * 2) >> 16));
+					string stack = Environment.StackTrace;
+					bool isNested = stack.Contains("RaiseAutomationNotification", StringComparison.Ordinal) || stack.Contains("ChangeVolume", StringComparison.Ordinal);
+					taken.Add(delta + (isNested ? "(nested)" : string.Empty));
+					if (isNested) elsewhere.Add(stack);
+				}
+				return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
+			};
+			WithFilm(MakeFilm(seconds: 240), (form, _) =>
 			{
 				using var listener = isListening ? StartListener(form) : null;
 				try
@@ -105,27 +133,33 @@ namespace MediaPlayer.Tests
 					ScreenInput.Press(Keys.F11);
 					Assert.True(WaitUntil(() => form.IsFullscreenForTests, 3_000));
 					ScreenInput.MoveTo(OnVideo(form));
-					Pump(300);
 					int dispatched = 0;
-					string? path = null;
-					form.VideoViewForTests.MouseWheel += (_, _) => { dispatched++; path ??= Environment.StackTrace; };
+					form.VideoViewForTests.MouseWheel += (_, _) => dispatched++;
+					Assert.NotEqual(IntPtr.Zero, SetWindowsHookExW(3, onTaken, IntPtr.Zero, GetCurrentThreadId()));
 					var wrong = new List<string>();
-					for (int round = 1; round <= 30; round++)
+					for (int round = 1; round <= rounds; round++)
 					{
 						form.VolumeBarForTests.Value = 50;
-						Pump(200);
+						// The message has gone, and so have the controls and the pointer, before the wheel turns again.
+						Pump(round == 1 ? 3_600 : 2_300);
 						counter.Deltas.Clear();
+						taken.Clear();
 						dispatched = 0;
-						ScreenInput.Wheel(120, times: 5);
+						var hand = new System.Threading.Thread(() =>
+						{
+							if (gapMs == 0) ScreenInput.Wheel(120, times: 5);
+							else for (int step = 0; step < 5; step++) { ScreenInput.Wheel(120); System.Threading.Thread.Sleep(gapMs); }
+						});
+						hand.Start();
 						WaitUntil(() => form.VolumeForTests >= 75, 1_000);
 						Pump(200);
-						string line = $"round={round} volume={form.VolumeForTests} filter=[{string.Join(',', counter.Deltas)}] dispatched={dispatched}";
+						string line = $"round={round} volume={form.VolumeForTests} taken=[{string.Join(',', taken)}] filter=[{string.Join(',', counter.Deltas)}] dispatched={dispatched}";
 						if (form.VolumeForTests != 75) wrong.Add(line);
-						if (round <= 3 || form.VolumeForTests != 75) output.WriteLine("SOFA_WHEEL_ROUND " + line);
+						output.WriteLine("SOFA_WHEEL_ROUND " + line);
 					}
-					if (path != null) output.WriteLine(path);
-					output.WriteLine($"SOFA_WHEEL listening={isListening} rounds=30 wrong={wrong.Count} heard={_heard.Count}");
-					lock (_heard) output.WriteLine("SOFA_HEARD " + string.Join(" | ", _heard.Take(40)));
+					foreach (string stack in elsewhere.Take(2)) output.WriteLine("SOFA_NESTED " + stack);
+					output.WriteLine($"SOFA_WHEEL listening={isListening} gap={gapMs} rounds={rounds} wrong={wrong.Count} heard={_heard.Count}");
+					lock (_heard) output.WriteLine("SOFA_HEARD " + string.Join(" | ", _heard.Take(60)));
 					Assert.Empty(wrong);
 				}
 				finally
@@ -133,6 +167,7 @@ namespace MediaPlayer.Tests
 					listener?.Kill();
 				}
 			}, before: () => Application.AddMessageFilter(counter));
+			GC.KeepAlive(onTaken);
 		}
 
 		private static Point OnVideo(MainForm form)
