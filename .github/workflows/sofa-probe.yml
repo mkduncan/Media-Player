@@ -18,15 +18,19 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
 
 jobs:
-  sofa:
+  busy:
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Mouse and full screen, filter: Sofa121Tests, screen: 1920x1080 }
+          - { name: 'Busy computer: focus and 50 changes', filter: 'FullyQualifiedName~FiftyChanges|FullyQualifiedName~Keyboard_Shows|FullyQualifiedName~AnOpenMenu', tests: 3 }
+          - { name: 'Busy computer: mouse', filter: 'FullyQualifiedName~DoubleClickAndWheel|FullyQualifiedName~RightClickAndShiftF10', tests: 2 }
+          - { name: 'Busy computer: full screen', filter: 'FullyQualifiedName~FullScreen_IsFull', tests: 4 }
+          - { name: 'Busy computer: pointer and screen reader', filter: 'FullyQualifiedName~Pointer_GoesAway|FullyQualifiedName~TheControls_Stay', tests: 3 }
+          - { name: 'Busy computer: media controls', filter: 'FullyQualifiedName~WindowsMediaControls121Tests', tests: 3 }
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -49,41 +53,24 @@ jobs:
 
       - name: Set the screen
         shell: powershell
-        run: |
-          $size = '${{ matrix.screen }}' -split 'x'
-          Set-DisplayResolution -Width $size[0] -Height $size[1] -Force
-          Start-Sleep 2
-          Get-DisplayResolution
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
 
-      - name: Run the tests while the screen is recorded
+      - name: 50 rounds with every processor loaded
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force shots | Out-Null
-          @'
-          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-          for ($i = 0; $i -lt 1500; $i++) {
-            try {
-              $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
-              $p = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-              $g = [System.Drawing.Graphics]::FromImage($p); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $g.Dispose()
-              $s = New-Object System.Drawing.Bitmap $p, 640, ([int](640 * $b.Height / $b.Width))
-              $s.Save("$PSScriptRoot\shots\$(Get-Date -Format 'HHmmss_fff').jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg); $s.Dispose(); $p.Dispose()
-            } catch { }
-            Start-Sleep -Milliseconds 700
+          $load = 1..[Environment]::ProcessorCount | ForEach-Object { Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', 'while ($true) { }' }
+          $failed = 0; $passed = 0
+          for ($round = 1; $round -le 50; $round++) {
+            $out = dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter '${{ matrix.filter }}' --logger "console;verbosity=detailed"
+            $code = $LASTEXITCODE
+            $count = @($out -match '^\s+Passed MediaPlayer').Count
+            if ($code -eq 0 -and $count -eq ${{ matrix.tests }}) { $passed++ } else { $failed++; "--- round $round failed ($count passed)"; $out | Select-Object -Last 120 }
+            $out -match 'SOFA_|MEDIA_CONTROLS_' | ForEach-Object { "round ${round}: $($_.Trim())" }
           }
-          '@ | Set-Content recorder.ps1
-          $recorder = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$PWD\recorder.ps1"
-          dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~${{ matrix.filter }}" --logger "console;verbosity=detailed"
-          $code = $LASTEXITCODE
-          Stop-Process -Id $recorder.Id -Force -ErrorAction SilentlyContinue
-          exit $code
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: shots-${{ matrix.filter }}
-          path: shots
-          retention-days: 3
+          $running = @($load | Where-Object { -not $_.HasExited }).Count
+          $load | Stop-Process -Force -ErrorAction SilentlyContinue
+          "BUSY_ROUNDS=50 PASSED=$passed FAILED=$failed LOAD=$running of $([Environment]::ProcessorCount)"
+          if ($failed -gt 0 -or $running -ne [Environment]::ProcessorCount) { exit 1 }
 
   packaged:
     name: Packaged program, session 4x twice
@@ -109,11 +96,36 @@ jobs:
             "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
 
-      - name: Session 4x
+      - name: Session 4x while the screen is recorded
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force shots | Out-Null
+          @'
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          for ($i = 0; $i -lt 1500; $i++) {
+            try {
+              $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+              $p = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+              $g = [System.Drawing.Graphics]::FromImage($p); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $g.Dispose()
+              $s = New-Object System.Drawing.Bitmap $p, 640, ([int](640 * $b.Height / $b.Width))
+              $s.Save("$PSScriptRoot\shots\$(Get-Date -Format 'HHmmss_fff').jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg); $s.Dispose(); $p.Dispose()
+            } catch { }
+            Start-Sleep -Milliseconds 700
+          }
+          '@ | Set-Content recorder.ps1
+          $recorder = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$PWD\recorder.ps1"
           $exe = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
           foreach ($i in 1..2) {
             powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $exe -OnlySession 4x
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $code = $LASTEXITCODE
+            if ($code -ne 0) { break }
           }
+          Stop-Process -Id $recorder.Id -Force -ErrorAction SilentlyContinue
+          exit $code
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shots-packaged
+          path: shots
+          retention-days: 3

@@ -9157,6 +9157,8 @@ public static class DriveEject {
     $spawnedProcs.Add($p4x)
     $hwnd4x = Wait-UntilReady -Proc $p4x -ProfileDir $s4xProfile -TimeoutSeconds 60
     $main4x = Get-MainAutomationElement -Hwnd $hwnd4x -ProcessId $p4x.Id
+    # Windows lets a program take the front only after an input of its own. No program uses F24.
+    [UiaWin32Helper]::SendKey(0x87)
     [void][UiaWin32Helper]::SetForegroundWindow($hwnd4x)
     & $until4x { (Get-ElapsedSecondsFromUi -MainEl $main4x).Elapsed -ge 1 } 15000 'The film does not play.'
 
@@ -9172,6 +9174,17 @@ public static class DriveEject {
         $rect = New-Object UiaWin32Helper+WIN_RECT
         [void][UiaWin32Helper]::GetWindowRect($hwnd4x, [ref]$rect)
         $rect.Left -eq $screen4x.Left -and $rect.Top -eq $screen4x.Top -and $rect.Right -eq $screen4x.Right -and $rect.Bottom -eq $screen4x.Bottom -and -not (& $byName4x 'View')
+    }
+    $describe4x = {
+        $rect = New-Object UiaWin32Helper+WIN_RECT
+        [void][UiaWin32Helper]::GetWindowRect($hwnd4x, [ref]$rect)
+        $mid = New-Object UiaWin32Helper+WIN_POINT
+        $mid.X = $midX4x
+        $mid.Y = $midY4x
+        $under = [UiaWin32Helper]::WindowFromPoint($mid)
+        $view = & $byName4x 'View'
+        $viewText = if ($view) { "$($view.Current.ControlType.ProgrammaticName) $($view.Current.BoundingRectangle)" } else { 'none' }
+        "window $($rect.Left),$($rect.Top),$($rect.Right),$($rect.Bottom), screen $screen4x, click at $midX4x,$midY4x on window $under, video window $($video4x.Current.NativeWindowHandle), main window $hwnd4x, in front $([UiaWin32Helper]::GetForegroundWindow()), View menu $viewText"
     }
     $filmRows4x = {
         $column = New-Object System.Drawing.Bitmap 1, $screen4x.Height
@@ -9233,7 +9246,8 @@ public static class DriveEject {
         [UiaWin32Helper]::SendMouseMove($midX4x, $midY4x)
         Start-Sleep -Milliseconds 200
         [UiaWin32Helper]::SendMouse(0, 0x2, 0x4, 0x2, 0x4)
-        & $until4x $isFullScreen4x 5000 'A double click on the video did not turn full screen on.'
+        try { & $until4x $isFullScreen4x 5000 'A double click on the video did not turn full screen on.' }
+        catch { throw "$($_.Exception.Message) ($(& $describe4x))" }
         if (-not (& $isBarShown4x)) { throw "[S4x] The controls are not on the picture after the double click." }
         & $until4x { -not (& $isBarShown4x) } 8000 'The controls did not go away.'
         Start-Sleep -Milliseconds 300
