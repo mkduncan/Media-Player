@@ -243,7 +243,7 @@ namespace MediaPlayer.Tests
 							Assert.True(measured <= lv.Columns[1].Width,
 								$"Shortcut action clipped ({measured}px > {lv.Columns[1].Width}px): '{actionText}'");
 						}
-						Assert.Equal(53, actionRows);
+						Assert.Equal(54, actionRows);
 					}
 
 					using (var db = new PlaylistDatabase(Path.Combine(tempDir, "playlist.db")))

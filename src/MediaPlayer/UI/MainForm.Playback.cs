@@ -28,6 +28,8 @@ namespace MediaPlayer
 			_playbackBackend = backend ?? throw new ArgumentNullException(nameof(backend));
 			_mediaPlayer = backend.NativePlayer;
 			WireMediaPlayerEvents();
+			// A made-up player plays nothing that Windows could show.
+			_hasNoWindowsMediaControls = true;
 			_ = Handle;
 			if (_menuStrip == null)
 			{
