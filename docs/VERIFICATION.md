@@ -946,6 +946,12 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-31 | `ab2762d` | Seen probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52952169995 | 1/2 | Session 4x twice in a row, the wheel turned by one step every 40 ms. Fail: the test close to the end of the repair finds nothing in 1,000 rounds without the fix |
 | 2026-12-31 | `dcbb8f4` | Resume probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52952569583 | 2/2 | The resume test that failed once in CI passes 100 of 100 times on v1.20.0 and on this version. The failure is not explained |
 | 2026-12-31 | `fe0b14f` | Repair probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52955026110 | 0/1 | Play while the repair ends: 5 of 5 pass with the fix, 5 of 5 fail with the lines of 1.20.0. The job ends red because the second part fails, as it must |
+| 2026-12-31 | `dc09a6a` | CI (PR #162) | https://github.com/mkduncan/Media-Player/actions/runs/52957377282 | fails | 1,109 of 1,111: a text key chosen inside a call, and LibVLC's clock said 6803 ms after a jump to 6000 while paused: the start of a sound block, so how far it had read ahead |
+| 2026-12-31 | `2673c66` | Jump probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52964639308 | 4/4 | 150 jumps while paused and 60 rounds of the resume test on v1.20.0 and on this version, with and without 6 busy processes: time and picture right in all |
+| 2026-12-31 | `b8cfca4` | CI (PR #162) | https://github.com/mkduncan/Media-Player/actions/runs/52967480823 | fails | 1,107 of 1,111: a count of shortcuts, and Windows still listed the entry of an earlier test with a made-up player (three tests), see run 52972502971 |
+| 2026-12-31 | `57a6610` | CI (PR #163, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52969158025 | fails | 1,160 of 1,161: the same count of shortcuts |
+| 2026-12-31 | `011a39b` | Entry probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52972502971 | 2/2 | An entry in Windows' media controls taken away in the same moment as it came: Windows kept 1 of 1,200. Tests with a made-up player make none any more |
+| 2026-12-31 | `59f0809` | Jump probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52970441018 | 2/2 | 80 jumps to 6000 ms in a slowed down process: LibVLC's clock said 3200 to 7012 ms in 13 on v1.20.0, in 24 here. The program's was right in all, the picture within a frame |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
