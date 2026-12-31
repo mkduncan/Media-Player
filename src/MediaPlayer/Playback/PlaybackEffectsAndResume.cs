@@ -249,6 +249,10 @@ namespace MediaPlayer
 			return maxResumeMs > MinResumeMs && positionMs < maxResumeMs;
 		}
 
+		/// <summary>The last part of a video, from which it does not go on again, counts as its end.</summary>
+		public static bool IsAtEnd(long positionMs, long durationMs) =>
+			durationMs > 0 && positionMs >= (long)(durationMs * MaxResumeFraction);
+
 		public static long GetEffectiveResumePositionMs(long storedPositionMs, long durationMs) =>
 			ShouldResume(storedPositionMs, durationMs) ? storedPositionMs : 0L;
 

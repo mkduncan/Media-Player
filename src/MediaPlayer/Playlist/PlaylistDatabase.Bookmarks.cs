@@ -30,13 +30,17 @@ namespace MediaPlayer
 			}, CorruptionHandling.Recover);
 		}
 
-		public Task SavePlaybackPositionAsync(string filePath, long positionMs, long durationMs, string? contentFingerprint = null)
+		/// <summary>
+		/// Keeps the place to go on from and what was seen, and gives what is known about the video now, or null when it
+		/// could not be saved. <paramref name="reachedEnd"/> says that the video ended, whatever the place is.
+		/// </summary>
+		public Task<WatchEntry?> SavePlaybackPositionAsync(string filePath, long positionMs, long durationMs, string? contentFingerprint = null, bool reachedEnd = false)
 		{
-			if (string.IsNullOrWhiteSpace(filePath)) return Task.CompletedTask;
-			return RunLockedAsync("SavePlaybackPosition", false, _ =>
+			if (string.IsNullOrWhiteSpace(filePath)) return Task.FromResult<WatchEntry?>(null);
+			return RunLockedAsync<WatchEntry?>("SavePlaybackPosition", null, conn =>
 			{
-				SavePlaybackPositionCore(filePath, positionMs, durationMs, contentFingerprint);
-				return true;
+				SavePlaybackPositionCore(conn, filePath, positionMs, durationMs, contentFingerprint, reachedEnd);
+				return ReadWatchEntry(conn, filePath);
 			}, CorruptionHandling.Recover);
 		}
 
@@ -48,7 +52,7 @@ namespace MediaPlayer
 			{
 				acquired = _semaphore.Wait(TimeSpan.FromSeconds(2));
 				if (!acquired) return;
-				SavePlaybackPositionCore(filePath, positionMs, durationMs, contentFingerprint);
+				if (_connection != null) SavePlaybackPositionCore(_connection, filePath, positionMs, durationMs, contentFingerprint, reachedEnd: false);
 			}
 			catch (SqliteException ex) when (IsCorruptionError(ex))
 			{
@@ -64,14 +68,17 @@ namespace MediaPlayer
 			}
 		}
 
-		private void SavePlaybackPositionCore(string filePath, long positionMs, long durationMs, string? contentFingerprint)
+		private static void SavePlaybackPositionCore(SqliteConnection conn, string filePath, long positionMs, long durationMs, string? contentFingerprint, bool reachedEnd)
 		{
-			long effectivePos = PlaybackResumePolicy.GetPositionToPersistMs(positionMs, durationMs);
+			using var txn = conn.BeginTransaction();
+			SaveWatched(conn, txn, filePath, positionMs, durationMs, NormalizeFingerprint(contentFingerprint), reachedEnd);
+			long effectivePos = reachedEnd ? 0 : PlaybackResumePolicy.GetPositionToPersistMs(positionMs, durationMs);
 			if (effectivePos <= 0)
 			{
-				using var del = new SqliteCommand("DELETE FROM PlaybackPositions WHERE FilePath = @FilePath;", _connection);
+				using var del = new SqliteCommand("DELETE FROM PlaybackPositions WHERE FilePath = @FilePath;", conn, txn);
 				del.Parameters.AddWithValue("@FilePath", filePath);
 				del.ExecuteNonQuery();
+				txn.Commit();
 				return;
 			}
 
@@ -85,18 +92,21 @@ namespace MediaPlayer
 					ContentFingerprint = CASE
 						WHEN excluded.ContentFingerprint != '' THEN excluded.ContentFingerprint
 						ELSE PlaybackPositions.ContentFingerprint
-					END;", _connection);
+					END;", conn, txn);
 			cmd.Parameters.AddWithValue("@FilePath", filePath);
 			cmd.Parameters.AddWithValue("@PositionMs", effectivePos);
 			cmd.Parameters.AddWithValue("@DurationMs", Math.Max(0L, durationMs));
 			cmd.Parameters.AddWithValue("@UpdatedUtc", DateTime.UtcNow.ToString("O"));
 			cmd.Parameters.AddWithValue("@Fp", NormalizeFingerprint(contentFingerprint));
 			cmd.ExecuteNonQuery();
+			txn.Commit();
 		}
 
+		/// <summary>Forgets where videos were left, which ones were seen, and when. Gives the number of places.</summary>
 		public Task<int> ClearAllPlaybackPositionsAsync() =>
 			RunLockedAsync("ClearAllPlaybackPositions", 0, conn =>
 			{
+				using (var history = new SqliteCommand("DELETE FROM WatchHistory;", conn)) history.ExecuteNonQuery();
 				using var cmd = new SqliteCommand("DELETE FROM PlaybackPositions;", conn);
 				return cmd.ExecuteNonQuery();
 			}, CorruptionHandling.Recover);
@@ -251,7 +261,8 @@ namespace MediaPlayer
 				using (var backfill = new SqliteCommand(@"
 					UPDATE PlaybackPositions SET ContentFingerprint = @Fp WHERE FilePath = @Path AND ContentFingerprint <> @Fp;
 					UPDATE Bookmarks SET ContentFingerprint = @Fp WHERE FilePath = @Path AND ContentFingerprint <> @Fp;
-					UPDATE MediaTrackPreferences SET ContentFingerprint = @Fp WHERE FilePath = @Path AND ContentFingerprint <> @Fp;", conn, txn))
+					UPDATE MediaTrackPreferences SET ContentFingerprint = @Fp WHERE FilePath = @Path AND ContentFingerprint <> @Fp;
+					UPDATE WatchHistory SET ContentFingerprint = @Fp WHERE FilePath = @Path AND ContentFingerprint <> @Fp;", conn, txn))
 				{
 					backfill.Parameters.AddWithValue("@Fp", fp);
 					backfill.Parameters.AddWithValue("@Path", filePath);
@@ -264,6 +275,10 @@ namespace MediaPlayer
 					reattached = true;
 				}
 				if (ReattachMissingRows(conn, txn, ReattachTarget.TrackPreferences, filePath, matchFp: fp, targetFp: fp))
+				{
+					reattached = true;
+				}
+				if (ReattachMissingRows(conn, txn, ReattachTarget.WatchHistory, filePath, matchFp: fp, targetFp: fp))
 				{
 					reattached = true;
 				}
@@ -283,6 +298,10 @@ namespace MediaPlayer
 						reattached = true;
 					}
 					if (ReattachMissingRows(conn, txn, ReattachTarget.TrackPreferences, filePath, matchFp: legacyFp, targetFp: fp))
+					{
+						reattached = true;
+					}
+					if (ReattachMissingRows(conn, txn, ReattachTarget.WatchHistory, filePath, matchFp: legacyFp, targetFp: fp))
 					{
 						reattached = true;
 					}
@@ -333,7 +352,8 @@ namespace MediaPlayer
 		{
 			PlaybackPositions,
 			Bookmarks,
-			TrackPreferences
+			TrackPreferences,
+			WatchHistory
 		}
 
 		private static bool ReattachMissingRows(SqliteConnection conn, SqliteTransaction txn, ReattachTarget target, string newPath, string matchFp, string targetFp)
@@ -342,6 +362,7 @@ namespace MediaPlayer
 			{
 				ReattachTarget.Bookmarks => "SELECT 1 FROM Bookmarks WHERE FilePath = @Path LIMIT 1;",
 				ReattachTarget.TrackPreferences => "SELECT 1 FROM MediaTrackPreferences WHERE FilePath = @Path LIMIT 1;",
+				ReattachTarget.WatchHistory => "SELECT 1 FROM WatchHistory WHERE FilePath = @Path LIMIT 1;",
 				_ => "SELECT 1 FROM PlaybackPositions WHERE FilePath = @Path LIMIT 1;"
 			};
 			using (var existsCmd = new SqliteCommand(existsSql, conn, txn))
@@ -354,6 +375,7 @@ namespace MediaPlayer
 			{
 				ReattachTarget.Bookmarks => "SELECT FilePath FROM Bookmarks WHERE ContentFingerprint = @MatchFp AND FilePath <> '' AND FilePath NOT LIKE 'fingerprint:%' GROUP BY FilePath ORDER BY MAX(Id) DESC;",
 				ReattachTarget.TrackPreferences => "SELECT FilePath FROM MediaTrackPreferences WHERE ContentFingerprint = @MatchFp AND FilePath <> '' ORDER BY UpdatedUtc DESC;",
+				ReattachTarget.WatchHistory => "SELECT FilePath FROM WatchHistory WHERE ContentFingerprint = @MatchFp AND FilePath <> '' ORDER BY UpdatedUtc DESC;",
 				_ => "SELECT FilePath FROM PlaybackPositions WHERE ContentFingerprint = @MatchFp AND FilePath <> '' ORDER BY UpdatedUtc DESC;"
 			};
 			string? mostRecentExisting = null;
@@ -382,9 +404,11 @@ namespace MediaPlayer
 			{
 				(ReattachTarget.Bookmarks, true) => "UPDATE Bookmarks SET FilePath = @NewPath, ContentFingerprint = @TargetFp WHERE FilePath = @OldPath AND ContentFingerprint = @MatchFp;",
 				(ReattachTarget.TrackPreferences, true) => "UPDATE MediaTrackPreferences SET FilePath = @NewPath, ContentFingerprint = @TargetFp WHERE FilePath = @OldPath AND ContentFingerprint = @MatchFp;",
+				(ReattachTarget.WatchHistory, true) => "UPDATE WatchHistory SET FilePath = @NewPath, ContentFingerprint = @TargetFp WHERE FilePath = @OldPath AND ContentFingerprint = @MatchFp;",
 				(_, true) => "UPDATE PlaybackPositions SET FilePath = @NewPath, ContentFingerprint = @TargetFp WHERE FilePath = @OldPath AND ContentFingerprint = @MatchFp;",
 				(ReattachTarget.Bookmarks, false) => "INSERT INTO Bookmarks (FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) SELECT @NewPath, Name, PositionMs, CreatedUtc, @TargetFp FROM Bookmarks WHERE FilePath = @OldPath AND ContentFingerprint = @MatchFp ORDER BY Id ASC;",
 				(ReattachTarget.TrackPreferences, false) => "INSERT INTO MediaTrackPreferences (FilePath, AudioTrackId, AudioTrackIndex, AudioTrackName, SubtitleTrackId, SubtitleTrackIndex, SubtitleTrackName, ExternalSubtitlePath, AudioDelayMs, SubtitleDelayMs, UpdatedUtc, ContentFingerprint) SELECT @NewPath, AudioTrackId, AudioTrackIndex, AudioTrackName, SubtitleTrackId, SubtitleTrackIndex, SubtitleTrackName, ExternalSubtitlePath, AudioDelayMs, SubtitleDelayMs, UpdatedUtc, @TargetFp FROM MediaTrackPreferences WHERE FilePath = @OldPath AND ContentFingerprint = @MatchFp;",
+				(ReattachTarget.WatchHistory, false) => "INSERT INTO WatchHistory (FilePath, Seen, LastPlayedUtc, UpdatedUtc, ContentFingerprint) SELECT @NewPath, Seen, LastPlayedUtc, UpdatedUtc, @TargetFp FROM WatchHistory WHERE FilePath = @OldPath AND ContentFingerprint = @MatchFp;",
 				(_, false) => "INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint) SELECT @NewPath, PositionMs, DurationMs, UpdatedUtc, @TargetFp FROM PlaybackPositions WHERE FilePath = @OldPath AND ContentFingerprint = @MatchFp;"
 			};
 

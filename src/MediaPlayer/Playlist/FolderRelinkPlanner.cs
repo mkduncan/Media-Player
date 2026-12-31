@@ -13,7 +13,8 @@ namespace MediaPlayer
 		int RelinkedPlaybackPositions,
 		int RelinkedTrackPreferences,
 		int RelinkedFaceLinks,
-		bool Failed = false);
+		bool Failed = false,
+		int RelinkedWatchHistory = 0);
 
 	/// <summary>
 	/// Pure path-normalization, missing-folder detection, and verified mapping builder for

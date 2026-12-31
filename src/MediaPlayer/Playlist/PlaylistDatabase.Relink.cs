@@ -23,6 +23,8 @@ namespace MediaPlayer
 					UNION
 					SELECT FilePath FROM MediaTrackPreferences WHERE FilePath <> ''
 					UNION
+					SELECT FilePath FROM WatchHistory WHERE FilePath <> ''
+					UNION
 					SELECT FilePath FROM VideoFaceSubjects WHERE FilePath <> '';";
 				using var cmd = new SqliteCommand(sql, conn);
 				using var reader = cmd.ExecuteReader();
@@ -55,6 +57,7 @@ namespace MediaPlayer
 				int relinkedPositions = 0;
 				int relinkedTrackPrefs = 0;
 				int relinkedFaces = 0;
+				int relinkedWatchHistory = 0;
 
 				using var txn = conn.BeginTransaction();
 
@@ -99,6 +102,8 @@ namespace MediaPlayer
 
 				using var posDelCmd = new SqliteCommand("DELETE FROM PlaybackPositions WHERE FilePath = @Path;", conn, txn);
 				var pdPath = posDelCmd.Parameters.Add("@Path", SqliteType.Text);
+
+				using var whRelinkCmd = CreateRelinkWatchHistory(conn, txn);
 
 				using var tpGetCmd = new SqliteCommand("SELECT UpdatedUtc, ExternalSubtitlePath FROM MediaTrackPreferences WHERE FilePath = @Path;", conn, txn);
 				var tgPath = tpGetCmd.Parameters.Add("@Path", SqliteType.Text);
@@ -188,6 +193,8 @@ namespace MediaPlayer
 						}
 					}
 
+					relinkedWatchHistory += RelinkWatchHistory(whRelinkCmd, oldPath, newPath);
+
 					// MediaTrackPreferences (keep newer UpdatedUtc on collision; rewrite moved ExternalSubtitlePath)
 					tgPath.Value = oldPath;
 					string? oldTpUpdated = null;
@@ -253,7 +260,7 @@ namespace MediaPlayer
 				}
 
 				txn.Commit();
-				return new FolderRelinkResult(relinkedMedia, relinkedBookmarks, relinkedPositions, relinkedTrackPrefs, relinkedFaces);
+				return new FolderRelinkResult(relinkedMedia, relinkedBookmarks, relinkedPositions, relinkedTrackPrefs, relinkedFaces, RelinkedWatchHistory: relinkedWatchHistory);
 			}, CorruptionHandling.RecoverAndRetry, rethrow: true);
 		}
 	}

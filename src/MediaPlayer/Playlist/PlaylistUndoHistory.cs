@@ -7,8 +7,16 @@ namespace MediaPlayer
 	internal enum PlaylistUndoKind
 	{
 		RemoveEntries,
-		ClearPlaylist
+		ClearPlaylist,
+		MarkWatched
 	}
+
+	/// <summary>Videos that were marked as seen or as new, and what the database held about them before.</summary>
+	internal sealed record WatchMark(
+		IReadOnlyList<string> FilePaths,
+		bool IsSeen,
+		string MarkedUtc,
+		IReadOnlyList<PlaylistDatabase.WatchRowsBeforeMark> Before);
 
 	internal sealed class PlaylistUndoEntry
 	{
@@ -28,18 +36,26 @@ namespace MediaPlayer
 			AffectedCount = affectedCount;
 		}
 
+		public PlaylistUndoEntry(WatchMark mark)
+			: this(PlaylistUndoKind.MarkWatched, Array.Empty<VideoFileInfo>(), mark.FilePaths, null, null, mark.FilePaths.Count)
+		{
+			Mark = mark;
+		}
+
 		public PlaylistUndoKind Kind { get; }
 		public IReadOnlyList<VideoFileInfo> PlaylistSnapshot { get; }
 		public IReadOnlyList<string> SelectedFilePaths { get; }
 		public string? FocusedFilePath { get; }
 		public string? CurrentPlayingFilePath { get; }
 		public int AffectedCount { get; }
+		/// <summary>Only for <see cref="PlaylistUndoKind.MarkWatched"/>, which does not change the playlist.</summary>
+		public WatchMark? Mark { get; }
 		/// <summary>What else was saved when the playlist was cleared, so that taking it back restores that too.</summary>
 		public IReadOnlyList<HiddenPlaylistRow> HiddenRows { get; set; } = Array.Empty<HiddenPlaylistRow>();
 	}
 
 	/// <summary>
-	/// Bounded LIFO undo/redo stacks of reversible playlist edits (removal and clear).
+	/// Bounded LIFO undo/redo stacks of reversible playlist edits (removal, clear, and marks as seen or new).
 	/// </summary>
 	internal sealed class PlaylistUndoHistory
 	{
@@ -79,6 +95,8 @@ namespace MediaPlayer
 		}
 
 		public PlaylistUndoEntry? Peek() => _entries.Last?.Value;
+
+		public PlaylistUndoEntry? PeekRedo() => _redoEntries.Last?.Value;
 
 		public bool TryPop(out PlaylistUndoEntry? entry) => TryPopLast(_entries, out entry);
 

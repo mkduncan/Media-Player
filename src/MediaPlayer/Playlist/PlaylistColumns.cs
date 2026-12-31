@@ -28,7 +28,9 @@ namespace MediaPlayer
 		FaceSubjects,
 		FaceAge,
 		FaceGender,
-		FaceRace
+		FaceRace,
+		Watched,
+		LastPlayed
 	}
 
 	internal readonly record struct PlaylistColumnSpec(
@@ -111,6 +113,8 @@ namespace MediaPlayer
 			new("duration", UiStrings.Get("Col_duration"), 72, f => f.DurationFormatted, (a, b) => a.DurationMs.CompareTo(b.DurationMs)),
 			new("resolution", UiStrings.Get("Col_resolution"), 90, f => f.Resolution, (a, b) => a.Width != b.Width ? a.Width.CompareTo(b.Width) : a.Height.CompareTo(b.Height)),
 			new("hasAudio", UiStrings.Get("Col_hasAudio"), 72, f => UiStrings.Get(f.HasAudio ? "Col_Yes" : "Col_No")),
+			new("watched", UiStrings.Get("Col_watched"), 110, PlaylistWatchColumns.DescribeState, PlaylistWatchColumns.CompareState),
+			new("lastPlayed", UiStrings.Get("Col_lastPlayed"), 90, PlaylistWatchColumns.DescribeLastPlayed, PlaylistWatchColumns.CompareLastPlayed),
 			new("videoCodec", UiStrings.Get("Col_videoCodec"), 95, f => f.VideoCodec),
 			new("audioCodec", UiStrings.Get("Col_audioCodec"), 95, f => f.AudioCodec),
 			new("fileSize", UiStrings.Get("Col_fileSize"), 90, f => f.FileSizeFormatted, (a, b) => a.FileSize.CompareTo(b.FileSize)),

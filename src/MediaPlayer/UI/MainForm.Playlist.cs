@@ -47,6 +47,7 @@ namespace MediaPlayer
 		private void RebuildPlaylistPathIndexLocked()
 		{
 			PlaylistPathIndex.Rebuild(_playlist, _playlistPathIndex);
+			AttachWatchEntriesLocked();
 		}
 
 		private bool TryGetPlaylistIndexLocked(string path, out int index)
@@ -887,6 +888,7 @@ namespace MediaPlayer
 			if (_playlistDatabase == null) return;
 			try
 			{
+				await LoadWatchEntriesAsync().ConfigureAwait(true);
 				var saved = await _playlistDatabase.GetAllFilesAsync().ConfigureAwait(true);
 				if (saved.Count == 0)
 				{
@@ -1086,6 +1088,7 @@ namespace MediaPlayer
 		{
 			return new VideoFileInfo
 			{
+				Watch = existing.Watch,
 				FilePath = existing.FilePath,
 				Filename = existing.Filename,
 				Extension = existing.Extension,
@@ -1141,6 +1144,7 @@ namespace MediaPlayer
 		{
 			return new VideoFileInfo
 			{
+				Watch = existing.Watch,
 				FilePath = scanned.FilePath,
 				Filename = scanned.Filename,
 				Extension = scanned.Extension,
@@ -1893,6 +1897,7 @@ namespace MediaPlayer
 			await _playlistEditGate.WaitAsync().ConfigureAwait(true);
 			try
 			{
+				if (await TryTakeBackMarkAsync().ConfigureAwait(true)) return;
 				var preUndoSelectedPaths = new List<string>();
 				string? preUndoFocusedPath = null;
 				if (_playlistView != null && !_playlistView.IsDisposed)
@@ -2059,6 +2064,7 @@ namespace MediaPlayer
 			await _playlistEditGate.WaitAsync().ConfigureAwait(true);
 			try
 			{
+				if (await TryMarkAgainAsync().ConfigureAwait(true)) return;
 				var preRedoSelectedPaths = new List<string>();
 				string? preRedoFocusedPath = null;
 				if (_playlistView != null && !_playlistView.IsDisposed)
@@ -2377,6 +2383,7 @@ namespace MediaPlayer
 					}
 				}
 
+				await LoadWatchEntriesAsync().ConfigureAwait(true);
 				await RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true).ConfigureAwait(true);
 				if (activeRefreshPath != null && _playlistDatabase != null)
 				{

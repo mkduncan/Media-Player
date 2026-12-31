@@ -12,7 +12,7 @@ namespace MediaPlayer
 {
 	public sealed partial class PlaylistDatabase : IDisposable
 	{
-		public const int CurrentSchemaVersion = 9;
+		public const int CurrentSchemaVersion = 10;
 
 		private readonly string _dbPath;
 		private SqliteConnection? _connection;
@@ -34,6 +34,7 @@ namespace MediaPlayer
 
 		/// <summary>Playlist entry rows recovered during the most recent quarantine rebuild (for tests).</summary>
 		internal int LastRecoveredMediaFilesCountForTests { get; private set; }
+		internal int LastRecoveredWatchHistoryCountForTests { get; private set; }
 
 		public PlaylistDatabase(string dbPath)
 		{
@@ -223,6 +224,7 @@ namespace MediaPlayer
 					);
 					CREATE INDEX IF NOT EXISTS idx_trackprefs_fp ON MediaTrackPreferences(ContentFingerprint);";
 				using (var tpCmd = new SqliteCommand(createTrackPreferences, _connection, txn)) tpCmd.ExecuteNonQuery();
+				using (var whCmd = new SqliteCommand(CreateWatchHistorySql, _connection, txn)) whCmd.ExecuteNonQuery();
 
 				txn.Commit();
 			}

@@ -739,6 +739,7 @@ namespace MediaPlayer
 			Dictionary<string, string> metadata,
 			string fileHash) => new()
 		{
+			Watch = existing.Watch,
 			FilePath = existing.FilePath,
 			Filename = existing.Filename,
 			Extension = existing.Extension,

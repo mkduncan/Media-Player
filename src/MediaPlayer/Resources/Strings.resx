@@ -191,6 +191,8 @@
   <!-- Context / Sort / Column menus -->
   <data name="Context_Play" xml:space="preserve"><value>Play</value></data>
   <data name="Context_RemoveFromPlaylist" xml:space="preserve"><value>Remove from Playlist</value></data>
+  <data name="Context_MarkSeen" xml:space="preserve"><value>Mark as Seen</value></data>
+  <data name="Context_MarkNew" xml:space="preserve"><value>Mark as New</value></data>
   <data name="Column_SortAscending" xml:space="preserve"><value>Sort Ascending</value></data>
   <data name="Column_SortDescending" xml:space="preserve"><value>Sort Descending</value></data>
   <data name="Column_SetSortLevelAsc" xml:space="preserve"><value>Set as Sort #{0} (Ascending)</value></data>
@@ -231,6 +233,8 @@
   <data name="Filter_Field_FaceAge" xml:space="preserve"><value>Face age</value></data>
   <data name="Filter_Field_FaceGender" xml:space="preserve"><value>Face gender</value></data>
   <data name="Filter_Field_FaceRace" xml:space="preserve"><value>Face race/ethnicity</value></data>
+  <data name="Filter_Field_Watched" xml:space="preserve"><value>Seen</value></data>
+  <data name="Filter_Field_LastPlayed" xml:space="preserve"><value>Last played</value></data>
 
   <!-- Main window containers & transport controls -->
   <data name="VideoMenu_AccessibleName" xml:space="preserve"><value>Video menu</value></data>
@@ -459,10 +463,10 @@ Choose No to export standard media metadata only.</value></data>
   <data name="Cache_Heading" xml:space="preserve"><value>How do you want to clean the cache?</value></data>
   <data name="Cache_RemoveInvalidTitle" xml:space="preserve"><value>Remove invalid entries</value></data>
   <data name="Cache_RemoveInvalidDesc" xml:space="preserve"><value>Forget files that no longer exist and trim thumbnails to the size cap. Everything still valid is kept.</value></data>
-  <data name="Cache_ClearPositionsTitle" xml:space="preserve"><value>Clear saved playback positions, bookmarks, and remembered tracks</value></data>
-  <data name="Cache_ClearPositionsDesc" xml:space="preserve"><value>Forget saved resume positions, bookmarks, and (unless kept below) remembered audio/subtitle tracks and delays for all videos.</value></data>
+  <data name="Cache_ClearPositionsTitle" xml:space="preserve"><value>Clear saved playback positions, what was seen, bookmarks, and remembered tracks</value></data>
+  <data name="Cache_ClearPositionsDesc" xml:space="preserve"><value>Forget saved resume positions, which videos were seen and when, bookmarks, and (unless kept below) remembered audio/subtitle tracks and delays for all videos.</value></data>
   <data name="Cache_DeleteAllTitle" xml:space="preserve"><value>Delete all cache data</value></data>
-  <data name="Cache_DeleteAllDesc" xml:space="preserve"><value>Erase every cached scan result, thumbnail, saved resume position, bookmark, and (unless kept below) remembered audio/subtitle tracks and delays. Your playlist and settings are kept.</value></data>
+  <data name="Cache_DeleteAllDesc" xml:space="preserve"><value>Erase every cached scan result, thumbnail, saved resume position, record of what was seen, bookmark, and (unless kept below) remembered audio/subtitle tracks and delays. Your playlist and settings are kept.</value></data>
   <data name="Cache_UsageText" xml:space="preserve"><value>Scan cache: {0}{1}Thumbnails: {2:N0} ({3})</value></data>
   <data name="Cache_KeepRememberedTracks" xml:space="preserve"><value>Keep remembered audio and subtitle tracks and delays</value></data>
   <data name="Cache_ClearedOne" xml:space="preserve"><value>Cleared 1 saved playback position, all bookmarks, and all remembered track preferences.</value></data>
@@ -471,7 +475,7 @@ Choose No to export standard media metadata only.</value></data>
   <data name="Cache_ClearedManyKeepingTracks" xml:space="preserve"><value>Cleared {0:N0} saved playback positions and all bookmarks. Remembered track preferences were kept.</value></data>
   <data name="Cache_CleanError" xml:space="preserve"><value>Couldn't clean the cache.{0}{0}Details were written to the log.</value></data>
   <data name="Cache_ConfirmDeleteHeading" xml:space="preserve"><value>Delete all cache data?</value></data>
-  <data name="Cache_ConfirmDeleteText" xml:space="preserve"><value>This permanently deletes {0} of cached scan results and thumbnails for every drive. Folders will be fully rescanned and thumbnails rebuilt the next time they are needed.{1}{1}Saved playback resume positions, bookmarks, and (unless kept below) remembered audio/subtitle tracks and delays are also cleared; your playlist, settings and face-analysis models are kept.</value></data>
+  <data name="Cache_ConfirmDeleteText" xml:space="preserve"><value>This permanently deletes {0} of cached scan results and thumbnails for every drive. Folders will be fully rescanned and thumbnails rebuilt the next time they are needed.{1}{1}Saved playback resume positions, what was seen, bookmarks, and (unless kept below) remembered audio/subtitle tracks and delays are also cleared; your playlist, settings and face-analysis models are kept.</value></data>
   <data name="Cache_DeleteAllButton" xml:space="preserve"><value>Delete all</value></data>
   <data name="Cache_RemovedWithPruned" xml:space="preserve"><value>Removed {0:N0} entries for missing files and {1:N0} thumbnails over the size cap.</value></data>
   <data name="Cache_RemovedOnly" xml:space="preserve"><value>Removed {0:N0} entries for missing files.</value></data>
@@ -561,6 +565,12 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Col_height" xml:space="preserve"><value>Height</value></data>
   <data name="Col_hasVideo" xml:space="preserve"><value>Has Video</value></data>
   <data name="Col_hasAudio" xml:space="preserve"><value>Has Audio</value></data>
+  <data name="Col_watched" xml:space="preserve"><value>Seen</value></data>
+  <data name="Col_lastPlayed" xml:space="preserve"><value>Last played</value></data>
+  <data name="Watch_New" xml:space="preserve"><value>New</value></data>
+  <data name="Watch_HalfSeen" xml:space="preserve"><value>Half seen, {0}%</value></data>
+  <data name="Watch_Seen" xml:space="preserve"><value>Seen</value></data>
+  <data name="Watch_NameAndState" xml:space="preserve"><value>{0} ({1})</value></data>
   <data name="Col_videoCodec" xml:space="preserve"><value>Video Codec</value></data>
   <data name="Col_videoBitrate" xml:space="preserve"><value>Video Bitrate</value></data>
   <data name="Col_audioCodec" xml:space="preserve"><value>Audio Codec</value></data>
@@ -931,6 +941,13 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Status_RedidPlaylistClearOne" xml:space="preserve"><value>Redid clearing playlist (1 item removed)</value></data>
   <data name="Status_RedidPlaylistClear" xml:space="preserve"><value>Redid clearing playlist ({0:N0} items removed)</value></data>
   <data name="Status_NothingToRedo" xml:space="preserve"><value>Nothing to redo</value></data>
+  <data name="Status_MarkedSeenOne" xml:space="preserve"><value>Marked 1 video as seen.</value></data>
+  <data name="Status_MarkedSeen" xml:space="preserve"><value>Marked {0} videos as seen.</value></data>
+  <data name="Status_MarkedNewOne" xml:space="preserve"><value>Marked 1 video as new.</value></data>
+  <data name="Status_MarkedNew" xml:space="preserve"><value>Marked {0} videos as new.</value></data>
+  <data name="Status_UndidMarkOne" xml:space="preserve"><value>Took back the mark of 1 video.</value></data>
+  <data name="Status_UndidMark" xml:space="preserve"><value>Took back the marks of {0} videos.</value></data>
+  <data name="Status_MarkFailed" xml:space="preserve"><value>The mark could not be saved.</value></data>
   <data name="Menu_Playback_PlayNextQueue" xml:space="preserve"><value>Play Next &amp;Queue</value></data>
   <data name="Menu_Playback_PlayNextQueueAcc" xml:space="preserve"><value>Play Next Queue</value></data>
   <data name="Menu_Playback_QueueSelected" xml:space="preserve"><value>&amp;Queue Selected to Play Next</value></data>

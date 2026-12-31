@@ -173,6 +173,23 @@ namespace MediaPlayer
 			return new PlaylistDatabase.RecoveredPositionRow(filePath, posMs, durMs, updatedUtc, fp);
 		}
 
+		private static PlaylistDatabase.WatchHistoryRow? TryMatchWatchHistoryRow(List<object?> cols)
+		{
+			if (cols.Count != 5 || cols[0] is not string filePath || string.IsNullOrWhiteSpace(filePath) || cols[1] is not (0L or 1L))
+			{
+				return null;
+			}
+			if (cols[2] is not string lastPlayedUtc || (lastPlayedUtc.Length > 0 && !LooksLikeIsoUtcTimestamp(lastPlayedUtc)))
+			{
+				return null;
+			}
+			if (cols[3] is not string updatedUtc || !LooksLikeIsoUtcTimestamp(updatedUtc) || cols[4] is not string fp)
+			{
+				return null;
+			}
+			return new PlaylistDatabase.WatchHistoryRow(filePath, cols[1] is 1L, lastPlayedUtc, updatedUtc, fp);
+		}
+
 		private static PlaylistDatabase.RecoveredTrackPreferenceRow? TryMatchTrackPreferenceRow(List<object?> cols)
 		{
 			if (cols.Count != 12)

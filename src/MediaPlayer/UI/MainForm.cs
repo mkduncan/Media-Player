@@ -472,6 +472,7 @@ namespace MediaPlayer
 						AutomationNotificationProcessing.ImportantMostRecent,
 						msg);
 				}
+				_ = ReloadWatchEntriesAsync();
 			}, "PlaylistDbQuarantined");
 			PersistentDiskDatabase.AnyDatabaseQuarantined += OnDiskDatabaseQuarantined;
 			_thumbnailCache = thumbCache;
@@ -551,7 +552,9 @@ namespace MediaPlayer
 			UiStrings.Get("Filter_Field_FaceSubjects"),
 			UiStrings.Get("Filter_Field_FaceAge"),
 			UiStrings.Get("Filter_Field_FaceGender"),
-			UiStrings.Get("Filter_Field_FaceRace")
+			UiStrings.Get("Filter_Field_FaceRace"),
+			UiStrings.Get("Filter_Field_Watched"),
+			UiStrings.Get("Filter_Field_LastPlayed")
 		};
 
 		private void SetupMenu()
@@ -1054,6 +1057,8 @@ namespace MediaPlayer
 				17 => PlaylistFilterField.FaceAge,
 				18 => PlaylistFilterField.FaceGender,
 				19 => PlaylistFilterField.FaceRace,
+				20 => PlaylistFilterField.Watched,
+				21 => PlaylistFilterField.LastPlayed,
 				_ => PlaylistFilterField.All
 			};
 		}
@@ -1462,6 +1467,9 @@ namespace MediaPlayer
 			AccessibleName = UiStrings.Get("Context_PlayNextAcc")
 		});
 		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Context_RemoveFromPlaylist"), null, async (_, __) => await RemoveSelectedFromPlaylistAsync()), IconType.RemoveFromList));
+		_playlistContextMenuStrip.Items.Add(new ToolStripSeparator());
+		_playlistContextMenuStrip.Items.Add(new ToolStripMenuItem(UiStrings.Get("Context_MarkSeen"), null, async (_, __) => await MarkSelectedAsync(isSeen: true)));
+		_playlistContextMenuStrip.Items.Add(new ToolStripMenuItem(UiStrings.Get("Context_MarkNew"), null, async (_, __) => await MarkSelectedAsync(isSeen: false)));
 		_playlistContextMenuStrip.Items.Add(new ToolStripSeparator());
 		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_File_ClearPlaylist"), null, async (_, __) => await ConfirmAndClearPlaylistAsync()), IconType.Trash));
 		_undoPlaylistContextMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_File_UndoPlaylistEdit"), null, async (_, __) => await UndoPlaylistEditAsync())

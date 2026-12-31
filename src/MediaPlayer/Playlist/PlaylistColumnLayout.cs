@@ -85,7 +85,9 @@ namespace MediaPlayer
 			{
 				if (!newOrder.Contains(idx))
 				{
-					newOrder.Add(idx);
+					// A column that is new in this version goes where it would be without a saved order: after the one before it.
+					int before = newOrder.IndexOf(idx - 1);
+					newOrder.Insert(before < 0 ? newOrder.Count : before + 1, idx);
 				}
 			}
 

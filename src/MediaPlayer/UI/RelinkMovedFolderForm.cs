@@ -440,7 +440,8 @@ namespace MediaPlayer
 					result.RelinkedBookmarks > 0 ||
 					result.RelinkedPlaybackPositions > 0 ||
 					result.RelinkedTrackPreferences > 0 ||
-					result.RelinkedFaceLinks > 0)
+					result.RelinkedFaceLinks > 0 ||
+					result.RelinkedWatchHistory > 0)
 				{
 					if (!IsDisposed)
 					{
