@@ -42,10 +42,6 @@ jobs:
             "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
 
-      - name: Set the screen
-        shell: powershell
-        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-
       - name: The new tests
         run: dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~WatchHistory121Tests|FullyQualifiedName~SubtitleLook121Tests" --logger "console;verbosity=detailed"
 
@@ -84,127 +80,10 @@ jobs:
           }
           exit $bad
 
-      - name: Publish the program without what was seen
-        if: always()
-        shell: pwsh
-        run: |
-          git fetch --depth 1 origin feat/1.21.0-sofa
-          git worktree add ../sofa FETCH_HEAD
-          Set-Location ../sofa
-          dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64
-          exit $LASTEXITCODE
-
-      - name: Back to 1.20.0 and forward again
-        if: always()
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $exe = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-UpgradeCompatibility.ps1 -NewExePath $exe -Repository '${{ github.repository }}' -WatchHistoryOnly
-          exit $LASTEXITCODE
-
-      - name: Open a list with 25,000 videos
-        if: always()
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $new = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
-          gh release download v1.20.0 --repo '${{ github.repository }}' --pattern 'MediaPlayer-1.20.0-win-x64.zip' --dir old
-          Expand-Archive old/MediaPlayer-1.20.0-win-x64.zip old/exe
-          $old = (Resolve-Path 'old/exe/MediaPlayer.exe').Path
-          Add-Type @'
-          using System;
-          using System.Runtime.InteropServices;
-          using System.Text;
-          public static class ListProbe {
-            delegate bool Callback(IntPtr window, IntPtr data);
-            [DllImport("user32.dll")] static extern bool EnumWindows(Callback callback, IntPtr data);
-            [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Callback callback, IntPtr data);
-            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
-            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
-            [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr window, int message, IntPtr w, IntPtr l, int flags, int timeout, out IntPtr result);
-            public static int Rows(uint process) {
-              int rows = 0;
-              EnumWindows((top, _) => {
-                uint owner; GetWindowThreadProcessId(top, out owner);
-                if (owner == process) EnumChildWindows(top, (child, __) => {
-                  var name = new StringBuilder(128); GetClassName(child, name, 128);
-                  if (name.ToString().Contains("SysListView32")) { IntPtr count; if (SendMessageTimeout(child, 0x1004, IntPtr.Zero, IntPtr.Zero, 2, 2000, out count) != IntPtr.Zero) rows = Math.Max(rows, count.ToInt32()); }
-                  return true;
-                }, IntPtr.Zero);
-                return true;
-              }, IntPtr.Zero);
-              return rows;
-            }
-          }
-          '@
-          function Open-List([string]$Exe, [string]$DataDir, [int]$Rows) {
-            $env:MEDIAPLAYER_DATA_DIR = $DataDir
-            $watch = [Diagnostics.Stopwatch]::StartNew()
-            $program = Start-Process -FilePath $Exe -PassThru
-            while ([ListProbe]::Rows($program.Id) -lt $Rows) { if ($program.HasExited -or $watch.ElapsedMilliseconds -gt 120000) { throw 'The list did not open.' }; Start-Sleep -Milliseconds 5 }
-            $ms = $watch.ElapsedMilliseconds
-            Start-Sleep -Milliseconds 1500
-            [void]$program.CloseMainWindow()
-            if (-not $program.WaitForExit(20000)) { $program.Kill(); throw 'It did not close.' }
-            return $ms
-          }
-          New-Item -ItemType Directory data-old | Out-Null
-          $env:MEDIAPLAYER_DATA_DIR = (Resolve-Path data-old).Path
-          $first = Start-Process -FilePath $old -PassThru
-          Start-Sleep 12; [void]$first.CloseMainWindow(); $first.WaitForExit()
-          @'
-          import os, sqlite3, sys
-          con = sqlite3.connect(sys.argv[1])
-          # The list shows only files that are there.
-          for i in range(200):
-              os.makedirs(f"C:\\media\\folder {i}")
-          for i in range(25000):
-              path = f"C:\\media\\folder {i % 200}\\film {i:05d}.mp4"
-              open(path, "w").close()
-              con.execute("INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, InPlaylist) VALUES (?, ?, ?, 7200000, 1);", (path, f"film {i:05d}.mp4", f"C:\\media\\folder {i % 200}"))
-              if i % 3 == 0:
-                  con.execute("INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint) VALUES (?, 3600000, 7200000, '2026-12-22T10:10:00.0000000Z', 'v2:100:' || ?);", (path, i))
-          con.commit()
-          '@ | Set-Content seed.py
-          python seed.py data-old/playlist.db
-          Copy-Item data-old data-new -Recurse
-          $oldDir = (Resolve-Path data-old).Path; $newDir = (Resolve-Path data-new).Path
-          [void](Open-List $old $oldDir 25000); [void](Open-List $new $newDir 25000)
-          @'
-          import sqlite3, sys
-          con = sqlite3.connect(sys.argv[1])
-          con.execute("INSERT OR REPLACE INTO WatchHistory (FilePath, Seen, LastPlayedUtc, UpdatedUtc, ContentFingerprint) SELECT FilePath, rowid % 2, '2026-12-22T10:10:00.0000000Z', '2026-12-22T10:10:00.0000000Z', 'v2:100:' || rowid FROM MediaFiles WHERE rowid % 3 < 2;")
-          con.commit()
-          print(con.execute("SELECT COUNT(*), SUM(Seen) FROM WatchHistory;").fetchone())
-          '@ | Set-Content seed.py
-          python seed.py data-new/playlist.db
-          $sofa = (Resolve-Path '../sofa/artifacts/publish/win-x64/MediaPlayer.exe').Path
-          Copy-Item data-old data-sofa -Recurse
-          $sofaDir = (Resolve-Path data-sofa).Path
-          [void](Open-List $sofa $sofaDir 25000)
-          $before = @(); $after = @(); $between = @()
-          foreach ($round in 1..20) {
-            if ($round % 2) { $before += Open-List $old $oldDir 25000; $between += Open-List $sofa $sofaDir 25000; $after += Open-List $new $newDir 25000 }
-            else { $after += Open-List $new $newDir 25000; $between += Open-List $sofa $sofaDir 25000; $before += Open-List $old $oldDir 25000 }
-          }
-          foreach ($dir in $oldDir, $sofaDir, $newDir) { "LOG $dir"; Get-ChildItem $dir -Recurse -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Tail 14 }
-          "OLD_MS $($before -join ' ')"
-          "SOFA_MS $($between -join ' ')"
-          "NEW_MS $($after -join ' ')"
-          $median = { param($values) $sorted = @($values | Sort-Object); ($sorted[9] + $sorted[10]) / 2 }
-          $was = & $median $before; $is = & $median $after
-          "OPEN_25000 without what was seen: $(& $median $between)"
-          "OPEN_25000 old_median_ms=$was new_median_ms=$is change=$([math]::Round(100 * ($is / $was - 1), 1))%"
-          if ($is -gt $was * 1.05) { exit 1 }
-
   wheel:
-    name: The wheel during the first announcement
+    name: The wheel in a bare window and in the program
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -214,8 +93,65 @@ jobs:
           cache: true
           cache-dependency-path: Directory.Packages.props
 
-      - name: Build the tests
-        run: dotnet build tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release
+      - name: A window that only counts
+        shell: powershell
+        run: |
+          Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+          using System;
+          using System.Diagnostics;
+          using System.Drawing;
+          using System.Runtime.InteropServices;
+          using System.Threading;
+          using System.Windows.Forms;
+          public class WheelWindow : Form {
+            public int Sum, Messages, WorkMs;
+            protected override void WndProc(ref Message m) {
+              if (m.Msg == 0x20A) { Sum += (short)((long)m.WParam >> 16); Messages++; var w = Stopwatch.StartNew(); while (w.ElapsedMilliseconds < WorkMs) { } }
+              base.WndProc(ref m);
+            }
+          }
+          public static class WheelRun {
+            [StructLayout(LayoutKind.Sequential)] struct INPUT { public int type; public int dx, dy, data; public uint flags, time; public IntPtr extra; }
+            [StructLayout(LayoutKind.Explicit, Size = 40)] struct Input64 { [FieldOffset(0)] public int type; [FieldOffset(8)] public int dx; [FieldOffset(12)] public int dy; [FieldOffset(16)] public int data; [FieldOffset(20)] public uint flags; [FieldOffset(24)] public uint time; [FieldOffset(32)] public IntPtr extra; }
+            [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, Input64[] inputs, int size);
+            [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+            static int Send(int count) {
+              var inputs = new Input64[count];
+              for (int i = 0; i < count; i++) { inputs[i].data = 120; inputs[i].flags = 0x800; }
+              return (int)SendInput((uint)count, inputs, 40);
+            }
+            public static string Run(string name, int rounds, int steps, double gapMs, int workMs) {
+              WheelWindow window = null; var ready = new ManualResetEvent(false);
+              var ui = new Thread(() => {
+                window = new WheelWindow { FormBorderStyle = FormBorderStyle.None, WindowState = FormWindowState.Maximized, TopMost = true, WorkMs = workMs };
+                window.Shown += (s, e) => { window.Activate(); ready.Set(); };
+                Application.Run(window);
+              });
+              ui.SetApartmentState(ApartmentState.STA); ui.Start(); ready.WaitOne(); Thread.Sleep(500);
+              SetCursorPos(300, 300); Thread.Sleep(200);
+              int wrong = 0, missing = 0, sent = 0, merged = 0;
+              for (int r = 0; r < rounds; r++) {
+                int before = window.Sum, count = window.Messages, sentNow = 0;
+                if (gapMs <= 0) sentNow = Send(steps);
+                else for (int s = 0; s < steps; s++) { sentNow += Send(1); var w = Stopwatch.StartNew(); while (w.Elapsed.TotalMilliseconds < gapMs) Thread.SpinWait(50); }
+                Thread.Sleep(50 + steps * workMs);
+                int got = (window.Sum - before) / 120;
+                sent += sentNow; missing += sentNow - got; if (got != sentNow) wrong++; if (window.Messages - count < sentNow) merged++;
+              }
+              window.Invoke((Action)window.Close); ui.Join();
+              return "WHEEL_BARE " + name + " rounds=" + rounds + " sent=" + sent + " missing=" + missing + " rounds_with_a_missing_step=" + wrong + " rounds_with_merged_steps=" + merged;
+            }
+          }
+          '@
+          [WheelRun]::Run('five_at_once', 1500, 5, 0, 0)
+          [WheelRun]::Run('five_at_once_5ms_of_work_each', 1000, 5, 0, 5)
+          [WheelRun]::Run('one_every_ms', 200, 40, 1, 0)
+          [WheelRun]::Run('one_every_ms_5ms_of_work_each', 100, 40, 1, 5)
+          [WheelRun]::Run('one_every_40_ms', 300, 5, 40, 0)
+          [WheelRun]::Run('one_every_40_ms_5ms_of_work_each', 300, 5, 40, 5)
+
+      - name: Publish
+        run: dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64
 
       - name: Ensure pinned FFmpeg
         shell: pwsh
@@ -225,13 +161,76 @@ jobs:
             "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
 
-      - name: Twelve new processes
+      - name: The packaged program, with another program that listens
         shell: pwsh
         run: |
-          $failed = 0
-          foreach ($i in 1..12) {
-            dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~WheelProbeTests" --logger "console;verbosity=detailed" | Select-String 'WHEEL_|^\s+at |Error Message|Passed!|Failed!'
-            $failed += $LASTEXITCODE
+          $exe = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          $text = Get-Content tools/Test-CleanProfileUia.ps1 -Raw
+          $place = '        # Every message of the picture is announced.'
+          if ($text.IndexOf($place) -lt 0) { throw 'The place is not there.' }
+          $wheel = @'
+                  [UiaWin32Helper]::SendKey(0x26)
+                  & $hear4x '^Volume 55%$'
+                  $value = 55
+                  foreach ($mode in 'one_every_40_ms', 'five_at_once', 'one_every_40_ms', 'five_at_once') {
+                    $wrong = 0; $texts = @()
+                    foreach ($i in 1..150) {
+                      $way = if ($value -ge 50) { -1 } else { 1 }
+                      if ($mode -eq 'five_at_once') { [UiaWin32Helper]::SendMouse(120 * $way, 0x800, 0x800, 0x800, 0x800, 0x800) }
+                      else { foreach ($s in 1..5) { [UiaWin32Helper]::SendMouse(120 * $way, 0x800) } }
+                      $now = $null; $until = [DateTime]::UtcNow.AddSeconds(3); $quiet = [DateTime]::UtcNow.AddMilliseconds(250)
+                      while (($null -eq $now -and [DateTime]::UtcNow -lt $until) -or [DateTime]::UtcNow -lt $quiet) {
+                        foreach ($msg in @($listener4x.DrainMessages())) { if ($msg -match '^Volume (\d+)%$') { $now = [int]$Matches[1] } }
+                        Start-Sleep -Milliseconds 20
+                      }
+                      if ($now -ne $value + 25 * $way) { $wrong++; $texts += "$value->$now" }
+                      if ($null -ne $now) { $value = $now }
+                    }
+                    Write-Host "WHEEL_PROGRAM $mode rounds=150 rounds_with_a_missing_step=$wrong $($texts -join ' ')"
+                  }
+                  throw '[S4x] WHEEL_COMPLETE'
+          '@
+          Set-Content tools/Wheel.ps1 $text.Replace($place, $wheel) -Encoding utf8BOM
+          $out = powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Wheel.ps1 -ExePath $exe -OnlySession 4x 2>&1 | Out-String
+          $out -split "`n" | Select-String 'WHEEL_|ERROR: '
+          if ($out -notmatch 'WHEEL_COMPLETE') { exit 1 }
+
+  repair:
+    name: Play while a repair waits, ten times, with and without its fix
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Ensure pinned FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
-          "WHEEL_PROCESSES failed=$failed"
-          exit $failed
+
+      - name: Ten times each
+        shell: pwsh
+        run: |
+          $failures = @{}
+          foreach ($mode in 'fixed', 'reverted') {
+            if ($mode -eq 'reverted') { git checkout 2ac47157faf8dc8b445c900d033c0cb0c2b29e68 -- src/MediaPlayer/Playback/IPlaybackBackend.cs }
+            dotnet build tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release
+            if ($LASTEXITCODE) { exit 1 }
+            $failures[$mode] = 0
+            foreach ($i in 1..10) {
+              dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~Play_WhileARepairWaits_IsToldOnce" --logger "console;verbosity=normal" | Select-String '^\s+[012] [012] |Passed!|Failed!|Error Message|Ended|Playing'
+              if ($LASTEXITCODE) { $failures[$mode]++ }
+            }
+            "REPAIR_$mode failed=$($failures[$mode]) of 10 runs with 40 rounds each"
+          }
+          if ($failures['fixed'] -ne 0 -or $failures['reverted'] -eq 0) { exit 1 }
