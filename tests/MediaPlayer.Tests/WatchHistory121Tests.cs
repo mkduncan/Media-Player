@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using MediaPlayer;
@@ -282,6 +283,123 @@ namespace MediaPlayer.Tests
 		});
 
 		[Theory]
+		[InlineData("two pages of it")]
+		[InlineData("its line in the list of tables")]
+		public void WhatIsLeftOfItsOwnTable_IsRecovered(string damaged) => InFolder(folder =>
+		{
+			var file = Path.Combine(folder, "playlist.db");
+			using (var db = new PlaylistDatabase(file)) Fill(db);
+			const string day = "2026-12-01T20:00:00.0000000Z";
+			Sql(file, $@"
+				WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 999)
+				INSERT INTO WatchHistory (FilePath, Seen, LastPlayedUtc, UpdatedUtc, ContentFingerprint)
+				SELECT printf('C:\media\row_%04d.mp4', i), 1, '{day}', '{day}', printf('v2:1:%04d', i) FROM n;
+				INSERT INTO WatchHistory (FilePath, Seen, LastPlayedUtc, UpdatedUtc) VALUES (' ', 1, '{day}', '{day}');");
+			var lost = new HashSet<string>();
+			if (damaged == "two pages of it")
+			{
+				var bytes = File.ReadAllBytes(file);
+				int size = (int)(long)Sql(file, "PRAGMA page_size;")!;
+				foreach (var row in new[] { "row_0300.mp4", "row_0700.mp4" })
+				{
+					// 0x0D is a page with rows of a table. The indexes hold the same names.
+					int start = Enumerable.Range(1, (bytes.Length / size) - 1).Select(i => i * size)
+						.Single(i => bytes[i] == 0x0D && Encoding.Latin1.GetString(bytes, i, size).Contains(row, StringComparison.Ordinal));
+					foreach (Match name in Regex.Matches(Encoding.Latin1.GetString(bytes, start, size), @"row_\d{4}\.mp4")) lost.Add(Path.Combine(s_media, name.Value));
+					Overwrite(file, start, Enumerable.Repeat((byte)0xFF, size).ToArray());
+				}
+				Assert.InRange(lost.Count, 2, 200);
+			}
+			else
+			{
+				Sql(file, "PRAGMA writable_schema = ON; DELETE FROM sqlite_master WHERE tbl_name = 'WatchHistory';");
+				Overwrite(file, 0, Encoding.ASCII.GetBytes("CORRUPT_HEADER!!"));
+			}
+
+			using (var db = new PlaylistDatabase(file))
+			{
+				_ = Wait(db.GetWatchEntriesAsync());
+				var entries = Wait(db.GetWatchEntriesAsync());
+				var missing = Enumerable.Range(0, 1_000).Select(i => Path.Combine(s_media, $"row_{i:D4}.mp4")).Where(path => !entries.ContainsKey(path)).ToList();
+				Assert.Equal(lost.Order(), missing);
+				Assert.Equal(1_003 - lost.Count, db.LastRecoveredWatchHistoryCountForTests);
+				Assert.Equal((WatchState.Seen, 1), (entries[Path.Combine(s_media, "row_0500.mp4")].State, entries[Path.Combine(s_media, "row_0500.mp4")].LastPlayedUtc!.Value.Day));
+				Assert.Equal((WatchState.Seen, WatchState.HalfSeen), (entries[Seen].State, entries[Again].State));
+			}
+			Assert.Equal("v2:1:0500", Sql(file, @"SELECT ContentFingerprint FROM WatchHistory WHERE FilePath = 'C:\media\row_0500.mp4';"));
+		});
+
+		[Fact]
+		public void WhatWasSeen_IsRecovered_WhenTheFileHoldsNothingElse() => InFolder(folder =>
+		{
+			var file = Path.Combine(folder, "playlist.db");
+			using (var db = new PlaylistDatabase(file)) Wait(db.MarkWatchedAsync(new[] { Seen }, isSeen: true));
+			Overwrite(file, 0, Encoding.ASCII.GetBytes("CORRUPT_HEADER!!"));
+			using (var db = new PlaylistDatabase(file))
+			{
+				Assert.Equal(WatchState.Seen, Assert.Single(Wait(db.GetWatchEntriesAsync())).Value.State);
+				Assert.Equal(1, db.LastRecoveredWatchHistoryCountForTests);
+			}
+		});
+
+		[Theory]
+		[InlineData("2026-12-01", "2026-12-20", "2026-12-20", "history")]
+		[InlineData("2026-12-20", "2026-12-01", "2026-12-20", "history")]
+		[InlineData("2026-12-20", null, "2026-12-20", "history")]
+		[InlineData(null, "2026-12-20", "2026-12-20", "place")]
+		[InlineData(null, null, null, "")]
+		public void AMark_KeepsTheLastDay_AndHowTheFileIsKnown(string? played, string? left, string? day, string known) => InFolder(folder =>
+		{
+			var file = Path.Combine(folder, "playlist.db");
+			using var db = new PlaylistDatabase(file);
+			string Time(string? d) => d == null ? string.Empty : d + "T20:00:00.0000000Z";
+			if (played != null) Sql(file, $"INSERT INTO WatchHistory (FilePath, Seen, LastPlayedUtc, UpdatedUtc, ContentFingerprint) VALUES ('{Half}', 0, '{Time(played)}', '{Time(played)}', 'history');");
+			if (left != null) Sql(file, $"INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint) VALUES ('{Half}', {Film / 2}, {Film}, '{Time(left)}', 'place');");
+
+			Wait(db.MarkWatchedAsync(new[] { Half }, isSeen: true));
+			Assert.Equal(Time(day), Sql(file, "SELECT LastPlayedUtc FROM WatchHistory;"));
+			Assert.Equal(known, Sql(file, "SELECT ContentFingerprint FROM WatchHistory;"));
+			Assert.Equal(0L, Sql(file, "SELECT COUNT(*) FROM PlaybackPositions;"));
+		});
+
+		[Fact]
+		public void TheOrderOfTheList_IsNewThenHalfSeenByHowFarThenSeen()
+		{
+			var videos = new[] { new WatchEntry(0, 0, false, null), new WatchEntry(Film / 10, Film, true, null), new WatchEntry(Film / 2, Film, false, null), new WatchEntry(0, 0, true, null) }
+				.Select(entry => { var video = Video(New); video.Watch = entry; return video; }).ToList();
+			for (int a = 0; a < videos.Count; a++)
+			{
+				for (int b = 0; b < videos.Count; b++) Assert.Equal(Math.Sign(a - b), Math.Sign(PlaylistWatchColumns.CompareState(videos[a], videos[b])));
+			}
+		}
+
+		[Theory]
+		[InlineData("half seen", WatchState.HalfSeen)]
+		[InlineData("Started", WatchState.HalfSeen)]
+		[InlineData("halb gesehen, 5", WatchState.HalfSeen)]
+		[InlineData("see", WatchState.Seen)]
+		[InlineData("watched", WatchState.Seen)]
+		[InlineData("gesehen", WatchState.Seen)]
+		[InlineData("new", WatchState.New)]
+		[InlineData("unseen", WatchState.New)]
+		[InlineData("unwatched", WatchState.New)]
+		[InlineData("neu", WatchState.New)]
+		public void TheState_CanBeFiltered_InTheLanguageOfTheListAndInEnglish(string term, WatchState shown)
+		{
+			using var german = UiStrings.OverrideResolverForTests(key => key switch { "Watch_HalfSeen" => "Halb gesehen, {0} %", "Watch_Seen" => "Gesehen", _ => "Neu" });
+			foreach (var entry in new[] { new WatchEntry(0, 0, false, null), new WatchEntry(Film / 2, Film, false, null), new WatchEntry(0, 0, true, null) })
+			{
+				var video = Video(New);
+				video.Watch = entry;
+				Assert.Equal(entry.State == shown, PlaylistWatchColumns.MatchesState(video, term));
+				// The state that the filter saw first counts, so that a video does not go from the list while it plays.
+				video.WatchInFilter = entry;
+				video.Watch = new WatchEntry(entry.PositionMs > 0 ? 0 : Film / 2, Film, false, null);
+				Assert.Equal(entry.State == shown, PlaylistWatchColumns.MatchesState(video, term));
+			}
+		}
+
+		[Theory]
 		[InlineData(0, false, "New", 0)]
 		[InlineData(1, false, "Half seen, 1%", 0)]
 		[InlineData(3_600_000, true, "Half seen, 50%", 0.5)]
@@ -320,6 +438,9 @@ namespace MediaPlayer.Tests
 			Assert.Equal(term == "never", PlaylistWatchColumns.MatchesLastPlayed(video, term, DateTime.Today));
 			video.Watch = new WatchEntry(0, 0, true, new DateTime(2026, 12, 30, 12, 0, 0, DateTimeKind.Local).ToUniversalTime());
 			Assert.Equal("2026-12-30", PlaylistWatchColumns.DescribeLastPlayed(video));
+			Assert.Equal(isShown, PlaylistWatchColumns.MatchesLastPlayed(video, term, new DateTime(2026, 12, 31)));
+			video.WatchInFilter = video.Watch;
+			video.Watch = default;
 			Assert.Equal(isShown, PlaylistWatchColumns.MatchesLastPlayed(video, term, new DateTime(2026, 12, 31)));
 		}
 
