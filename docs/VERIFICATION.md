@@ -966,6 +966,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-31 | `a7aff1e` | Mutation, 15 parts | https://github.com/mkduncan/Media-Player/actions/runs/53003037782 | fails | The part for the extended columns passed its 40 minutes. What was seen: 80.68% detected, so there are 19 more tests now |
 | 2026-12-31 | `961ce3e` | Bookmark probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53004211816 | 2/2 | Only the first jump after a start, 6 busy processes: the picture early in 2 of 346 rounds on v1.20.0 (by 2 and 4 pictures) and in 0 of 396 here |
 | 2026-12-31 | `75ed63a` | CI, full set | https://github.com/mkduncan/Media-Player/actions/runs/53011466290 | 5/5 | 1,183 of 1,183 tests, 85.79% of lines, 73.93% of branches; every packaging step, a profile of 1.21.0 in 1.20.0 and back |
+| 2026-12-31 | `00fa727` | CI, full set | https://github.com/mkduncan/Media-Player/actions/runs/53023532217 | 5/5 | 1,183 of 1,183 tests, 85.76% of lines, 73.86% of branches; every packaging step and all measurements |
+| 2026-12-31 | `00fa727` | Mutation, 18 parts | https://github.com/mkduncan/Media-Player/actions/runs/53023524365 | 18/18 | 91.54% killed (3,657 of 3,995), 95.62% detected; the core of the database took 47 minutes, so its schema has a part of its own now, the 19th |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
