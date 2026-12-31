@@ -206,7 +206,12 @@ namespace MediaPlayer.Tests
 			if (isWide) screen = new Rectangle(screen.Left, screen.Top, screen.Width, screen.Width * 9 / 21);
 			WithFilm(MakeFilm(isWide ? "640x360" : $"{screen.Width / 4 * 2}x{screen.Height / 4 * 2}"), (form, backend) =>
 			{
-				if (isWide) typeof(Form).GetProperty("MaximizedBounds", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(form, screen);
+				if (isWide)
+				{
+					// On a small screen this part of it is lower than the window may be.
+					form.MinimumSize = Size.Empty;
+					typeof(Form).GetProperty("MaximizedBounds", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(form, screen);
+				}
 				form.SetTextSizePercentForTests(textSize);
 				var middle = new Point(screen.Left + screen.Width / 2, screen.Top + screen.Height / 2);
 				ScreenInput.Press(Keys.F11);
