@@ -612,12 +612,8 @@ namespace MediaPlayer.Tests
 
 						backend.Pause();
 						Assert.True(WaitUntil(() => !backend.IsPlaying, 5_000));
-						backend.Time = 10_000;
-						Assert.True(WaitUntil(() => Math.Abs(backend.Time - 10_000) <= 400, 5_000),
-							$"Failed to seek to 10 s before saving resume position (time={backend.Time}).");
-						Thread.Sleep(200);
-						Application.DoEvents();
-						Assert.True(Math.Abs(backend.Time - 10_000) <= 400, $"VLC left the place after the jump (time={backend.Time}, length={backend.Length}).");
+						// The program's own jump, because LibVLC's clock can be anywhere after one while paused.
+						Assert.True(StaTestHelper.WaitPumping(form.GoToTimeForTestsAsync("0:10")));
 					}
 					finally
 					{
@@ -631,8 +627,7 @@ namespace MediaPlayer.Tests
 				{
 					savedResumeMs = await checkDb.GetPlaybackPositionAsync(origClip);
 				}
-				Assert.True(Math.Abs(savedResumeMs - 10_000) <= 400,
-					$"Expected saved resume position within +-400 ms of 10000 ms, got {savedResumeMs} ms.");
+				Assert.Equal(10_000, savedResumeMs);
 
 				// Move and rename original clip into a new subfolder.
 				var movedDir = Path.Combine(dir, "relocated");
