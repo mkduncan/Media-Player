@@ -85,8 +85,8 @@ namespace MediaPlayer
 			{
 				if (!newOrder.Contains(idx))
 				{
-					// A column that is new in this version goes where it would be without a saved order: after the one before it.
-					int before = newOrder.IndexOf(idx - 1);
+					// An order that an older version saved does not name these two. They go where they are without a saved order.
+					int before = specs[idx].Key is "watched" or "lastPlayed" ? newOrder.IndexOf(idx - 1) : -1;
 					newOrder.Insert(before < 0 ? newOrder.Count : before + 1, idx);
 				}
 			}

@@ -888,10 +888,12 @@ namespace MediaPlayer
 			if (_playlistDatabase == null) return;
 			try
 			{
-				await LoadWatchEntriesAsync().ConfigureAwait(true);
 				var saved = await _playlistDatabase.GetAllFilesAsync().ConfigureAwait(true);
+				// It is read while the files are looked for, so that a long list does not open later.
+				var watchEntries = LoadWatchEntriesAsync();
 				if (saved.Count == 0)
 				{
+					await watchEntries.ConfigureAwait(true);
 					bool clearedQueue = false;
 					lock (_stateLock)
 					{
@@ -902,6 +904,7 @@ namespace MediaPlayer
 				}
 
 				var valid = await Task.Run(() => FindShownEntries(saved), _formCts.Token).ConfigureAwait(true);
+				await watchEntries.ConfigureAwait(true);
 
 				// A queued file that is saved but not there now, such as one on an unplugged drive, stays in the queue.
 				var queueable = new HashSet<string>(saved.Select(f => f.FilePath), StringComparer.OrdinalIgnoreCase);

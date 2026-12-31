@@ -81,10 +81,22 @@ jobs:
         shell: pwsh
         run: |
           $exe = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          $bad = 0
           foreach ($i in 1..2) {
             powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $exe -OnlySession 4y
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $bad += $LASTEXITCODE
           }
+          exit $bad
+
+      - name: Publish the program without what was seen
+        if: always()
+        shell: pwsh
+        run: |
+          git fetch --depth 1 origin feat/1.21.0-sofa
+          git worktree add ../sofa FETCH_HEAD
+          Set-Location ../sofa
+          dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64
+          exit $LASTEXITCODE
 
       - name: Back to 1.20.0 and forward again
         if: always()
@@ -174,14 +186,20 @@ jobs:
           print(con.execute("SELECT COUNT(*), SUM(Seen) FROM WatchHistory;").fetchone())
           '@ | Set-Content seed.py
           python seed.py data-new/playlist.db
-          $before = @(); $after = @()
+          $sofa = (Resolve-Path '../sofa/artifacts/publish/win-x64/MediaPlayer.exe').Path
+          Copy-Item data-old data-sofa -Recurse
+          $sofaDir = (Resolve-Path data-sofa).Path
+          [void](Open-List $sofa $sofaDir 25000)
+          $before = @(); $after = @(); $between = @()
           foreach ($round in 1..20) {
-            if ($round % 2) { $before += Open-List $old $oldDir 25000; $after += Open-List $new $newDir 25000 }
-            else { $after += Open-List $new $newDir 25000; $before += Open-List $old $oldDir 25000 }
+            if ($round % 2) { $before += Open-List $old $oldDir 25000; $between += Open-List $sofa $sofaDir 25000; $after += Open-List $new $newDir 25000 }
+            else { $after += Open-List $new $newDir 25000; $between += Open-List $sofa $sofaDir 25000; $before += Open-List $old $oldDir 25000 }
           }
           "OLD_MS $($before -join ' ')"
+          "SOFA_MS $($between -join ' ')"
           "NEW_MS $($after -join ' ')"
           $median = { param($values) $sorted = @($values | Sort-Object); ($sorted[9] + $sorted[10]) / 2 }
           $was = & $median $before; $is = & $median $after
+          "OPEN_25000 without what was seen: $(& $median $between)"
           "OPEN_25000 old_median_ms=$was new_median_ms=$is change=$([math]::Round(100 * ($is / $was - 1), 1))%"
           if ($is -gt $was * 1.05) { exit 1 }

@@ -873,14 +873,12 @@ namespace MediaPlayer
 			if (bar.Width <= 0) return;
 
 			var theme = _theme ?? ThemeManager.GetThemeColors(UITheme.ModernDark);
-			var track = theme.IsHighContrast ? theme.ListBackground : ThemeManager.Blend(theme.ListBackground, theme.Foreground, 0.3f);
+			var track = theme.IsHighContrast ? theme.Foreground : ThemeManager.Blend(theme.ListBackground, theme.Foreground, 0.3f);
 			var seen = theme.IsHighContrast ? theme.Foreground : ThemeManager.EnsureContrast(theme.Accent, track, 3.0);
 			using var g = Graphics.FromHdc(hdc);
-			using (var brush = new SolidBrush(track)) g.FillRectangle(brush, bar);
+			// With high contrast there is only one color, so what was not seen is a thinner line.
+			using (var brush = new SolidBrush(track)) g.FillRectangle(brush, theme.IsHighContrast ? bar with { Y = bar.Bottom - 1, Height = 1 } : bar);
 			using (var brush = new SolidBrush(seen)) g.FillRectangle(brush, bar with { Width = Math.Max(1, (int)Math.Round(bar.Width * fraction)) });
-			if (!theme.IsHighContrast) return;
-			using var pen = new Pen(theme.Foreground);
-			g.DrawRectangle(pen, bar.X, bar.Y, bar.Width - 1, bar.Height - 1);
 		}
 
 		internal Rectangle GetWatchBarBounds(int index)
@@ -888,10 +886,11 @@ namespace MediaPlayer
 			bool isDetails = View == View.Details;
 			var rc = new RECT { left = isDetails ? LVIR_BOUNDS : LVIR_ICON };
 			if (SendMessage(Handle, LVM_GETITEMRECT, new IntPtr(index), ref rc) == IntPtr.Zero) return Rectangle.Empty;
-			int height = LogicalToDeviceUnits(_theme is { IsHighContrast: true } ? 5 : 3);
+			// A row leaves two pixels below the letters that reach down.
+			int height = LogicalToDeviceUnits(isDetails ? 2 : 4);
 			int margin = LogicalToDeviceUnits(4);
 			int width = isDetails ? (Columns.Count > 0 ? Columns[0].Width : 0) : rc.right - rc.left;
-			return new Rectangle(rc.left + margin, rc.bottom - height - (isDetails ? 1 : 0), width - (margin * 2), height);
+			return new Rectangle(rc.left + margin, rc.bottom - height, width - (margin * 2), height);
 		}
 
 		private void PaintEmptyText()

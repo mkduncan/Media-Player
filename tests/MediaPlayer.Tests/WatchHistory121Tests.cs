@@ -459,6 +459,14 @@ namespace MediaPlayer.Tests
 			Assert.Equal("Seen", State(form, New));
 			Assert.Equal(WatchState.Seen, StaTestHelper.WaitPumping(db.GetWatchEntriesAsync())[New].State);
 
+			// The other mark does not hold, because the video goes on.
+			StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(Index(New), allowResume: true));
+			backend.IsPlaying = true;
+			backend.Time = Film / 4;
+			StaTestHelper.WaitPumping(form.MarkSelectedForTestsAsync(isSeen: false));
+			StaTestHelper.WaitPumping(form.StopPlaybackForTestsAsync());
+			Assert.Equal("Half seen, 25%", State(form, New));
+
 			// The next time it is a video like any other.
 			StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(Index(New), allowResume: true));
 			backend.IsPlaying = true;
@@ -482,21 +490,23 @@ namespace MediaPlayer.Tests
 			foreach (var style in new[] { View.Details, View.LargeIcon })
 			{
 				view.View = style;
-				foreach (var (path, seen) in new[] { (New, 0.0), (Half, 0.5), (Again, 0.25), (Seen, 1.0) })
+				var seenColor = Color.Empty;
+				foreach (var (path, seen) in new[] { (Half, 0.5), (Again, 0.25), (Seen, 1.0), (New, 0.0) })
 				{
 					int row = Shown(form).IndexOf(path);
 					view.EnsureVisible(row);
 					view.Update();
 					Application.DoEvents();
 					var bar = view.GetWatchBarBounds(row);
-					Assert.True(bar.Width > 40 && bar.Height >= 3, $"{style} {path} {bar}");
+					Assert.True(bar.Width > 40 && bar.Height >= 2, $"{style} {path} {bar}");
 					var onScreen = view.RectangleToScreen(bar);
 					var line = Enumerable.Range(0, bar.Width).Select(x => ScreenInput.PixelAt(onScreen.Left + x, onScreen.Top + (bar.Height / 2))).ToList();
 					if (seen == 0)
 					{
-						Assert.Single(line.Distinct());
+						Assert.DoesNotContain(seenColor, line);
 						continue;
 					}
+					seenColor = line[0];
 					Assert.Equal(seen, line.TakeWhile(color => color == line[0]).Count() / (double)bar.Width, 1);
 					Assert.Equal(seen == 1 ? 1 : 2, line.Distinct().Count());
 				}

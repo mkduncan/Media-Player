@@ -15,9 +15,11 @@ namespace MediaPlayer.Tests
 	[Collection("DiskDatabase")]
 	public sealed class SubtitleLook121Tests(ITestOutputHelper output) : PausedVideoTests
 	{
+		/// <summary>The lower half of the picture. A message can be in the upper one.</summary>
 		private static Bitmap CaptureVideo(MainForm form)
 		{
 			var area = form.VideoViewForTests.RectangleToScreen(form.VideoViewForTests.ClientRectangle);
+			area = new Rectangle(area.Left, area.Top + area.Height / 2, area.Width, area.Height / 2);
 			var picture = new Bitmap(area.Width, area.Height);
 			using var g = Graphics.FromImage(picture);
 			g.CopyFromScreen(area.Location, Point.Empty, area.Size);
@@ -57,6 +59,7 @@ namespace MediaPlayer.Tests
 					form.InvokeKeyDownForTests(new KeyEventArgs(Keys.F));
 					Assert.True(form.IsFullscreenForTests);
 					ScreenInput.MoveTo(new Point(5, 5));
+					Assert.True(WaitUntil(() => !form.IsControlBarVisibleForTests, 10_000), "The controls did not go away.");
 
 					int Show(SubtitleLook look, Func<Color, bool> isText)
 					{

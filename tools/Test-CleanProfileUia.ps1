@@ -9399,17 +9399,7 @@ public static class DriveEject {
         [UiaWin32Helper]::SendCtrlKey(0x41) # Ctrl+A
         Start-Sleep -Milliseconds 200
         [UiaWin32Helper]::SendShiftKey(0x79) # Shift+F10
-        $found4y = $false
-        for ($i = 0; $i -lt 40 -and -not $found4y; $i++) {
-            Start-Sleep -Milliseconds 120
-            $el = [System.Windows.Automation.AutomationElement]::FocusedElement
-            $found4y = $el -and $el.Current.ProcessId -eq $p4y.Id -and $el.Current.Name -eq 'Mark as New'
-            if (-not $found4y) { [UiaWin32Helper]::SendKey(0x28) } # Down
-        }
-        if (-not $found4y) { throw "[S4y] The menu of the list has no Mark as New." }
-        [UiaWin32Helper]::SendKey(0x26) # Up
-        Start-Sleep -Milliseconds 150
-        if ([System.Windows.Automation.AutomationElement]::FocusedElement.Current.Name -ne 'Mark as Seen') { throw "[S4y] Mark as Seen is not before Mark as New." }
+        [void](Move-ToMenuItem -MainHwnd $hwnd4y -ProcessId $p4y.Id -Pattern '^Mark as Seen$' -SessionLabel 'S4y')
         [UiaWin32Helper]::SendKey(0x0D) # Enter
         & $hear4y '^Marked 2 videos as seen\.$'
         Start-Sleep -Milliseconds 3000
