@@ -145,7 +145,10 @@ namespace MediaPlayer
 
 			await ReinitializeLibVlcEngineAsync().ConfigureAwait(true);
 			if (index < 0 || !hadMedia) return;
+			// The video is opened anew, but it only goes on.
+			var markedWhilePlaying = _markedWhilePlayingPath;
 			bool started = await PlayCurrentInternalAsync(index, allowResume: false, startPositionMs: positionMs, startSilently: !wasPlaying).ConfigureAwait(true);
+			_markedWhilePlayingPath ??= markedWhilePlaying;
 			if (started && !wasPlaying && _playbackBackend is { } restarted) await PauseAtFirstPictureAsync(restarted, positionMs).ConfigureAwait(true);
 		}
 
