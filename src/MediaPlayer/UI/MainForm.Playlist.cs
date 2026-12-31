@@ -47,6 +47,7 @@ namespace MediaPlayer
 		private void RebuildPlaylistPathIndexLocked()
 		{
 			PlaylistPathIndex.Rebuild(_playlist, _playlistPathIndex);
+			AttachWatchEntriesLocked();
 		}
 
 		private bool TryGetPlaylistIndexLocked(string path, out int index)
@@ -888,8 +889,11 @@ namespace MediaPlayer
 			try
 			{
 				var saved = await _playlistDatabase.GetAllFilesAsync().ConfigureAwait(true);
+				// It is read while the files are looked for, so that a long list does not open later.
+				var watchEntries = LoadWatchEntriesAsync();
 				if (saved.Count == 0)
 				{
+					await watchEntries.ConfigureAwait(true);
 					bool clearedQueue = false;
 					lock (_stateLock)
 					{
@@ -900,6 +904,7 @@ namespace MediaPlayer
 				}
 
 				var valid = await Task.Run(() => FindShownEntries(saved), _formCts.Token).ConfigureAwait(true);
+				await watchEntries.ConfigureAwait(true);
 
 				// A queued file that is saved but not there now, such as one on an unplugged drive, stays in the queue.
 				var queueable = new HashSet<string>(saved.Select(f => f.FilePath), StringComparer.OrdinalIgnoreCase);
@@ -1086,6 +1091,8 @@ namespace MediaPlayer
 		{
 			return new VideoFileInfo
 			{
+				Watch = existing.Watch,
+				WatchInFilter = existing.WatchInFilter,
 				FilePath = existing.FilePath,
 				Filename = existing.Filename,
 				Extension = existing.Extension,
@@ -1141,6 +1148,8 @@ namespace MediaPlayer
 		{
 			return new VideoFileInfo
 			{
+				Watch = existing.Watch,
+				WatchInFilter = existing.WatchInFilter,
 				FilePath = scanned.FilePath,
 				Filename = scanned.Filename,
 				Extension = scanned.Extension,
@@ -1288,6 +1297,7 @@ namespace MediaPlayer
 			// Scans call this from worker threads; the view may only be read on the UI thread.
 			await UiHelpers.RunOnUiThreadAsync(this, () => isLargeIcon = _playlistView.View == View.LargeIcon, "RefreshPlaylistViewMode").ConfigureAwait(true);
 			const int backgroundBuildThreshold = 2_000;
+			Func<VideoFileInfo, string[]> columnsFactory = file => BuildPlaylistRowArray(file, visibleSpecs);
 
 			(List<PlaylistVirtualRow> rows, List<int>? selectedIndices, int focusIndex) BuildVirtualRows()
 			{
@@ -1307,7 +1317,7 @@ namespace MediaPlayer
 					rows.Add(new PlaylistVirtualRow
 					{
 						File = f,
-						Columns = BuildPlaylistRowArray(f, visibleSpecs),
+						ColumnsFactory = columnsFactory,
 						ImageKey = imgKey
 					});
 					if (selectedPathsToRestore != null && selectedPathsToRestore.Contains(f.FilePath))
@@ -1547,6 +1557,7 @@ namespace MediaPlayer
 					return;
 				}
 				_lastPlaylistSearchKey = filterKey;
+				lock (_stateLock) ForgetForFilterLocked();
 				if (string.IsNullOrWhiteSpace(term))
 				{
 					_activePlaylistSearchTerm = null;
@@ -1893,6 +1904,7 @@ namespace MediaPlayer
 			await _playlistEditGate.WaitAsync().ConfigureAwait(true);
 			try
 			{
+				if (await TryTakeBackMarkAsync().ConfigureAwait(true)) return;
 				var preUndoSelectedPaths = new List<string>();
 				string? preUndoFocusedPath = null;
 				if (_playlistView != null && !_playlistView.IsDisposed)
@@ -2059,6 +2071,7 @@ namespace MediaPlayer
 			await _playlistEditGate.WaitAsync().ConfigureAwait(true);
 			try
 			{
+				if (await TryMarkAgainAsync().ConfigureAwait(true)) return;
 				var preRedoSelectedPaths = new List<string>();
 				string? preRedoFocusedPath = null;
 				if (_playlistView != null && !_playlistView.IsDisposed)
@@ -2334,6 +2347,7 @@ namespace MediaPlayer
 					// The file may already have been in the playlist at its new place: keep the first of the two.
 					var kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 					_playlist.RemoveAll(f => !string.IsNullOrWhiteSpace(f.FilePath) && !kept.Add(f.FilePath));
+					RelinkWatchEntriesLocked(pathMap);
 					RebuildPlaylistPathIndexLocked();
 					if (currentPath != null)
 					{
@@ -2377,6 +2391,7 @@ namespace MediaPlayer
 					}
 				}
 
+				await LoadWatchEntriesAsync().ConfigureAwait(true);
 				await RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true).ConfigureAwait(true);
 				if (activeRefreshPath != null && _playlistDatabase != null)
 				{

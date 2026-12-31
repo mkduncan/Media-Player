@@ -77,6 +77,10 @@ namespace MediaPlayer
 		public string FileHash { get; set; } = string.Empty;
 		public DateTime LastScanned { get; set; }
 		public int ScanCount { get; set; }
+		internal WatchEntry Watch { get; set; }
+
+		/// <summary>What the active filter of the list saw first. It stays, so that Next and Previous follow the rows that are shown.</summary>
+		internal WatchEntry? WatchInFilter { get; set; }
 
 		public string DurationFormatted => _durationFormatted;
 		public string FileSizeFormatted => _fileSizeFormatted;
@@ -109,6 +113,8 @@ namespace MediaPlayer
 
 		internal VideoFileInfo WithRelinkedPath(string newFilePath) => new()
 		{
+			Watch = Watch,
+			WatchInFilter = WatchInFilter,
 			FilePath = newFilePath,
 			Filename = System.IO.Path.GetFileName(newFilePath),
 			Extension = System.IO.Path.GetExtension(newFilePath),

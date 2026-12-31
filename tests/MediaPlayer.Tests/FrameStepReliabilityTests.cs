@@ -12,6 +12,7 @@ using VlcMediaPlayer = LibVLCSharp.Shared.MediaPlayer;
 namespace MediaPlayer.Tests
 {
 	[Collection("DiskDatabase")]
+	[Trait("Category", "Pictures")]
 	public sealed class FrameStepReliabilityTests
 	{
 		/// <summary>

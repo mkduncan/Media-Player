@@ -6,19 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-31
+
+**For watching from the sofa: the mouse works on the video, full screen is the picture alone, the media keys work from anywhere, the list shows what was seen, and subtitles can be made larger.** No new dependencies. The database format is 10; `1.20.0` still opens the playlist.
+
 ### Changed behaviour
 - **Full screen is the picture alone:** the controls no longer have a strip of their own below it. They lie above its lower edge while the mouse moves or one of them has the keyboard focus, and go away three seconds later. `Tab` or a movement of the mouse brings them back.
 - **Full screen begins with the keyboard focus on the video,** where the arrow keys seek and change the volume. Before, it was on one of the controls. `Tab` goes to them.
-- **The mouse pointer goes away after three seconds without a movement while a video plays,** not after one as VLC did, in the window as well as in full screen. While playback is paused, it does not go away.
+- **The mouse pointer goes away after three seconds without a movement while a video plays,** not after one as VLC did, in the window as well as in full screen. While playback is paused, it is there, and a pause brings it back.
 - **The media keys of the keyboard and of headsets now control the player, also while another program is in front, and Windows shows the name of the video in its media controls and on the lock screen.** To keep the name off them, turn **View > Show in Windows Media Controls** off.
+- **`Tools > Clean Cache... > Clear saved playback positions` also forgets which videos were seen and when,** and so does deleting everything there.
+- **The list has two more columns, Seen and Last played,** behind Has Audio. **View > Columns** hides them.
+- **A video that is opened together with the player is ready about 3% later than in `1.20.0`:** after 1.39 instead of 1.35 seconds, the median of 20 starts of each on the same CI computer.
 
 ### Added
+- **What was seen:** the list shows for each video whether it is new, half seen (with how far, and a bar below the name or the picture), or seen, and the day it was last played. Sort by it, or filter with `seen:half`, `seen:new`, `played:2026-12`, or `played:>2026-12-01`. **Mark as Seen** and **Mark as New** in the menu of the list work for several videos at once, with undo and redo. A video counts as seen when it was played to its end or into its last 5%. What was seen before this version is not known; only the place in a half seen video was kept. **Known limits:** a list with 25,000 videos opens about 4% later than in `1.20.0`. That version leaves what was seen alone, but it is lost when that version has to repair a damaged playlist database, and a video that is half seen here and finished there shows as new.
+- **Subtitles that can be read from the sofa:** **Playback > Picture & Sound** (`Ctrl+E`) sets the size of text subtitles from 50% to 300%, their color, and a background behind them, for all videos. Subtitles with a style of their own (ASS, SSA) keep it, and subtitles that are pictures stay as they are; the dialog says so. After a change the video goes on from the same place.
 - **The mouse on the video:** a double click turns full screen on and off, the wheel changes the volume in steps of 5, and a right click opens a menu with play and pause, previous and next, the sound track, the subtitles, the aspect ratio, and full screen. `Shift+F10` or the menu key opens the same menu when the video has the keyboard focus. A single click does nothing.
 - **Messages on the picture in full screen:** the volume, the speed, the delays, the sound track, the aspect ratio, and the place after a jump appear in a corner for two seconds. When Windows is told to show notifications for longer than five seconds, they stay as long as that, and the controls then stay all the time. The controls also stay while a screen reader runs, and every message is announced to it.
 - **Windows' media controls:** they show the title, the place, and the length of the video, and have play, pause, stop, next, and previous. The media keys work through them. **View > Show in Windows Media Controls** turns this off; then the keys work only while the player is in front.
 
 ### Fixed
-- **Play in the same moment as a jump while paused:** the player could miss that playback had begun. This needed a subtitle, a frame step before the jump, and a slow drive.
+- **Play in the same moment as a jump while paused:** the player could miss that playback had begun. This needed a subtitle, a frame step before the jump, and a slow drive. **Known limit, as in `1.20.0`:** when other programs keep the computer very busy, the first jump while paused in a video that was just opened can now and then show a picture from before that place.
 
 ## [1.20.0] - 2026-12-30
 

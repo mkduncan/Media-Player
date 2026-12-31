@@ -10,6 +10,7 @@ namespace MediaPlayer.Tests
 {
 	/// <summary>What comes with the picture after a jump while paused, in the real LibVLC: the subtitle, the colours, and how playback goes on.</summary>
 	[Collection("DiskDatabase")]
+	[Trait("Category", "Pictures")]
 	public sealed class PausedJumps117Tests : PausedVideoTests
 	{
 		private const int FramesPerSecond = 30;

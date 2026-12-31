@@ -60,6 +60,7 @@ namespace MediaPlayer
 		public string? SnapshotDirectory { get; set; }
 		public PictureAdjustments Picture { get; set; } = new();
 		public EqualizerSettings Equalizer { get; set; } = new();
+		public SubtitleLook Subtitles { get; set; } = new();
 		public AudioNormalizationMode AudioNormalization { get; set; } = AudioNormalizationMode.None;
 		public VideoRotation VideoRotation { get; set; } = VideoRotation.Rotate0;
 		public bool ShowExtendedPlaylistColumns { get; set; }

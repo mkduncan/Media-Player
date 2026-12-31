@@ -441,13 +441,18 @@ jobs:
             'Mutation (default columns & sorting)',
             'Mutation (extended columns)',
             'Mutation (playlist readers & writers)',
-            'Mutation (settings, paths & sort/column model)',
-            'Mutation (database core & media)',
+            'Mutation (settings & paths)',
+            'Mutation (sort & column model)',
+            'Mutation (database core)',
+            'Mutation (database schema)',
+            'Mutation (database media files)',
             'Mutation (database quarantine & recovery)',
             'Mutation (database recovery reads)',
             'Mutation (database recovery of bookmarks, places & tracks)',
             'Mutation (database recovery scans)',
+            'Mutation (what was seen)',
             'Mutation (database bookmarks & positions)',
+            'Mutation (database moved files & track choices)',
             'Mutation (database face subjects & relinking)',
             'Mutation (database B-tree fallback reader)',
             'Mutation (database B-tree fallback records)'
@@ -495,13 +500,13 @@ jobs:
             }
           }
           if (-not $mutRun) {
-            throw "No completed successful full (13-job) Mutation testing run found on commit $targetSha or an equal tree; dispatch mutation.yml with suite=all before running release/dry-run."
+            throw "No completed successful full (15-job) Mutation testing run found on commit $targetSha or an equal tree; dispatch mutation.yml with suite=all before running release/dry-run."
           }
           $mutDir = 'artifacts/mutation-release'
           if (Test-Path $mutDir) { Remove-Item $mutDir -Recurse -Force }
           gh run download $mutRun.id --dir $mutDir
           if ($LASTEXITCODE -ne 0) { throw "gh run download exited with $LASTEXITCODE." }
-          $mutationSummary = (pwsh tools/Format-MutationReleaseSummary.ps1 -ArtifactsRoot $mutDir -RunUrl ([string]$mutRun.html_url) -MinReports 14 | Select-Object -Last 1).Trim()
+          $mutationSummary = (pwsh tools/Format-MutationReleaseSummary.ps1 -ArtifactsRoot $mutDir -RunUrl ([string]$mutRun.html_url) -MinReports 19 | Select-Object -Last 1).Trim()
           if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($mutationSummary)) {
             throw "Format-MutationReleaseSummary.ps1 failed or returned empty summary (exit $LASTEXITCODE)."
           }

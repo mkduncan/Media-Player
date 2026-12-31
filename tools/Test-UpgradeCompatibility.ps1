@@ -4,7 +4,8 @@
     to save settings, bookmarks, and resume positions, then opens that exact profile in
     the new build and verifies every setting, bookmark, and resume position survives.
     Also runs the 7-mode damage-recovery matrix on real upgraded v1.10.0 and v1.13.0 databases
-    versus a fresh database using the packaged executable.
+    versus a fresh database using the packaged executable, and checks that what was seen
+    survives going back to the published v1.20.0 and forward again.
 #>
 [CmdletBinding()]
 param(
@@ -13,6 +14,7 @@ param(
     [string]$Repository = 'mkduncan/Media-Player',
     [string[]]$BaselineTags = @('v1.10.0', 'v1.11.0', 'v1.12.0', 'v1.12.1', 'v1.13.0'),
     [switch]$DamageMatrixOnly,
+    [switch]$WatchHistoryOnly,
     [string]$LogFile = ''
 )
 
@@ -462,9 +464,12 @@ try:
         } for r in con.execute("SELECT FilePath, AudioTrackId, AudioTrackIndex, AudioTrackName, SubtitleTrackId, SubtitleTrackIndex, SubtitleTrackName, ExternalSubtitlePath, AudioDelayMs, SubtitleDelayMs, ContentFingerprint FROM MediaTrackPreferences ORDER BY FilePath ASC;").fetchall()]
     else:
         tps = []
+    seen = []
+    if con.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='WatchHistory';").fetchone()[0] > 0:
+        seen = [{"file_path": r[0], "seen": int(r[1]), "last_played": r[2], "fp": r[3]} for r in con.execute("SELECT FilePath, Seen, LastPlayedUtc, ContentFingerprint FROM WatchHistory ORDER BY FilePath ASC;").fetchall()]
 finally:
     con.close()
-print(json.dumps({"user_version": int(ver), "bookmarks": bms, "positions": pos, "track_prefs": tps}))
+print(json.dumps({"user_version": int(ver), "bookmarks": bms, "positions": pos, "track_prefs": tps, "seen": seen}))
 '@
     $raw = ($py | & python - $DbPath)
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($raw)) {
@@ -506,6 +511,9 @@ try {
 
     if ($DamageMatrixOnly) {
         $BaselineTags = @('v1.10.0', 'v1.13.0')
+    }
+    if ($WatchHistoryOnly) {
+        $BaselineTags = @()
     }
 
     foreach ($tag in $BaselineTags) {
@@ -847,8 +855,8 @@ try {
         }
 
         $newDb = Read-PlaylistDbState -DbPath (Join-Path $profileDir 'playlist.db')
-        if ([int]$newDb.user_version -ne 9) {
-            throw "[$tag] Expected upgraded playlist.db user_version=9, got $($newDb.user_version)."
+        if ([int]$newDb.user_version -ne 10) {
+            throw "[$tag] Expected upgraded playlist.db user_version=10, got $($newDb.user_version)."
         }
         $newBms = $newDb.bookmarks
         if ($newBms.Count -ne 2 -or
@@ -917,6 +925,9 @@ if action == "seed":
                     (clip_path, ("L" * 200) + "_END", 18765, "2026-12-22T10:05:00.0000000Z", "v2:100:aaaa"))
         con.execute("INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint) VALUES (?, ?, ?, ?, ?);",
                     (clip_path, 12345, 24000, "2026-12-22T10:10:00.0000000Z", "v2:100:aaaa"))
+        con.execute("DELETE FROM WatchHistory;")
+        con.execute("INSERT INTO WatchHistory (FilePath, Seen, LastPlayedUtc, UpdatedUtc, ContentFingerprint) VALUES (?, 1, ?, ?, ?);",
+                    (clip_path, "2026-12-22T10:10:00.0000000Z", "2026-12-22T10:10:00.0000000Z", "v2:100:aaaa"))
         con.execute("DELETE FROM MediaTrackPreferences;")
         con.execute("INSERT INTO MediaTrackPreferences (FilePath, AudioTrackId, AudioTrackIndex, AudioTrackName, SubtitleTrackId, SubtitleTrackIndex, SubtitleTrackName, ExternalSubtitlePath, AudioDelayMs, SubtitleDelayMs, UpdatedUtc, ContentFingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);",
                     (clip_path, 2, 1, "French", 4, 2, "English", "C:\\subs\\clip.srt", -150, 250, "2026-12-22T10:12:00.0000000Z", "v2:100:aaaa"))
@@ -982,6 +993,7 @@ elif action == "damage":
                 con.execute("INSERT INTO Bookmarks (Id, FilePath, Name, PositionMs, CreatedUtc, ContentFingerprint) VALUES (3, ?, ?, ?, ?, ?);",
                             (clip_path, "WAL Mark", 9999, "2026-12-22T10:15:00.0000000Z", "v2:100:aaaa"))
                 con.execute("UPDATE PlaybackPositions SET PositionMs = 22222 WHERE FilePath = ?;", (clip_path,))
+                con.execute("UPDATE WatchHistory SET LastPlayedUtc = '2026-12-22T10:15:00.0000000Z' WHERE FilePath = ?;", (clip_path,))
                 con.execute("UPDATE MediaTrackPreferences SET AudioTrackId = 3, AudioTrackIndex = 2, AudioTrackName = 'Japanese', AudioDelayMs = -350, SubtitleDelayMs = 450 WHERE FilePath = ?;", (clip_path,))
                 con.commit()
                 # Snapshot base DB and live -wal while connection stays open so close-time checkpoint cannot erase WAL frames.
@@ -1104,6 +1116,14 @@ elif action == "damage":
                         }
                     }
                 }
+                $seenRow = @($state.seen | Where-Object { $_.file_path -eq $chapterVideo })
+                $seenDay = if ($mode -eq 'wal') { '2026-12-22T10:15:00.0000000Z' } else { '2026-12-22T10:10:00.0000000Z' }
+                if ($seenRow.Count -ne 1 -or $seenRow[0].seen -ne 1 -or $seenRow[0].fp -ne 'v2:100:aaaa' -or
+                    ([datetime]$seenRow[0].last_played).ToUniversalTime() -ne ([datetime]$seenDay).ToUniversalTime()) {
+                    throw "[DAMAGE] Mode=$mode Baseline=$label lost what was seen: $($state.seen | ConvertTo-Json -Compress)"
+                }
+                # The trigger clip was played just now, so its row differs from run to run.
+                $state.seen = $seenRow
                 $results[$label] = ($state | ConvertTo-Json -Compress -Depth 6)
             }
 
@@ -1115,13 +1135,78 @@ elif action == "damage":
             }
             Write-UpgLog "[DAMAGE] MODE=$mode PASS (v1.10.0 == v1.13.0 == fresh)"
         }
-        Write-UpgLog "UPGRADED_DB_DAMAGE_OK=True MODES=7 BASELINES=v1.10.0,v1.13.0 TRACK_PREFS_RECOVERY_OK=True"
+        Write-UpgLog "UPGRADED_DB_DAMAGE_OK=True MODES=7 BASELINES=v1.10.0,v1.13.0 TRACK_PREFS_RECOVERY_OK=True SEEN_RECOVERY_OK=True"
     }
     elseif ($DamageMatrixOnly) {
         throw "DamageMatrixOnly requires both v1.10.0 and v1.13.0 baselines."
     }
 
+    # Phase D: What was seen, back to v1.20.0 and forward again.
     if (-not $DamageMatrixOnly) {
+        Write-UpgLog '=== What was seen: new build -> v1.20.0 -> new build ==='
+        $seenDir = Join-Path $workRoot 'seen'
+        $seenProfile = Join-Path $seenDir 'profile'
+        $seenDl = Join-Path $seenDir 'dl'
+        New-Item -ItemType Directory -Force -Path $seenProfile, $seenDl | Out-Null
+        & gh release download v1.20.0 --repo $Repository --pattern 'MediaPlayer-1.20.0-win-x64.zip' --pattern 'SHA256SUMS.txt' --dir $seenDl
+        if ($LASTEXITCODE -ne 0) { throw "gh release download v1.20.0 failed (exit $LASTEXITCODE)." }
+        $seenZip = Join-Path $seenDl 'MediaPlayer-1.20.0-win-x64.zip'
+        & pwsh -NoProfile -File $checksumScript -ZipPath $seenZip -ChecksumsPath (Join-Path $seenDl 'SHA256SUMS.txt')
+        if ($LASTEXITCODE -ne 0) { throw "Checksum verification failed for v1.20.0 (exit $LASTEXITCODE)." }
+        Expand-Archive -LiteralPath $seenZip -DestinationPath (Join-Path $seenDir 'exe') -Force
+        $exe120 = Join-Path $seenDir 'exe\MediaPlayer.exe'
+        $clips = @{}
+        foreach ($clip in @(@('seen', 7), @('half', 40), @('later', 40), @('new', 10))) {
+            $clips[$clip[0]] = Join-Path $seenDir "$($clip[0]).mp4"
+            & ffmpeg -y -loglevel error -f lavfi -i "testsrc=size=320x240:rate=5:duration=$($clip[1])" -c:v libx264 -pix_fmt yuv420p -g 5 $clips[$clip[0]]
+            if ($LASTEXITCODE -ne 0) { throw "ffmpeg could not make $($clip[0]).mp4 (exit $LASTEXITCODE)." }
+        }
+        $seenStates = {
+            param($MainEl)
+            $isRow = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+            $states = @{}
+            foreach ($row in (Find-NamedControl -MainEl $MainEl -Name 'Playlist').FindAll([System.Windows.Automation.TreeScope]::Descendants, $isRow)) {
+                $cells = @($row.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name })
+                $states[[regex]::Match($cells[0], 'seen|half|later|new').Value] = [string]($cells | Where-Object { $_ -match '^(New|Seen|Half seen, \d+%)$' } | Select-Object -First 1)
+            }
+            return $states
+        }
+        $runSeen = {
+            param([string]$Exe, [string[]]$Files, [scriptblock]$Until, [string]$Label)
+            [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $seenProfile, 'Process')
+            $startArgs = @{ FilePath = $Exe; PassThru = $true }
+            if ($Files) { $startArgs.ArgumentList = @($Files | ForEach-Object { "`"$_`"" }) }
+            $proc = Start-Process @startArgs
+            $spawnedProcs.Add($proc)
+            $script:startedSeen++
+            $hwnd = Wait-AppReady -Proc $proc -ProfileDir $seenProfile -MinReadyCount $script:startedSeen -TimeoutSeconds 60
+            $main = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+            $deadline = [DateTime]::UtcNow.AddSeconds(60)
+            while (-not (& $Until $main)) {
+                if ([DateTime]::UtcNow -gt $deadline) { throw "[$Label] It did not come to that within 60 s. $((& $seenStates $main) | ConvertTo-Json -Compress) $((Get-ElapsedAndDuration -MainEl $main).Raw)" }
+                Start-Sleep -Milliseconds 300
+            }
+            $states = & $seenStates $main
+            Close-AppCleanly -Proc $proc -Label $Label
+            $db = Read-PlaylistDbState -DbPath (Join-Path $seenProfile 'playlist.db')
+            if ([int]$db.user_version -ne 10) { throw "[$Label] user_version=$($db.user_version)." }
+            if (Get-ChildItem -LiteralPath $seenProfile -Filter '*.corrupt.*') { throw "[$Label] The database was taken for a damaged one." }
+            Write-UpgLog "[SEEN] $Label $($states | ConvertTo-Json -Compress) rows=$($db.seen.Count) places=$($db.positions -join ',')"
+            return $states
+        }
+        $script:startedSeen = 0
+        $isPlayedTo = { param($Main, $Seconds, $Length) $at = Get-ElapsedAndDuration -MainEl $Main; $at.Duration -eq $Length -and $at.Elapsed -ge $Seconds }
+        [void](& $runSeen $resolvedNewExe @($clips.seen) { param($m) (& $seenStates $m)['seen'] -eq 'Seen' } 'new build, to the end')
+        [void](& $runSeen $resolvedNewExe @($clips.half) { param($m) & $isPlayedTo $m 12 40 } 'new build, half')
+        [void](& $runSeen $exe120 @($clips.later, $clips.new) { param($m) & $isPlayedTo $m 12 40 } 'v1.20.0')
+        $last = & $runSeen $resolvedNewExe @() { param($m) (& $seenStates $m).Count -eq 4 } 'new build again'
+        if ($last['seen'] -ne 'Seen' -or $last['half'] -notmatch '^Half seen, (2[89]|3\d|4\d)%$' -or $last['later'] -notmatch '^Half seen, (2[89]|3\d|4\d)%$' -or $last['new'] -ne 'New') {
+            throw "[SEEN] The states did not survive v1.20.0: $($last | ConvertTo-Json -Compress)"
+        }
+        Write-UpgLog 'SEEN_THERE_AND_BACK_OK=True BASELINE=v1.20.0'
+    }
+
+    if (-not $DamageMatrixOnly -and -not $WatchHistoryOnly) {
         Write-UpgLog "UPGRADE_COMPAT_ALL_PASSED=True"
     }
 }

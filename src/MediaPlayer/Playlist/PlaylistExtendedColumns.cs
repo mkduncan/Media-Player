@@ -36,6 +36,8 @@ namespace MediaPlayer
 			new("comment", UiStrings.Get("Col_comment"), 160, f => f.Comment),
 			new("duration", UiStrings.Get("Col_duration"), 90, f => f.DurationFormatted, (a, b) => a.DurationMs.CompareTo(b.DurationMs)),
 			new("durationMs", UiStrings.Get("Col_durationMs"), 100, f => f.DurationMs.ToString(), (a, b) => a.DurationMs.CompareTo(b.DurationMs)),
+			new("watched", UiStrings.Get("Col_watched"), 120, PlaylistWatchColumns.DescribeState, PlaylistWatchColumns.CompareState),
+			new("lastPlayed", UiStrings.Get("Col_lastPlayed"), 100, PlaylistWatchColumns.DescribeLastPlayed, PlaylistWatchColumns.CompareLastPlayed),
 			new("resolution", UiStrings.Get("Col_resolution"), 100, f => f.Resolution, (a, b) => a.Width != b.Width ? a.Width.CompareTo(b.Width) : a.Height.CompareTo(b.Height)),
 			new("width", UiStrings.Get("Col_width"), 70, f => f.Width.ToString(), (a, b) => a.Width.CompareTo(b.Width)),
 			new("height", UiStrings.Get("Col_height"), 70, f => f.Height.ToString(), (a, b) => a.Height.CompareTo(b.Height)),

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using LibVLCSharp.Shared;
@@ -80,8 +81,9 @@ namespace MediaPlayer
 
 		private bool CreateLibVlcEngine(AudioNormalizationMode normalizationMode, VideoTransform transform)
 		{
-			_libVLC = new LibVLC(VlcMediaOptions.BuildLibVlcStartupArguments(normalizationMode, transform));
+			_libVLC = new LibVLC(VlcMediaOptions.BuildLibVlcStartupArguments(normalizationMode, transform).Concat(_subtitleLook.ToVlcArguments()).ToArray());
 			_runningVlcTransform = transform;
+			_runningSubtitleLook = _subtitleLook;
 			_ = VlcPluginHolder.Value;
 			_playbackBackend = new LibVlcPlaybackBackend(_libVLC, () => Volatile.Read(ref _videoViewHandle));
 			_playbackBackend.ApplyPictureAdjustments(_pictureAdjustments);
@@ -143,7 +145,10 @@ namespace MediaPlayer
 
 			await ReinitializeLibVlcEngineAsync().ConfigureAwait(true);
 			if (index < 0 || !hadMedia) return;
+			// The video is opened anew, but it only goes on, so a mark that it got since then still holds.
+			var openedUtc = _activeMediaOpenedUtc;
 			bool started = await PlayCurrentInternalAsync(index, allowResume: false, startPositionMs: positionMs, startSilently: !wasPlaying).ConfigureAwait(true);
+			_activeMediaOpenedUtc = openedUtc;
 			if (started && !wasPlaying && _playbackBackend is { } restarted) await PauseAtFirstPictureAsync(restarted, positionMs).ConfigureAwait(true);
 		}
 

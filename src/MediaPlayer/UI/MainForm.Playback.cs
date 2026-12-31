@@ -519,7 +519,9 @@ namespace MediaPlayer
 					_equalizerSettings = equalizer.CloneSanitized();
 					_playbackBackend?.ApplyEqualizer(_equalizerSettings);
 					RequestSaveUserSettings();
-				});
+				},
+				_subtitleLook,
+				SetSubtitleLook);
 			dialog.Owner = this;
 			return dialog;
 		}
@@ -1053,7 +1055,8 @@ namespace MediaPlayer
 				}
 				if (_playlistDatabase != null && !string.IsNullOrEmpty(contentFingerprint))
 				{
-					await _playlistDatabase.ReattachByFingerprintAsync(file.FilePath, contentFingerprint, legacyFingerprint).ConfigureAwait(true);
+					// A file that was moved brings along what was seen of it.
+					if (await _playlistDatabase.ReattachByFingerprintAsync(file.FilePath, contentFingerprint, legacyFingerprint).ConfigureAwait(true)) await ReloadWatchEntriesAsync().ConfigureAwait(true);
 				}
 
 				bool isExplicitStart = startPositionMs.HasValue;
@@ -1125,6 +1128,7 @@ namespace MediaPlayer
 				}
 
 				_activeMediaFilePath = file.FilePath;
+				_activeMediaOpenedUtc = DateTime.UtcNow;
 				_activeMediaGeneration++;
 				_activeMediaFingerprint = contentFingerprint;
 				_activeMediaLegacyFingerprint = legacyFingerprint;
@@ -1254,7 +1258,7 @@ namespace MediaPlayer
 			long pos = GetPositionToKeepMs(backend);
 			long backendLength = backend != null && backend.HasMedia ? GetPlaybackLengthMs() : 0;
 			long dur = backendLength > 0 ? backendLength : _lastKnownDurationMs;
-			_playlistDatabase.SavePlaybackPositionSync(path, pos, dur, _activeMediaFingerprint);
+			_playlistDatabase.SavePlaybackPositionSync(path, pos, dur, _activeMediaFingerprint, _activeMediaOpenedUtc);
 		}
 
 		private void PersistActiveTrackPreferenceSync()
@@ -1633,10 +1637,11 @@ namespace MediaPlayer
 			}
 		}
 
-		private async Task SavePlaybackPositionAsync(string filePath, long positionMs, long durationMs, string? contentFingerprint = null)
+		private async Task SavePlaybackPositionAsync(string filePath, long positionMs, long durationMs, string? contentFingerprint = null, bool reachedEnd = false)
 		{
 			if (_playlistDatabase == null || _isRelinkingPaths || string.IsNullOrWhiteSpace(filePath)) return;
-			await _playlistDatabase.SavePlaybackPositionAsync(filePath, positionMs, durationMs, contentFingerprint ?? _activeMediaFingerprint).ConfigureAwait(true);
+			var entry = await _playlistDatabase.SavePlaybackPositionAsync(filePath, positionMs, durationMs, contentFingerprint ?? _activeMediaFingerprint, reachedEnd, _activeMediaOpenedUtc).ConfigureAwait(true);
+			if (entry is { } known) NoteWatchEntry(filePath, known);
 		}
 
 		[System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -3916,7 +3921,7 @@ namespace MediaPlayer
 					if (!string.IsNullOrWhiteSpace(endedPath))
 					{
 						_lastKnownPositionMs = 0;
-						await SavePlaybackPositionAsync(endedPath, 0, endedDur).ConfigureAwait(true);
+						await SavePlaybackPositionAsync(endedPath, 0, endedDur, reachedEnd: true).ConfigureAwait(true);
 						_activeMediaFilePath = null;
 						_activeMediaGeneration++;
 					}

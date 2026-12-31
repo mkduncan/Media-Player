@@ -13,6 +13,7 @@ namespace MediaPlayer.Tests
 {
 	/// <summary>Frame Step and Frame Step Back in the real LibVLC, with clips whose frames carry their number.</summary>
 	[Collection("DiskDatabase")]
+	[Trait("Category", "Pictures")]
 	public sealed class FrameStepBack117Tests : PausedVideoTests
 	{
 		private readonly ITestOutputHelper _output;

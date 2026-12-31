@@ -8,7 +8,7 @@
     "mutate": [
       "**/Playlist/PlaylistDatabase.RecoveryReads.cs"
     ],
-    "test-case-filter": "Category!=FaceModels&Category!=Scale&Category!=Smoke",
+    "test-case-filter": "Category!=FaceModels&Category!=Scale&Category!=Smoke&Category!=Pictures",
     "reporters": [
       "progress",
       "cleartext",

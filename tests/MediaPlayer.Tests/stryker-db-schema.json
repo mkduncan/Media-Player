@@ -6,14 +6,9 @@
       "MediaPlayer.Tests.csproj"
     ],
     "mutate": [
-      "**/App/UserSettings.cs",
-      "**/App/AppPaths.cs",
-      "**/Library/PathValidator.cs",
-      "**/Playlist/PlaylistSortStack.cs",
-      "**/Playlist/PlaylistColumnLayout.cs",
-      "**/Playlist/PlaylistPathIndex.cs"
+      "**/Playlist/PlaylistDatabase.Schema.cs"
     ],
-    "test-case-filter": "Category!=FaceModels&Category!=Scale&Category!=Smoke",
+    "test-case-filter": "Category!=FaceModels&Category!=Scale&Category!=Smoke&Category!=Pictures",
     "reporters": [
       "progress",
       "cleartext",
@@ -25,6 +20,7 @@
       "low": 60,
       "break": 0
     },
-    "concurrency": 4
+    "concurrency": 4,
+    "additional-timeout": 20000
   }
 }

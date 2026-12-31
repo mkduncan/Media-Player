@@ -207,6 +207,14 @@ namespace MediaPlayer
 				case "ethnicity":
 					field = PlaylistFilterField.FaceRace;
 					return true;
+				case "seen":
+				case "watched":
+					field = PlaylistFilterField.Watched;
+					return true;
+				case "played":
+				case "lastplayed":
+					field = PlaylistFilterField.LastPlayed;
+					return true;
 				default:
 					field = PlaylistFilterField.All;
 					return false;
@@ -247,6 +255,8 @@ namespace MediaPlayer
 			if (field == PlaylistFilterField.FaceAge) return FaceScanMetadata.MatchesAgeFilter(file, term, includeUncertain);
 			if (field == PlaylistFilterField.FaceGender) return FaceScanMetadata.MatchesGenderFilter(file, term, includeUncertain);
 			if (field == PlaylistFilterField.FaceRace) return FaceScanMetadata.MatchesRaceFilter(file, term, includeUncertain);
+			if (field == PlaylistFilterField.Watched) return PlaylistWatchColumns.MatchesState(file, term);
+			if (field == PlaylistFilterField.LastPlayed) return PlaylistWatchColumns.MatchesLastPlayed(file, term, DateTime.Today);
 			if (field == PlaylistFilterField.FaceSubjects && FaceScanMetadata.MatchesRaceFilter(file, term, includeUncertain))
 			{
 				return true;

@@ -4,13 +4,18 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using MediaPlayer.Resources;
 
 namespace MediaPlayer
 {
 	internal sealed class PlaylistVirtualRow
 	{
+		private string[]? _columns;
+
 		public required VideoFileInfo File { get; set; }
-		public required string[] Columns { get; set; }
+		/// <summary>Makes the texts when the row is first shown. Most rows of a long list never are.</summary>
+		public Func<VideoFileInfo, string[]>? ColumnsFactory { get; init; }
+		public string[] Columns { get => _columns ??= ColumnsFactory?.Invoke(File) ?? Array.Empty<string>(); set => _columns = value; }
 		public string ImageKey { get; set; } = "default";
 	}
 
@@ -43,6 +48,7 @@ namespace MediaPlayer
 		private const uint LVIS_SELECTED = 0x0002;
 		private const int LVNI_FOCUSED = 0x0001;
 		private const int LVIR_BOUNDS = 0;
+		private const int LVIR_ICON = 1;
 		private const uint EVENT_OBJECT_REORDER = 0x8004;
 		private const int OBJID_CLIENT = unchecked((int)0xFFFFFFFC);
 		private const int CHILDID_SELF = 0;
@@ -598,6 +604,8 @@ namespace MediaPlayer
 
 			if (View == View.LargeIcon)
 			{
+				// There are no columns beside a thumbnail, so its name says what was seen, for a screen reader too.
+				if (row.File.Watch.State != WatchState.New) item.Text = UiStrings.Format("Watch_NameAndState", item.Text, PlaylistWatchColumns.DescribeState(row.File));
 				item.ImageKey = row.ImageKey;
 				if (_thumbnailImageIndexResolver != null)
 				{
@@ -811,6 +819,11 @@ namespace MediaPlayer
 				}
 			}
 
+			if (m.Msg == WM_REFLECT_NOTIFY && m.LParam != IntPtr.Zero && TryDrawWatchBar(ref m))
+			{
+				return;
+			}
+
 			if (m.Msg == WM_PAINT)
 			{
 				base.WndProc(ref m);
@@ -834,6 +847,54 @@ namespace MediaPlayer
 			{
 				VisibleItemsChanged?.Invoke(this, EventArgs.Empty);
 			}
+		}
+
+		/// <summary>
+		/// A bar below the name, or below the thumbnail, shows how far a video was seen. It is drawn after the row, so
+		/// that no selection covers it.
+		/// </summary>
+		private bool TryDrawWatchBar(ref Message m)
+		{
+			if (!VirtualMode || Marshal.PtrToStructure<NMHDR>(m.LParam).code != NM_CUSTOMDRAW) return false;
+			var draw = Marshal.PtrToStructure<NMCUSTOMDRAW>(m.LParam);
+			if (draw.dwDrawStage == CDDS_ITEMPOSTPAINT)
+			{
+				DrawWatchBar(draw.hdc, draw.dwItemSpec.ToInt32());
+				m.Result = (IntPtr)CDRF_DODEFAULT;
+				return true;
+			}
+			base.WndProc(ref m);
+			if (draw.dwDrawStage == CDDS_ITEMPREPAINT) m.Result |= CDRF_NOTIFYPOSTPAINT;
+			return true;
+		}
+
+		private void DrawWatchBar(IntPtr hdc, int index)
+		{
+			if (index < 0 || index >= _virtualRows.Count) return;
+			double fraction = _virtualRows[index].File.Watch.Fraction;
+			if (fraction <= 0) return;
+			var bar = GetWatchBarBounds(index);
+			if (bar.Width <= 0) return;
+
+			var theme = _theme ?? ThemeManager.GetThemeColors(UITheme.ModernDark);
+			var track = theme.IsHighContrast ? theme.Foreground : ThemeManager.Blend(theme.ListBackground, theme.Foreground, 0.3f);
+			var seen = theme.IsHighContrast ? theme.Foreground : ThemeManager.EnsureContrast(theme.Accent, track, 3.0);
+			using var g = Graphics.FromHdc(hdc);
+			// With high contrast there is only one color, so what was not seen is a thinner line.
+			using (var brush = new SolidBrush(track)) g.FillRectangle(brush, theme.IsHighContrast ? bar with { Y = bar.Bottom - 1, Height = 1 } : bar);
+			using (var brush = new SolidBrush(seen)) g.FillRectangle(brush, bar with { Width = Math.Max(1, (int)Math.Round(bar.Width * fraction)) });
+		}
+
+		internal Rectangle GetWatchBarBounds(int index)
+		{
+			bool isDetails = View == View.Details;
+			var rc = new RECT { left = isDetails ? LVIR_BOUNDS : LVIR_ICON };
+			if (SendMessage(Handle, LVM_GETITEMRECT, new IntPtr(index), ref rc) == IntPtr.Zero) return Rectangle.Empty;
+			// A row leaves two pixels below the letters that reach down.
+			int height = LogicalToDeviceUnits(isDetails ? 2 : 4);
+			int margin = LogicalToDeviceUnits(4);
+			int width = isDetails ? (Columns.Count > 0 ? Columns[0].Width : 0) : rc.right - rc.left;
+			return new Rectangle(rc.left + margin, rc.bottom - height, width - (margin * 2), height);
 		}
 
 		private void PaintEmptyText()
@@ -974,7 +1035,9 @@ namespace MediaPlayer
 		private const int NM_CUSTOMDRAW = -12;
 		private const int CDDS_PREPAINT = 0x00000001;
 		private const int CDDS_ITEMPREPAINT = 0x00010001;
+		private const int CDDS_ITEMPOSTPAINT = 0x00010002;
 		private const int CDRF_DODEFAULT = 0x00000000;
+		private const int CDRF_NOTIFYPOSTPAINT = 0x00000010;
 		private const int CDRF_NOTIFYITEMDRAW = 0x00000020;
 
 		[StructLayout(LayoutKind.Sequential)]

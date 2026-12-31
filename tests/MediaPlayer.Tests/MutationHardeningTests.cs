@@ -95,8 +95,8 @@ namespace MediaPlayer.Tests
 			var defaultSpecs = PlaylistColumns.GetSpecs(extended: false);
 			var extendedSpecs = PlaylistColumns.GetSpecs(extended: true);
 
-			Assert.Equal(19, defaultSpecs.Count);
-			Assert.Equal(42, extendedSpecs.Count);
+			Assert.Equal(21, defaultSpecs.Count);
+			Assert.Equal(44, extendedSpecs.Count);
 
 			Assert.True(PlaylistColumns.IsKnownColumnKey("DISPLAYNAME"));
 			Assert.True(PlaylistColumns.IsKnownColumnKey(" faceSubjectsCount "));
@@ -106,7 +106,7 @@ namespace MediaPlayer.Tests
 
 			var rich = CreateRichVideo();
 			var defaultRow = PlaylistColumns.BuildRow(rich, extended: false);
-			Assert.Equal(19, defaultRow.Count);
+			Assert.Equal(21, defaultRow.Count);
 			Assert.Equal("Alpha Cut", defaultRow[PlaylistColumns.IndexOfKey("displayName", false)]);
 			Assert.Equal("1920x1080", defaultRow[PlaylistColumns.IndexOfKey("resolution", false)]);
 			Assert.Equal("Yes", defaultRow[PlaylistColumns.IndexOfKey("hasAudio", false)]);
@@ -114,7 +114,7 @@ namespace MediaPlayer.Tests
 			Assert.Equal("Yes", defaultRow[PlaylistColumns.IndexOfKey("probeError", false)]);
 
 			var extRow = PlaylistColumns.BuildRow(rich, extended: true);
-			Assert.Equal(42, extRow.Count);
+			Assert.Equal(44, extRow.Count);
 			Assert.Equal("95000", extRow[PlaylistColumns.IndexOfKey("durationMs", true)]);
 			Assert.Equal("1920", extRow[PlaylistColumns.IndexOfKey("width", true)]);
 			Assert.Equal("1080", extRow[PlaylistColumns.IndexOfKey("height", true)]);
@@ -210,8 +210,8 @@ namespace MediaPlayer.Tests
 
 			// Out-of-range indices return 0 regardless of SortOrder.
 			Assert.Equal(0, PlaylistColumns.Compare(low, high, -1, false, SortOrder.Ascending));
-			Assert.Equal(0, PlaylistColumns.Compare(low, high, 19, false, SortOrder.Descending));
-			Assert.Equal(0, PlaylistColumns.Compare(low, high, 42, true, SortOrder.Ascending));
+			Assert.Equal(0, PlaylistColumns.Compare(low, high, 21, false, SortOrder.Descending));
+			Assert.Equal(0, PlaylistColumns.Compare(low, high, 44, true, SortOrder.Ascending));
 
 			// Resolution tie-breaker on equal width compares height.
 			var wideLowH = CreateRichVideo(width: 1280, height: 720);

@@ -225,6 +225,27 @@ public static class UiaWin32Helper
         });
     }
 
+    // Runs until the returned function is called, which says when the window did not answer for 50 ms or more.
+    public static Func<string> WatchAnswers(IntPtr hWnd)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        bool[] stop = { false };
+        var gaps = new List<string>();
+        var watch = Task.Run(() =>
+        {
+            while (!Volatile.Read(ref stop[0]))
+            {
+                long asked = clock.ElapsedMilliseconds;
+                IntPtr res;
+                SendMessageTimeout(hWnd, 0, IntPtr.Zero, null, 0, 10000, out res);
+                long answered = clock.ElapsedMilliseconds;
+                if (answered - asked >= 50) gaps.Add(asked + "-" + answered);
+                Thread.Sleep(5);
+            }
+        });
+        return () => { Volatile.Write(ref stop[0], true); watch.Wait(); return string.Join(" ", gaps.ToArray()); };
+    }
+
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [DllImport("user32.dll")]
@@ -1797,6 +1818,15 @@ function Test-NoCaptionClipping {
             $rect = $el.Current.BoundingRectangle
             if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0) { continue }
             $sz = [System.Windows.Forms.TextRenderer]::MeasureText($caption, $font, [System.Drawing.Size]::Empty, $flags)
+            # A text on several lines has to fit into its height at its width.
+            if ($ct -eq [System.Windows.Automation.ControlType]::Text -and $rect.Height -gt 1.5 * $sz.Height) {
+                $wrapFlags = [System.Windows.Forms.TextFormatFlags]::WordBreak -bor [System.Windows.Forms.TextFormatFlags]::NoPrefix
+                $wrapped = [System.Windows.Forms.TextRenderer]::MeasureText($caption, $font, (New-Object System.Drawing.Size ([int]$rect.Width), ([int]::MaxValue)), $wrapFlags)
+                if ($wrapped.Width -gt $rect.Width + 2 -or $wrapped.Height -gt $rect.Height + 2) {
+                    $clipped.Add("$ContextLabel::$($ct.ProgrammaticName) '$caption' ($($wrapped.Width)x$($wrapped.Height)px > $([int]$rect.Width)x$([int]$rect.Height)px)")
+                }
+                continue
+            }
             # CheckBox adds ~20 px glyph; Button has horizontal padding; Group has border margins
             $availW = [double]$rect.Width
             if ($ct -eq [System.Windows.Automation.ControlType]::CheckBox) { $availW -= 16 }
@@ -2224,8 +2254,8 @@ function Invoke-PseudoLocaleSession {
         if ($picUnnamed -gt 0) {
             throw "[S5] Picture & Sound has $picUnnamed unnamed control(s)."
         }
-        if ($picControls.Count -ne 22) {
-            throw "[S5] Expected 22 focusable Picture & Sound controls, found $($picControls.Count)."
+        if ($picControls.Count -ne 25) {
+            throw "[S5] Expected 25 focusable Picture & Sound controls, found $($picControls.Count)."
         }
         foreach ($c in (Test-NoCaptionClipping -RootEl $picEl -Walker $Walker -ContextLabel 'PicSound')) { $clippedAll.Add($c) }
         # Check sibling overlaps among visible Picture & Sound leaf controls
@@ -3279,7 +3309,7 @@ try {
         throw "Failed to focus 'Play' button inside MainForm before sending Ctrl+E (fg=$([UiaWin32Helper]::GetForegroundWindow()), expected=$hwnd1)."
     }
 
-    # Open Picture & Sound dialog via keyboard (Ctrl+E), verify all 19 controls + focus + Esc close
+    # Open Picture & Sound dialog via keyboard (Ctrl+E), verify all 25 controls + focus + Esc close
     [void][UiaWin32Helper]::SetForegroundWindow($hwnd1)
     [UiaWin32Helper]::SendCtrlKey(0x45)
 
@@ -3342,6 +3372,9 @@ try {
         'Crop preset',
         'Zoom to fill',
         'Deinterlace mode',
+        'Subtitle size, in steps of 10 percent',
+        'Subtitle color',
+        'Behind the subtitle text',
         'Enable Equalizer',
         'Equalizer preset',
         'Equalizer preamp',
@@ -3667,12 +3700,12 @@ try {
     }
 
     $userVer = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('PRAGMA user_version').fetchone()[0])")
-    if ($userVer -ne 9) {
-        throw "Expected playlist.db user_version == 9, got $userVer."
+    if ($userVer -ne 10) {
+        throw "Expected playlist.db user_version == 10, got $userVer."
     }
-    $posTableExists = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM sqlite_master WHERE type=? AND name IN (?, ?, ?)', ('table', 'PlaybackPositions', 'Bookmarks', 'MediaTrackPreferences')).fetchone()[0])")
-    if ($posTableExists -ne 3) {
-        throw "Expected PlaybackPositions, Bookmarks, and MediaTrackPreferences tables in playlist.db (found $posTableExists)."
+    $posTableExists = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM sqlite_master WHERE type=? AND name IN (?, ?, ?, ?)', ('table', 'PlaybackPositions', 'Bookmarks', 'MediaTrackPreferences', 'WatchHistory')).fetchone()[0])")
+    if ($posTableExists -ne 4) {
+        throw "Expected PlaybackPositions, Bookmarks, MediaTrackPreferences, and WatchHistory tables in playlist.db (found $posTableExists)."
     }
 
     $s1Settings = Get-Content -Path $s1SettingsPath -Encoding UTF8 | ConvertFrom-Json
@@ -7965,12 +7998,16 @@ con.close()
     $plEl4p.SetFocus()
     Start-Sleep -Milliseconds 100
 
+    $asked4p = New-Object System.Collections.Generic.List[string]
+    $stopWatch4p = [UiaWin32Helper]::WatchAnswers($hwnd4p)
     $delSw4p = [System.Diagnostics.Stopwatch]::StartNew()
     [UiaWin32Helper]::SendKey(0x2E) # VK_DELETE
     $delStatusSeen = $false
     $delDl4p = [DateTime]::UtcNow.AddSeconds(15)
     while ([DateTime]::UtcNow -lt $delDl4p) {
+        $askedAt4p = $delSw4p.ElapsedMilliseconds
         $texts = $sb4p.FindAll([System.Windows.Automation.TreeScope]::Children, $txtCond4p)
+        $asked4p.Add("$askedAt4p-$($delSw4p.ElapsedMilliseconds)")
         for ($t = 0; $t -lt $texts.Count; $t++) {
             if ([string]$texts.Item($t).Current.Name -match 'Removed 500 items from playlist') {
                 $delStatusSeen = $true
@@ -7981,6 +8018,7 @@ con.close()
         Start-Sleep -Milliseconds 25
     }
     $delSw4p.Stop()
+    $busy4p = $stopWatch4p.Invoke()
     $deleteMs4p = [int]$delSw4p.ElapsedMilliseconds
     if (-not $delStatusSeen) {
         throw "[S4p] StatusBar did not show 'Removed 500 items from playlist' within 15s (elapsed=${deleteMs4p}ms)."
@@ -7992,7 +8030,7 @@ con.close()
         throw "[S4p] Expected UIA=500 and DB=500 after Delete, got UIA=$remUia4p DB=$remDb4p."
     }
     if ($deleteMs4p -gt 2000) {
-        throw "[S4p] Removing 500 of 1,000 entries after reading $cellsRead4p cells took ${deleteMs4p}ms (limit 2000ms)."
+        throw "[S4p] Removing 500 of 1,000 entries after reading $cellsRead4p cells took ${deleteMs4p}ms (limit 2000ms; window without an answer: $busy4p; status bar asked: $asked4p)."
     }
 
     # Undo (Ctrl+Z) must restore all 1,000 entries cleanly.
@@ -8007,7 +8045,7 @@ con.close()
     }
 
     Close-Cleanly -Proc $p4p -Hwnd $hwnd4p
-    Write-UiaLog "FAST_REMOVAL_UIA_OK=True CELLS_READ=$cellsRead4p DELETE_MS=$deleteMs4p REMAINING_UIA=$remUia4p REMAINING_DB=$remDb4p RESTORED_UIA=$restoredUia4p"
+    Write-UiaLog "FAST_REMOVAL_UIA_OK=True CELLS_READ=$cellsRead4p DELETE_MS=$deleteMs4p BUSY='$busy4p' REMAINING_UIA=$remUia4p REMAINING_DB=$remDb4p RESTORED_UIA=$restoredUia4p"
     } # session 4p
 
     # Session 4q: the Play Next queue, reordered from the keyboard, plays in that order after a restart
@@ -9343,6 +9381,135 @@ public static class DriveEject {
     Close-Cleanly -Proc $p4x2 -Hwnd $hwnd4x
     Write-UiaLog "SOFA_150_UIA_OK=True SCREEN=$($screen4x.Width)x$($screen4x.Height) FILM_ROWS=$rows4x TRACK='$track4x' TITLE='$title4x' ANNOUNCED=$($heard4x.Count)"
     } # session 4x
+
+    # Session 4y: what was seen in the list, and the size of subtitles, at 150% text size
+    if (Test-SessionSelected '4y') {
+    Write-UiaLog "Starting Session 4y (what was seen and subtitle size at 150% text size)..."
+    $s4yProfile = Join-Path $workRoot 's4y_profile'
+    $s4yMedia = Join-Path $workRoot 's4y_media'
+    New-Item -ItemType Directory -Force -Path $s4yProfile, $s4yMedia | Out-Null
+    $s4yShort = Join-Path $s4yMedia 'Short film.mkv'
+    $s4yLong = Join-Path $s4yMedia 'Long film.mkv'
+    foreach ($clip4y in @(@($s4yShort, 7), @($s4yLong, 100))) {
+        & $ffmpegCmd.Source -y -hide_banner -loglevel error -f lavfi -i "testsrc=size=640x360:rate=10:duration=$($clip4y[1])" -c:v libx264 -preset ultrafast -g 10 -pix_fmt yuv420p $clip4y[0]
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $clip4y[0])) { throw "[S4y] Failed to generate test video." }
+    }
+    $s4ySettings = @{ SettingsVersion = '11'; PlayOnAdd = $true; ResumePlayback = $true; TextSizePercent = 150; VolumePercent = 50 } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText((Join-Path $s4yProfile 'settings.json'), $s4ySettings, (New-Object System.Text.UTF8Encoding($false)))
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4yProfile, 'Process')
+    $p4y = Start-Process -FilePath $resolvedExe -ArgumentList "`"$s4yShort`" `"$s4yLong`"" -PassThru
+    $spawnedProcs.Add($p4y)
+    $hwnd4y = Wait-UntilReady -Proc $p4y -ProfileDir $s4yProfile -TimeoutSeconds 60
+    $main4y = Get-MainAutomationElement -Hwnd $hwnd4y -ProcessId $p4y.Id
+    # Windows lets a program take the front only after an input of its own. No program uses F24.
+    [UiaWin32Helper]::SendKey(0x87)
+    [void][UiaWin32Helper]::SetForegroundWindow($hwnd4y)
+    $byName4y = {
+        param([string]$Name, $Root = $main4y)
+        $Root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $Name)))
+    }
+    # What the rows say to a screen reader: the first word of the name, and the cell about what was seen.
+    $rows4y = {
+        $isRow = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+        $rows = @{}
+        foreach ($row in (& $byName4y 'Playlist').FindAll([System.Windows.Automation.TreeScope]::Descendants, $isRow)) {
+            $cells = @($row.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { [string]$_.Current.Name })
+            $rows[([string]$row.Current.Name -split ' ')[0]] = [string]($cells | Where-Object { $_ -match '^(New|Seen|Half seen, \d+%)$' } | Select-Object -First 1)
+        }
+        return $rows
+    }
+    $until4y = {
+        param([scriptblock]$Check, [int]$TimeoutMs, [string]$Failure)
+        $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            if (& $Check) { return }
+            Start-Sleep -Milliseconds 100
+        }
+        throw "[S4y] $Failure (rows: $((& $rows4y) | ConvertTo-Json -Compress))"
+    }
+    $heard4y = New-Object System.Collections.Generic.List[string]
+    $listener4y = New-Object UiaNotificationListener ($hwnd4y)
+    $hear4y = {
+        param([string]$Pattern)
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            $new = @($listener4y.DrainMessages())
+            foreach ($msg in $new) { $heard4y.Add($msg) }
+            if (@($new -match $Pattern).Count -gt 0) { return }
+            Start-Sleep -Milliseconds 50
+        }
+        throw "[S4y] '$Pattern' was not announced (heard: $($heard4y -join ' | '))."
+    }
+    try {
+        # The short film plays to its end, and the long one after it.
+        & $until4y { (& $rows4y)['Short'] -eq 'Seen' } 40000 'The short film is not seen.'
+        & $until4y { (& $rows4y)['Long'] -match '^Half seen, \d+%$' } 40000 'The long film is not half seen.'
+
+        # Both are marked from the keyboard, and it is taken back.
+        (& $byName4y 'Playlist').SetFocus()
+        Start-Sleep -Milliseconds 200
+        [UiaWin32Helper]::SendKey(0x24) # Home
+        [UiaWin32Helper]::SendShiftKey(0x23) # Shift+End
+        Start-Sleep -Milliseconds 200
+        [UiaWin32Helper]::SendShiftKey(0x79) # Shift+F10
+        [void](Move-ToMenuItem -MainHwnd $hwnd4y -ProcessId $p4y.Id -Pattern '^Mark as Seen$' -SessionLabel 'S4y')
+        [UiaWin32Helper]::SendKey(0x0D) # Enter
+        & $hear4y '^Marked 2 videos as seen\.$'
+        Start-Sleep -Milliseconds 3000
+        $marked4y = & $rows4y
+        if ($marked4y['Short'] -ne 'Seen' -or $marked4y['Long'] -ne 'Seen') { throw "[S4y] After the mark: $($marked4y | ConvertTo-Json -Compress)." }
+        [UiaWin32Helper]::SendCtrlKey(0x5A) # Ctrl+Z
+        & $hear4y '^Took back the marks of 2 videos\.$'
+        & $until4y { (& $rows4y)['Long'] -match '^Half seen, \d+%$' } 5000 'The mark was not taken back.'
+
+        # The filter shows only what is half seen.
+        $filter4y = & $byName4y 'Playlist metadata filter'
+        $filter4y.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('seen:half')
+        & $until4y { $rows = & $rows4y; $rows.Count -eq 1 -and $rows.ContainsKey('Long') } 8000 'The filter seen:half shows other rows.'
+        $filter4y.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('')
+        & $until4y { (& $rows4y).Count -eq 2 } 8000 'The filter is still there.'
+
+        # The size of the subtitles from the keyboard. The video goes on from its place.
+        $before4y = (Get-ElapsedSecondsFromUi -MainEl $main4y).Elapsed
+        (& $byName4y 'Playlist').SetFocus()
+        [UiaWin32Helper]::SendCtrlKey(0x45) # Ctrl+E
+        $dialog4y = $null
+        & $until4y {
+            $script:window4y = [UiaWin32Helper]::GetVisibleWindowsForProcess($p4y.Id) | Where-Object { $_.Title -eq 'Picture & Sound' } | Select-Object -First 1
+            $null -ne $script:window4y
+        } 10000 'Ctrl+E did not open Picture & Sound.'
+        $dialog4y = [System.Windows.Automation.AutomationElement]::FromHandle($script:window4y.Hwnd)
+        $clipped4y = @(Test-NoCaptionClipping -RootEl $dialog4y -Walker $walker -ContextLabel 'PicSound150' -FontSizePt 13.5)
+        if ($clipped4y.Count -gt 0) { throw "[S4y] Texts do not fit: $($clipped4y -join '; ')." }
+        $size4y = & $byName4y 'Subtitle size, in steps of 10 percent' $dialog4y
+        if ($size4y.Current.HelpText -notmatch 'ASS' -or $size4y.Current.HelpText -notmatch 'DVD') { throw "[S4y] The slider does not say which subtitles do not follow: '$($size4y.Current.HelpText)'." }
+        $size4y.SetFocus()
+        for ($i = 0; $i -lt 10; $i++) { [UiaWin32Helper]::SendKey(0x27); Start-Sleep -Milliseconds 40 } # Right
+        & $until4y { & $byName4y '200%' $dialog4y } 3000 'Ten steps to the right are not 200%.'
+        [UiaWin32Helper]::SendKey(0x1B) # Esc
+        & $until4y { -not [UiaWin32Helper]::GetVisibleWindowsForProcess($p4y.Id).Where({ $_.Title -eq 'Picture & Sound' }) } 5000 'Esc did not close Picture & Sound.'
+        Start-Sleep -Milliseconds 2500
+        & $until4y { (Get-ElapsedSecondsFromUi -MainEl $main4y).Elapsed -gt $before4y } 15000 'The video did not go on from its place.'
+        $after4y = (Get-ElapsedSecondsFromUi -MainEl $main4y).Elapsed
+        if ($after4y -gt $before4y + 30) { throw "[S4y] The video went on at $after4y s and not after $before4y s." }
+    }
+    finally {
+        $listener4y.Dispose()
+    }
+    Close-Cleanly -Proc $p4y -Hwnd $hwnd4y
+    $saved4y = Get-Content -LiteralPath (Join-Path $s4yProfile 'settings.json') -Raw | ConvertFrom-Json
+    if ($saved4y.Subtitles.SizePercent -ne 200) { throw "[S4y] The size was not saved: $($saved4y.Subtitles | ConvertTo-Json -Compress)." }
+
+    # A restart shows the same.
+    $p4y2 = Start-Process -FilePath $resolvedExe -PassThru
+    $spawnedProcs.Add($p4y2)
+    $hwnd4y = Wait-UntilReady -Proc $p4y2 -ProfileDir $s4yProfile -TimeoutSeconds 60 -MinReadyCount 2
+    $main4y = Get-MainAutomationElement -Hwnd $hwnd4y -ProcessId $p4y2.Id
+    & $until4y { $rows = & $rows4y; $rows['Short'] -eq 'Seen' -and $rows['Long'] -match '^Half seen, \d+%$' } 15000 'The rows changed with the restart.'
+    $last4y = & $rows4y
+    Close-Cleanly -Proc $p4y2 -Hwnd $hwnd4y
+    Write-UiaLog "SEEN_150_UIA_OK=True ROWS=$($last4y | ConvertTo-Json -Compress) ANNOUNCED=$($heard4y.Count) PLACE=$before4y->$after4y"
+    } # session 4y
 
     if ($OnlySession) {
         if (-not $script:selectedSessionRan) { throw "There is no session '$OnlySession'." }

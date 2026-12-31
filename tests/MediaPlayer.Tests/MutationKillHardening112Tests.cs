@@ -257,7 +257,7 @@ namespace MediaPlayer.Tests
 					Assert.Equal(
 						new[]
 						{
-							"displayName", "duration", "resolution", "hasAudio", "videoCodec", "audioCodec",
+							"displayName", "duration", "resolution", "hasAudio", "watched", "lastPlayed", "videoCodec", "audioCodec",
 							"fileSize", "title", "artist", "album", "genre", "comment", "frameRate", "format",
 							"filename", "extension", "directory", "faceSubjects", "probeError"
 						},

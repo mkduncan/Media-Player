@@ -44,6 +44,39 @@ namespace MediaPlayer
 			});
 		}
 
+		private SubtitleLook _subtitleLook = new();
+		private SubtitleLook _runningSubtitleLook = new();
+		private int _subtitleLookVersion;
+
+		internal SubtitleLook RunningSubtitleLookForTests => _runningSubtitleLook;
+		internal void SetSubtitleLookForTests(SubtitleLook look) => SetSubtitleLook(look);
+
+		private void SetSubtitleLook(SubtitleLook look)
+		{
+			_subtitleLook = look.Sanitized();
+			RequestSaveUserSettings();
+			_ = ApplySubtitleLookAsync(++_subtitleLookVersion);
+		}
+
+		/// <summary>VLC reads the look only when it starts, so this waits until the slider rests.</summary>
+		private async Task ApplySubtitleLookAsync(int version)
+		{
+			try
+			{
+				await Task.Delay(500, _formCts.Token).ConfigureAwait(true);
+			}
+			catch (OperationCanceledException)
+			{
+				return;
+			}
+			if (version != _subtitleLookVersion) return;
+			await RunPlaybackActionAsync(async () =>
+			{
+				if (_isClosing || _subtitleLook == _runningSubtitleLook) return;
+				await RestartEngineKeepingPlaceAsync().ConfigureAwait(true);
+			}).ConfigureAwait(true);
+		}
+
 		internal static string DescribeRotation(VideoRotation rotation) => rotation switch
 		{
 			VideoRotation.Rotate90 => "90°",

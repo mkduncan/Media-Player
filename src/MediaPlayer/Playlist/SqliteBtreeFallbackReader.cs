@@ -30,11 +30,12 @@ namespace MediaPlayer
 			List<PlaylistDatabase.RecoveredBookmarkRow>? bookmarks,
 			List<PlaylistDatabase.RecoveredPositionRow>? positions,
 			List<PlaylistDatabase.RecoveredTrackPreferenceRow>? trackPreferences,
-			List<PlaylistDatabase.RecoveredMediaFileRow>? mediaFiles)
+			List<PlaylistDatabase.RecoveredMediaFileRow>? mediaFiles,
+			List<PlaylistDatabase.WatchHistoryRow>? watchHistory = null)
 		{
 			try
 			{
-				var (bmMap, posMap, tpMap, mfMap) = ScanAllLeafPages(dbPath);
+				var (bmMap, posMap, tpMap, mfMap, whMap) = ScanAllLeafPages(dbPath);
 
 				if (bookmarks != null)
 				{
@@ -58,6 +59,11 @@ namespace MediaPlayer
 					mediaFiles.AddRange(mfMap.Values.Where(m => !known.Contains(m.FilePath)));
 					mediaFiles.Sort((a, b) => a.RowId.CompareTo(b.RowId));
 				}
+				if (watchHistory != null)
+				{
+					var known = watchHistory.Select(w => w.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+					watchHistory.AddRange(whMap.Values.Where(w => !known.Contains(w.FilePath)));
+				}
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OverflowException or ArgumentException)
 			{
@@ -69,7 +75,8 @@ namespace MediaPlayer
 			Dictionary<long, PlaylistDatabase.RecoveredBookmarkRow> Bookmarks,
 			Dictionary<string, PlaylistDatabase.RecoveredPositionRow> Positions,
 			Dictionary<string, PlaylistDatabase.RecoveredTrackPreferenceRow> TrackPreferences,
-			Dictionary<string, PlaylistDatabase.RecoveredMediaFileRow> MediaFiles) ScanAllLeafPages(string dbPath)
+			Dictionary<string, PlaylistDatabase.RecoveredMediaFileRow> MediaFiles,
+			Dictionary<string, PlaylistDatabase.WatchHistoryRow> WatchHistory) ScanAllLeafPages(string dbPath)
 		{
 			int pageSize = LoadDatabasePages(dbPath, out var pages, out var freelistPages);
 
@@ -77,6 +84,7 @@ namespace MediaPlayer
 			var posMap = new Dictionary<string, PlaylistDatabase.RecoveredPositionRow>(StringComparer.OrdinalIgnoreCase);
 			var tpMap = new Dictionary<string, PlaylistDatabase.RecoveredTrackPreferenceRow>(StringComparer.OrdinalIgnoreCase);
 			var mfMap = new Dictionary<string, PlaylistDatabase.RecoveredMediaFileRow>(StringComparer.OrdinalIgnoreCase);
+			var whMap = new Dictionary<string, PlaylistDatabase.WatchHistoryRow>(StringComparer.OrdinalIgnoreCase);
 
 			foreach (var pageNumber in pages.Keys.OrderBy(k => k))
 			{
@@ -91,10 +99,10 @@ namespace MediaPlayer
 					continue;
 				}
 
-				ScanLeafPage(page, pageSize, pages, bmMap, posMap, tpMap, mfMap);
+				ScanLeafPage(page, pageSize, pages, bmMap, posMap, tpMap, mfMap, whMap);
 			}
 
-			return (bmMap, posMap, tpMap, mfMap);
+			return (bmMap, posMap, tpMap, mfMap, whMap);
 		}
 
 		private static int LoadDatabasePages(
@@ -308,7 +316,8 @@ namespace MediaPlayer
 			Dictionary<long, PlaylistDatabase.RecoveredBookmarkRow> bmMap,
 			Dictionary<string, PlaylistDatabase.RecoveredPositionRow> posMap,
 			Dictionary<string, PlaylistDatabase.RecoveredTrackPreferenceRow> tpMap,
-			Dictionary<string, PlaylistDatabase.RecoveredMediaFileRow> mfMap)
+			Dictionary<string, PlaylistDatabase.RecoveredMediaFileRow> mfMap,
+			Dictionary<string, PlaylistDatabase.WatchHistoryRow> whMap)
 		{
 			int cellCount = BinaryPrimitives.ReadUInt16BigEndian(page.AsSpan(3, 2));
 			int pointerArrayEnd = 8 + (cellCount * 2);
@@ -366,6 +375,10 @@ namespace MediaPlayer
 				else if (TryMatchMediaFileRow(rowId, columns) is { } mfRow)
 				{
 					if (!mfMap.ContainsKey(mfRow.FilePath)) mfMap[mfRow.FilePath] = mfRow;
+				}
+				else if (TryMatchWatchHistoryRow(columns) is { } whRow)
+				{
+					whMap.TryAdd(whRow.FilePath, whRow);
 				}
 			}
 		}

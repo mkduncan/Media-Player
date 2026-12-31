@@ -125,8 +125,8 @@ namespace MediaPlayer.Tests
 				}
 
 				using var db = new PlaylistDatabase(dbPath);
-				Assert.Equal(9, PlaylistDatabase.CurrentSchemaVersion);
-				Assert.Equal(9, db.GetSchemaVersion());
+				Assert.Equal(10, PlaylistDatabase.CurrentSchemaVersion);
+				Assert.Equal(10, db.GetSchemaVersion());
 				Assert.Single(await db.GetAllFilesAsync());
 				Assert.Equal(30_000L, await db.GetPlaybackPositionAsync(@"C:\v\movie.mkv"));
 
@@ -641,6 +641,24 @@ namespace MediaPlayer.Tests
 							}, 6_000, pollMs: 120);
 							Assert.True(matchedFrame,
 								$"After jumping to bookmark '{target.Name}' ({target.PositionMs} ms), expected snapshot matching FFmpeg frame {expectedFrame} (within 1 frame), got idx={match.Index} (bestMAD={match.BestMad:F2}, secondMAD={match.SecondBestMad:F2}, backend.Time={backend.Time} ms).");
+
+							// After Play the shown time goes on from the bookmark and does not leap to what LibVLC's clock said meanwhile.
+							// LibVLC begins some milliseconds before it, where a block of the sound begins.
+							var sincePlay = Stopwatch.StartNew();
+							StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
+							long earliest = long.MaxValue, ahead = long.MinValue, shown = 0;
+							Assert.True(WaitUntil(() =>
+							{
+								shown = form.ReportedPlaybackTimeMsForTests;
+								earliest = Math.Min(earliest, shown);
+								ahead = Math.Max(ahead, shown - target.PositionMs - sincePlay.ElapsedMilliseconds);
+								return shown >= target.PositionMs + 1_000;
+							}, 10_000, pollMs: 10), $"Playback did not go on from {target.PositionMs} ms: it shows {shown} ms.");
+							Assert.True(earliest >= target.PositionMs - frameMs && ahead <= frameMs,
+								$"After Play at '{target.Name}' ({target.PositionMs} ms) the program showed {earliest} ms at the earliest and was up to {ahead} ms ahead of the time since then.");
+							StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
+							Assert.True(WaitUntil(() => !backend.IsPlaying, 5_000));
+							Thread.Sleep(200);
 						}
 					}
 					finally

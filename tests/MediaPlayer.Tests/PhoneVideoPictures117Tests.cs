@@ -20,6 +20,7 @@ namespace MediaPlayer.Tests
 	/// strip below them tells top from bottom, so that no other turn and no other frame looks the same.
 	/// </summary>
 	[Collection("DiskDatabase")]
+	[Trait("Category", "Pictures")]
 	public sealed class PhoneVideoPictures117Tests : PausedVideoTests
 	{
 		private const string Picture = "geq=lum='if(gt(Y,H*0.7),70,if(gt(mod(floor(N/pow(2,floor(X/16))),2),0),235,16))':cb=128:cr=128";
