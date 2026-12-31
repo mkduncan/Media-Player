@@ -79,6 +79,9 @@ namespace MediaPlayer
 		public int ScanCount { get; set; }
 		internal WatchEntry Watch { get; set; }
 
+		/// <summary>What the active filter of the list saw first. It stays, so that Next and Previous follow the rows that are shown.</summary>
+		internal WatchEntry? WatchInFilter { get; set; }
+
 		public string DurationFormatted => _durationFormatted;
 		public string FileSizeFormatted => _fileSizeFormatted;
 		public string Resolution => Width > 0 && Height > 0 ? $"{Width}x{Height}" : string.Empty;
@@ -111,6 +114,7 @@ namespace MediaPlayer
 		internal VideoFileInfo WithRelinkedPath(string newFilePath) => new()
 		{
 			Watch = Watch,
+			WatchInFilter = WatchInFilter,
 			FilePath = newFilePath,
 			Filename = System.IO.Path.GetFileName(newFilePath),
 			Extension = System.IO.Path.GetExtension(newFilePath),

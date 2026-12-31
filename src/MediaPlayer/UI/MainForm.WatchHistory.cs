@@ -11,6 +11,8 @@ namespace MediaPlayer
 	{
 		// Under _stateLock. It holds every video that the database knows, so one that is added again is known at once.
 		private Dictionary<string, WatchEntry> _watchEntries = new(StringComparer.OrdinalIgnoreCase);
+		// Under _stateLock. What the active filter saw before a video was played or marked, so that the rows and the order of playing stay the same.
+		private readonly Dictionary<string, WatchEntry> _watchInFilter = new(StringComparer.OrdinalIgnoreCase);
 		// The video that plays was marked as seen, and is not half seen again because it goes on.
 		private string? _markedWhilePlayingPath;
 
@@ -21,6 +23,7 @@ namespace MediaPlayer
 			var entries = await Task.Run(() => database.GetWatchEntriesAsync()).ConfigureAwait(true);
 			lock (_stateLock)
 			{
+				foreach (var file in _playlist) KeepForFilterLocked(file);
 				_watchEntries = entries;
 				AttachWatchEntriesLocked();
 			}
@@ -36,7 +39,25 @@ namespace MediaPlayer
 
 		private void AttachWatchEntriesLocked()
 		{
-			foreach (var file in _playlist) file.Watch = _watchEntries.GetValueOrDefault(file.FilePath);
+			foreach (var file in _playlist)
+			{
+				file.Watch = _watchEntries.GetValueOrDefault(file.FilePath);
+				file.WatchInFilter = _watchInFilter.TryGetValue(file.FilePath, out var entry) ? entry : null;
+			}
+		}
+
+		/// <summary>Called before the entry of a video changes. Without a filter there is nothing to keep.</summary>
+		private void KeepForFilterLocked(VideoFileInfo file)
+		{
+			if (string.IsNullOrWhiteSpace(_activePlaylistSearchTerm)) return;
+			_watchInFilter.TryAdd(file.FilePath, file.Watch);
+			file.WatchInFilter = _watchInFilter[file.FilePath];
+		}
+
+		private void ForgetForFilterLocked()
+		{
+			_watchInFilter.Clear();
+			foreach (var file in _playlist) file.WatchInFilter = null;
 		}
 
 		/// <summary>The video that plays was saved. Its row changes, but the list is not sorted or filtered again meanwhile.</summary>
@@ -48,6 +69,7 @@ namespace MediaPlayer
 				if (!TryGetPlaylistIndexLocked(filePath, out var index)) return;
 				var file = _playlist[index];
 				var before = (PlaylistWatchColumns.DescribeState(file), PlaylistWatchColumns.DescribeLastPlayed(file));
+				KeepForFilterLocked(file);
 				file.Watch = entry;
 				if (before == (PlaylistWatchColumns.DescribeState(file), PlaylistWatchColumns.DescribeLastPlayed(file))) return;
 			}

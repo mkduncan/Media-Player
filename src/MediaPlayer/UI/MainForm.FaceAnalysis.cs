@@ -740,6 +740,7 @@ namespace MediaPlayer
 			string fileHash) => new()
 		{
 			Watch = existing.Watch,
+			WatchInFilter = existing.WatchInFilter,
 			FilePath = existing.FilePath,
 			Filename = existing.Filename,
 			Extension = existing.Extension,

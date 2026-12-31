@@ -9,16 +9,20 @@ namespace MediaPlayer
 	{
 		private const string DayFormat = "yyyy-MM-dd";
 
-		public static string DescribeState(VideoFileInfo file) => file.Watch.State switch
+		public static string DescribeState(VideoFileInfo file) => DescribeState(file.Watch);
+
+		private static string DescribeState(WatchEntry watch) => watch.State switch
 		{
 			// The first and the last percent are not nothing and not all.
-			WatchState.HalfSeen => UiStrings.Format("Watch_HalfSeen", Math.Clamp((int)(file.Watch.Fraction * 100), 1, 99)),
+			WatchState.HalfSeen => UiStrings.Format("Watch_HalfSeen", Math.Clamp((int)(watch.Fraction * 100), 1, 99)),
 			WatchState.Seen => UiStrings.Get("Watch_Seen"),
 			_ => UiStrings.Get("Watch_New")
 		};
 
-		public static string DescribeLastPlayed(VideoFileInfo file) =>
-			file.Watch.LastPlayedUtc?.ToLocalTime().ToString(DayFormat, CultureInfo.InvariantCulture) ?? string.Empty;
+		public static string DescribeLastPlayed(VideoFileInfo file) => DescribeLastPlayed(file.Watch);
+
+		private static string DescribeLastPlayed(WatchEntry watch) =>
+			watch.LastPlayedUtc?.ToLocalTime().ToString(DayFormat, CultureInfo.InvariantCulture) ?? string.Empty;
 
 		/// <summary>New videos, then half seen ones by how far, then seen ones.</summary>
 		public static int CompareState(VideoFileInfo a, VideoFileInfo b)
@@ -31,12 +35,16 @@ namespace MediaPlayer
 			Nullable.Compare(a.Watch.LastPlayedUtc, b.Watch.LastPlayedUtc);
 
 		/// <summary>The words of the column or the English ones, also only their beginning.</summary>
-		public static bool MatchesState(VideoFileInfo file, string term) => file.Watch.State switch
+		public static bool MatchesState(VideoFileInfo file, string term)
 		{
-			WatchState.HalfSeen => Begins(DescribeState(file), term) || Begins("half seen", term) || Begins("started", term),
-			WatchState.Seen => Begins(DescribeState(file), term) || Begins("seen", term) || Begins("watched", term),
-			_ => Begins(DescribeState(file), term) || Begins("new", term) || Begins("unseen", term) || Begins("unwatched", term)
-		};
+			var watch = file.WatchInFilter ?? file.Watch;
+			return Begins(DescribeState(watch), term) || watch.State switch
+			{
+				WatchState.HalfSeen => Begins("half seen", term) || Begins("started", term),
+				WatchState.Seen => Begins("seen", term) || Begins("watched", term),
+				_ => Begins("new", term) || Begins("unseen", term) || Begins("unwatched", term)
+			};
+		}
 
 		/// <summary>
 		/// A day or a part of one (<c>2026-12</c>), <c>today</c>, <c>yesterday</c>, <c>never</c>, or one of the signs
@@ -44,7 +52,7 @@ namespace MediaPlayer
 		/// </summary>
 		public static bool MatchesLastPlayed(VideoFileInfo file, string term, DateTime today)
 		{
-			var day = DescribeLastPlayed(file);
+			var day = DescribeLastPlayed(file.WatchInFilter ?? file.Watch);
 			if (Is(term, "never")) return day.Length == 0;
 			if (day.Length == 0) return false;
 			if (Is(term, "today")) return day == Format(today);

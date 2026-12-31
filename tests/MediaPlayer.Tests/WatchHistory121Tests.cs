@@ -394,6 +394,29 @@ namespace MediaPlayer.Tests
 		});
 
 		[Fact]
+		public void UnderAFilter_NextAndPreviousFollowTheRowsThatAreShown() => InWindow((form, backend, _, _) =>
+		{
+			Filter(form, "seen:new; other_0");
+			var shown = Shown(form);
+			Assert.Equal(10, shown.Count);
+			string Playing() => form.GetPlaylistSnapshotForTests()[form.CurrentPlaylistIndexForTests].FilePath;
+
+			StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(form.GetPlaylistSnapshotForTests().ToList().FindIndex(file => file.FilePath == shown[4])));
+			backend.IsPlaying = true;
+			backend.Time = Film / 2;
+			StaTestHelper.WaitPumping(form.PlayNextForTestsAsync());
+			Assert.Equal(shown[5], Playing());
+			Assert.Equal("Half seen, 50%", State(form, shown[4]));
+			Assert.Equal(shown, Shown(form));
+			StaTestHelper.WaitPumping(form.PlayPreviousForTestsAsync());
+			Assert.Equal(shown[4], Playing());
+
+			Filter(form, string.Empty);
+			Filter(form, "seen:new; other_0");
+			Assert.Equal(shown.Where(path => path != shown[4]), Shown(form));
+		});
+
+		[Fact]
 		public void SeveralVideos_AreMarkedAtOnce_AndTheMarkIsUndoneAndDoneAgain() => InWindow((form, _, db, _) =>
 		{
 			void Select(params string[] paths)

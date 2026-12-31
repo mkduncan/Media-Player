@@ -1092,6 +1092,7 @@ namespace MediaPlayer
 			return new VideoFileInfo
 			{
 				Watch = existing.Watch,
+				WatchInFilter = existing.WatchInFilter,
 				FilePath = existing.FilePath,
 				Filename = existing.Filename,
 				Extension = existing.Extension,
@@ -1148,6 +1149,7 @@ namespace MediaPlayer
 			return new VideoFileInfo
 			{
 				Watch = existing.Watch,
+				WatchInFilter = existing.WatchInFilter,
 				FilePath = scanned.FilePath,
 				Filename = scanned.Filename,
 				Extension = scanned.Extension,
@@ -1555,6 +1557,7 @@ namespace MediaPlayer
 					return;
 				}
 				_lastPlaylistSearchKey = filterKey;
+				lock (_stateLock) ForgetForFilterLocked();
 				if (string.IsNullOrWhiteSpace(term))
 				{
 					_activePlaylistSearchTerm = null;
