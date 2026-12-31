@@ -496,7 +496,7 @@ jobs:
             }
           }
           if (-not $mutRun) {
-            throw "No completed successful full (13-job) Mutation testing run found on commit $targetSha or an equal tree; dispatch mutation.yml with suite=all before running release/dry-run."
+            throw "No completed successful full (15-job) Mutation testing run found on commit $targetSha or an equal tree; dispatch mutation.yml with suite=all before running release/dry-run."
           }
           $mutDir = 'artifacts/mutation-release'
           if (Test-Path $mutDir) { Remove-Item $mutDir -Recurse -Force }
