@@ -605,7 +605,7 @@ namespace MediaPlayer.Tests
 						StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
 						var backend = form.PlaybackBackendForTests!;
 						backend.Volume = 0;
-						Assert.True(WaitUntil(() => backend.IsPlaying, 15_000));
+						Assert.True(WaitUntil(() => backend.IsPlaying && backend.Time > 100, 15_000));
 
 						Assert.NotNull(StaTestHelper.WaitPumping(form.AddBookmarkForTestsAsync("Opening", 3_000)));
 						Assert.NotNull(StaTestHelper.WaitPumping(form.AddBookmarkForTestsAsync("Finale", 15_000)));
@@ -617,6 +617,7 @@ namespace MediaPlayer.Tests
 							$"Failed to seek to 10 s before saving resume position (time={backend.Time}).");
 						Thread.Sleep(200);
 						Application.DoEvents();
+						Assert.True(Math.Abs(backend.Time - 10_000) <= 400, $"VLC left the place after the jump (time={backend.Time}, length={backend.Length}).");
 					}
 					finally
 					{

@@ -941,6 +941,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-31 | `0c16685` | Seen probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52938206742 | 0/2 | Text at 200% is 2.000 times as high. Fail: 25,000 rows open 10.6% later, session 4y hears no mark, the bar's test, texts overlap in Picture & Sound |
 | 2026-12-31 | `1ec2b6b` | Seen probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52943774785 | 0/3 | All new tests passed. Fail: 25,000 rows open 7.4% later, a text on two lines counts as clipped, 1 of 20 series of five wheel steps lost one |
 | 2026-12-31 | `31d69f3` | Seen probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52946414007 | 1/3 | 25,000 rows open 4.3% later. Fail: the size of subtitles says nothing to UI Automation; a wheel step never came to the program's queue |
+| 2026-12-31 | `385dca9` | CI (PR #162, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52949747236 | fails | 1,110 of 1,111: `LibVlcPlayback_RenamedAndMovedClip_...` found no saved place. Not explained; 100 of 100 alone, as in 1.20.0. The test now names VLC's time |
 | 2026-12-31 | `206c004` | Seen probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52949875430 | 3/4 | Session 4y twice. Five wheel steps at once: a bare window misses one in 315 of 1,500 series, 40 ms apart in none of 300. Fail: the repair's test passes without the fix |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
