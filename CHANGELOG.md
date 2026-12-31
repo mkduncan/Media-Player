@@ -17,6 +17,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Messages on the picture in full screen:** the volume, the speed, the delays, the sound track, the aspect ratio, and the place after a jump appear in a corner for two seconds. When Windows is told to show notifications for longer than five seconds, they stay as long as that, and the controls then stay all the time. The controls also stay while a screen reader runs, and every message is announced to it.
 - **Windows' media controls:** they show the title, the place, and the length of the video, and have play, pause, stop, next, and previous. The media keys work through them. **View > Show in Windows Media Controls** turns this off; then the keys work only while the player is in front.
 
+### Fixed
+- **Play in the same moment as a jump while paused:** the player could miss that playback had begun. This needed a subtitle, a frame step before the jump, and a slow drive.
+
 ## [1.20.0] - 2026-12-30
 
 **Find a line in the subtitles and jump to it, and save several parts of a video as one file.** No new dependencies. The database format is the one of `1.14.0`.
