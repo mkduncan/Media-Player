@@ -225,6 +225,27 @@ public static class UiaWin32Helper
         });
     }
 
+    // Runs until the returned function is called, which says when the window did not answer for 50 ms or more.
+    public static Func<string> WatchAnswers(IntPtr hWnd)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        bool[] stop = { false };
+        var gaps = new List<string>();
+        var watch = Task.Run(() =>
+        {
+            while (!Volatile.Read(ref stop[0]))
+            {
+                long asked = clock.ElapsedMilliseconds;
+                IntPtr res;
+                SendMessageTimeout(hWnd, 0, IntPtr.Zero, null, 0, 10000, out res);
+                long answered = clock.ElapsedMilliseconds;
+                if (answered - asked >= 50) gaps.Add(asked + "-" + answered);
+                Thread.Sleep(5);
+            }
+        });
+        return () => { Volatile.Write(ref stop[0], true); watch.Wait(); return string.Join(" ", gaps.ToArray()); };
+    }
+
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [DllImport("user32.dll")]
@@ -7977,12 +7998,16 @@ con.close()
     $plEl4p.SetFocus()
     Start-Sleep -Milliseconds 100
 
+    $asked4p = New-Object System.Collections.Generic.List[string]
+    $stopWatch4p = [UiaWin32Helper]::WatchAnswers($hwnd4p)
     $delSw4p = [System.Diagnostics.Stopwatch]::StartNew()
     [UiaWin32Helper]::SendKey(0x2E) # VK_DELETE
     $delStatusSeen = $false
     $delDl4p = [DateTime]::UtcNow.AddSeconds(15)
     while ([DateTime]::UtcNow -lt $delDl4p) {
+        $askedAt4p = $delSw4p.ElapsedMilliseconds
         $texts = $sb4p.FindAll([System.Windows.Automation.TreeScope]::Children, $txtCond4p)
+        $asked4p.Add("$askedAt4p-$($delSw4p.ElapsedMilliseconds)")
         for ($t = 0; $t -lt $texts.Count; $t++) {
             if ([string]$texts.Item($t).Current.Name -match 'Removed 500 items from playlist') {
                 $delStatusSeen = $true
@@ -7993,6 +8018,7 @@ con.close()
         Start-Sleep -Milliseconds 25
     }
     $delSw4p.Stop()
+    $busy4p = $stopWatch4p.Invoke()
     $deleteMs4p = [int]$delSw4p.ElapsedMilliseconds
     if (-not $delStatusSeen) {
         throw "[S4p] StatusBar did not show 'Removed 500 items from playlist' within 15s (elapsed=${deleteMs4p}ms)."
@@ -8004,7 +8030,7 @@ con.close()
         throw "[S4p] Expected UIA=500 and DB=500 after Delete, got UIA=$remUia4p DB=$remDb4p."
     }
     if ($deleteMs4p -gt 2000) {
-        throw "[S4p] Removing 500 of 1,000 entries after reading $cellsRead4p cells took ${deleteMs4p}ms (limit 2000ms)."
+        throw "[S4p] Removing 500 of 1,000 entries after reading $cellsRead4p cells took ${deleteMs4p}ms (limit 2000ms; window without an answer: $busy4p; status bar asked: $asked4p)."
     }
 
     # Undo (Ctrl+Z) must restore all 1,000 entries cleanly.
@@ -8019,7 +8045,7 @@ con.close()
     }
 
     Close-Cleanly -Proc $p4p -Hwnd $hwnd4p
-    Write-UiaLog "FAST_REMOVAL_UIA_OK=True CELLS_READ=$cellsRead4p DELETE_MS=$deleteMs4p REMAINING_UIA=$remUia4p REMAINING_DB=$remDb4p RESTORED_UIA=$restoredUia4p"
+    Write-UiaLog "FAST_REMOVAL_UIA_OK=True CELLS_READ=$cellsRead4p DELETE_MS=$deleteMs4p BUSY='$busy4p' REMAINING_UIA=$remUia4p REMAINING_DB=$remDb4p RESTORED_UIA=$restoredUia4p"
     } # session 4p
 
     # Session 4q: the Play Next queue, reordered from the keyboard, plays in that order after a restart
