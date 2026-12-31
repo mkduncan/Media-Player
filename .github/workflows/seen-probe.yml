@@ -1,0 +1,187 @@
+name: Seen probe
+
+on:
+  push:
+    branches: ['feat/1.21.0-seen']
+    paths: ['.github/workflows/seen-probe.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seen-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  tests:
+    name: What was seen and subtitles
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Build the tests
+        run: dotnet build tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release
+
+      - name: Ensure pinned FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Set the screen
+        shell: powershell
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+
+      - name: The new tests
+        run: dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~WatchHistory121Tests|FullyQualifiedName~SubtitleLook121Tests" --logger "console;verbosity=detailed"
+
+      - name: The tests of the list, its columns, the database and the settings
+        if: always()
+        run: dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "Category!=FaceModels&(FullyQualifiedName~Playlist|FullyQualifiedName~Column|FullyQualifiedName~Database|FullyQualifiedName~Bookmark|FullyQualifiedName~Recovery|FullyQualifiedName~Settings|FullyQualifiedName~Mutation|FullyQualifiedName~Undo|FullyQualifiedName~Relink|FullyQualifiedName~PseudoLocale|FullyQualifiedName~ReleaseNotes|FullyQualifiedName~Fingerprint|FullyQualifiedName~CoreLogic|FullyQualifiedName~PlaybackFeatures|FullyQualifiedName~Migration)"
+
+  packaged:
+    name: Packaged program
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Publish
+        run: dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64
+
+      - name: Ensure pinned FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Session 4y twice
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          foreach ($i in 1..2) {
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $exe -OnlySession 4y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Back to 1.20.0 and forward again
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $exe = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-UpgradeCompatibility.ps1 -NewExePath $exe -Repository '${{ github.repository }}' -WatchHistoryOnly
+          exit $LASTEXITCODE
+
+      - name: Open a list with 25,000 videos
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $new = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          gh release download v1.20.0 --repo '${{ github.repository }}' --pattern 'MediaPlayer-1.20.0-win-x64.zip' --dir old
+          Expand-Archive old/MediaPlayer-1.20.0-win-x64.zip old/exe
+          $old = (Resolve-Path 'old/exe/MediaPlayer.exe').Path
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public static class ListProbe {
+            delegate bool Callback(IntPtr window, IntPtr data);
+            [DllImport("user32.dll")] static extern bool EnumWindows(Callback callback, IntPtr data);
+            [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Callback callback, IntPtr data);
+            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+            [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr window, int message, IntPtr w, IntPtr l, int flags, int timeout, out IntPtr result);
+            public static int Rows(uint process) {
+              int rows = 0;
+              EnumWindows((top, _) => {
+                uint owner; GetWindowThreadProcessId(top, out owner);
+                if (owner == process) EnumChildWindows(top, (child, __) => {
+                  var name = new StringBuilder(128); GetClassName(child, name, 128);
+                  if (name.ToString().Contains("SysListView32")) { IntPtr count; if (SendMessageTimeout(child, 0x1004, IntPtr.Zero, IntPtr.Zero, 2, 2000, out count) != IntPtr.Zero) rows = Math.Max(rows, count.ToInt32()); }
+                  return true;
+                }, IntPtr.Zero);
+                return true;
+              }, IntPtr.Zero);
+              return rows;
+            }
+          }
+          '@
+          function Open-List([string]$Exe, [string]$DataDir, [int]$Rows) {
+            $env:MEDIAPLAYER_DATA_DIR = $DataDir
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            $program = Start-Process -FilePath $Exe -PassThru
+            while ([ListProbe]::Rows($program.Id) -lt $Rows) { if ($program.HasExited -or $watch.ElapsedMilliseconds -gt 120000) { throw 'The list did not open.' }; Start-Sleep -Milliseconds 5 }
+            $ms = $watch.ElapsedMilliseconds
+            Start-Sleep -Milliseconds 1500
+            [void]$program.CloseMainWindow()
+            if (-not $program.WaitForExit(20000)) { $program.Kill(); throw 'It did not close.' }
+            return $ms
+          }
+          New-Item -ItemType Directory data-old | Out-Null
+          $env:MEDIAPLAYER_DATA_DIR = (Resolve-Path data-old).Path
+          $first = Start-Process -FilePath $old -PassThru
+          Start-Sleep 12; [void]$first.CloseMainWindow(); $first.WaitForExit()
+          @'
+          import os, sqlite3, sys
+          con = sqlite3.connect(sys.argv[1])
+          # The list shows only files that are there.
+          for i in range(200):
+              os.makedirs(f"C:\\media\\folder {i}")
+          for i in range(25000):
+              path = f"C:\\media\\folder {i % 200}\\film {i:05d}.mp4"
+              open(path, "w").close()
+              con.execute("INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, InPlaylist) VALUES (?, ?, ?, 7200000, 1);", (path, f"film {i:05d}.mp4", f"C:\\media\\folder {i % 200}"))
+              if i % 3 == 0:
+                  con.execute("INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint) VALUES (?, 3600000, 7200000, '2026-12-22T10:10:00.0000000Z', 'v2:100:' || ?);", (path, i))
+          con.commit()
+          '@ | Set-Content seed.py
+          python seed.py data-old/playlist.db
+          Copy-Item data-old data-new -Recurse
+          $oldDir = (Resolve-Path data-old).Path; $newDir = (Resolve-Path data-new).Path
+          [void](Open-List $old $oldDir 25000); [void](Open-List $new $newDir 25000)
+          @'
+          import sqlite3, sys
+          con = sqlite3.connect(sys.argv[1])
+          con.execute("INSERT OR REPLACE INTO WatchHistory (FilePath, Seen, LastPlayedUtc, UpdatedUtc, ContentFingerprint) SELECT FilePath, rowid % 2, '2026-12-22T10:10:00.0000000Z', '2026-12-22T10:10:00.0000000Z', 'v2:100:' || rowid FROM MediaFiles WHERE rowid % 3 < 2;")
+          con.commit()
+          print(con.execute("SELECT COUNT(*), SUM(Seen) FROM WatchHistory;").fetchone())
+          '@ | Set-Content seed.py
+          python seed.py data-new/playlist.db
+          $before = @(); $after = @()
+          foreach ($round in 1..20) {
+            if ($round % 2) { $before += Open-List $old $oldDir 25000; $after += Open-List $new $newDir 25000 }
+            else { $after += Open-List $new $newDir 25000; $before += Open-List $old $oldDir 25000 }
+          }
+          "OLD_MS $($before -join ' ')"
+          "NEW_MS $($after -join ' ')"
+          $median = { param($values) $sorted = @($values | Sort-Object); ($sorted[9] + $sorted[10]) / 2 }
+          $was = & $median $before; $is = & $median $after
+          "OPEN_25000 old_median_ms=$was new_median_ms=$is change=$([math]::Round(100 * ($is / $was - 1), 1))%"
+          if ($is -gt $was * 1.05) { exit 1 }
