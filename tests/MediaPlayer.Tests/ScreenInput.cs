@@ -27,7 +27,7 @@ namespace MediaPlayer.Tests
 
 		internal static void RightClick() => SendMouse(new MouseInput { Flags = RightDown }, new MouseInput { Flags = RightUp });
 
-		internal static void Wheel(int delta) => SendMouse(new MouseInput { Data = delta, Flags = WheelFlag });
+		internal static void Wheel(int delta, int times = 1) => SendMouse(Enumerable.Repeat(new MouseInput { Data = delta, Flags = WheelFlag }, times).ToArray());
 
 		internal static void Press(params Keys[] keys)
 		{

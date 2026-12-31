@@ -18,6 +18,44 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
 
 jobs:
+  wheel:
+    name: The wheel while another program listens
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Build the tests
+        run: dotnet build tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release
+
+      - name: Ensure pinned FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: The wheel
+        run: dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~TheWheel_" --logger "console;verbosity=detailed"
+
+      - name: The first turn of the wheel in eight new processes
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          SOFA_ROUNDS: '1'
+        run: |
+          foreach ($i in 1..8) {
+            dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~TheWheel_&DisplayName~True" --logger "console;verbosity=detailed" | Select-String 'SOFA_|   at |Passed|Failed'
+          }
+          exit 0
+
   packaged:
     name: Packaged program, session 4x twice
     runs-on: windows-2025
@@ -61,13 +99,14 @@ jobs:
           '@ | Set-Content recorder.ps1
           $recorder = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$PWD\recorder.ps1"
           $exe = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          $bad = 0
           foreach ($i in 1..2) {
             powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $exe -OnlySession 4x
             $code = $LASTEXITCODE
-            if ($code -ne 0) { break }
+            $bad += $code
           }
           Stop-Process -Id $recorder.Id -Force -ErrorAction SilentlyContinue
-          exit $code
+          exit $bad
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
