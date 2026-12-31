@@ -952,6 +952,15 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-31 | `57a6610` | CI (PR #163, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52969158025 | fails | 1,160 of 1,161: the same count of shortcuts |
 | 2026-12-31 | `011a39b` | Entry probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52972502971 | 2/2 | An entry in Windows' media controls taken away in the same moment as it came: Windows kept 1 of 1,200. Tests with a made-up player make none any more |
 | 2026-12-31 | `59f0809` | Jump probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52970441018 | 2/2 | 80 jumps to 6000 ms in a slowed down process: LibVLC's clock said 3200 to 7012 ms in 13 on v1.20.0, in 24 here. The program's was right in all, the picture within a frame |
+| 2026-12-31 | `31f5dcd` | CI (PR #162) | https://github.com/mkduncan/Media-Player/actions/runs/52972637375 | fails | 1,111 of 1,111 tests; the UI Automation script stopped in session 5, because it still expected 51 shortcuts of 54 |
+| 2026-12-31 | `bda8343` | CI (PR #163, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52976071603 | pass | 1,161 of 1,161 tests, Media measurements |
+| 2026-12-31 | `a52d3c6` | Play probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52981678328 | 2/2 | Play after a jump to 6000 ms while paused, 80 times on v1.20.0 and 80 here: the shown time goes on from 6000 in all, with LibVLC's clock wrong before in 17 and 14 |
+| 2026-12-31 | `56b0d5c` | Package probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52981832124 | 1/2 | Every packaging step on `01fb5cb` and on #163. The first stopped in session 4s: a fixed wait of 1.2 s ended before the file was read. The second passed |
+| 2026-12-31 | `33bea40` | Start probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52986859835 | 2/2 | Session 4s 167 times without a failure. A video given to the program is open after 1,347 ms with v1.20.0 and 1,392 ms here (median of 20) |
+| 2026-12-31 | `6fdc144` | Package probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52986987289 | 1/2 | Passes on `12760f7`. On #163 session 4p took 2,050 ms to remove 500 of 1,000 entries, limit 2,000; see run 52992250586 |
+| 2026-12-31 | `5b6638d` | Removal probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52992250586 | 3/3 | Session 4p 45 times each on v1.20.0, on #162 and on #163: 313 to 387 ms in all 135, median 365, 333 and 332. The slow one did not come again |
+| 2026-12-31 | `12760f7` | CI (PR #162, final head) | https://github.com/mkduncan/Media-Player/actions/runs/52996362520 | pass | 1,111 of 1,111 tests, 17 of 17 measurements, every packaging step |
+| 2026-12-31 | `d9deaf2` | Bookmark probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52987810075 | fails | 50 rounds, 6 busy processes. Resume test 50 of 50, bookmark test 47: the picture two frames early once, Play from 8 and 10 ms before the bookmark |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
