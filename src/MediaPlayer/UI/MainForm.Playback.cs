@@ -517,7 +517,9 @@ namespace MediaPlayer
 					_equalizerSettings = equalizer.CloneSanitized();
 					_playbackBackend?.ApplyEqualizer(_equalizerSettings);
 					RequestSaveUserSettings();
-				});
+				},
+				_subtitleLook,
+				SetSubtitleLook);
 			dialog.Owner = this;
 			return dialog;
 		}

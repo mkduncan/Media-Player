@@ -686,6 +686,21 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="PicSound_ZoomAcc" xml:space="preserve"><value>Zoom to fill</value></data>
   <data name="PicSound_DeinterlaceLabel" xml:space="preserve"><value>De&amp;interlace:</value></data>
   <data name="PicSound_DeinterlaceAcc" xml:space="preserve"><value>Deinterlace mode</value></data>
+  <data name="PicSound_SubtitleGroup" xml:space="preserve"><value>Subtitles</value></data>
+  <data name="PicSound_SubtitleSizeLabel" xml:space="preserve"><value>Size:</value></data>
+  <data name="PicSound_SubtitleSizeAcc" xml:space="preserve"><value>Subtitle size, in steps of 10 percent</value></data>
+  <data name="PicSound_SubtitleColorLabel" xml:space="preserve"><value>Color:</value></data>
+  <data name="PicSound_SubtitleColorAcc" xml:space="preserve"><value>Subtitle color</value></data>
+  <data name="PicSound_SubtitleBackgroundLabel" xml:space="preserve"><value>Behind the text:</value></data>
+  <data name="PicSound_SubtitleBackgroundAcc" xml:space="preserve"><value>Behind the subtitle text</value></data>
+  <data name="PicSound_SubtitleHint" xml:space="preserve"><value>For text subtitles such as SRT, in all videos. Subtitles with a style of their own (ASS, SSA) keep it, and subtitles that are pictures (DVD, Blu-ray) stay as they are.</value></data>
+  <data name="SubtitleColor_White" xml:space="preserve"><value>White</value></data>
+  <data name="SubtitleColor_Yellow" xml:space="preserve"><value>Yellow</value></data>
+  <data name="SubtitleColor_Green" xml:space="preserve"><value>Green</value></data>
+  <data name="SubtitleColor_Cyan" xml:space="preserve"><value>Cyan</value></data>
+  <data name="SubtitleBackground_None" xml:space="preserve"><value>Nothing</value></data>
+  <data name="SubtitleBackground_HalfTransparent" xml:space="preserve"><value>Half transparent black</value></data>
+  <data name="SubtitleBackground_Black" xml:space="preserve"><value>Black</value></data>
   <data name="PicSound_EqGroup" xml:space="preserve"><value>10-Band Equalizer</value></data>
   <data name="PicSound_EqEnableLabel" xml:space="preserve"><value>&amp;Enable Equalizer</value></data>
   <data name="PicSound_EqEnableAcc" xml:space="preserve"><value>Enable Equalizer</value></data>

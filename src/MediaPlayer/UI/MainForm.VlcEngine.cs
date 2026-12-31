@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using LibVLCSharp.Shared;
@@ -80,8 +81,9 @@ namespace MediaPlayer
 
 		private bool CreateLibVlcEngine(AudioNormalizationMode normalizationMode, VideoTransform transform)
 		{
-			_libVLC = new LibVLC(VlcMediaOptions.BuildLibVlcStartupArguments(normalizationMode, transform));
+			_libVLC = new LibVLC(VlcMediaOptions.BuildLibVlcStartupArguments(normalizationMode, transform).Concat(_subtitleLook.ToVlcArguments()).ToArray());
 			_runningVlcTransform = transform;
+			_runningSubtitleLook = _subtitleLook;
 			_ = VlcPluginHolder.Value;
 			_playbackBackend = new LibVlcPlaybackBackend(_libVLC, () => Volatile.Read(ref _videoViewHandle));
 			_playbackBackend.ApplyPictureAdjustments(_pictureAdjustments);
