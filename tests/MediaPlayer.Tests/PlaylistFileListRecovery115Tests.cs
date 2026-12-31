@@ -1409,6 +1409,50 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		public async Task WhatWasSeen_ComesFromTheMainFile_WhereTheWalIsDamaged_ButNotWhatWasRemovedInTheWal()
+		{
+			var dir = CreateTempDir("seen_wal");
+			try
+			{
+				var paths = BuildPermutedPaths(300, "SEEN");
+				var seedPath = Path.Combine(dir, "seed.db");
+				var baseCopy = Path.Combine(dir, "base.db");
+				var walCopy = Path.Combine(dir, "wal.bin");
+				using (var seed = new PlaylistDatabase(seedPath)) await seed.MarkWatchedAsync(paths, isSeen: true);
+				CheckpointAndClose(seedPath);
+
+				var (pageSize, _, _) = InspectSchemaPages(seedPath);
+				var leaves = FindMediaLeafPagesInOrder(seedPath, paths);
+				Assert.True(leaves.Count >= 3);
+				var bytes = File.ReadAllBytes(seedPath);
+				string FirstOnPage(int page) => paths.First(p =>
+					bytes.AsSpan((page - 1) * pageSize, pageSize).IndexOf(Encoding.ASCII.GetBytes(Path.GetFileName(p))) >= 0);
+				var removed = FirstOnPage(leaves[0]);
+				var touched = FirstOnPage(leaves[1]);
+
+				using (var writer = new SqliteConnection($"Data Source={seedPath};Pooling=False"))
+				{
+					writer.Open();
+					using var change = new SqliteCommand("DELETE FROM WatchHistory WHERE FilePath = @removed; UPDATE WatchHistory SET Seen = 0 WHERE FilePath = @touched;", writer);
+					change.Parameters.AddWithValue("@removed", removed);
+					change.Parameters.AddWithValue("@touched", touched);
+					Assert.Equal(2, change.ExecuteNonQuery());
+					CopyFileShared(seedPath, baseCopy);
+					CopyFileShared(seedPath + "-wal", walCopy);
+				}
+				CorruptWalFrameForPageAndFixChecksums(walCopy, pageSize, (uint)leaves[1]);
+
+				using var target = new PlaylistDatabase(Path.Combine(dir, "recovered.db"));
+				target.RecoverAllFromQuarantinedCopy(baseCopy, walCopy);
+				Assert.Equal(paths.Where(p => p != removed).Order(StringComparer.Ordinal), (await target.GetWatchEntriesAsync()).Keys.Order(StringComparer.Ordinal));
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
+		[Fact]
 		public void HistoryClearedInTheWal_DoesNotComeBackFromTheMainFile()
 		{
 			var dir = CreateTempDir("cleared_wal");

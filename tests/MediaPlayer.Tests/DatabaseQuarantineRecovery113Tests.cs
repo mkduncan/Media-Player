@@ -895,6 +895,34 @@ namespace MediaPlayer.Tests
 			}
 		}
 
+		[Theory]
+		[InlineData("AudioTrackIndex INTEGER, SubtitleTrackName TEXT", "1, 'French'", null, 1, "French")]
+		[InlineData("AudioTrackId INTEGER", "2", 2, null, "")]
+		public async Task TrackPreferences_WithoutSomeOfTheirColumns_AreRecovered(string columns, string values, int? audioId, int? audioIndex, string subtitle)
+		{
+			var dir = CreateTempDir("dbrec_tracks");
+			try
+			{
+				const string video = @"C:\m\ok.mp4";
+				var damaged = Path.Combine(dir, "damaged.db");
+				using (var conn = new SqliteConnection($"Data Source={damaged};Pooling=False"))
+				{
+					conn.Open();
+					using var cmd = new SqliteCommand($"CREATE TABLE MediaTrackPreferences (FilePath TEXT, {columns}); INSERT INTO MediaTrackPreferences VALUES ('{video}', {values});", conn);
+					cmd.ExecuteNonQuery();
+				}
+
+				using var target = new PlaylistDatabase(Path.Combine(dir, "recovered.db"));
+				Assert.Equal((0, 0, 1, 0), target.RecoverAllFromQuarantinedCopy(damaged, null));
+				var found = await target.GetTrackPreferenceAsync(video);
+				Assert.Equal(new MediaTrackPreference(video, audioId, audioIndex, string.Empty, null, null, subtitle, string.Empty, 0, 0, found!.UpdatedUtc), found);
+			}
+			finally
+			{
+				SafeDeleteDir(dir);
+			}
+		}
+
 		[Fact]
 		public async Task RecoverFromQuarantinedCopy_LegacyMinimalSchemaAndMissingColumnsAndRowEdgeCases()
 		{
