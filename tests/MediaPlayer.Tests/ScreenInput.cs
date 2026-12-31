@@ -44,17 +44,19 @@ namespace MediaPlayer.Tests
 			return info.Cursor;
 		}
 
-		internal static Color PixelAt(int x, int y)
+		internal static Color PixelAt(int x, int y) => Column(x, y, 1)[0];
+
+		internal static Color[] Column(int x, int top, int height)
 		{
-			using var pixel = new Bitmap(1, 1);
-			using (var g = Graphics.FromImage(pixel)) g.CopyFromScreen(x, y, 0, 0, pixel.Size);
-			return pixel.GetPixel(0, 0);
+			using var column = new Bitmap(1, height);
+			using (var g = Graphics.FromImage(column)) g.CopyFromScreen(x, top, 0, 0, column.Size);
+			return Enumerable.Range(0, height).Select(y => column.GetPixel(0, y)).ToArray();
 		}
 
 		internal static void BringToFront(Form form)
 		{
-			// A program in the background may only take the foreground after an input of its own.
-			Press(Keys.Menu);
+			// A program in the background may only take the foreground after an input of its own. No program uses this key.
+			Press(Keys.F24);
 			form.Activate();
 			SetForegroundWindow(form.Handle);
 		}

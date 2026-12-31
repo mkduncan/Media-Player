@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Windows.Forms;
 using Xunit;
 using Xunit.Abstractions;
@@ -166,47 +167,172 @@ namespace MediaPlayer.Tests
 				var place = OnVideo(form);
 				ScreenInput.MoveTo(new Point(place.X + 20, place.Y));
 				Assert.True(WaitUntil(() => ScreenInput.ShownCursor() == arrow, 2_000), "The pointer did not come back.");
+
+				// It stays while the film is paused, and goes away again when it plays.
+				ScreenInput.Press(Keys.Space);
+				Assert.True(WaitUntil(() => !form.PlaybackBackendForTests!.IsPlaying, 5_000));
+				Pump(MainForm.PointerRestMs + 1_000);
+				Assert.Equal(arrow, ScreenInput.ShownCursor());
+				ScreenInput.Press(Keys.Space);
+				Assert.True(WaitUntil(() => ScreenInput.ShownCursor() != arrow, 6_000), "The pointer stays after the pause.");
 			});
 		}
 
-		[Fact]
-		public void FullScreen_IsFull_AndTheControlsLieOnThePicture()
+		/// <summary>
+		/// The first screen is the one of the computer. The wide one is a part of it with the shape 21:9, to which Windows
+		/// is told to maximize the window, because no computer of the CI has such a screen.
+		/// </summary>
+		[Theory]
+		[InlineData(false, 100)]
+		[InlineData(false, 150)]
+		[InlineData(true, 100)]
+		[InlineData(true, 150)]
+		public void FullScreen_IsFull_AndTheControlsLieOnThePicture(bool isWide, int textSize)
 		{
 			var screen = Screen.PrimaryScreen!.Bounds;
-			WithFilm(MakeFilm($"{screen.Width / 2 / 2 * 2}x{screen.Height / 2 / 2 * 2}"), (form, backend) =>
+			if (isWide) screen = new Rectangle(screen.Left, screen.Top, screen.Width, screen.Width * 9 / 21);
+			WithFilm(MakeFilm(isWide ? "640x360" : $"{screen.Width / 4 * 2}x{screen.Height / 4 * 2}"), (form, backend) =>
 			{
+				if (isWide) typeof(Form).GetProperty("MaximizedBounds", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(form, screen);
+				form.SetTextSizePercentForTests(textSize);
+				var middle = new Point(screen.Left + screen.Width / 2, screen.Top + screen.Height / 2);
 				ScreenInput.Press(Keys.F11);
 				Assert.True(WaitUntil(() => form.IsFullscreenForTests, 3_000));
 				var video = form.VideoViewForTests;
 				Assert.Equal(screen, video.RectangleToScreen(video.ClientRectangle));
+				var bar = form.ControlBarForTests;
+				Assert.Equal(screen.Bottom, bar.RectangleToScreen(bar.ClientRectangle).Bottom);
+				Assert.Equal(screen.Width, bar.Width);
 
+				ScreenInput.MoveTo(new Point(middle.X + 50, middle.Y));
+				Pump(150);
+				ScreenInput.MoveTo(middle);
 				var clock = Stopwatch.StartNew();
-				ScreenInput.MoveTo(new Point(screen.Left + screen.Width / 2, screen.Top + screen.Height / 2));
 				Pump(400);
 				Assert.True(form.IsControlBarVisibleForTests);
 				Assert.Equal(screen, video.RectangleToScreen(video.ClientRectangle));
-				// Beside the picture of the time, the bar has its own color.
-				var onBar = ScreenInput.PixelAt(screen.Left + 3, screen.Bottom - 3);
+				var onBar = ScreenInput.PixelAt(middle.X, screen.Bottom - 3);
 				Assert.False(IsFilm(onBar), $"The bar is not on the picture: {onBar}.");
-				Assert.True(IsFilm(ScreenInput.PixelAt(screen.Left + 3, screen.Top + 3)));
+				Assert.True(IsFilm(ScreenInput.PixelAt(middle.X, screen.Top + 3)));
 
-				Assert.True(WaitUntil(() => IsFilm(ScreenInput.PixelAt(screen.Left + 3, screen.Bottom - 3)), 6_000), "The bar did not go away.");
-				output.WriteLine($"SOFA_FULL_SCREEN {screen.Width}x{screen.Height}: the bar was gone after {clock.ElapsedMilliseconds} ms");
+				Assert.True(WaitUntil(() => IsFilm(ScreenInput.PixelAt(middle.X, screen.Bottom - 3)), 6_000), "The bar did not go away.");
+				long goneAfter = clock.ElapsedMilliseconds;
 				Assert.False(form.IsControlBarVisibleForTests);
-				for (int i = 0; i < 20; i++)
-				{
-					int y = screen.Top + (screen.Height - 1) * i / 19;
-					Assert.True(IsFilm(ScreenInput.PixelAt(screen.Left + screen.Width / 2, y)), $"No film at {y}.");
-				}
+				int filmRows = ScreenInput.Column(middle.X, screen.Top, screen.Height).Count(IsFilm);
+				output.WriteLine($"SOFA_FULL_SCREEN screen={screen.Width}x{screen.Height} wide={isWide} text={textSize}% bar_gone_after_ms={goneAfter} film_height={filmRows}");
+				Assert.InRange(goneAfter, 2_500, 3_500);
+				Assert.Equal(screen.Height, filmRows);
 
 				// A message appears for two seconds.
 				ScreenInput.Press(Keys.Down);
-				Assert.True(WaitUntil(() => form.PictureMessageForTests != null, 2_000));
+				Assert.True(WaitUntil(() => form.PictureMessageForTests != null, 2_000), "The arrow key gave no message.");
 				Pump(150);
 				Assert.Equal($"Volume {form.VolumeForTests}%", form.PictureMessageForTests);
+				Assert.Equal(screen, video.RectangleToScreen(video.ClientRectangle));
 				var message = form.PictureMessageBoundsForTests;
+				Assert.True(screen.Contains(message));
 				Assert.False(IsFilm(ScreenInput.PixelAt(message.Left + 4, message.Top + 4)), "The message is not on the screen.");
+				clock.Restart();
 				Assert.True(WaitUntil(() => IsFilm(ScreenInput.PixelAt(message.Left + 4, message.Top + 4)), 4_000), "The message did not go away.");
+				Assert.InRange(clock.ElapsedMilliseconds, 1_400, 2_400);
+
+				ScreenInput.Press(Keys.Escape);
+				Assert.True(WaitUntil(() => !form.IsFullscreenForTests, 3_000));
+				Assert.True(form.IsControlBarVisibleForTests);
+				Assert.True(video.Parent!.RectangleToScreen(video.Parent.ClientRectangle).Bottom <= bar.RectangleToScreen(bar.ClientRectangle).Top, "The bar lies on the picture in the window.");
+			});
+		}
+
+		[Fact]
+		public void Keyboard_ShowsTheControlsAndKeepsThem_TheMouseDoesNot()
+		{
+			WithFilm(MakeFilm(), (form, backend) =>
+			{
+				ScreenInput.Press(Keys.F11);
+				Assert.True(WaitUntil(() => form.IsFullscreenForTests, 3_000));
+				Assert.Same(form.VideoViewForTests, form.FocusedControlForTests);
+				Assert.True(WaitUntil(() => !form.IsControlBarVisibleForTests, 6_000), "The bar did not go away.");
+
+				ScreenInput.Press(Keys.Tab);
+				Assert.True(WaitUntil(() => form.IsControlBarVisibleForTests && form.ControlBarForTests.Contains(form.FocusedControlForTests), 2_000), "Tab did not come to the controls.");
+				Pump(MainForm.PointerRestMs + 1_500);
+				Assert.True(form.IsControlBarVisibleForTests, "The bar went away under the focus.");
+
+				var visited = new List<Control?> { form.FocusedControlForTests };
+				while (visited.Count < 20 && !ReferenceEquals(visited[^1], form.VideoViewForTests))
+				{
+					ScreenInput.Press(Keys.Tab);
+					Pump(60);
+					Assert.True(form.IsControlBarVisibleForTests);
+					Assert.True(form.ContainsFocus);
+					visited.Add(form.FocusedControlForTests);
+				}
+				Assert.Same(form.VideoViewForTests, visited[^1]);
+				Assert.Contains(form.PlayPauseButtonForTests, visited);
+				Assert.Contains(form.SeekBarForTests, visited);
+				Assert.Contains(form.VolumeBarForTests, visited);
+				Assert.Equal(visited.Count, visited.Distinct().Count());
+				Assert.True(WaitUntil(() => !form.IsControlBarVisibleForTests, 6_000), "The bar stayed without the focus.");
+				ScreenInput.Press(Keys.ShiftKey, Keys.Tab);
+				Assert.True(WaitUntil(() => form.IsControlBarVisibleForTests && ReferenceEquals(form.FocusedControlForTests, visited[^2]), 2_000), "Shift+Tab did not come to the last control.");
+				for (int i = visited.Count - 2; i >= 0; i--)
+				{
+					Assert.Same(visited[i], form.FocusedControlForTests);
+					ScreenInput.Press(Keys.ShiftKey, Keys.Tab);
+					Pump(60);
+				}
+				Assert.Same(form.VideoViewForTests, form.FocusedControlForTests);
+
+				// A click on a button of the bar leaves no focus that would keep it.
+				var place = OnVideo(form);
+				ScreenInput.MoveTo(place);
+				Pump(100);
+				ScreenInput.MoveTo(new Point(place.X + 5, place.Y));
+				Assert.True(WaitUntil(() => form.IsControlBarVisibleForTests, 2_000));
+				var button = form.PlayPauseButtonForTests;
+				ScreenInput.MoveTo(button.PointToScreen(new Point(button.Width / 2, button.Height / 2)));
+				Pump(100);
+				ScreenInput.Click();
+				Assert.True(WaitUntil(() => !backend.IsPlaying, 5_000), "The click on the button did not pause.");
+				Assert.True(WaitUntil(() => !form.IsControlBarVisibleForTests, 6_000), "The click keeps the bar.");
+				Assert.Same(form.VideoViewForTests, form.FocusedControlForTests);
+			});
+		}
+
+		[Theory]
+		[InlineData(true, 5)]
+		[InlineData(false, 15)]
+		public void TheControls_StayForAScreenReader_AndWhereMessagesStayLonger(bool screenReader, int messageSeconds)
+		{
+			using var assistance = AssistiveTechnology.OverrideForTests(screenReader, messageSeconds);
+			WithFilm(MakeFilm(), (form, _) =>
+			{
+				ScreenInput.Press(Keys.F11);
+				Assert.True(WaitUntil(() => form.IsFullscreenForTests, 3_000));
+				ScreenInput.Press(Keys.Up);
+				Assert.True(WaitUntil(() => form.PictureMessageForTests != null, 2_000));
+				Pump(MainForm.PointerRestMs * 2);
+				Assert.True(form.IsControlBarVisibleForTests);
+				Assert.Equal(messageSeconds > 5, form.PictureMessageForTests != null);
+			});
+		}
+
+		[Fact]
+		public void AnOpenMenu_KeepsTheControls()
+		{
+			WithFilm(MakeFilm(), (form, _) =>
+			{
+				ScreenInput.Press(Keys.F11);
+				Assert.True(WaitUntil(() => form.IsFullscreenForTests, 3_000));
+				ScreenInput.Press(Keys.ShiftKey, Keys.F10);
+				Assert.True(WaitUntil(() => form.VideoMenuForTests.Visible, 3_000));
+				Pump(MainForm.PointerRestMs + 1_500);
+				Assert.True(form.VideoMenuForTests.Visible);
+				Assert.True(form.IsControlBarVisibleForTests);
+				ScreenInput.Press(Keys.Escape);
+				Assert.True(WaitUntil(() => !form.VideoMenuForTests.Visible, 3_000));
+				Assert.True(form.IsFullscreenForTests);
+				Assert.True(WaitUntil(() => !form.IsControlBarVisibleForTests, 6_000));
 			});
 		}
 

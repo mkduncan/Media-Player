@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
@@ -41,7 +42,11 @@ namespace MediaPlayer
 			try
 			{
 				using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Narrator\NoRoam");
-				return key?.GetValue("RunningState") is int state && state != 0;
+				if (key?.GetValue("RunningState") is not int state || state == 0) return false;
+				// The state stays when Narrator is ended from outside.
+				var processes = Process.GetProcessesByName("Narrator");
+				foreach (var process in processes) process.Dispose();
+				return processes.Length > 0;
 			}
 			catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or System.IO.IOException)
 			{
