@@ -81,7 +81,7 @@ namespace MediaPlayer
 			});
 			_videoMenu.Opening += (_, __) =>
 			{
-				_videoMenuPlayPauseItem.Text = UiStrings.Get(_playbackBackend?.IsPlaying == true ? "Transport_Pause" : "Transport_Play");
+				_videoMenuPlayPauseItem.Text = UiStrings.Get(IsTransportPlaying() ? "Transport_Pause" : "Transport_Play");
 				_videoMenuFullscreenItem.Checked = _isFullscreen;
 			};
 			KeepBarWhileOpen(_videoMenu);
@@ -197,7 +197,8 @@ namespace MediaPlayer
 				_pointerRestTimer.Start();
 				return;
 			}
-			if (_playbackBackend?.IsPlaying == true && !_isPointerHidden)
+			// While VLC takes its window down, this does not ask it.
+			if (IsTransportPlaying() && !_isPointerHidden)
 			{
 				_isPointerHidden = true;
 				_videoView.Cursor = NoPointer.Value;
