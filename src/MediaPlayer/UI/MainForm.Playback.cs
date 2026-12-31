@@ -3967,6 +3967,14 @@ namespace MediaPlayer
 				return;
 			}
 
+			// They write nothing, so they work from a text box too.
+			if (e.Modifiers == Keys.None && HandleMediaKey(e.KeyCode))
+			{
+				e.Handled = true;
+				e.SuppressKeyPress = true;
+				return;
+			}
+
 			if (UiInputFocus.ShouldDeferToFocusedEditor(ActiveControl))
 				return;
 
@@ -4055,12 +4063,6 @@ namespace MediaPlayer
 					break;
 				case Keys.M:
 					ToggleMute();
-					break;
-				case Keys.MediaPlayPause:
-				case Keys.MediaStop:
-				case Keys.MediaNextTrack:
-				case Keys.MediaPreviousTrack:
-					handled = HandleMediaKey(e.KeyCode);
 					break;
 				case Keys.N:
 					_ = PlayNextAsync();
