@@ -923,6 +923,12 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-30 | `848d57d` | CI (PR #159, ready) | https://github.com/mkduncan/Media-Player/actions/runs/52778340506 | 5/5 | 1,095 of 1,095 tests; 84.96% of lines, 72.98% of branches. Merged as `136c5fe` |
 | 2026-12-30 | `2627c36`, `0bafea1`, `0bafea1`, `f3d390e`, `848d57d` | How long pictures of MKV and WebM took in the CI runs of #159 | https://github.com/mkduncan/Media-Player/actions/runs/52707537466, https://github.com/mkduncan/Media-Player/actions/runs/52740236107, https://github.com/mkduncan/Media-Player/actions/runs/52743803151, https://github.com/mkduncan/Media-Player/actions/runs/52773228212, https://github.com/mkduncan/Media-Player/actions/runs/52778340506 | - | 95% within: MKV, key frame every 2 s: 147, 117, 155, 130, 134 ms; WebM: 227, 163, 238, 194, 195 ms; MKV, every 10 s: 834, 597, 905, 715, 711 ms, the slowest 911, 641, 960, 757, 765 ms. The notes had named only the fastest run |
 | 2026-12-30 | `136c5fe` | Mutation and dry run of the release | https://github.com/mkduncan/Media-Player/actions/runs/52788312666, https://github.com/mkduncan/Media-Player/actions/runs/52788568570 | cancelled | Ended when these times had to be corrected; both begin again on the corrected commit |
+| 2026-12-30 | `136c5fe` | CI (`main`, #159 merged) | https://github.com/mkduncan/Media-Player/actions/runs/52788285514 | pass | Points to the full run of the same tree |
+| 2026-12-30 | `ed95596` | CI (`main`, #161 merged) | https://github.com/mkduncan/Media-Player/actions/runs/52790467285 | 5/5 | 1,095 of 1,095 tests; 84.97% of lines, 72.98% of branches |
+| 2026-12-30 | `ed95596` | CodeQL | https://github.com/mkduncan/Media-Player/actions/runs/52790467290 | pass | - |
+| 2026-12-30 | `ed95596` | Mutation testing | https://github.com/mkduncan/Media-Player/actions/runs/52790469728 | 13/13 | 3,370 of 3,724 mutants killed (90.49%), 180 stopped by the time limit, 137 survived, 37 not covered; 95.33% detected. Longest part 55:28 |
+| 2026-12-30 | `ed95596` | Release (dry run of `v1.20.0`) | https://github.com/mkduncan/Media-Player/actions/runs/52805859393 | pass | Nothing published |
+| 2026-12-30 | `ed95596` | Release (`v1.20.0`) | https://github.com/mkduncan/Media-Player/actions/runs/52811498419 | pass | The digest of the published zip equals `SHA256SUMS.txt` |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
