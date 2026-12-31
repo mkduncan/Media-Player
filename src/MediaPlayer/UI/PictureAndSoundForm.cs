@@ -248,7 +248,11 @@ namespace MediaPlayer
 			_subtitleBackgroundComboBox = CreateSubtitleCombo("PicSound_SubtitleBackgroundAcc", Enum.GetValues<SubtitleBackground>().Select(SubtitleLook.ToLabel));
 			// It tells which subtitles do not follow, so it belongs to each of the three controls for a screen reader too.
 			var subtitleHint = CreateSubtitleLabel("PicSound_SubtitleHint", new Padding(0, 4, 0, 0));
-			foreach (var control in new Control[] { _subtitleSizeBar, _subtitleColorComboBox, _subtitleBackgroundComboBox }) control.AccessibleDescription = subtitleHint.Text;
+			foreach (var control in new Control[] { _subtitleSizeBar, _subtitleColorComboBox, _subtitleBackgroundComboBox })
+			{
+				control.AccessibleDescription = subtitleHint.Text;
+				control.QueryAccessibilityHelp += (_, e) => e.HelpString = subtitleHint.Text;
+			}
 			subtitleRow.Controls.AddRange(new Control[]
 			{
 				CreateSubtitleLabel("PicSound_SubtitleSizeLabel", new Padding(0, 5, 6, 3)), _subtitleSizeBar, _subtitleSizeValueLabel,
