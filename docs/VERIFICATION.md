@@ -929,6 +929,13 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-30 | `ed95596` | Mutation testing | https://github.com/mkduncan/Media-Player/actions/runs/52790469728 | 13/13 | 3,370 of 3,724 mutants killed (90.49%), 180 stopped by the time limit, 137 survived, 37 not covered; 95.33% detected. Longest part 55:28 |
 | 2026-12-30 | `ed95596` | Release (dry run of `v1.20.0`) | https://github.com/mkduncan/Media-Player/actions/runs/52805859393 | pass | Nothing published |
 | 2026-12-30 | `ed95596` | Release (`v1.20.0`) | https://github.com/mkduncan/Media-Player/actions/runs/52811498419 | pass | The digest of the published zip equals `SHA256SUMS.txt` |
+| 2026-12-31 | `9177e44` | Sofa probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52908460712 | 1/2 | Fail: the right click opened no menu, the arrow keys gave no message in full screen, the pointer did not come back. 10 of 10 double clicks, twice |
+| 2026-12-31 | `5e4bdbf` | Sofa probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52910103327 | 1/2 | Fail: the right click opened no menu, and two checks looked for the film where a wide screen is black. Media controls 3 of 3 |
+| 2026-12-31 | `5044130` | Sofa probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52912368601 | 1/2 | Mouse and full screen 12 of 12. Fail: session 4x clicked at 0,0, because UI Automation does not show the video there |
+| 2026-12-31 | `3171243` | Sofa probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52915853887 | 5/6 | 15 tests in 5 jobs, each 50 of 50 rounds with every processor loaded. Fail: session 4x as before |
+| 2026-12-31 | `1e7c268` | Sofa probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52922386150 | 0/1 | Fail: session 4x, one of five steps of the wheel was lost in full screen |
+| 2026-12-31 | `2c204c5` | Sofa probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52935419488 | 1/1 | Five steps of the wheel at once, sent from the program itself: 60 of 60 rounds complete, with and without a listener |
+| 2026-12-31 | `1e06fa5` | Sofa probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52938062606 | 2/2 | The wheel from another thread: 91 of 91 rounds complete, 33 of them with single steps. Session 4x passed twice in a row |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
