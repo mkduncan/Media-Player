@@ -116,7 +116,7 @@ Press `Ctrl+F` to focus the filter input and choose a target column (or **All fi
 ![Media Player in Light theme showing themed title bar, crisp input borders, metadata columns, and live playback](docs/images/light-theme.png)
 
 ### Keyboard Shortcuts Reference (`F1`)
-![Keyboard Shortcuts dialog captured when 19 grouped keyboard bindings existed; the app dialog and table below list all 53](docs/images/keyboard-shortcuts.png)
+![Keyboard Shortcuts dialog captured when 19 grouped keyboard bindings existed; the app dialog and table below list all 54](docs/images/keyboard-shortcuts.png)
 
 ## Keyboard Shortcuts
 
@@ -128,6 +128,7 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playback | `Ctrl+Shift+S` | Stop |
 | Playback | `N` or `Ctrl+N` | Next |
 | Playback | `P` or `Ctrl+B` | Previous |
+| Playback | Media keys | Play / pause, stop, next, previous |
 | Playback | `Left` / `Right` | Seek 5 seconds |
 | Playback | `Shift+Left` / `Shift+Right` | Seek 30 seconds |
 | Playback | `, / .` | Preview seek bar position (on Seek bar; Enter to jump, Esc to close) |

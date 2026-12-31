@@ -185,9 +185,9 @@ namespace MediaPlayer.Tests
 				using var resOverride = UiStrings.OverrideResolverForTests(key =>
 					neutral.TryGetValue(key, out var val) ? PseudoLocalizer.Transform(val) : key);
 
-				// All 53 keyboard shortcuts must have pseudo-localized group and action strings
+				// All 54 keyboard shortcuts must have pseudo-localized group and action strings
 				var shortcuts = MainForm.KeyboardShortcuts;
-				Assert.Equal(53, shortcuts.Count);
+				Assert.Equal(54, shortcuts.Count);
 				Assert.All(shortcuts, s =>
 				{
 					Assert.True(IsPseudoLocalized(s.Group), $"Shortcut group not pseudo-localized: '{s.Group}'");
