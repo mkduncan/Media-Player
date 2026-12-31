@@ -627,6 +627,8 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Shortcut_Stop" xml:space="preserve"><value>Stop</value></data>
   <data name="Shortcut_Next" xml:space="preserve"><value>Next</value></data>
   <data name="Shortcut_Previous" xml:space="preserve"><value>Previous</value></data>
+  <data name="Shortcut_MediaKeysName" xml:space="preserve"><value>Media keys</value></data>
+  <data name="Shortcut_MediaKeys" xml:space="preserve"><value>Play / pause, stop, next, previous</value></data>
   <data name="Shortcut_Seek5s" xml:space="preserve"><value>Seek 5 seconds</value></data>
   <data name="Shortcut_Seek30s" xml:space="preserve"><value>Seek 30 seconds</value></data>
   <data name="Shortcut_Speed" xml:space="preserve"><value>Slower / faster</value></data>
