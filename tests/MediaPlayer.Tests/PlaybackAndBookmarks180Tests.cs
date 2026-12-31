@@ -643,6 +643,7 @@ namespace MediaPlayer.Tests
 								$"After jumping to bookmark '{target.Name}' ({target.PositionMs} ms), expected snapshot matching FFmpeg frame {expectedFrame} (within 1 frame), got idx={match.Index} (bestMAD={match.BestMad:F2}, secondMAD={match.SecondBestMad:F2}, backend.Time={backend.Time} ms).");
 
 							// After Play the shown time goes on from the bookmark and does not leap to what LibVLC's clock said meanwhile.
+							// LibVLC begins some milliseconds before it, where a block of the sound begins.
 							var sincePlay = Stopwatch.StartNew();
 							StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
 							long earliest = long.MaxValue, ahead = long.MinValue, shown = 0;
@@ -653,7 +654,7 @@ namespace MediaPlayer.Tests
 								ahead = Math.Max(ahead, shown - target.PositionMs - sincePlay.ElapsedMilliseconds);
 								return shown >= target.PositionMs + 1_000;
 							}, 10_000, pollMs: 10), $"Playback did not go on from {target.PositionMs} ms: it shows {shown} ms.");
-							Assert.True(earliest >= target.PositionMs && ahead <= frameMs,
+							Assert.True(earliest >= target.PositionMs - frameMs && ahead <= frameMs,
 								$"After Play at '{target.Name}' ({target.PositionMs} ms) the program showed {earliest} ms at the earliest and was up to {ahead} ms ahead of the time since then.");
 							StaTestHelper.WaitPumping(form.TogglePlayPauseForTestsAsync());
 							Assert.True(WaitUntil(() => !backend.IsPlaying, 5_000));
