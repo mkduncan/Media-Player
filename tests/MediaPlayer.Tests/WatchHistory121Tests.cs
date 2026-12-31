@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -253,15 +254,28 @@ namespace MediaPlayer.Tests
 			Assert.All(all, path => Assert.Equal((WatchState.Seen, 0L), (entries[path].State, entries[path].PositionMs)));
 			Assert.Null(entries[New].LastPlayedUtc);
 			Assert.NotNull(entries[Half].LastPlayedUtc);
-			Assert.Equal(4, Wait(db.TakeBackWatchMarkAsync(markedUtc, before)).Count);
+			Assert.Equal(4, Wait(db.TakeBackWatchMarkAsync(markedUtc, before)));
 			Assert.Equal(rows, Rows());
 
 			(markedUtc, before) = Wait(db.MarkWatchedAsync(all, isSeen: false));
 			Assert.All(Wait(db.GetWatchEntriesAsync()).Values, entry => Assert.Equal(WatchState.New, entry.State));
 			Wait(db.SavePlaybackPositionAsync(Half, Film / 10, Film));
-			Assert.Equal(3, Wait(db.TakeBackWatchMarkAsync(markedUtc, before)).Count);
+			Assert.Equal(3, Wait(db.TakeBackWatchMarkAsync(markedUtc, before)));
 			entries = Wait(db.GetWatchEntriesAsync());
 			Assert.Equal((0.1, 0.25, WatchState.Seen), (entries[Half].Fraction, entries[Again].Fraction, entries[Seen].State));
+
+			// A video that was open when it was marked as seen stays seen until its end or until it is opened again.
+			(markedUtc, _) = Wait(db.MarkWatchedAsync(all, isSeen: true));
+			var marked = DateTime.Parse(markedUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+			WatchEntry Play(long positionMs, int openedMinutesLater) =>
+				Wait(db.SavePlaybackPositionAsync(Half, positionMs, Film, openedUtc: marked.AddMinutes(openedMinutesLater)))!.Value;
+			Assert.Equal((WatchState.Seen, 0L), (Play(Film / 2, -1).State, Play(Film / 2, -1).PositionMs));
+			db.SavePlaybackPositionSync(Half, Film / 2, Film, openedUtc: marked.AddMinutes(-1));
+			Assert.Equal(WatchState.Seen, Wait(db.GetWatchEntriesAsync())[Half].State);
+			Assert.Equal((WatchState.HalfSeen, 0.5), (Play(Film / 2, 1).State, Play(Film / 2, 1).Fraction));
+			Assert.Equal(0.25, Play(Film / 4, -1).Fraction);
+			Wait(db.MarkWatchedAsync(new[] { Half }, isSeen: false));
+			Assert.Equal(0.75, Play(Film * 3 / 4, -1).Fraction);
 
 			Wait(db.ClearAllPlaybackPositionsAsync());
 			Assert.Empty(Wait(db.GetWatchEntriesAsync()));

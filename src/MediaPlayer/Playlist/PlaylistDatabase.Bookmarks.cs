@@ -32,19 +32,20 @@ namespace MediaPlayer
 
 		/// <summary>
 		/// Keeps the place to go on from and what was seen, and gives what is known about the video now, or null when it
-		/// could not be saved. <paramref name="reachedEnd"/> says that the video ended, whatever the place is.
+		/// could not be saved. <paramref name="reachedEnd"/> says that the video ended, whatever the place is. Otherwise a
+		/// video that was marked as seen after <paramref name="openedUtc"/> stays seen.
 		/// </summary>
-		public Task<WatchEntry?> SavePlaybackPositionAsync(string filePath, long positionMs, long durationMs, string? contentFingerprint = null, bool reachedEnd = false)
+		public Task<WatchEntry?> SavePlaybackPositionAsync(string filePath, long positionMs, long durationMs, string? contentFingerprint = null, bool reachedEnd = false, DateTime? openedUtc = null)
 		{
 			if (string.IsNullOrWhiteSpace(filePath)) return Task.FromResult<WatchEntry?>(null);
 			return RunLockedAsync<WatchEntry?>("SavePlaybackPosition", null, conn =>
 			{
-				SavePlaybackPositionCore(conn, filePath, positionMs, durationMs, contentFingerprint, reachedEnd);
+				SavePlaybackPositionCore(conn, filePath, positionMs, durationMs, contentFingerprint, reachedEnd, openedUtc);
 				return ReadWatchEntry(conn, filePath);
 			}, CorruptionHandling.Recover);
 		}
 
-		public void SavePlaybackPositionSync(string filePath, long positionMs, long durationMs, string? contentFingerprint = null)
+		public void SavePlaybackPositionSync(string filePath, long positionMs, long durationMs, string? contentFingerprint = null, DateTime? openedUtc = null)
 		{
 			if (_disposed || string.IsNullOrWhiteSpace(filePath)) return;
 			bool acquired = false;
@@ -52,7 +53,7 @@ namespace MediaPlayer
 			{
 				acquired = _semaphore.Wait(TimeSpan.FromSeconds(2));
 				if (!acquired) return;
-				if (_connection != null) SavePlaybackPositionCore(_connection, filePath, positionMs, durationMs, contentFingerprint, reachedEnd: false);
+				if (_connection != null) SavePlaybackPositionCore(_connection, filePath, positionMs, durationMs, contentFingerprint, reachedEnd: false, openedUtc);
 			}
 			catch (SqliteException ex) when (IsCorruptionError(ex))
 			{
@@ -68,9 +69,10 @@ namespace MediaPlayer
 			}
 		}
 
-		private static void SavePlaybackPositionCore(SqliteConnection conn, string filePath, long positionMs, long durationMs, string? contentFingerprint, bool reachedEnd)
+		private static void SavePlaybackPositionCore(SqliteConnection conn, string filePath, long positionMs, long durationMs, string? contentFingerprint, bool reachedEnd, DateTime? openedUtc)
 		{
 			using var txn = conn.BeginTransaction();
+			if (!reachedEnd && openedUtc is { } opened && WasMarkedSeenSince(conn, txn, filePath, opened)) return;
 			SaveWatched(conn, txn, filePath, positionMs, durationMs, NormalizeFingerprint(contentFingerprint), reachedEnd);
 			long effectivePos = reachedEnd ? 0 : PlaybackResumePolicy.GetPositionToPersistMs(positionMs, durationMs);
 			if (effectivePos <= 0)

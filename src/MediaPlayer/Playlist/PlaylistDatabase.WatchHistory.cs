@@ -91,6 +91,15 @@ namespace MediaPlayer
 			return new WatchRowsBeforeMark(filePath, history, position);
 		}
 
+		/// <summary>The row is a mark, and not from playing, which sets both times.</summary>
+		private static bool WasMarkedSeenSince(SqliteConnection conn, SqliteTransaction txn, string filePath, DateTime sinceUtc)
+		{
+			using var cmd = new SqliteCommand("SELECT 1 FROM WatchHistory WHERE FilePath = @Path AND Seen <> 0 AND UpdatedUtc > @Since AND UpdatedUtc <> LastPlayedUtc;", conn, txn);
+			cmd.Parameters.AddWithValue("@Path", filePath);
+			cmd.Parameters.AddWithValue("@Since", sinceUtc.ToString("O"));
+			return cmd.ExecuteScalar() != null;
+		}
+
 		/// <summary>A video that ran for less than the shortest place to go on from was only looked at, and nothing changes.</summary>
 		private static void SaveWatched(SqliteConnection conn, SqliteTransaction txn, string filePath, long positionMs, long durationMs, string fingerprint, bool reachedEnd)
 		{
@@ -151,11 +160,11 @@ namespace MediaPlayer
 				return (now, before);
 			}, CorruptionHandling.RecoverAndRetry);
 
-		/// <summary>Puts the rows back as they were before the mark, except for videos that were played since. Gives the paths of the others.</summary>
-		internal Task<List<string>> TakeBackWatchMarkAsync(string markedUtc, IReadOnlyList<WatchRowsBeforeMark> before) =>
-			RunLockedAsync("TakeBackWatchMark", new List<string>(), conn =>
+		/// <summary>Puts the rows back as they were before the mark, except for videos that were played since.</summary>
+		internal Task<int> TakeBackWatchMarkAsync(string markedUtc, IReadOnlyList<WatchRowsBeforeMark> before) =>
+			RunLockedAsync("TakeBackWatchMark", 0, conn =>
 			{
-				var changed = new List<string>(before.Count);
+				int changed = 0;
 				using var txn = conn.BeginTransaction();
 				using var remove = new SqliteCommand("DELETE FROM WatchHistory WHERE FilePath = @Path AND UpdatedUtc = @MarkedUtc;", conn, txn);
 				var path = remove.Parameters.Add("@Path", SqliteType.Text);
@@ -164,7 +173,7 @@ namespace MediaPlayer
 				{
 					path.Value = rows.FilePath;
 					if (remove.ExecuteNonQuery() == 0) continue;
-					changed.Add(rows.FilePath);
+					changed++;
 					if (rows.History is { } history) InsertWatchHistory(conn, txn, new[] { history });
 					if (rows.Position is { } position) InsertPositions(conn, txn, new[] { position });
 				}

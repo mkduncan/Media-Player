@@ -1126,7 +1126,7 @@ namespace MediaPlayer
 				}
 
 				_activeMediaFilePath = file.FilePath;
-				_markedWhilePlayingPath = null;
+				_activeMediaOpenedUtc = DateTime.UtcNow;
 				_activeMediaGeneration++;
 				_activeMediaFingerprint = contentFingerprint;
 				_activeMediaLegacyFingerprint = legacyFingerprint;
@@ -1256,8 +1256,7 @@ namespace MediaPlayer
 			long pos = GetPositionToKeepMs(backend);
 			long backendLength = backend != null && backend.HasMedia ? GetPlaybackLengthMs() : 0;
 			long dur = backendLength > 0 ? backendLength : _lastKnownDurationMs;
-			if (string.Equals(path, _markedWhilePlayingPath, StringComparison.OrdinalIgnoreCase)) return;
-			_playlistDatabase.SavePlaybackPositionSync(path, pos, dur, _activeMediaFingerprint);
+			_playlistDatabase.SavePlaybackPositionSync(path, pos, dur, _activeMediaFingerprint, _activeMediaOpenedUtc);
 		}
 
 		private void PersistActiveTrackPreferenceSync()
@@ -1639,8 +1638,7 @@ namespace MediaPlayer
 		private async Task SavePlaybackPositionAsync(string filePath, long positionMs, long durationMs, string? contentFingerprint = null, bool reachedEnd = false)
 		{
 			if (_playlistDatabase == null || _isRelinkingPaths || string.IsNullOrWhiteSpace(filePath)) return;
-			if (!reachedEnd && string.Equals(filePath, _markedWhilePlayingPath, StringComparison.OrdinalIgnoreCase)) return;
-			var entry = await _playlistDatabase.SavePlaybackPositionAsync(filePath, positionMs, durationMs, contentFingerprint ?? _activeMediaFingerprint, reachedEnd).ConfigureAwait(true);
+			var entry = await _playlistDatabase.SavePlaybackPositionAsync(filePath, positionMs, durationMs, contentFingerprint ?? _activeMediaFingerprint, reachedEnd, _activeMediaOpenedUtc).ConfigureAwait(true);
 			if (entry is { } known) NoteWatchEntry(filePath, known);
 		}
 
