@@ -294,7 +294,9 @@ namespace MediaPlayer.Tests
 				WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 999)
 				INSERT INTO WatchHistory (FilePath, Seen, LastPlayedUtc, UpdatedUtc, ContentFingerprint)
 				SELECT printf('C:\media\row_%04d.mp4', i), 1, '{day}', '{day}', printf('v2:1:%04d', i) FROM n;
-				INSERT INTO WatchHistory (FilePath, Seen, LastPlayedUtc, UpdatedUtc) VALUES (' ', 1, '{day}', '{day}');");
+				INSERT INTO WatchHistory (FilePath, Seen, LastPlayedUtc, UpdatedUtc) VALUES (' ', 1, '{day}', '{day}');
+				UPDATE WatchHistory SET LastPlayedUtc = '' WHERE ContentFingerprint = 'v2:1:0500';
+				UPDATE WatchHistory SET Seen = 0 WHERE ContentFingerprint = 'v2:1:0501';");
 			var lost = new HashSet<string>();
 			if (damaged == "two pages of it")
 			{
@@ -323,7 +325,10 @@ namespace MediaPlayer.Tests
 				var missing = Enumerable.Range(0, 1_000).Select(i => Path.Combine(s_media, $"row_{i:D4}.mp4")).Where(path => !entries.ContainsKey(path)).ToList();
 				Assert.Equal(lost.Order(), missing);
 				Assert.Equal(1_003 - lost.Count, db.LastRecoveredWatchHistoryCountForTests);
-				Assert.Equal((WatchState.Seen, 1), (entries[Path.Combine(s_media, "row_0500.mp4")].State, entries[Path.Combine(s_media, "row_0500.mp4")].LastPlayedUtc!.Value.Day));
+				var played = new DateTime(2026, 12, 1, 20, 0, 0, DateTimeKind.Utc);
+				Assert.Equal(new WatchEntry(0, 0, true, played), entries[Path.Combine(s_media, "row_0499.mp4")]);
+				Assert.Equal(new WatchEntry(0, 0, true, null), entries[Path.Combine(s_media, "row_0500.mp4")]);
+				Assert.Equal(new WatchEntry(0, 0, false, played), entries[Path.Combine(s_media, "row_0501.mp4")]);
 				Assert.Equal((WatchState.Seen, WatchState.HalfSeen), (entries[Seen].State, entries[Again].State));
 			}
 			Assert.Equal("v2:1:0500", Sql(file, @"SELECT ContentFingerprint FROM WatchHistory WHERE FilePath = 'C:\media\row_0500.mp4';"));
