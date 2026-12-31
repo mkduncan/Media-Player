@@ -188,6 +188,8 @@ namespace MediaPlayer.Tests
 				Assert.Equal(arrow, ScreenInput.ShownCursor());
 				ScreenInput.Press(Keys.Space);
 				Assert.True(WaitUntil(() => ScreenInput.ShownCursor() != arrow, 6_000), "The pointer stays after the pause.");
+				ScreenInput.Press(Keys.Space);
+				Assert.True(WaitUntil(() => ScreenInput.ShownCursor() == arrow, 5_000), "The pointer did not come back with the pause.");
 			});
 		}
 
