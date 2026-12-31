@@ -123,6 +123,7 @@ namespace MediaPlayer
 		// The volume that was asked for. VLC reports a new one late, so its own value can still be the silence of a repair.
 		private int _volume;
 		internal static int TimingRepairLimitMs { get; set; } = 500;
+		internal static Action? TimingRepairEndsForTests { get; set; }
 
 		internal bool IsPictureAdjustEnabledForTests => !_activePicture.IsDefault;
 		internal Equalizer? ActiveEqualizerForTests => _activeEqualizer;
@@ -634,6 +635,7 @@ namespace MediaPlayer
 		private bool EndTimingRepair()
 		{
 			SendVolume(_volume);
+			TimingRepairEndsForTests?.Invoke();
 			lock (_repairLock)
 			{
 				bool heldBack = _isPlayingHeldBack;

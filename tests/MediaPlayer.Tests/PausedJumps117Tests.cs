@@ -195,45 +195,39 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
-		public void Play_WhileARepairWaits_IsToldOnce()
+		public void Play_WhenVlcPlaysForTheRepairInThatMoment_IsToldOnce()
 		{
 			var srt = Path.Combine(_dir, "texts.srt");
 			File.WriteAllText(srt, "1\n00:00:00,100 --> 00:00:09,900\nWWWW\n\n");
 			WithPausedVideo(MakeClip("-i", srt, "-c:s", "srt"), (_, backend) =>
 			{
-				int playing = 0;
+				int playing = 0, repairs = 0;
 				backend.Playing += (_, _) => Interlocked.Increment(ref playing);
+				backend.TimingRepairPlays += (_, _) => Interlocked.Increment(ref repairs);
 				LibVlcPlaybackBackend.TimingRepairLimitMs = 0;
+				// VLC plays after Play was called, and before the repair has ended.
+				LibVlcPlaybackBackend.TimingRepairEndsForTests = () => SpinWait.SpinUntil(() => Volatile.Read(ref repairs) > 0, 3_000);
 				try
 				{
-					var told = new List<int>();
-					// The call stays close to the moment when VLC begins to play for the repair: later when it came before that
-					// moment, earlier when it came after it.
-					double afterMs = 1, stepMs = 0.5;
-					bool? wasEarly = null;
-					for (int round = 0; round < 100; round++)
+					for (int round = 1; round <= 5; round++)
 					{
 						backend.NextFrame();
-						Pump(30);
+						Pump(100);
+						Volatile.Write(ref repairs, 0);
 						Volatile.Write(ref playing, 0);
-						backend.Time = 1_000 + round % 8 * 1_000;
-						var clock = Stopwatch.StartNew();
-						while (clock.Elapsed.TotalMilliseconds < afterMs) { }
+						backend.Time = 1_000 * round;
 						Assert.True(backend.Play());
-						bool isEarly = Volatile.Read(ref playing) == 0;
-						stepMs = isEarly == wasEarly ? Math.Min(1, stepMs * 1.5) : 0.03;
-						afterMs = Math.Max(0, afterMs + (isEarly ? stepMs : -stepMs));
-						wasEarly = isEarly;
-						WaitUntil(() => Volatile.Read(ref playing) > 0, 500);
-						Pump(20);
-						told.Add(Volatile.Read(ref playing));
+						Assert.Equal(1, Volatile.Read(ref repairs));
+						Assert.True(WaitUntil(() => backend.IsPlaying && Volatile.Read(ref playing) > 0, 3_000), $"Round {round}: VLC plays, and nobody was told.");
+						Pump(200);
+						Assert.Equal(1, Volatile.Read(ref playing));
 						backend.Pause();
 						Assert.True(WaitUntil(() => backend.IsPaused, 3_000));
 					}
-					Assert.True(told.TrueForAll(count => count == 1), $"{string.Join(' ', told)}, at the end {afterMs:F2} ms after the jump");
 				}
 				finally
 				{
+					LibVlcPlaybackBackend.TimingRepairEndsForTests = null;
 					LibVlcPlaybackBackend.TimingRepairLimitMs = 500;
 				}
 			});
