@@ -943,6 +943,9 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-31 | `31d69f3` | Seen probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52946414007 | 1/3 | 25,000 rows open 4.3% later. Fail: the size of subtitles says nothing to UI Automation; a wheel step never came to the program's queue |
 | 2026-12-31 | `385dca9` | CI (PR #162, draft) | https://github.com/mkduncan/Media-Player/actions/runs/52949747236 | fails | 1,110 of 1,111: `LibVlcPlayback_RenamedAndMovedClip_...` found no saved place. Not explained; 100 of 100 alone, as in 1.20.0. The test now names VLC's time |
 | 2026-12-31 | `206c004` | Seen probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52949875430 | 3/4 | Session 4y twice. Five wheel steps at once: a bare window misses one in 315 of 1,500 series, 40 ms apart in none of 300. Fail: the repair's test passes without the fix |
+| 2026-12-31 | `ab2762d` | Seen probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52952169995 | 1/2 | Session 4x twice in a row, the wheel turned by one step every 40 ms. Fail: the test close to the end of the repair finds nothing in 1,000 rounds without the fix |
+| 2026-12-31 | `dcbb8f4` | Resume probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52952569583 | 2/2 | The resume test that failed once in CI passes 100 of 100 times on v1.20.0 and on this version. The failure is not explained |
+| 2026-12-31 | `fe0b14f` | Repair probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52955026110 | 0/1 | Play while the repair ends: 5 of 5 pass with the fix, 5 of 5 fail with the lines of 1.20.0. The job ends red because the second part fails, as it must |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
