@@ -961,6 +961,9 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-31 | `5b6638d` | Removal probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52992250586 | 3/3 | Session 4p 45 times each on v1.20.0, on #162 and on #163: 313 to 387 ms in all 135, median 365, 333 and 332. The slow one did not come again |
 | 2026-12-31 | `12760f7` | CI (PR #162, final head) | https://github.com/mkduncan/Media-Player/actions/runs/52996362520 | pass | 1,111 of 1,111 tests, 17 of 17 measurements, every packaging step |
 | 2026-12-31 | `d9deaf2` | Bookmark probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52987810075 | fails | 50 rounds, 6 busy processes. Resume test 50 of 50, bookmark test 47: the picture two frames early once, Play from 8 and 10 ms before the bookmark |
+| 2026-12-31 | `3544cc6` | Package probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53001212712 | 1/1 | Every packaging step on #163, session 4p in 405 ms |
+| 2026-12-31 | `796c6f0` | Bookmark probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/52996565961 | 2/2 | 6 busy processes, 90 rounds on v1.20.0 and 83 here: the picture two frames early in 0 and 2, Play from 8 to 10 ms before the bookmark in 3 and 3 |
+| 2026-12-31 | `a7aff1e` | Mutation, 15 parts | https://github.com/mkduncan/Media-Player/actions/runs/53003037782 | fails | The part for the extended columns passed its 40 minutes. What was seen: 80.68% detected, so there are 19 more tests now |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 

@@ -13,6 +13,7 @@ namespace MediaPlayer.Tests
 {
 	/// <summary>The mouse on the video and the full screen, with the real LibVLC, the real pointer and the pixels of the screen.</summary>
 	[Collection("DiskDatabase")]
+	[Trait("Category", "Pictures")]
 	public sealed class Sofa121Tests(ITestOutputHelper output) : PausedVideoTests
 	{
 		private const string FilmColor = "0x30B060";

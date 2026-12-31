@@ -17,6 +17,7 @@ namespace MediaPlayer.Tests
 	/// so a picture tells which frame it is.
 	/// </summary>
 	[Collection("DiskDatabase")]
+	[Trait("Category", "Pictures")]
 	public sealed class ExactFrame116Tests : PausedVideoTests
 	{
 
