@@ -64,6 +64,8 @@ namespace MediaPlayer
 				new(grpPlayback, "Shift+F2", UiStrings.Get("Shortcut_PrevBookmark")),
 				new(grpView, "F  or  F11", UiStrings.Get("Shortcut_Fullscreen")),
 				new(grpView, "Esc", UiStrings.Get("Shortcut_LeaveFullscreen")),
+				new(grpView, "Tab", UiStrings.Get("Shortcut_ShowFullscreenControls")),
+				new(grpView, "Shift+F10", UiStrings.Get("Shortcut_VideoMenu")),
 				new(grpPlaylist, "Ctrl+F", UiStrings.Get("Shortcut_FocusFilter")),
 				new(grpPlaylist, "Enter", UiStrings.Get("Shortcut_PlaySelected")),
 				new(grpPlaylist, "Delete", UiStrings.Get("Shortcut_RemoveSelected")),

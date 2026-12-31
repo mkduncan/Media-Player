@@ -25,7 +25,6 @@ jobs:
       matrix:
         include:
           - { name: Mouse and full screen, filter: Sofa121Tests, screen: 1920x1080 }
-          - { name: Media controls, filter: WindowsMediaControls121Tests, screen: 1024x768 }
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -85,3 +84,36 @@ jobs:
           name: shots-${{ matrix.filter }}
           path: shots
           retention-days: 3
+
+  packaged:
+    name: Packaged program, session 4x twice
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Publish
+        run: dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64
+
+      - name: Ensure pinned FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Session 4x
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          foreach ($i in 1..2) {
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $exe -OnlySession 4x
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

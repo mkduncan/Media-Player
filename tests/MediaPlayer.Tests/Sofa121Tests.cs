@@ -58,6 +58,9 @@ namespace MediaPlayer.Tests
 
 		private static bool IsFilm(Color c) => Math.Abs(c.R - 0x30) < 24 && Math.Abs(c.G - 0xB0) < 24 && Math.Abs(c.B - 0x60) < 24;
 
+		/// <summary>The film, or the black beside it on a wide screen.</summary>
+		private static bool IsPicture(Color c) => IsFilm(c) || c.R + c.G + c.B < 30;
+
 		private void RestartEngine(MainForm form)
 		{
 			int before = form.EngineReinitCountForTests;
@@ -150,6 +153,16 @@ namespace MediaPlayer.Tests
 				ScreenInput.Press(Keys.Down);
 				ScreenInput.Press(Keys.Enter);
 				Assert.True(WaitUntil(() => backend.AspectRatio is { Length: > 0 }, 3_000), "Stretch to fill was not chosen.");
+
+				// Mute has a menu of its own, and only that one opens: its second item is "Muted".
+				form.ControlBarForTests.Controls[0].Controls.Cast<Control>().Single(control => control.AccessibleName == "Mute").Focus();
+				ScreenInput.Press(Keys.ShiftKey, Keys.F10);
+				Pump(700);
+				Assert.False(menu.Visible);
+				ScreenInput.Press(Keys.Down);
+				ScreenInput.Press(Keys.Down);
+				ScreenInput.Press(Keys.Enter);
+				Assert.True(WaitUntil(() => form.IsMutedForTests, 3_000), "The menu of Mute did not open.");
 			});
 		}
 
@@ -231,9 +244,9 @@ namespace MediaPlayer.Tests
 				Assert.Equal(screen, video.RectangleToScreen(video.ClientRectangle));
 				var message = form.PictureMessageBoundsForTests;
 				Assert.True(screen.Contains(message));
-				Assert.False(IsFilm(ScreenInput.PixelAt(message.Left + 4, message.Top + 4)), "The message is not on the screen.");
+				Assert.False(IsPicture(ScreenInput.PixelAt(message.Left + 4, message.Top + 4)), "The message is not on the screen.");
 				clock.Restart();
-				Assert.True(WaitUntil(() => IsFilm(ScreenInput.PixelAt(message.Left + 4, message.Top + 4)), 4_000), "The message did not go away.");
+				Assert.True(WaitUntil(() => IsPicture(ScreenInput.PixelAt(message.Left + 4, message.Top + 4)), 4_000), "The message did not go away.");
 				Assert.InRange(clock.ElapsedMilliseconds, 1_400, 2_400);
 
 				ScreenInput.Press(Keys.Escape);

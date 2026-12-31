@@ -646,6 +646,8 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Shortcut_PrevBookmark" xml:space="preserve"><value>Previous bookmark</value></data>
   <data name="Shortcut_Fullscreen" xml:space="preserve"><value>Full screen</value></data>
   <data name="Shortcut_LeaveFullscreen" xml:space="preserve"><value>Leave full screen</value></data>
+  <data name="Shortcut_ShowFullscreenControls" xml:space="preserve"><value>Show the controls (in full screen)</value></data>
+  <data name="Shortcut_VideoMenu" xml:space="preserve"><value>Menu of the video</value></data>
   <data name="Shortcut_FocusFilter" xml:space="preserve"><value>Focus playlist filter</value></data>
   <data name="Shortcut_PlaySelected" xml:space="preserve"><value>Play the selected file</value></data>
   <data name="Shortcut_RemoveSelected" xml:space="preserve"><value>Remove the selected file</value></data>

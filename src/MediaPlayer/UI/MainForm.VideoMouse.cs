@@ -136,7 +136,8 @@ namespace MediaPlayer
 			if (m.Msg == WmContextMenu && IsReady)
 			{
 				bool fromKeyboard = unchecked((int)(long)m.LParam) == -1;
-				if (fromKeyboard ? !HasMenuForKeyboard(FromHandle(m.WParam)) : m.WParam == _videoView.Handle)
+				// Each window on the way puts itself in as the sender, so the message does not say where it began.
+				if (fromKeyboard ? !HasMenuForKeyboard(FindFocusedControl()) : WindowFromPoint(new NativePoint(PointFromLParam(m.LParam))) == _videoView.Handle)
 				{
 					ShowVideoMenu(fromKeyboard ? null : PointFromLParam(m.LParam));
 					return;
