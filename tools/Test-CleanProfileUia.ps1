@@ -9240,6 +9240,7 @@ public static class DriveEject {
     try {
         # A double click on the video fills the screen; three seconds later nothing lies on the picture.
         $video4x = & $byName4x 'Video'
+        if (-not $video4x) { $video4x = & $byName4x 'Video container' }
         $videoRect4x = $video4x.Current.BoundingRectangle
         $midX4x = [int]($videoRect4x.Left + $videoRect4x.Width / 2)
         $midY4x = [int]($videoRect4x.Top + $videoRect4x.Height / 2)
