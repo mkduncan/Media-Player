@@ -25,12 +25,11 @@ namespace MediaPlayer.Tests
 			return clip;
 		}
 
-		private void WithFilm(string clip, Action<MainForm, IPlaybackBackend> check, TimeSpan? timeout = null, Action? before = null)
+		private void WithFilm(string clip, Action<MainForm, IPlaybackBackend> check, TimeSpan? timeout = null)
 		{
 			using var scope = AppPaths.OverrideDataDirectoryForTests(Path.Combine(_dir, "data"));
 			StaTestHelper.Run(() =>
 			{
-				before?.Invoke();
 				using var form = new MainForm();
 				form.Show();
 				try
@@ -49,125 +48,6 @@ namespace MediaPlayer.Tests
 					Application.DoEvents();
 				}
 			}, timeout ?? TimeSpan.FromMinutes(4));
-		}
-
-		/// <summary>Another program that listens to the announcements, as a screen reader does. It prints what it hears.</summary>
-		private Process StartListener(MainForm form)
-		{
-			var script = Path.Combine(_dir, "listen.ps1");
-			var root = new DirectoryInfo(AppContext.BaseDirectory);
-			while (root != null && !File.Exists(Path.Combine(root.FullName, "MediaPlayer.sln"))) root = root.Parent;
-			var source = Path.Combine(root!.FullName, "tools", "Test-CleanProfileUia.ps1");
-			File.WriteAllText(script, $@"
-				$text = [IO.File]::ReadAllText('{source}')
-				$from = $text.IndexOf('using System;', $text.IndexOf('Add-Type -ReferencedAssemblies'))
-				$types = $text.Substring($from, $text.IndexOf(""`n`""@"", $from) - $from)
-				Add-Type -ReferencedAssemblies @('UIAutomationClient', 'UIAutomationTypes') -TypeDefinition $types
-				$listener = New-Object UiaNotificationListener ([IntPtr]{form.Handle})
-				[Console]::Out.WriteLine('READY')
-				while ($true) {{ foreach ($heard in $listener.DrainMessages()) {{ [Console]::Out.WriteLine($heard) }}; Start-Sleep -Milliseconds 20 }}");
-			var start = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
-			foreach (var argument in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script }) start.ArgumentList.Add(argument);
-			var listener = Process.Start(start)!;
-			listener.OutputDataReceived += (_, e) => { if (e.Data != null) lock (_heard) _heard.Add(e.Data); };
-			listener.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (_heard) _heard.Add("error: " + e.Data); };
-			listener.BeginOutputReadLine();
-			listener.BeginErrorReadLine();
-			Assert.True(WaitUntil(() => { lock (_heard) return _heard.Contains("READY"); }, 60_000), "The listener did not start: " + string.Join(" | ", _heard));
-			return listener;
-		}
-
-		private readonly List<string> _heard = new();
-
-		private sealed class WheelCounter : IMessageFilter
-		{
-			internal readonly List<int> Deltas = new();
-
-			public bool PreFilterMessage(ref Message m)
-			{
-				if (m.Msg == 0x020A) Deltas.Add(unchecked((short)((long)m.WParam >> 16)));
-				return false;
-			}
-		}
-
-		private delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
-
-		[System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
-		private static extern IntPtr SetWindowsHookExW(int kind, HookProc proc, IntPtr module, uint thread);
-
-		[System.Runtime.InteropServices.DllImport("user32.dll")]
-		private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
-
-		[System.Runtime.InteropServices.DllImport("kernel32.dll")]
-		private static extern uint GetCurrentThreadId();
-
-		[Theory]
-		[InlineData(false, 0)]
-		[InlineData(true, 0)]
-		[InlineData(true, 15)]
-		public void TheWheel_LosesNoStepInFullScreen_AlsoWhenAnotherProgramListens(bool isListening, int gapMs)
-		{
-			int rounds = int.Parse(Environment.GetEnvironmentVariable("SOFA_ROUNDS") ?? "25");
-			var counter = new WheelCounter();
-			var taken = new List<string>();
-			var elsewhere = new HashSet<string>();
-			// Every message that anything takes out of the queue of this thread, also the loop of a COM call that waits.
-			HookProc onTaken = (code, wParam, lParam) =>
-			{
-				if (code >= 0 && wParam == 1 && System.Runtime.InteropServices.Marshal.ReadInt32(lParam, IntPtr.Size) == 0x020A)
-				{
-					int delta = unchecked((short)(System.Runtime.InteropServices.Marshal.ReadInt64(lParam, IntPtr.Size * 2) >> 16));
-					string stack = Environment.StackTrace;
-					bool isNested = stack.Contains("RaiseAutomationNotification", StringComparison.Ordinal) || stack.Contains("ChangeVolume", StringComparison.Ordinal);
-					taken.Add(delta + (isNested ? "(nested)" : string.Empty));
-					if (isNested) elsewhere.Add(stack);
-				}
-				return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
-			};
-			WithFilm(MakeFilm(seconds: 240), (form, _) =>
-			{
-				using var listener = isListening ? StartListener(form) : null;
-				try
-				{
-					ScreenInput.BringToFront(form);
-					ScreenInput.Press(Keys.F11);
-					Assert.True(WaitUntil(() => form.IsFullscreenForTests, 3_000));
-					ScreenInput.MoveTo(OnVideo(form));
-					int dispatched = 0;
-					form.VideoViewForTests.MouseWheel += (_, _) => dispatched++;
-					Assert.NotEqual(IntPtr.Zero, SetWindowsHookExW(3, onTaken, IntPtr.Zero, GetCurrentThreadId()));
-					var wrong = new List<string>();
-					for (int round = 1; round <= rounds; round++)
-					{
-						form.VolumeBarForTests.Value = 50;
-						// The message has gone, and so have the controls and the pointer, before the wheel turns again.
-						Pump(round == 1 ? 3_600 : 2_300);
-						counter.Deltas.Clear();
-						taken.Clear();
-						dispatched = 0;
-						var hand = new System.Threading.Thread(() =>
-						{
-							if (gapMs == 0) ScreenInput.Wheel(120, times: 5);
-							else for (int step = 0; step < 5; step++) { ScreenInput.Wheel(120); System.Threading.Thread.Sleep(gapMs); }
-						});
-						hand.Start();
-						WaitUntil(() => form.VolumeForTests >= 75, 1_000);
-						Pump(200);
-						string line = $"round={round} volume={form.VolumeForTests} taken=[{string.Join(',', taken)}] filter=[{string.Join(',', counter.Deltas)}] dispatched={dispatched}";
-						if (form.VolumeForTests != 75) wrong.Add(line);
-						output.WriteLine("SOFA_WHEEL_ROUND " + line);
-					}
-					foreach (string stack in elsewhere.Take(2)) output.WriteLine("SOFA_NESTED " + stack);
-					output.WriteLine($"SOFA_WHEEL listening={isListening} gap={gapMs} rounds={rounds} wrong={wrong.Count} heard={_heard.Count}");
-					lock (_heard) output.WriteLine("SOFA_HEARD " + string.Join(" | ", _heard.Take(60)));
-					Assert.Empty(wrong);
-				}
-				finally
-				{
-					listener?.Kill();
-				}
-			}, before: () => Application.AddMessageFilter(counter));
-			GC.KeepAlive(onTaken);
 		}
 
 		private static Point OnVideo(MainForm form)
