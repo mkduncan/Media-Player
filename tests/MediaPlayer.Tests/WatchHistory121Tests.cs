@@ -219,7 +219,7 @@ namespace MediaPlayer.Tests
 			Wait(db.SavePlaybackPositionAsync(Moved(New), 0, Film, reachedEnd: true));
 
 			var result = Wait(db.RelinkPathsAsync(new[] { New, Half, Seen, Again }.Select(path => (path, Moved(path))).ToList(), @"C:\media", @"D:\films"));
-			Assert.False(result.Failed);
+			Assert.Equal((false, 3), (result.Failed, result.RelinkedWatchHistory));
 			var entries = Wait(db.GetWatchEntriesAsync());
 			Assert.DoesNotContain(entries.Keys, path => path.StartsWith(@"C:\", StringComparison.Ordinal));
 			Assert.Equal(
