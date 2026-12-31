@@ -203,3 +203,50 @@ jobs:
           "OPEN_25000 without what was seen: $(& $median $between)"
           "OPEN_25000 old_median_ms=$was new_median_ms=$is change=$([math]::Round(100 * ($is / $was - 1), 1))%"
           if ($is -gt $was * 1.05) { exit 1 }
+
+  wheel:
+    name: The wheel as the first thing in full screen, 20 times
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Publish
+        run: dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64
+
+      - name: Ensure pinned FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Turn the wheel in the packaged program
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          $text = Get-Content tools/Test-CleanProfileUia.ps1 -Raw
+          $place = '        # Every message of the picture is announced.'
+          if ($text.IndexOf($place) -lt 0) { throw 'The place is not there.' }
+          $wheel = @'
+                  [UiaWin32Helper]::SendMouse(120, 0x800, 0x800, 0x800, 0x800, 0x800)
+                  & $hear4x '^Volume 75%$'
+                  throw "[S4x] WHEEL_COMPLETE (heard: $($heard4x -join ' | '))"
+          '@
+          Set-Content tools/Wheel.ps1 $text.Replace($place, $wheel) -Encoding utf8BOM
+          $complete = 0; $lost = 0; $other = 0
+          foreach ($i in 1..20) {
+            $out = powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Wheel.ps1 -ExePath $exe -OnlySession 4x 2>&1 | Out-String
+            $line = ($out -split "`n" | Select-String 'ERROR: ' | Select-Object -First 1)
+            if ($out -match 'WHEEL_COMPLETE') { $complete++ } elseif ($out -match 'was not announced') { $lost++ } else { $other++ }
+            "ROUND $i $line"
+          }
+          "WHEEL_FIRST complete=$complete lost=$lost other=$other"
+          exit ($lost + $other)
