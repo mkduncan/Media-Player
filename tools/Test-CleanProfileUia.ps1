@@ -1467,6 +1467,20 @@ function Get-ElapsedSecondsFromUi {
     return [pscustomobject]@{ Elapsed = -1; Duration = -1; Raw = "el='$elText' dur='$durText'" }
 }
 
+# The clip plays when its clock runs. On a busy computer that can take longer than a fixed pause, and a key that needs a
+# video does nothing before.
+function Wait-UntilClipPlays {
+    param([System.Windows.Automation.AutomationElement]$MainEl, [string]$Context)
+    $clock = $null
+    $dl = [DateTime]::UtcNow.AddSeconds(20)
+    while ([DateTime]::UtcNow -lt $dl) {
+        $clock = Get-ElapsedSecondsFromUi -MainEl $MainEl
+        if ($clock.Elapsed -ge 1 -and $clock.Duration -gt 0) { return }
+        Start-Sleep -Milliseconds 50
+    }
+    throw "[$Context] The clip does not play (clock: $($clock.Raw), status: [$((Get-StatusBarTexts -MainEl $MainEl) -join ' || ')])."
+}
+
 function Get-StatusBarTexts {
     param([System.Windows.Automation.AutomationElement]$MainEl)
     $sbCond = New-Object System.Windows.Automation.PropertyCondition(
@@ -8421,8 +8435,7 @@ public static class DriveEject {
     $hwnd4s = Wait-UntilReady -Proc $p4s -ProfileDir $s4sProfile -TimeoutSeconds 60
     $main4s = Get-MainAutomationElement -Hwnd $hwnd4s -ProcessId $p4s.Id
 
-    # Wait briefly for playback to start, then pause.
-    Start-Sleep -Milliseconds 1200
+    Wait-UntilClipPlays -MainEl $main4s -Context 'S4s'
     [void][UiaWin32Helper]::SetForegroundWindow($hwnd4s)
     [UiaWin32Helper]::SendCtrlKey(0x50) # Ctrl+P -> pause
     Start-Sleep -Milliseconds 400
@@ -8439,7 +8452,7 @@ public static class DriveEject {
                 Where-Object { $_.Hwnd -ne $hwnd4s -and $_.Title -eq 'Go to Time' } | Select-Object -First 1
             if (-not $gtWin4s) { Start-Sleep -Milliseconds 80 }
         }
-        if (-not $gtWin4s) { throw "[S4s] Ctrl+G did not open Go to Time for '$TimeText'." }
+        if (-not $gtWin4s) { throw "[S4s] Ctrl+G did not open Go to Time for '$TimeText' (status: [$((Get-StatusBarTexts -MainEl $main4s) -join ' || ')])." }
         [void][UiaWin32Helper]::SetForegroundWindow($gtWin4s.Hwnd)
         Start-Sleep -Milliseconds 100
         [UiaWin32Helper]::SendCtrlKey(0x41) # Ctrl+A
@@ -8837,7 +8850,7 @@ public static class DriveEject {
     $spawnedProcs.Add($p4v)
     $hwnd4v = Wait-UntilReady -Proc $p4v -ProfileDir $s4vProfile -TimeoutSeconds 60
     $main4v = Get-MainAutomationElement -Hwnd $hwnd4v -ProcessId $p4v.Id
-    Start-Sleep -Milliseconds 1200
+    Wait-UntilClipPlays -MainEl $main4v -Context 'S4v'
     [void][UiaWin32Helper]::SetForegroundWindow($hwnd4v)
     [UiaWin32Helper]::SendCtrlKey(0x50) # Ctrl+P -> pause
     Start-Sleep -Milliseconds 400
@@ -9073,7 +9086,7 @@ public static class DriveEject {
     $spawnedProcs.Add($p4w)
     $hwnd4w = Wait-UntilReady -Proc $p4w -ProfileDir $s4wProfile -TimeoutSeconds 60
     $main4w = Get-MainAutomationElement -Hwnd $hwnd4w -ProcessId $p4w.Id
-    Start-Sleep -Milliseconds 1200
+    Wait-UntilClipPlays -MainEl $main4w -Context 'S4w'
     [void][UiaWin32Helper]::SetForegroundWindow($hwnd4w)
     [UiaWin32Helper]::SendCtrlKey(0x50) # Ctrl+P -> pause
     Start-Sleep -Milliseconds 400
