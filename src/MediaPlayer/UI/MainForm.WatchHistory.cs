@@ -76,7 +76,7 @@ namespace MediaPlayer
 		{
 			if (_playlistDatabase == null) return null;
 			// Before the database, because the video that plays is saved every few seconds.
-			if (isSeen && paths.Contains(_activeMediaFilePath, StringComparer.OrdinalIgnoreCase)) _markedWhilePlayingPath = _activeMediaFilePath;
+			if (paths.Contains(_activeMediaFilePath, StringComparer.OrdinalIgnoreCase)) _markedWhilePlayingPath = isSeen ? _activeMediaFilePath : null;
 			var (markedUtc, before) = await _playlistDatabase.MarkWatchedAsync(paths, isSeen).ConfigureAwait(true);
 			if (before.Count == 0)
 			{
