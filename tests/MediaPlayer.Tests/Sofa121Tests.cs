@@ -25,11 +25,12 @@ namespace MediaPlayer.Tests
 			return clip;
 		}
 
-		private void WithFilm(string clip, Action<MainForm, IPlaybackBackend> check, TimeSpan? timeout = null)
+		private void WithFilm(string clip, Action<MainForm, IPlaybackBackend> check, TimeSpan? timeout = null, Action? before = null)
 		{
 			using var scope = AppPaths.OverrideDataDirectoryForTests(Path.Combine(_dir, "data"));
 			StaTestHelper.Run(() =>
 			{
+				before?.Invoke();
 				using var form = new MainForm();
 				form.Show();
 				try
@@ -48,6 +49,90 @@ namespace MediaPlayer.Tests
 					Application.DoEvents();
 				}
 			}, timeout ?? TimeSpan.FromMinutes(4));
+		}
+
+		/// <summary>Another program that listens to the announcements, as a screen reader does. It prints what it hears.</summary>
+		private Process StartListener(MainForm form)
+		{
+			var script = Path.Combine(_dir, "listen.ps1");
+			var root = new DirectoryInfo(AppContext.BaseDirectory);
+			while (root != null && !File.Exists(Path.Combine(root.FullName, "MediaPlayer.sln"))) root = root.Parent;
+			var source = Path.Combine(root!.FullName, "tools", "Test-CleanProfileUia.ps1");
+			File.WriteAllText(script, $@"
+				$text = [IO.File]::ReadAllText('{source}')
+				$from = $text.IndexOf('using System;', $text.IndexOf('Add-Type -ReferencedAssemblies'))
+				$types = $text.Substring($from, $text.IndexOf(""`n`""@"", $from) - $from)
+				Add-Type -ReferencedAssemblies @('UIAutomationClient', 'UIAutomationTypes') -TypeDefinition $types
+				$listener = New-Object UiaNotificationListener ([IntPtr]{form.Handle})
+				[Console]::Out.WriteLine('READY')
+				while ($true) {{ foreach ($heard in $listener.DrainMessages()) {{ [Console]::Out.WriteLine($heard) }}; Start-Sleep -Milliseconds 20 }}");
+			var start = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+			foreach (var argument in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script }) start.ArgumentList.Add(argument);
+			var listener = Process.Start(start)!;
+			listener.OutputDataReceived += (_, e) => { if (e.Data != null) lock (_heard) _heard.Add(e.Data); };
+			listener.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (_heard) _heard.Add("error: " + e.Data); };
+			listener.BeginOutputReadLine();
+			listener.BeginErrorReadLine();
+			Assert.True(WaitUntil(() => { lock (_heard) return _heard.Contains("READY"); }, 60_000), "The listener did not start: " + string.Join(" | ", _heard));
+			return listener;
+		}
+
+		private readonly List<string> _heard = new();
+
+		private sealed class WheelCounter : IMessageFilter
+		{
+			internal readonly List<int> Deltas = new();
+
+			public bool PreFilterMessage(ref Message m)
+			{
+				if (m.Msg == 0x020A) Deltas.Add(unchecked((short)((long)m.WParam >> 16)));
+				return false;
+			}
+		}
+
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public void TheWheel_LosesNoStepInFullScreen_AlsoWhenAnotherProgramListens(bool isListening)
+		{
+			var counter = new WheelCounter();
+			WithFilm(MakeFilm(seconds: 120), (form, _) =>
+			{
+				using var listener = isListening ? StartListener(form) : null;
+				try
+				{
+					ScreenInput.BringToFront(form);
+					ScreenInput.Press(Keys.F11);
+					Assert.True(WaitUntil(() => form.IsFullscreenForTests, 3_000));
+					ScreenInput.MoveTo(OnVideo(form));
+					Pump(300);
+					int dispatched = 0;
+					string? path = null;
+					form.VideoViewForTests.MouseWheel += (_, _) => { dispatched++; path ??= Environment.StackTrace; };
+					var wrong = new List<string>();
+					for (int round = 1; round <= 30; round++)
+					{
+						form.VolumeBarForTests.Value = 50;
+						Pump(200);
+						counter.Deltas.Clear();
+						dispatched = 0;
+						ScreenInput.Wheel(120, times: 5);
+						WaitUntil(() => form.VolumeForTests >= 75, 1_000);
+						Pump(200);
+						string line = $"round={round} volume={form.VolumeForTests} filter=[{string.Join(',', counter.Deltas)}] dispatched={dispatched}";
+						if (form.VolumeForTests != 75) wrong.Add(line);
+						if (round <= 3 || form.VolumeForTests != 75) output.WriteLine("SOFA_WHEEL_ROUND " + line);
+					}
+					if (path != null) output.WriteLine(path);
+					output.WriteLine($"SOFA_WHEEL listening={isListening} rounds=30 wrong={wrong.Count} heard={_heard.Count}");
+					lock (_heard) output.WriteLine("SOFA_HEARD " + string.Join(" | ", _heard.Take(40)));
+					Assert.Empty(wrong);
+				}
+				finally
+				{
+					listener?.Kill();
+				}
+			}, before: () => Application.AddMessageFilter(counter));
 		}
 
 		private static Point OnVideo(MainForm form)

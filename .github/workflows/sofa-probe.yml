@@ -18,10 +18,10 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
 
 jobs:
-  packaged:
-    name: Packaged program, session 4x twice
+  wheel:
+    name: The wheel while another program listens
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -31,8 +31,8 @@ jobs:
           cache: true
           cache-dependency-path: Directory.Packages.props
 
-      - name: Publish
-        run: dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64
+      - name: Build the tests
+        run: dotnet build tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release
 
       - name: Ensure pinned FFmpeg
         shell: pwsh
@@ -42,36 +42,5 @@ jobs:
             "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
 
-      - name: Session 4x while the screen is recorded
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force shots | Out-Null
-          @'
-          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-          for ($i = 0; $i -lt 1500; $i++) {
-            try {
-              $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
-              $p = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-              $g = [System.Drawing.Graphics]::FromImage($p); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $g.Dispose()
-              $s = New-Object System.Drawing.Bitmap $p, 640, ([int](640 * $b.Height / $b.Width))
-              $s.Save("$PSScriptRoot\shots\$(Get-Date -Format 'HHmmss_fff').jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg); $s.Dispose(); $p.Dispose()
-            } catch { }
-            Start-Sleep -Milliseconds 700
-          }
-          '@ | Set-Content recorder.ps1
-          $recorder = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$PWD\recorder.ps1"
-          $exe = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
-          foreach ($i in 1..2) {
-            powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $exe -OnlySession 4x
-            $code = $LASTEXITCODE
-            if ($code -ne 0) { break }
-          }
-          Stop-Process -Id $recorder.Id -Force -ErrorAction SilentlyContinue
-          exit $code
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: shots-packaged
-          path: shots
-          retention-days: 3
+      - name: The wheel
+        run: dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~TheWheel_" --logger "console;verbosity=detailed"
