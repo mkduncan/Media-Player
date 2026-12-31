@@ -417,6 +417,23 @@ namespace MediaPlayer.Tests
 		});
 
 		[Fact]
+		public void UnderAFilter_ARelinkedFolderShowsTheSameVideos() => InWindow((form, _, _, folder) =>
+		{
+			var from = Path.GetDirectoryName(New)!;
+			foreach (var filter in new[] { "seen:seen", "seen:half", "seen:new; other_0" })
+			{
+				Filter(form, filter);
+				var shown = Shown(form).Select(Path.GetFileName).ToList();
+				Assert.NotEmpty(shown);
+				var to = Path.Combine(folder, $"moved{Guid.NewGuid():N}");
+				Directory.Move(from, to);
+				StaTestHelper.WaitPumping(form.RelinkMovedFolderAsync(from, to));
+				Assert.Equal(shown, Shown(form).Select(Path.GetFileName));
+				from = to;
+			}
+		});
+
+		[Fact]
 		public void SeveralVideos_AreMarkedAtOnce_AndTheMarkIsUndoneAndDoneAgain() => InWindow((form, _, db, _) =>
 		{
 			void Select(params string[] paths)

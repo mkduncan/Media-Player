@@ -2347,6 +2347,7 @@ namespace MediaPlayer
 					// The file may already have been in the playlist at its new place: keep the first of the two.
 					var kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 					_playlist.RemoveAll(f => !string.IsNullOrWhiteSpace(f.FilePath) && !kept.Add(f.FilePath));
+					RelinkWatchEntriesLocked(pathMap);
 					RebuildPlaylistPathIndexLocked();
 					if (currentPath != null)
 					{

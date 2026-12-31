@@ -54,6 +54,20 @@ namespace MediaPlayer
 			file.WatchInFilter = _watchInFilter[file.FilePath];
 		}
 
+		private void RelinkWatchEntriesLocked(IReadOnlyDictionary<string, string> pathMap)
+		{
+			foreach (var entries in new[] { _watchEntries, _watchInFilter })
+			{
+				// All are taken out first, because a new path can be the old one of another video.
+				var moved = new List<(string Path, WatchEntry Entry)>();
+				foreach (var (oldPath, newPath) in pathMap)
+				{
+					if (entries.Remove(oldPath, out var entry)) moved.Add((newPath, entry));
+				}
+				foreach (var (path, entry) in moved) entries.TryAdd(path, entry);
+			}
+		}
+
 		private void ForgetForFilterLocked()
 		{
 			_watchInFilter.Clear();
