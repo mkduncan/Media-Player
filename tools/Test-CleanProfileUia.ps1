@@ -9286,8 +9286,9 @@ public static class DriveEject {
         & $hear4x '^Audio track selected'
         if (-not (& $isFullScreen4x)) { throw "[S4x] The menu ended full screen." }
 
-        # Five steps of the wheel in one go are 25 percent.
-        [UiaWin32Helper]::SendMouse(120, 0x800, 0x800, 0x800, 0x800, 0x800)
+        # Five steps of the wheel, as fast as a hand, are 25 percent. When all five come in the same moment, Windows itself
+        # now and then loses one, also for a window that only counts them.
+        foreach ($step in 1..5) { [UiaWin32Helper]::SendMouse(120, 0x800) }
         & $hear4x '^Volume 80%$'
 
         # Tab brings the controls, and they stay under the focus.
