@@ -891,20 +891,25 @@ namespace MediaPlayer
 				var saved = await _playlistDatabase.GetAllFilesAsync().ConfigureAwait(true);
 				// It is read while the files are looked for, so that a long list does not open later.
 				var watchEntries = LoadWatchEntriesAsync();
+				var ownOrder = ReadOwnOrderAsync();
 				if (saved.Count == 0)
 				{
 					await watchEntries.ConfigureAwait(true);
+					var placesLeft = await ownOrder.ConfigureAwait(true);
 					bool clearedQueue = false;
 					lock (_stateLock)
 					{
+						UseSavedOwnOrderLocked(placesLeft, saved);
 						if (_playlist.Count == 0) clearedQueue = _playNextQueue.Clear() > 0;
 					}
+					SaveOwnOrder();
 					if (clearedQueue) RequestSaveUserSettings();
 					return;
 				}
 
 				var valid = await Task.Run(() => FindShownEntries(saved), _formCts.Token).ConfigureAwait(true);
 				await watchEntries.ConfigureAwait(true);
+				var places = await ownOrder.ConfigureAwait(true);
 
 				// A queued file that is saved but not there now, such as one on an unplugged drive, stays in the queue.
 				var queueable = new HashSet<string>(saved.Select(f => f.FilePath), StringComparer.OrdinalIgnoreCase);
@@ -913,7 +918,9 @@ namespace MediaPlayer
 				lock (_stateLock)
 				{
 					prunedQueue = _playNextQueue.RemoveAllExcept(queueable) > 0;
+					UseSavedOwnOrderLocked(places, saved);
 				}
+				SaveOwnOrder();
 				if (prunedQueue) RequestSaveUserSettings();
 				if (valid.Count == 0) return;
 				lock (_stateLock)
@@ -965,7 +972,7 @@ namespace MediaPlayer
 							selectedPaths,
 							focusedPath,
 							currentPlayingPath,
-							snapshot.Count);
+							snapshot.Count) { OwnOrder = _ownOrder };
 						if (snapshot.Count > 0) _playlistUndoHistory.Push(undo);
 					}
 				}
@@ -1003,11 +1010,13 @@ namespace MediaPlayer
 					clearedPaths = _playlist.Select(f => f.FilePath).ToList();
 					_playlist.Clear();
 					_playlistPathIndex.Clear();
+					_ownOrder = OwnOrder.None;
 					clearedQueue = _playNextQueue.Clear() > 0;
 					_currentIndex = -1;
 					_shuffledIndices.Clear();
 					_shuffledPosition = -1;
 				}
+				SaveOwnOrder();
 				if (clearedQueue) RequestSaveUserSettings();
 				RememberRemovedFromPlaylist(clearedPaths);
 				UiHelpers.SafeInvoke(this, () =>
@@ -1357,11 +1366,14 @@ namespace MediaPlayer
 				{
 					_playlistView.AppendVirtualRows(virtualRows, announceReorderOnEnd: true);
 				}
+				_shownPlaylistViewGeneration = generation;
 				HighlightCurrentPlayingItem();
 			}, "RefreshPlaylistViewBatch").ConfigureAwait(true);
 		}
 
 		private int _playlistViewGeneration;
+		// Smaller than the other while rows are being made that are not in the view yet.
+		private int _shownPlaylistViewGeneration;
 
 		internal Task RefreshPlaylistViewForTestsAsync(List<VideoFileInfo> snapshot, bool clearFirst = true) =>
 			RefreshPlaylistViewAsync(snapshot, clearFirst);
@@ -1499,7 +1511,17 @@ namespace MediaPlayer
 			if (_playlist.Count < 2) return true;
 
 			var current = _currentIndex >= 0 && _currentIndex < _playlist.Count ? _playlist[_currentIndex] : null;
-			var sorted = _sortStack.Apply(_playlist, _showExtendedPlaylistColumns);
+			List<VideoFileInfo> sorted;
+			if (IsInOwnOrderLocked)
+			{
+				_ownOrder = _ownOrder.WithAtEnd(_playlist.Select(file => file.FilePath));
+				SaveOwnOrder();
+				sorted = _ownOrder.Sort(_playlist);
+			}
+			else
+			{
+				sorted = _sortStack.Apply(_playlist, _showExtendedPlaylistColumns);
+			}
 			_playlist.Clear();
 			_playlist.AddRange(sorted);
 			RebuildPlaylistPathIndexLocked();
@@ -1853,8 +1875,10 @@ namespace MediaPlayer
 						selectedPaths,
 						focusedPath,
 						currentPlayingPath,
-						removedCount));
+						removedCount) { OwnOrder = _ownOrder });
+					_ownOrder = _ownOrder.Without(selectedPaths);
 				}
+				SaveOwnOrder();
 				if (queueChanged) RequestSaveUserSettings();
 
 				RememberRemovedFromPlaylist(selectedPaths);
@@ -1904,7 +1928,7 @@ namespace MediaPlayer
 			await _playlistEditGate.WaitAsync().ConfigureAwait(true);
 			try
 			{
-				if (await TryTakeBackMarkAsync().ConfigureAwait(true)) return;
+				if (await TryTakeBackMarkAsync().ConfigureAwait(true) || await TrySwapOrderAsync(isRedo: false).ConfigureAwait(true)) return;
 				var preUndoSelectedPaths = new List<string>();
 				string? preUndoFocusedPath = null;
 				if (_playlistView != null && !_playlistView.IsDisposed)
@@ -1946,7 +1970,8 @@ namespace MediaPlayer
 							preUndoSelectedPaths,
 							preUndoFocusedPath,
 							preUndoPlayingPath,
-							entry.AffectedCount));
+							entry.AffectedCount) { OwnOrder = _ownOrder });
+						_ownOrder = entry.OwnOrder;
 
 						Interlocked.Increment(ref _playlistGeneration);
 						var currentByPath = new Dictionary<string, VideoFileInfo>(StringComparer.OrdinalIgnoreCase);
@@ -2013,6 +2038,7 @@ namespace MediaPlayer
 					SetStatus(UiStrings.Get("Status_NothingToUndo"));
 					return;
 				}
+				SaveOwnOrder();
 
 				if (_playlistDatabase != null)
 				{
@@ -2071,7 +2097,7 @@ namespace MediaPlayer
 			await _playlistEditGate.WaitAsync().ConfigureAwait(true);
 			try
 			{
-				if (await TryMarkAgainAsync().ConfigureAwait(true)) return;
+				if (await TryMarkAgainAsync().ConfigureAwait(true) || await TrySwapOrderAsync(isRedo: true).ConfigureAwait(true)) return;
 				var preRedoSelectedPaths = new List<string>();
 				string? preRedoFocusedPath = null;
 				if (_playlistView != null && !_playlistView.IsDisposed)
@@ -2107,7 +2133,8 @@ namespace MediaPlayer
 							preRedoSelectedPaths,
 							preRedoFocusedPath,
 							preRedoPlayingPath,
-							entry.AffectedCount);
+							entry.AffectedCount) { OwnOrder = _ownOrder };
+						_ownOrder = entry.OwnOrder;
 						_playlistUndoHistory.PushUndoFromRedo(undo);
 
 						Interlocked.Increment(ref _playlistGeneration);
@@ -2165,6 +2192,7 @@ namespace MediaPlayer
 					SetStatus(UiStrings.Get("Status_NothingToRedo"));
 					return;
 				}
+				SaveOwnOrder();
 
 				if (entry.Kind == PlaylistUndoKind.ClearPlaylist && restoredPlaylist.Count == 0)
 				{
@@ -2348,6 +2376,7 @@ namespace MediaPlayer
 					var kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 					_playlist.RemoveAll(f => !string.IsNullOrWhiteSpace(f.FilePath) && !kept.Add(f.FilePath));
 					RelinkWatchEntriesLocked(pathMap);
+					_ownOrder = _ownOrder.Relinked(pathMap);
 					RebuildPlaylistPathIndexLocked();
 					if (currentPath != null)
 					{
@@ -2392,6 +2421,7 @@ namespace MediaPlayer
 				}
 
 				await LoadWatchEntriesAsync().ConfigureAwait(true);
+				await SaveOwnOrderAfterRelinkAsync().ConfigureAwait(true);
 				await RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true).ConfigureAwait(true);
 				if (activeRefreshPath != null && _playlistDatabase != null)
 				{

@@ -8,7 +8,8 @@ namespace MediaPlayer
 	{
 		RemoveEntries,
 		ClearPlaylist,
-		MarkWatched
+		MarkWatched,
+		Move
 	}
 
 	/// <summary>Videos that were marked as seen or as new, and what the database held about them before.</summary>
@@ -17,6 +18,9 @@ namespace MediaPlayer
 		bool IsSeen,
 		string MarkedUtc,
 		IReadOnlyList<PlaylistDatabase.WatchRowsBeforeMark> Before);
+
+	/// <summary>Videos that were moved in the list, and the order and the sorting to go back to.</summary>
+	internal sealed record OrderMove(IReadOnlyList<string> FilePaths, OwnOrder Order, IReadOnlyList<PlaylistSortEntry> Sorting);
 
 	internal sealed class PlaylistUndoEntry
 	{
@@ -42,6 +46,12 @@ namespace MediaPlayer
 			Mark = mark;
 		}
 
+		public PlaylistUndoEntry(OrderMove move)
+			: this(PlaylistUndoKind.Move, Array.Empty<VideoFileInfo>(), move.FilePaths, null, null, move.FilePaths.Count)
+		{
+			Move = move;
+		}
+
 		public PlaylistUndoKind Kind { get; }
 		public IReadOnlyList<VideoFileInfo> PlaylistSnapshot { get; }
 		public IReadOnlyList<string> SelectedFilePaths { get; }
@@ -50,12 +60,16 @@ namespace MediaPlayer
 		public int AffectedCount { get; }
 		/// <summary>Only for <see cref="PlaylistUndoKind.MarkWatched"/>, which does not change the playlist.</summary>
 		public WatchMark? Mark { get; }
+		/// <summary>Only for <see cref="PlaylistUndoKind.Move"/>.</summary>
+		public OrderMove? Move { get; }
+		/// <summary>The user's own order at that time, for the videos that come back.</summary>
+		public OwnOrder OwnOrder { get; init; } = OwnOrder.None;
 		/// <summary>What else was saved when the playlist was cleared, so that taking it back restores that too.</summary>
 		public IReadOnlyList<HiddenPlaylistRow> HiddenRows { get; set; } = Array.Empty<HiddenPlaylistRow>();
 	}
 
 	/// <summary>
-	/// Bounded LIFO undo/redo stacks of reversible playlist edits (removal, clear, and marks as seen or new).
+	/// Bounded LIFO undo/redo stacks of reversible playlist edits (removal, clear, moves, and marks as seen or new).
 	/// </summary>
 	internal sealed class PlaylistUndoHistory
 	{

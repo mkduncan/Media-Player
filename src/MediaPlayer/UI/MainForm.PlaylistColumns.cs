@@ -68,6 +68,10 @@ namespace MediaPlayer
 				sortByMenu.DropDownItems.Add(colItem);
 			}
 			sortByMenu.DropDownItems.Add(new ToolStripSeparator());
+			sortByMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_View_OwnOrder"), null, (_, __) => ShowOwnOrder())
+			{
+				Checked = primary?.ColumnKey == PlaylistSortStack.OwnOrderKey
+			});
 			sortByMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Column_ClearAllSortLevels"), null, (_, __) => ChangeSortStack(stack => stack.Clear())));
 		}
 

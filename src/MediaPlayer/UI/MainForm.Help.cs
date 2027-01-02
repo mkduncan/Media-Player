@@ -70,6 +70,7 @@ namespace MediaPlayer
 				new(grpPlaylist, "Ctrl+F", UiStrings.Get("Shortcut_FocusFilter")),
 				new(grpPlaylist, "Enter", UiStrings.Get("Shortcut_PlaySelected")),
 				new(grpPlaylist, "Delete", UiStrings.Get("Shortcut_RemoveSelected")),
+				new(grpPlaylist, "Alt+Up / Alt+Down", UiStrings.Get("Shortcut_MoveRows")),
 				new(grpPlaylist, "Ctrl+Z", UiStrings.Get("Shortcut_UndoPlaylistEdit")),
 				new(grpPlaylist, "Ctrl+Y", UiStrings.Get("Shortcut_RedoPlaylistEdit")),
 				new(grpPlaylist, "Q", UiStrings.Get("Shortcut_PlayNextQueue")),

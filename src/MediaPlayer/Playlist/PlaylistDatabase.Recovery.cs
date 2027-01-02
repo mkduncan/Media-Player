@@ -21,7 +21,8 @@ namespace MediaPlayer
 			Positions = 4,
 			TrackPreferences = 8,
 			WatchHistory = 16,
-			All = MediaFiles | Bookmarks | Positions | TrackPreferences | WatchHistory
+			OwnOrder = 32,
+			All = MediaFiles | Bookmarks | Positions | TrackPreferences | WatchHistory | OwnOrder
 		}
 
 		internal sealed record RecoveredBookmarkRow(long Id, string FilePath, string Name, long PositionMs, string CreatedUtc, string ContentFingerprint);
@@ -171,8 +172,9 @@ namespace MediaPlayer
 				var trackPreferences = new List<RecoveredTrackPreferenceRow>();
 				var mediaFiles = new List<RecoveredMediaFileRow>();
 				var watchHistory = new List<WatchHistoryRow>();
+				var ownOrder = new List<OwnOrderRow>();
 
-				bool AnyRecovered() => bookmarks.Count > 0 || positions.Count > 0 || trackPreferences.Count > 0 || mediaFiles.Count > 0 || watchHistory.Count > 0;
+				bool AnyRecovered() => bookmarks.Count > 0 || positions.Count > 0 || trackPreferences.Count > 0 || mediaFiles.Count > 0 || watchHistory.Count > 0 || ownOrder.Count > 0;
 
 				void CopyToTemp(bool includeWal)
 				{
@@ -188,10 +190,11 @@ namespace MediaPlayer
 					List<RecoveredPositionRow> pos,
 					List<RecoveredTrackPreferenceRow> tp,
 					List<RecoveredMediaFileRow> mf,
-					List<WatchHistoryRow> wh)
+					List<WatchHistoryRow> wh,
+					List<OwnOrderRow> own)
 				{
 					CopyToTemp(includeWal);
-					if (!TryReadRecoverableRows(tempDbPath, bm, pos, tp, mf, wh, out var failedTables))
+					if (!TryReadRecoverableRows(tempDbPath, bm, pos, tp, mf, wh, own, out var failedTables))
 					{
 						failedTables = RecoveryTables.All;
 					}
@@ -204,14 +207,15 @@ namespace MediaPlayer
 							failedTables.HasFlag(RecoveryTables.Positions) ? pos : null,
 							failedTables.HasFlag(RecoveryTables.TrackPreferences) ? tp : null,
 							failedTables.HasFlag(RecoveryTables.MediaFiles) ? mf : null,
-							failedTables.HasFlag(RecoveryTables.WatchHistory) ? wh : null);
+							failedTables.HasFlag(RecoveryTables.WatchHistory) ? wh : null,
+							failedTables.HasFlag(RecoveryTables.OwnOrder) ? own : null);
 					}
 					return failedTables;
 				}
 
 				// The newest state is the database with its -wal. The main file alone is older, and only fills the gaps that
 				// damage leaves in the newest state.
-				var failed = ReadState(hasWal, bookmarks, positions, trackPreferences, mediaFiles, watchHistory);
+				var failed = ReadState(hasWal, bookmarks, positions, trackPreferences, mediaFiles, watchHistory, ownOrder);
 				if (hasWal && failed != RecoveryTables.None)
 				{
 					var olderBookmarks = new List<RecoveredBookmarkRow>();
@@ -219,7 +223,8 @@ namespace MediaPlayer
 					var olderTrackPreferences = new List<RecoveredTrackPreferenceRow>();
 					var olderMediaFiles = new List<RecoveredMediaFileRow>();
 					var olderWatchHistory = new List<WatchHistoryRow>();
-					ReadState(false, olderBookmarks, olderPositions, olderTrackPreferences, olderMediaFiles, olderWatchHistory);
+					var olderOwnOrder = new List<OwnOrderRow>();
+					ReadState(false, olderBookmarks, olderPositions, olderTrackPreferences, olderMediaFiles, olderWatchHistory, olderOwnOrder);
 
 					CopyToTemp(includeWal: true);
 					using var newest = new SqliteConnection($"Data Source={tempDbPath};Pooling=False");
@@ -249,6 +254,10 @@ namespace MediaPlayer
 					if (failed.HasFlag(RecoveryTables.WatchHistory))
 					{
 						AddOlderRows(newest, "SELECT 1 FROM WatchHistory WHERE FilePath = @key;", watchHistory, olderWatchHistory, w => w.FilePath, StringComparer.OrdinalIgnoreCase);
+					}
+					if (failed.HasFlag(RecoveryTables.OwnOrder))
+					{
+						AddOlderRows(newest, "SELECT 1 FROM OwnOrder WHERE FilePath = @key;", ownOrder, olderOwnOrder, o => o.FilePath, StringComparer.OrdinalIgnoreCase);
 					}
 				}
 
@@ -402,6 +411,7 @@ namespace MediaPlayer
 					}
 
 					insertedWatchHistory = InsertWatchHistory(_connection, txn, watchHistory);
+					LastRecoveredOwnOrderCountForTests = InsertOwnOrder(_connection, txn, ownOrder);
 					txn.Commit();
 				}
 

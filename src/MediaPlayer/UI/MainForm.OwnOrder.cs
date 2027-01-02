@@ -1,0 +1,262 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using MediaPlayer.Resources;
+
+namespace MediaPlayer
+{
+	/// <summary>The order that the user gives the list: rows are dragged, or moved with Alt and the arrow keys.</summary>
+	public sealed partial class MainForm
+	{
+		private const int DragScrollMs = 60;
+
+		// Under _stateLock. It is replaced and never changed, so undo keeps the one before.
+		private OwnOrder _ownOrder = OwnOrder.None;
+		// Under _stateLock. What the database holds, or will hold after the saving that was begun last. Null until it was read.
+		private OwnOrder? _savedOwnOrder;
+		private Task _ownOrderSaving = Task.CompletedTask;
+		private bool _isDraggingRows;
+		private long _lastDragScrollTick;
+
+		internal OwnOrder OwnOrderForTests { get { lock (_stateLock) return _ownOrder; } }
+		internal Task OwnOrderSavingForTests { get { lock (_stateLock) return _ownOrderSaving; } }
+		internal Task MoveSelectedForTestsAsync(int direction) => MoveSelectedAsync(direction);
+		internal Task MoveSelectedBeforeForTestsAsync(int row) => MoveSelectedBeforeAsync(row);
+
+		private bool IsInOwnOrderLocked =>
+			_sortStack.Entries.Count > 0 && _sortStack.Entries[0].ColumnKey == PlaylistSortStack.OwnOrderKey;
+
+		private static void SortByOwnOrder(PlaylistSortStack stack)
+		{
+			stack.Clear();
+			stack.SetLevel(1, PlaylistSortStack.OwnOrderKey, SortOrder.Ascending);
+		}
+
+		private async Task<OwnOrder> ReadOwnOrderAsync() =>
+			_playlistDatabase is { } database ? new OwnOrder(await Task.Run(() => database.GetOwnOrderAsync()).ConfigureAwait(true)) : OwnOrder.None;
+
+		private void UseSavedOwnOrderLocked(OwnOrder saved, IEnumerable<VideoFileInfo> savedFiles)
+		{
+			_savedOwnOrder = saved;
+			_ownOrder = saved.Only(savedFiles.Select(file => file.FilePath));
+		}
+
+		/// <summary>Writes what changed since the last time. The savings run one after the other, and nobody has to wait for them.</summary>
+		private void SaveOwnOrder()
+		{
+			lock (_stateLock)
+			{
+				if (_playlistDatabase is not { } database || _savedOwnOrder is not { } saved) return;
+				var (changed, removed) = _ownOrder.ChangesSince(saved);
+				_savedOwnOrder = _ownOrder;
+				if (changed.Count == 0 && removed.Count == 0) return;
+				_ownOrderSaving = _ownOrderSaving
+					.ContinueWith(_ => database.SaveOwnOrderAsync(changed, removed), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default)
+					.Unwrap();
+			}
+		}
+
+		/// <summary>The database gave the places to the new paths itself, and decided which one stays when two videos became one.</summary>
+		private async Task SaveOwnOrderAfterRelinkAsync()
+		{
+			var saved = await ReadOwnOrderAsync().ConfigureAwait(true);
+			lock (_stateLock)
+			{
+				if (_savedOwnOrder != null) _savedOwnOrder = saved;
+			}
+			SaveOwnOrder();
+		}
+
+		private void ShowOwnOrder()
+		{
+			ChangeSortStack(SortByOwnOrder);
+			SetStatusAndAnnounce(UiStrings.Get("Status_OwnOrder"));
+		}
+
+		/// <summary>Moves the selected rows one row up or down. Rows that are apart come together.</summary>
+		private Task MoveSelectedAsync(int direction)
+		{
+			var selected = _playlistView.GetSelectedIndices();
+			if (selected.Count == 0) return Task.CompletedTask;
+			return MoveSelectedBeforeAsync(direction < 0 ? Math.Max(0, selected[0] - 1) : Math.Min(_playlistView.VirtualRowCount, selected[^1] + 2));
+		}
+
+		private async Task MoveSelectedBeforeAsync(int row)
+		{
+			await _playlistEditGate.WaitAsync().ConfigureAwait(true);
+			try
+			{
+				MoveSelectedBefore(row);
+			}
+			finally
+			{
+				_playlistEditGate.Release();
+			}
+		}
+
+		private void MoveSelectedBefore(int row)
+		{
+			var selected = _playlistView.GetSelectedIndices();
+			if (selected.Count == 0 || !CanMoveRows()) return;
+			int total = _playlistView.VirtualRowCount;
+			bool isTogether = selected[^1] - selected[0] == selected.Count - 1;
+			if (isTogether && row >= selected[0] && row <= selected[^1] + 1)
+			{
+				if (row == 0 || row == total) SetStatusAndAnnounce(UiStrings.Get(row == 0 ? "Status_MoveAtTop" : "Status_MoveAtEnd"));
+				return;
+			}
+
+			var moved = _playlistView.GetFiles(selected).Select(file => file.FilePath).ToList();
+			var movedSet = new HashSet<string>(moved, StringComparer.OrdinalIgnoreCase);
+			var selectedSet = new HashSet<int>(selected);
+			int next = row;
+			while (selectedSet.Contains(next)) next++;
+			int previous = row - 1;
+			while (selectedSet.Contains(previous)) previous--;
+			bool isCurrentView = _playlistViewGeneration == _shownPlaylistViewGeneration;
+			lock (_stateLock)
+			{
+				var orderBefore = _ownOrder;
+				var sortBefore = _sortStack.Entries.ToList();
+				if (!IsInOwnOrderLocked)
+				{
+					// The order that the list has now is the start. Without a sorting there is nothing else to go back to.
+					_ownOrder = OwnOrder.None.WithAtEnd(_playlist.Select(file => file.FilePath));
+					SortByOwnOrder(_sortStack);
+					if (sortBefore.Count == 0) (orderBefore, sortBefore) = (_ownOrder, _sortStack.Entries.ToList());
+				}
+				// The list can hold videos that the search does not show. The moved ones come right before the row below the mark.
+				string? after = null, before = null;
+				if (next < total)
+				{
+					before = _playlistView.GetFiles(new[] { next })[0].FilePath;
+					after = FindNeighborLocked(before, -1, movedSet);
+				}
+				else
+				{
+					after = _playlistView.GetFiles(new[] { previous })[0].FilePath;
+					before = FindNeighborLocked(after, 1, movedSet);
+				}
+				_ownOrder = _ownOrder.Moved(moved, after, before);
+				SortPlaylistLocked();
+				_playlistUndoHistory.Push(new PlaylistUndoEntry(new OrderMove(moved, orderBefore, sortBefore)));
+			}
+			SaveOwnOrder();
+			RequestSaveUserSettings();
+			UpdateSortIndicator();
+			UpdateUndoMenuState();
+			int first = _playlistView.MoveVirtualRows(selected, row);
+			// Rows that are made at this moment would bring the old order back.
+			if (!isCurrentView) _ = RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true, movedSet);
+			if (_playlistView.View == View.LargeIcon) ScheduleThumbnailUpdate();
+			SetStatusAndAnnounce(moved.Count == 1
+				? UiStrings.Format("Status_MovedOne", _playlistView.GetFiles(new[] { first })[0].Filename, first + 1, total)
+				: UiStrings.Format("Status_Moved", moved.Count, first + 1, first + moved.Count, total));
+		}
+
+		private string? FindNeighborLocked(string filePath, int step, HashSet<string> moved)
+		{
+			if (!TryGetPlaylistIndexLocked(filePath, out int index)) return null;
+			for (index += step; index >= 0 && index < _playlist.Count; index += step)
+			{
+				if (!moved.Contains(_playlist[index].FilePath)) return _playlist[index].FilePath;
+			}
+			return null;
+		}
+
+		/// <summary>While the list is sorted by a column, a move would throw away an order that was made before.</summary>
+		private bool CanMoveRows()
+		{
+			lock (_stateLock)
+			{
+				if (IsInOwnOrderLocked || _ownOrder.Count == 0) return true;
+			}
+			SetStatusAndAnnounce(UiStrings.Get("Status_OwnOrderFirst"));
+			return false;
+		}
+
+		/// <summary>Takes back or repeats the last change of the list if that was a move. False when it was another one.</summary>
+		private async Task<bool> TrySwapOrderAsync(bool isRedo)
+		{
+			OrderMove move;
+			lock (_stateLock)
+			{
+				if ((isRedo ? _playlistUndoHistory.PeekRedo() : _playlistUndoHistory.Peek())?.Move is not { } last) return false;
+				move = last;
+				var now = new PlaylistUndoEntry(move with { Order = _ownOrder, Sorting = _sortStack.Entries.ToList() });
+				if (isRedo)
+				{
+					_playlistUndoHistory.TryPopRedo(out _);
+					_playlistUndoHistory.PushUndoFromRedo(now);
+				}
+				else
+				{
+					_playlistUndoHistory.TryPop(out _);
+					_playlistUndoHistory.PushRedo(now);
+				}
+				_ownOrder = move.Order;
+				_sortStack.Load(move.Sorting);
+				SortPlaylistLocked();
+			}
+			SaveOwnOrder();
+			RequestSaveUserSettings();
+			UpdateSortIndicator();
+			UpdateUndoMenuState();
+			await RefreshPlaylistViewAsync(
+				GetVisiblePlaylistSnapshot(),
+				clearFirst: true,
+				new HashSet<string>(move.FilePaths, StringComparer.OrdinalIgnoreCase),
+				move.FilePaths[0]).ConfigureAwait(true);
+			int count = move.FilePaths.Count;
+			SetStatusAndAnnounce(count == 1
+				? UiStrings.Get(isRedo ? "Status_RedidMoveOne" : "Status_UndidMoveOne")
+				: UiStrings.Format(isRedo ? "Status_RedidMove" : "Status_UndidMove", count));
+			return true;
+		}
+
+		private void SetupRowDragging()
+		{
+			_playlistView.AllowDrop = true;
+			_playlistView.ItemDrag += (_, e) =>
+			{
+				if (e.Button != MouseButtons.Left || _playlistView.View != View.Details || !CanMoveRows()) return;
+				_isDraggingRows = true;
+				try { _playlistView.DoDragDrop(new DataObject("MediaPlayer.Rows", string.Empty), DragDropEffects.Move); }
+				finally
+				{
+					_isDraggingRows = false;
+					_playlistView.InsertMark = -1;
+				}
+			};
+			_playlistView.DragEnter += (sender, e) =>
+			{
+				if (_isDraggingRows) e.Effect = DragDropEffects.Move;
+				else MainForm_DragEnter(sender, e);
+			};
+			_playlistView.DragOver += (_, e) =>
+			{
+				if (!_isDraggingRows) return;
+				var point = _playlistView.PointToClient(new Point(e.X, e.Y));
+				_playlistView.InsertMark = _playlistView.GetInsertIndex(point.Y);
+				if (Environment.TickCount64 - _lastDragScrollTick < DragScrollMs) return;
+				_lastDragScrollTick = Environment.TickCount64;
+				_playlistView.ScrollNearEdge(point.Y);
+			};
+			_playlistView.DragLeave += (_, __) => _playlistView.InsertMark = -1;
+			_playlistView.DragDrop += async (_, e) =>
+			{
+				if (!_isDraggingRows)
+				{
+					await MainForm_DragDropAsync(e).ConfigureAwait(true);
+					return;
+				}
+				int row = _playlistView.InsertMark;
+				if (row >= 0) await MoveSelectedBeforeAsync(row).ConfigureAwait(true);
+			};
+		}
+	}
+}

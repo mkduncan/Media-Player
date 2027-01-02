@@ -8,7 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed behaviour
 - **`Space` and `Enter` press the button that has the keyboard focus, and the arrow keys stay with the video.** Before, `Space` played or paused on most of them, and the arrow keys moved the focus to the next one. `Tab` moves it.
+- **`Alt+Up` and `Alt+Down` move the selected videos while the keyboard focus is in the list,** and the list can be dragged. Before, these keys did nothing there.
 - **`Left` and `Right` change the volume while the volume bar has the keyboard focus,** as `Up` and `Down` do. Before, they jumped in the video.
+
+### Added
+- **Continue Watching (`File > Continue Watching`, `Ctrl+R`):** one key goes on with the video that was played last, at its place, also after a restart or after its folder was relinked. After one that you have seen to its end, it is the next video of the list. When the file is not there, the player says so and offers the one that you watched before it.
+- **Stop After (`Playback > Stop After`):** playback ends after this video, or after 30, 60, or 90 minutes. The status bar says what is set, and in full screen a message on the picture. The last ten seconds get quieter, the place is kept, and the volume is as before when you play again. The choice ends with the player.
+- **Sound Device (`Playback > Sound Device`):** the sound of a film on a TV, a headset, or the speakers, also while it plays, and the choice is kept. When that device goes away, the video goes on with Windows' default device; when it is back, so is the sound. The status bar says both.
+- **An order of your own in the list:** drag videos to another place, or move them with `Alt+Up` and `Alt+Down`, one or several at once, with undo and redo. Without an order of your own, the first move begins with the one that the list shows. **View > Sort By > Own Order** brings it back after a sorting by a column, and it is kept across restarts. New videos go to its end. **Known limit:** `1.21.0` still opens the playlist and leaves the order alone, but it is lost when that version has to recover a damaged playlist file.
 
 ### Fixed
 - **The first jump while paused on a very busy computer:** FFmpeg can then need more than ten seconds to read the pictures around the new place, and the player kept the one that VLC had chosen, which can be from before it. Now it asks again with more time, and the right picture follows.

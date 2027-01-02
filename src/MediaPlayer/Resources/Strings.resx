@@ -203,10 +203,23 @@
   <data name="Context_RemoveFromPlaylist" xml:space="preserve"><value>Remove from Playlist</value></data>
   <data name="Context_MarkSeen" xml:space="preserve"><value>Mark as Seen</value></data>
   <data name="Context_MarkNew" xml:space="preserve"><value>Mark as New</value></data>
+  <data name="Context_MoveUp" xml:space="preserve"><value>Move Up</value></data>
+  <data name="Context_MoveDown" xml:space="preserve"><value>Move Down</value></data>
   <data name="Column_SortAscending" xml:space="preserve"><value>Sort Ascending</value></data>
   <data name="Column_SortDescending" xml:space="preserve"><value>Sort Descending</value></data>
   <data name="Column_SetSortLevelAsc" xml:space="preserve"><value>Set as Sort #{0} (Ascending)</value></data>
   <data name="Column_SetSortLevelDesc" xml:space="preserve"><value>Set as Sort #{0} (Descending)</value></data>
+  <data name="Menu_View_OwnOrder" xml:space="preserve"><value>Own Order</value></data>
+  <data name="Status_OwnOrder" xml:space="preserve"><value>The list is in your own order.</value></data>
+  <data name="Status_OwnOrderFirst" xml:space="preserve"><value>The list is not in your own order now. To move videos, choose View &gt; Sort By &gt; Own Order.</value></data>
+  <data name="Status_MoveAtTop" xml:space="preserve"><value>Already at the top.</value></data>
+  <data name="Status_MoveAtEnd" xml:space="preserve"><value>Already at the end.</value></data>
+  <data name="Status_MovedOne" xml:space="preserve"><value>{0} is now number {1} of {2}.</value></data>
+  <data name="Status_Moved" xml:space="preserve"><value>{0} videos are now numbers {1} to {2} of {3}.</value></data>
+  <data name="Status_UndidMoveOne" xml:space="preserve"><value>Took back the move of 1 video.</value></data>
+  <data name="Status_UndidMove" xml:space="preserve"><value>Took back the move of {0} videos.</value></data>
+  <data name="Status_RedidMoveOne" xml:space="preserve"><value>Moved 1 video again.</value></data>
+  <data name="Status_RedidMove" xml:space="preserve"><value>Moved {0} videos again.</value></data>
   <data name="Column_ClearAllSortLevels" xml:space="preserve"><value>Clear All Sort Levels</value></data>
   <data name="Column_MoveLeft" xml:space="preserve"><value>Move Column Left</value></data>
   <data name="Column_MoveRight" xml:space="preserve"><value>Move Column Right</value></data>
@@ -689,6 +702,7 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Shortcut_FocusFilter" xml:space="preserve"><value>Focus playlist filter</value></data>
   <data name="Shortcut_PlaySelected" xml:space="preserve"><value>Play the selected file</value></data>
   <data name="Shortcut_RemoveSelected" xml:space="preserve"><value>Remove the selected file</value></data>
+  <data name="Shortcut_MoveRows" xml:space="preserve"><value>Move the selected videos up / down in the playlist</value></data>
   <data name="Shortcut_MoveColLeft" xml:space="preserve"><value>Move playlist column left</value></data>
   <data name="Shortcut_MoveColRight" xml:space="preserve"><value>Move playlist column right</value></data>
   <data name="Shortcut_ContinueWatching" xml:space="preserve"><value>Continue the video that was played last</value></data>

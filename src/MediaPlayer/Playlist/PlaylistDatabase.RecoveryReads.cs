@@ -13,6 +13,7 @@ namespace MediaPlayer
 			List<RecoveredTrackPreferenceRow> trackPreferences,
 			List<RecoveredMediaFileRow> mediaFiles,
 			List<WatchHistoryRow> watchHistory,
+			List<OwnOrderRow> ownOrder,
 			out RecoveryTables failedTables)
 		{
 			var csb = new SqliteConnectionStringBuilder($"Data Source={tempDbPath}")
@@ -49,6 +50,9 @@ namespace MediaPlayer
 
 				remainingTables &= ~RecoveryTables.WatchHistory;
 				ReadRecoverableWatchHistory(conn, watchHistory, ref anySchemaReadable, ref failedTables);
+
+				remainingTables &= ~RecoveryTables.OwnOrder;
+				ReadRecoverableOwnOrder(conn, ownOrder, ref anySchemaReadable, ref failedTables);
 			}
 			catch (SqliteException ex)
 			{

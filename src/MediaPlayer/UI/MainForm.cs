@@ -1482,6 +1482,9 @@ namespace MediaPlayer
 		_playlistContextMenuStrip.Items.Add(new ToolStripMenuItem(UiStrings.Get("Context_MarkSeen"), null, async (_, __) => await MarkSelectedAsync(isSeen: true)));
 		_playlistContextMenuStrip.Items.Add(new ToolStripMenuItem(UiStrings.Get("Context_MarkNew"), null, async (_, __) => await MarkSelectedAsync(isSeen: false)));
 		_playlistContextMenuStrip.Items.Add(new ToolStripSeparator());
+		_playlistContextMenuStrip.Items.Add(new ToolStripMenuItem(UiStrings.Get("Context_MoveUp"), null, async (_, __) => await MoveSelectedAsync(-1)) { ShortcutKeyDisplayString = "Alt+Up" });
+		_playlistContextMenuStrip.Items.Add(new ToolStripMenuItem(UiStrings.Get("Context_MoveDown"), null, async (_, __) => await MoveSelectedAsync(1)) { ShortcutKeyDisplayString = "Alt+Down" });
+		_playlistContextMenuStrip.Items.Add(new ToolStripSeparator());
 		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_File_ClearPlaylist"), null, async (_, __) => await ConfirmAndClearPlaylistAsync()), IconType.Trash));
 		_undoPlaylistContextMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_File_UndoPlaylistEdit"), null, async (_, __) => await UndoPlaylistEditAsync())
 		{
@@ -1562,6 +1565,7 @@ namespace MediaPlayer
 		AllowDrop = true;
 		DragEnter += MainForm_DragEnter;
 		DragDrop += async (_, e) => await MainForm_DragDropAsync(e);
+		SetupRowDragging();
 	}
 
 		private TransportButton CreateIconButton(IconType icon, EventHandler handler, string accessibleName, string toolTip, bool primary = false)
@@ -2125,6 +2129,8 @@ namespace MediaPlayer
 
 			_thumbnailCache?.Dispose();
 			_scanner?.Dispose();
+			// A move of the last moment is still being saved.
+			_ownOrderSaving.Wait(TimeSpan.FromSeconds(5));
 			_playlistDatabase?.Dispose();
 			var thumbnails = new List<Image>(_loadedThumbnails.Values);
 			_loadedThumbnails.Clear();
