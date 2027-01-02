@@ -101,6 +101,11 @@ namespace MediaPlayer.Tests
 			Assert.Equal(new[] { "c" }, removed);
 			(changed, removed) = order.ChangesSince(order);
 			Assert.Equal((0, 0), (changed.Count, removed.Count));
+
+			// One goes and one comes: there are as many places as before.
+			(changed, removed) = Order("b").ChangesSince(Order("a"));
+			Assert.Equal(new[] { "b" }, changed.Select(row => row.FilePath));
+			Assert.Equal(new[] { "a" }, removed);
 		}
 
 		private static void InFolder(Action<string> test)
