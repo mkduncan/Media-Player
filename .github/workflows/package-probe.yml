@@ -1,0 +1,129 @@
+name: Package probe
+on:
+  push:
+    branches: ['probe/1.22.0-package']
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: package-probe
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  FACE_MODELS_CACHE_KEY: face-models-v3-8f2383e4-0ba9fbfa-5838f7fe-4c06341c-4fde69b1-9c8c47d4
+
+jobs:
+  publish:
+    name: Every packaging step (${{ matrix.round }})
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2]
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Publish self-contained single file
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE." }
+          foreach ($forbidden in @(
+            'artifacts/publish/win-x64/qps-ploc',
+            'src/MediaPlayer/bin/Release/net10.0-windows10.0.17763.0/win-x64/qps-ploc',
+            'src/MediaPlayer/obj/Release/net10.0-windows10.0.17763.0/win-x64/qps-ploc'
+          )) {
+            if (Test-Path $forbidden) {
+              throw "Normal publish must not include qps-ploc pseudo-locale resources ($forbidden)."
+            }
+          }
+
+      - name: Publish pseudo-locale test build (qps-ploc, never shipped)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pseudoDir = Join-Path $PWD 'artifacts/publish/win-x64-pseudo'
+          if (Test-Path $pseudoDir) { Remove-Item $pseudoDir -Recurse -Force }
+          dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64 -p:PseudoLocale=true "-p:PublishDir=$pseudoDir/"
+          if ($LASTEXITCODE -ne 0) { throw "Pseudo-locale publish failed with exit code $LASTEXITCODE." }
+          $satDll = 'src/MediaPlayer/bin/Release/net10.0-windows10.0.17763.0/win-x64/qps-ploc/MediaPlayer.resources.dll'
+          if (-not (Test-Path $satDll)) {
+            throw "Pseudo-locale satellite assembly missing at $satDll."
+          }
+          $pseudoExe = Join-Path $pseudoDir 'MediaPlayer.exe'
+          if (-not (Test-Path $pseudoExe)) {
+            throw "Pseudo-locale single-file executable missing at $pseudoExe."
+          }
+
+      - name: Smoke-test published single-file executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:MEDIAPLAYER_SMOKE_EXE_PATH = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release `
+            --filter "FullyQualifiedName~BuiltExecutable_StartsReachesReadyAndShutsDownCleanly"
+
+      - name: Verify v1.9.0 imports 1.10.0 XSPF with bookmark extensions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          pwsh -NoProfile -File tools/Test-XspfCompatWith190.ps1 -Repository '${{ github.repository }}' -Configuration Release
+
+      - name: Ensure FFmpeg and run clean-profile UI Automation check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            $env:PATH = "$env:PATH;C:\ProgramData\chocolatey\bin"
+          }
+          $exePath = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          $pseudoExePath = (Resolve-Path 'artifacts/publish/win-x64-pseudo/MediaPlayer.exe').Path
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $exePath -PseudoLocaleExePath $pseudoExePath
+
+      - name: Verify upgrades from published v1.10.0, v1.11.0, v1.12.0, v1.12.1, and v1.13.0 zips and damaged upgraded DB recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exePath = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-UpgradeCompatibility.ps1 -NewExePath $exePath -Repository '${{ github.repository }}'
+
+      - name: Benchmark 5,000-file unchanged rescan vs v1.12.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exePath = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Benchmark-Rescan5000.ps1 -NewExePath $exePath -Repository '${{ github.repository }}'
+
+      - name: Start with a video, 1.21.0 and this version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $new = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          gh release download v1.21.0 --repo '${{ github.repository }}' --pattern 'MediaPlayer-1.21.0-win-x64.zip' --dir old
+          Expand-Archive old/MediaPlayer-1.21.0-win-x64.zip old/exe
+          $old = (Resolve-Path 'old/exe/MediaPlayer.exe').Path
+          $clip = Join-Path $env:RUNNER_TEMP 'clip.mp4'
+          ffmpeg -y -hide_banner -loglevel error -f lavfi -i 'testsrc=size=320x240:rate=30:duration=10' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=10' -c:v libx264 -preset ultrafast -g 60 -pix_fmt yuv420p -c:a aac -shortest $clip
+          pwsh -NoProfile -Command "& ./.github/probe/Measure-Start.ps1 -Exe '$old', '$new' -Label 'v1.21.0', 'this' -Rounds 30 -Clip '$clip'"
