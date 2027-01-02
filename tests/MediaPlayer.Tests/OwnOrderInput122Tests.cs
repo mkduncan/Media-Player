@@ -128,8 +128,13 @@ namespace MediaPlayer.Tests
 			void Move(int direction)
 			{
 				var clock = Stopwatch.StartNew();
+				MainForm.Marks.Clear();
+				MainForm.MarkClock.Restart();
 				StaTestHelper.WaitPumping(form.MoveSelectedForTestsAsync(direction));
+				MainForm.Marks.Add($"pumped={clock.Elapsed.TotalMilliseconds:F1}");
 				view.Update();
+				MainForm.Marks.Add($"painted={clock.Elapsed.TotalMilliseconds:F1}");
+				if (shown.Count < 2) output.WriteLine($"MOVE_{shown.Count} " + string.Join(" ", MainForm.Marks));
 				shown.Add(clock.Elapsed.TotalMilliseconds);
 				StaTestHelper.WaitPumping(form.OwnOrderSavingForTests);
 				saved.Add(clock.Elapsed.TotalMilliseconds);

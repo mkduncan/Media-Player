@@ -108,8 +108,13 @@ namespace MediaPlayer
 			}
 		}
 
+		internal static readonly List<string> Marks = new();
+		internal static readonly System.Diagnostics.Stopwatch MarkClock = new();
+		private static void Mark(string name) => Marks.Add(FormattableString.Invariant($"{name}={MarkClock.Elapsed.TotalMilliseconds:F1}"));
+
 		private void MoveSelectedBefore(int row)
 		{
+			Mark("begin");
 			var selected = _playlistView.GetSelectedIndices();
 			if (selected.Count == 0 || !CanMoveRows()) return;
 			int total = _playlistView.VirtualRowCount;
@@ -120,6 +125,7 @@ namespace MediaPlayer
 				return;
 			}
 
+			Mark("can");
 			var moved = _playlistView.GetFiles(selected).Select(file => file.FilePath).ToList();
 			var movedSet = new HashSet<string>(moved, StringComparer.OrdinalIgnoreCase);
 			var selectedSet = new HashSet<int>(selected);
@@ -135,7 +141,9 @@ namespace MediaPlayer
 				if (!IsInOwnOrderLocked)
 				{
 					// The order that the list has now is the start. Without a sorting there is nothing else to go back to.
+					Mark("lock");
 					_ownOrder = OwnOrder.None.WithAtEnd(_playlist.Select(file => file.FilePath));
+					Mark("atend");
 					SortByOwnOrder(_sortStack);
 					if (sortBefore.Count == 0) (orderBefore, sortBefore) = (_ownOrder, _sortStack.Entries.ToList());
 				}
@@ -151,21 +159,30 @@ namespace MediaPlayer
 					after = _playlistView.GetFiles(new[] { previous })[0].FilePath;
 					before = FindNeighborLocked(after, 1, movedSet);
 				}
+				Mark("neighbors");
 				_ownOrder = _ownOrder.Moved(moved, after, before);
+				Mark("moved");
 				MoveInPlaylistLocked(moved, movedSet, before);
+				Mark("list");
 				_playlistUndoHistory.Push(new PlaylistUndoEntry(new OrderMove(moved, orderBefore, sortBefore)));
 			}
 			SaveOwnOrder();
+			Mark("save");
 			RequestSaveUserSettings();
+			Mark("settings");
 			UpdateSortIndicator();
+			Mark("indicator");
 			UpdateUndoMenuState();
+			Mark("undo");
 			int first = _playlistView.MoveVirtualRows(selected, row);
+			Mark("view");
 			// Rows that are made at this moment would bring the old order back.
 			if (!isCurrentView) _ = RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true, movedSet);
 			if (_playlistView.View == View.LargeIcon) ScheduleThumbnailUpdate();
 			SetStatusAndAnnounce(moved.Count == 1
 				? UiStrings.Format("Status_MovedOne", _playlistView.GetFiles(new[] { first })[0].Filename, first + 1, total)
 				: UiStrings.Format("Status_Moved", moved.Count, first + 1, first + moved.Count, total));
+			Mark("said");
 		}
 
 		/// <summary>The list was in its own order before the move, so only the rows between the old and the new place change.</summary>
