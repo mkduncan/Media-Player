@@ -135,6 +135,7 @@ namespace MediaPlayer
 			var backend = _playbackBackend;
 			bool hadMedia = backend?.HasMedia == true;
 			bool wasPlaying = backend?.IsPlaying == true;
+			Logger.Log(Logger.Level.Info, $"restart: playing {wasPlaying}, paused {backend?.IsPaused}");
 			long positionMs = hadMedia ? GetPositionToKeepMs(backend) : 0L;
 			int index;
 			lock (_stateLock) index = _currentIndex;
@@ -160,12 +161,14 @@ namespace MediaPlayer
 			{
 				await Task.Delay(20).ConfigureAwait(true);
 			}
+			Logger.Log(Logger.Level.Info, $"first picture: playing {backend.IsPlaying}, time {backend.Time}, left {deadline - Environment.TickCount64}");
 			await Task.Delay(60).ConfigureAwait(true);
 			backend.Pause();
 			while (Environment.TickCount64 < deadline && !_isClosing && backend.IsPlaying)
 			{
 				await Task.Delay(20).ConfigureAwait(true);
 			}
+			Logger.Log(Logger.Level.Info, $"paused: playing {backend.IsPlaying}, paused {backend.IsPaused}, time {backend.Time}, left {deadline - Environment.TickCount64}");
 			backend.Volume = VolumeToSend;
 			UpdatePlayerState(PlayerState.Paused);
 			SeekToTime(backend, positionMs);

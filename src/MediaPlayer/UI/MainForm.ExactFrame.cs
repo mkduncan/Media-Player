@@ -78,6 +78,7 @@ namespace MediaPlayer
 
 		private void HoldPausedClock(IPlaybackBackend backend, long targetMs)
 		{
+			Logger.Log(Logger.Level.Info, $"hold {targetMs}: onMedia {IsPausedOnMedia(backend)}, playing {backend.IsPlaying}, paused {backend.IsPaused}");
 			if (!IsPausedOnMedia(backend)) return;
 			SetPausedClock(targetMs);
 			Volatile.Write(ref _awaitingFrameStepPause, backend.IsPlaying);
@@ -152,6 +153,7 @@ namespace MediaPlayer
 				{
 					references = await LoadReferencesAsync(backend, path, targetMs, shown.Width, shown.Height, cts.Token).ConfigureAwait(true);
 				}
+				Logger.Log(Logger.Level.Info, $"shown {shown != null}, references {references?.Frames.Count}");
 				if (references == null) return false;
 
 				int wanted = references.IndexFor(targetMs);
@@ -165,6 +167,7 @@ namespace MediaPlayer
 			}
 			catch (OperationCanceledException)
 			{
+				Logger.Log(Logger.Level.Info, "search cancelled");
 				return false;
 			}
 			catch (Exception ex) when (IsReferenceFailure(ex))
@@ -215,6 +218,7 @@ namespace MediaPlayer
 				{
 					int index = references.FindShown(shown, wanted);
 					reached = index == wanted;
+					Logger.Log(Logger.Level.Info, $"attempt {attempt}, repeat {repeats}, step {step}: shown {index} of wanted {wanted}, spu {backend.SubtitleTrackId}, time {backend.Time}");
 					// Now and then VLC shows the right picture and leaves its clock at the key frame. The subtitle is
 					// missing then.
 					bool noSubtitle = reached && attempt == 0 && backend.SubtitleTrackId >= 0 && backend.Time < seekMs - 100;

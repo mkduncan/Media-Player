@@ -166,8 +166,9 @@ namespace MediaPlayer
 			Interlocked.Exchange(ref _alignCts, null)?.Cancel();
 		}
 
-		private void ClearPausedFrameStepOffset()
+		private void ClearPausedFrameStepOffset([System.Runtime.CompilerServices.CallerMemberName] string caller = "")
 		{
+			Logger.Log(Logger.Level.Info, $"clear by {caller}");
 			CancelExactFrameSearch();
 			_shownReferences = null;
 			_nextStepNeedsCheck = false;

@@ -38,7 +38,7 @@ namespace MediaPlayer.Tests
 				thread.SetApartmentState(ApartmentState.STA);
 				thread.IsBackground = true;
 				thread.Start();
-				if (!thread.Join(timeout ?? TimeSpan.FromSeconds(90)))
+				if (!thread.Join(timeout ?? TimeSpan.FromMinutes(50)))
 				{
 					throw new TimeoutException("STA test thread did not complete in time.");
 				}

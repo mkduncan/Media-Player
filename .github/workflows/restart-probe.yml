@@ -1,0 +1,67 @@
+name: Restart probe
+
+on:
+  push:
+    branches: ['probe/1.22.0-restart']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: restart-probe
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  rounds:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'Restarts, idle', busy: 0 }
+          - { name: 'Restarts, 3 busy', busy: 3 }
+          - { name: 'Restarts, 6 busy', busy: 6 }
+    runs-on: windows-2025
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Ensure pinned FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Build
+        run: dotnet build tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release
+
+      - name: Set the screen
+        shell: powershell
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+
+      - name: Rounds
+        shell: pwsh
+        env:
+          PROBE_MINUTES: '25'
+          PROBE_OUT: ${{ github.workspace }}\probe_out.txt
+        run: |
+          $busy = @(1..6 | Select-Object -First ${{ matrix.busy }} | ForEach-Object { Start-Process pwsh -ArgumentList '-NoProfile', '-Command', 'while ($true) { }' -PassThru -WindowStyle Hidden })
+          dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~RestartProbe" > test.txt
+          $code = $LASTEXITCODE
+          $busy | Stop-Process -Force
+          Get-Content probe_out.txt | ForEach-Object { $_ -replace '^\d{4}-\d\d-\d\d ', '' }
+          Get-Content test.txt | Select-String 'Passed!|Failed!|Error Message|Assert' | Select-Object -First 20
+          exit $code

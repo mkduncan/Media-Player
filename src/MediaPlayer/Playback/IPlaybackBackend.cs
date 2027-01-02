@@ -144,6 +144,7 @@ namespace MediaPlayer
 			_player.EndReached += (_, _) => EndReached?.Invoke(this, EventArgs.Empty);
 			_player.Playing += (_, _) =>
 			{
+				Logger.Log(Logger.Level.Info, $"VLC plays, repair {_isRepairingTiming}");
 				bool isRepair;
 				lock (_repairLock)
 				{
@@ -161,6 +162,7 @@ namespace MediaPlayer
 			};
 			_player.Paused += (_, _) =>
 			{
+				Logger.Log(Logger.Level.Info, $"VLC paused, repair {_isRepairingTiming}");
 				if (!_isRepairingTiming) Paused?.Invoke(this, EventArgs.Empty);
 			};
 			_player.Stopped += (_, _) => Stopped?.Invoke(this, EventArgs.Empty);
