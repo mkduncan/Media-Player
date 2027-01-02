@@ -59,6 +59,7 @@
   <!-- Main menu bar -->
   <data name="Menu_MainAccessibleName" xml:space="preserve"><value>Main menu</value></data>
   <data name="Menu_File" xml:space="preserve"><value>&amp;File</value></data>
+  <data name="Menu_File_ContinueWatching" xml:space="preserve"><value>Continue Watching</value></data>
   <data name="Menu_File_AddFiles" xml:space="preserve"><value>Add Files...</value></data>
   <data name="Menu_File_AddFolder" xml:space="preserve"><value>Add Folder...</value></data>
   <data name="Menu_File_OpenPlaylist" xml:space="preserve"><value>Open Playlist...</value></data>
@@ -70,6 +71,11 @@
   <data name="Menu_Playback" xml:space="preserve"><value>&amp;Playback</value></data>
   <data name="Menu_Playback_PlayPause" xml:space="preserve"><value>Play/Pause</value></data>
   <data name="Menu_Playback_Stop" xml:space="preserve"><value>Stop</value></data>
+  <data name="Menu_Playback_StopAfter" xml:space="preserve"><value>Stop After</value></data>
+  <data name="StopAfter_ThisVideo" xml:space="preserve"><value>This Video</value></data>
+  <data name="StopAfter_Minutes" xml:space="preserve"><value>{0} Minutes</value></data>
+  <data name="StopAfter_IndicatorVideo" xml:space="preserve"><value>Stops after this video</value></data>
+  <data name="StopAfter_IndicatorMinutes" xml:space="preserve"><value>Stops in {0} min</value></data>
   <data name="Menu_Playback_Next" xml:space="preserve"><value>Next</value></data>
   <data name="Menu_Playback_Previous" xml:space="preserve"><value>Previous</value></data>
   <data name="Menu_Playback_FrameStep" xml:space="preserve"><value>Frame Step</value></data>
@@ -321,6 +327,19 @@
   <data name="Status_PlaybackError" xml:space="preserve"><value>Playback error</value></data>
   <data name="Status_PlaylistEmpty" xml:space="preserve"><value>Playlist is empty</value></data>
   <data name="Status_NoPlayableMedia" xml:space="preserve"><value>No playable media found</value></data>
+  <data name="Status_StopAfterOff" xml:space="preserve"><value>Playback goes on until you stop it</value></data>
+  <data name="Status_StopAfterThisVideo" xml:space="preserve"><value>Playback stops after this video</value></data>
+  <data name="Status_StopAfterMinutes" xml:space="preserve"><value>Playback stops after {0} minutes</value></data>
+  <data name="Status_StopAfterSoon" xml:space="preserve"><value>Playback stops in ten seconds</value></data>
+  <data name="Status_StoppedAfterMinutes" xml:space="preserve"><value>Stopped after {0} minutes. The place is kept.</value></data>
+  <data name="Status_StoppedAfterVideo" xml:space="preserve"><value>Stopped after {0}</value></data>
+  <data name="Status_ContinueNothing" xml:space="preserve"><value>No video of the list was played yet</value></data>
+  <data name="Status_ContinueListSeen" xml:space="preserve"><value>{0} was the last video of the list, and you have seen it to its end</value></data>
+  <data name="Status_ContinueGone" xml:space="preserve"><value>{0} is not there, and no video was played before it</value></data>
+  <data name="Continue_Title" xml:space="preserve"><value>Continue Watching</value></data>
+  <data name="Continue_GoneHeading" xml:space="preserve"><value>{0} is not there</value></data>
+  <data name="Continue_GoneText" xml:space="preserve"><value>It was last played from {0}. Do you want to go on with {1} instead?</value></data>
+  <data name="Continue_GoneYes" xml:space="preserve"><value>Go On</value></data>
   <data name="Status_EndOfPlaylist" xml:space="preserve"><value>End of playlist</value></data>
   <data name="Status_StartOfPlaylist" xml:space="preserve"><value>Start of playlist</value></data>
   <data name="Status_FileMissing" xml:space="preserve"><value>File missing</value></data>
@@ -672,6 +691,7 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Shortcut_RemoveSelected" xml:space="preserve"><value>Remove the selected file</value></data>
   <data name="Shortcut_MoveColLeft" xml:space="preserve"><value>Move playlist column left</value></data>
   <data name="Shortcut_MoveColRight" xml:space="preserve"><value>Move playlist column right</value></data>
+  <data name="Shortcut_ContinueWatching" xml:space="preserve"><value>Continue the video that was played last</value></data>
   <data name="Shortcut_AddFiles" xml:space="preserve"><value>Add files</value></data>
   <data name="Shortcut_AddFolder" xml:space="preserve"><value>Add a folder</value></data>
   <data name="Shortcut_OpenPlaylist" xml:space="preserve"><value>Open a playlist</value></data>

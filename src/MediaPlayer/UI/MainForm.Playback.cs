@@ -570,7 +570,7 @@ namespace MediaPlayer
 			});
 		}
 
-		private async Task StopPlaybackAsync()
+		private async Task StopPlaybackAsync(string? message = null)
 		{
 			await RunPlaybackActionAsync(async () =>
 			{
@@ -579,7 +579,8 @@ namespace MediaPlayer
 				_seekBar?.SetBookmarkMarkers(null, 0);
 				ResetPerFilePlaybackTools();
 				await StopAndDisposeCurrentMediaAsync();
-				SetStatus(UiStrings.Get("Status_Stopped"));
+				EndStopAfter();
+				SetStatusAndAnnounce(message ?? UiStrings.Get("Status_Stopped"));
 			});
 		}
 
@@ -3929,6 +3930,14 @@ namespace MediaPlayer
 						_activeMediaGeneration++;
 					}
 
+					if (_stopAfter == AfterThisVideo)
+					{
+						var endedName = Path.GetFileName(endedPath ?? string.Empty);
+						await StopAndDisposeCurrentMediaAsync().ConfigureAwait(true);
+						EndStopAfter();
+						SetStatusAndAnnounce(UiStrings.Format("Status_StoppedAfterVideo", endedName));
+						return;
+					}
 					if (currentLoopMode == LoopMode.One)
 					{
 						// Only replay if we have a valid current index
@@ -4068,6 +4077,9 @@ namespace MediaPlayer
 					break;
 				case Keys.Control | Keys.Shift | Keys.P:
 					_ = PreviousChapterAsync();
+					break;
+				case Keys.Control | Keys.R when _isFullscreen:
+					_ = ContinueWatchingAsync();
 					break;
 				case Keys.Control | Keys.E when _isFullscreen:
 					ShowPictureAndSoundDialog();

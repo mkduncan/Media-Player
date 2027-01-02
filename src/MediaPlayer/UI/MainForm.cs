@@ -562,6 +562,11 @@ namespace MediaPlayer
 		{
 			_menuStrip = new MenuStrip { AccessibleName = UiStrings.Get("Menu_MainAccessibleName") };
 			var fileMenu = new ToolStripMenuItem(UiStrings.Get("Menu_File"));
+			fileMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_File_ContinueWatching"), null, async (_, __) => await ContinueWatchingAsync())
+			{
+				ShortcutKeys = Keys.Control | Keys.R,
+			});
+			fileMenu.DropDownItems.Add(new ToolStripSeparator());
 			_openFileMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_File_AddFiles"), null, async (_, __) => await OpenFileAsync())
 			{
 				ShortcutKeys = Keys.Control | Keys.O,
@@ -619,6 +624,8 @@ namespace MediaPlayer
 			{
 				ShortcutKeys = Keys.Control | Keys.Shift | Keys.S,
 			}, IconType.Stop));
+			SetupStopAfter();
+			playbackMenu.DropDownItems.Add(_stopAfterMenu);
 			playbackMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Next"), null, async (_, __) => await PlayNextAsync())
 			{
 				ShortcutKeys = Keys.Control | Keys.N,

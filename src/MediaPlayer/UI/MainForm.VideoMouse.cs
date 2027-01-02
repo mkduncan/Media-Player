@@ -63,6 +63,7 @@ namespace MediaPlayer
 			_videoMenuPlayPauseItem = new ToolStripMenuItem(string.Empty, null, async (_, __) => await TogglePlayPauseAsync()) { ShortcutKeyDisplayString = "Space" };
 			var previousItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Previous"), null, async (_, __) => await PlayPreviousAsync()) { ShortcutKeyDisplayString = "P" };
 			var nextItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Next"), null, async (_, __) => await PlayNextAsync()) { ShortcutKeyDisplayString = "N" };
+			var stopAfterItem = CreateVideoSubmenu("Menu_Playback_StopAfter", PopulateStopAfterMenu);
 			_videoMenuAudioTrackItem = CreateVideoSubmenu("Menu_Playback_AudioTrack", PopulateAudioTrackMenu);
 			var soundDeviceItem = CreateVideoSubmenu("Menu_Playback_SoundDevice", PopulateSoundDeviceMenu);
 			_videoMenuSubtitlesItem = CreateVideoSubmenu("Menu_Playback_Subtitles", PopulateSubtitleTrackMenu);
@@ -73,7 +74,7 @@ namespace MediaPlayer
 			_videoMenu.AccessibleName = UiStrings.Get("VideoMenu_AccessibleName");
 			_videoMenu.Items.AddRange(new ToolStripItem[]
 			{
-				_videoMenuPlayPauseItem, previousItem, nextItem,
+				_videoMenuPlayPauseItem, previousItem, nextItem, stopAfterItem,
 				new ToolStripSeparator(),
 				_videoMenuAudioTrackItem, soundDeviceItem, _videoMenuSubtitlesItem, _videoMenuAspectRatioItem,
 				new ToolStripSeparator(),
