@@ -16,6 +16,7 @@ using VlcMediaPlayer = LibVLCSharp.Shared.MediaPlayer;
 namespace MediaPlayer.Tests
 {
 	[Collection("DiskDatabase")]
+	[Trait("Category", "Ffmpeg")]
 	public sealed class ChapterAndResumeIntegrationTests
 	{
 		private static void GenerateThreeChapterClip(string ffmpegExe, string outputPath, string metadataPath)

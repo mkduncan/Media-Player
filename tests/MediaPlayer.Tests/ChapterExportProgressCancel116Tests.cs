@@ -123,6 +123,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task Export_ReportsProgressUpToTheEnd()
 		{
 			var dir = CreateTempDir("progress");
@@ -147,6 +148,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task Export_CanceledWhileTheFileIsBeingWritten_DeletesThePartialFileAndKeepsTheOldOne()
 		{
 			var dir = CreateTempDir("cancel");
@@ -181,6 +183,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public void MainWindow_RefusesASecondExport_CancelsFromTheMenu_AndLeavesNoPartialFileWhenClosed()
 		{
 			var dir = CreateTempDir("window");

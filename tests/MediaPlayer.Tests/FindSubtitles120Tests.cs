@@ -175,6 +175,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task Files_HaveTheTimesOfFfprobe()
 		{
 			var srt = Path.Combine(_dir, "a.srt");
@@ -199,6 +200,7 @@ namespace MediaPlayer.Tests
 		[InlineData("mkv", "subrip", "ass")]
 		[InlineData("mkv", "webvtt", "ssa")]
 		[InlineData("mp4", "mov_text", "mov_text")]
+		[Trait("Category", "Ffmpeg")]
 		public async Task Streams_HaveTheTimesOfFfprobe(string extension, string first, string second)
 		{
 			var clip = MakeClipWithTwoTracks(extension, first, second);
@@ -362,6 +364,7 @@ namespace MediaPlayer.Tests
 		[Theory]
 		[InlineData("mkv", "subrip")]
 		[InlineData("mp4", "mov_text")]
+		[Trait("Category", "Ffmpeg")]
 		public void Jump_ShowsTheFirstPictureOfTheLine(string extension, string codec)
 		{
 			var clip = MakeClipWithTwoTracks(extension, codec, codec);

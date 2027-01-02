@@ -142,6 +142,7 @@ namespace MediaPlayer.Tests
 		[InlineData(".mp4", "mov_text", ".mkv")]
 		[InlineData(".mkv", "srt", ".mkv")]
 		[InlineData(".mkv", "ass", ".mkv")]
+		[Trait("Category", "Ffmpeg")]
 		public async Task ASubtitleOnTheScreenAtA_BeginsWithTheClip(string sourceExtension, string subtitleCodec, string clipExtension)
 		{
 			var dir = CreateTempDir("screen");
@@ -173,6 +174,7 @@ namespace MediaPlayer.Tests
 		[InlineData(".mp4", "mov_text", ".mkv")]
 		[InlineData(".mkv", "srt", ".mkv")]
 		[InlineData(".mkv", "ass", ".mkv")]
+		[Trait("Category", "Ffmpeg")]
 		public async Task AClipWithoutSubtitles_IsSavedAndKeepsTheirTrack(string sourceExtension, string subtitleCodec, string clipExtension)
 		{
 			var dir = CreateTempDir("silent");
@@ -315,6 +317,7 @@ namespace MediaPlayer.Tests
 		[InlineData(".mkv", "libx265", "srt", ".mkv", false)]
 		[InlineData(".mp4", "libx265", "mov_text", ".mp4", false)]
 		[InlineData(".mp4", "libx265", "mov_text", ".mp4", true)]
+		[Trait("Category", "Ffmpeg")]
 		public async Task ThreeRanges_BecomeOneFile(string sourceExtension, string videoCodec, string subtitleCodec, string extension, bool exact)
 		{
 			var dir = CreateTempDir("join");
@@ -358,6 +361,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task JoiningCanceled_LeavesTheOldFileAndNothingElse()
 		{
 			var dir = CreateTempDir("cancel");
@@ -405,6 +409,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task Joining_RefusesTheSourceItselfAndAFileThatWasNotLookedAt()
 		{
 			var dir = CreateTempDir("refused");

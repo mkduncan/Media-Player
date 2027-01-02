@@ -40,6 +40,7 @@ Instructions for coding agents working in this repository. Everything in [README
 - Real-model end-to-end tests (`Category=FaceModels`) verify SHA-256 pins for all 6 models (including MIT YuNet and Apache-2.0 SFace), session loading, zero-FP blank detection, and batched vs single-face ONNX equivalence on synthetic frames without committing real-person photographs.
 - UI scale tests (`Category=Scale`) exercise `RefreshPlaylistViewAsync` on a real `PlaylistListView` with 25,000 entries.
 - Tests that compare pictures of real playback (`Category=Pictures`) run in CI, but not in the mutation run: they take four tenths of the time and say nothing about the files that it changes.
+- Tests that need FFmpeg (`Category=Ffmpeg`, unless they are `Pictures`) stay out of the mutation run too, because its computers have no FFmpeg. A test that fails there before anything is changed ends the run (`break-on-initial-test-failure`).
 
 ## Git and Release Rules
 

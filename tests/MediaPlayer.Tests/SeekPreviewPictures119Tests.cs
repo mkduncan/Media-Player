@@ -72,6 +72,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task RequestPreview_ServesBothEdgesOfAHalfSecondFromTheStore_WithoutFfmpeg()
 		{
 			await WithNumberedVideoAsync(async (path, cache) =>
@@ -106,6 +107,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task RequestPreview_BehindTheLastPicture_ShowsAnEarlierOneUnderItsOwnTime()
 		{
 			await WithNumberedVideoAsync(async (path, cache) =>
@@ -133,6 +135,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task RequestPreview_CanceledWhileReadingKeyframes_ReturnsNoStoredPicture()
 		{
 			await WithNumberedVideoAsync(async (path, cache) =>
@@ -151,6 +154,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task RequestPreview_ANewerRequestReplacesTheOlder()
 		{
 			await WithNumberedVideoAsync(async (path, cache) =>

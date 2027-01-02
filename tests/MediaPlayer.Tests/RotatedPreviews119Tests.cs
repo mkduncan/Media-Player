@@ -40,6 +40,7 @@ namespace MediaPlayer.Tests
 		[Theory]
 		[InlineData(".mkv")]
 		[InlineData(".mp4")]
+		[Trait("Category", "Ffmpeg")]
 		public void Preview_NamesTheChapter_AndIsTurnedWithTheVideo(string extension)
 		{
 			var clip = Path.Combine(_dir, "chapters" + extension);

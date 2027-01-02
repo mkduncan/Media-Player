@@ -377,6 +377,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public void LibVlcPlayback_OpenBookmarkAsync_OpensOtherFileAtSavedTimestamp()
 		{
 			var ffmpeg = FfmpegBinaryResolver.GetFfmpegPath();
