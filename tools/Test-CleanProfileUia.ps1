@@ -2372,13 +2372,13 @@ function Invoke-PseudoLocaleSession {
         if ($groupsPseudoOk -ne 5) {
             throw "[S5] Expected 5 pseudo-localized shortcut group headers, found $groupsPseudoOk (rows=$rowCount)."
         }
-        if ($shortcutsPseudoOk -ne 54) {
-            throw "[S5] Expected 54 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
+        if ($shortcutsPseudoOk -ne 56) {
+            throw "[S5] Expected 56 pseudo-localized shortcut rows, found $shortcutsPseudoOk (groups=$groupsPseudoOk, rows=$rowCount)."
         }
         [void][UiaWin32Helper]::SetForegroundWindow($scWin.Hwnd)
         [UiaWin32Helper]::SendKey(0x1B)
         Start-Sleep -Milliseconds 200
-        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/54 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
+        Write-UiaLog "[S5] Keyboard Shortcuts verified: $shortcutsPseudoOk/56 shortcuts + $groupsPseudoOk groups + 2 headers pseudo-localized"
 
         if ($clippedAll.Count -gt 0) {
             throw "[S5] Found $($clippedAll.Count) clipped text control(s): $($clippedAll -join '; ')"
@@ -3700,8 +3700,8 @@ try {
     }
 
     $userVer = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('PRAGMA user_version').fetchone()[0])")
-    if ($userVer -ne 10) {
-        throw "Expected playlist.db user_version == 10, got $userVer."
+    if ($userVer -ne 11) {
+        throw "Expected playlist.db user_version == 11, got $userVer."
     }
     $posTableExists = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM sqlite_master WHERE type=? AND name IN (?, ?, ?, ?)', ('table', 'PlaybackPositions', 'Bookmarks', 'MediaTrackPreferences', 'WatchHistory')).fetchone()[0])")
     if ($posTableExists -ne 4) {
@@ -9510,6 +9510,167 @@ public static class DriveEject {
     Close-Cleanly -Proc $p4y2 -Hwnd $hwnd4y
     Write-UiaLog "SEEN_150_UIA_OK=True ROWS=$($last4y | ConvertTo-Json -Compress) ANNOUNCED=$($heard4y.Count) PLACE=$before4y->$after4y"
     } # session 4y
+
+    # Session 4z: an evening with the keyboard alone at 150% text size: go on with a video, stop after it, choose the sound device, and order the list
+    if (Test-SessionSelected '4z') {
+    Write-UiaLog "Starting Session 4z (continue, stop after, sound device, and own order at 150% text size)..."
+    $s4zProfile = Join-Path $workRoot 's4z_profile'
+    $s4zMedia = Join-Path $workRoot 's4z_media'
+    New-Item -ItemType Directory -Force -Path $s4zProfile, $s4zMedia | Out-Null
+    $s4zFiles = @('First film.mkv', 'Second film.mkv', 'Third film.mkv' | ForEach-Object { Join-Path $s4zMedia $_ })
+    foreach ($clip4z in $s4zFiles) {
+        & $ffmpegCmd.Source -y -hide_banner -loglevel error -f lavfi -i "testsrc=size=640x360:rate=10:duration=100" -f lavfi -i "sine=frequency=440:duration=100" -c:v libx264 -preset ultrafast -g 10 -pix_fmt yuv420p -c:a aac $clip4z
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $clip4z)) { throw "[S4z] Failed to generate test video." }
+    }
+    $s4zSettings = @{ SettingsVersion = '11'; PlayOnAdd = $true; ResumePlayback = $true; TextSizePercent = 150; VolumePercent = 50 } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText((Join-Path $s4zProfile 'settings.json'), $s4zSettings, (New-Object System.Text.UTF8Encoding($false)))
+    [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $s4zProfile, 'Process')
+    $heard4z = New-Object System.Collections.Generic.List[string]
+    $start4z = {
+        param([string[]]$Files, [int]$Number)
+        $start = @{ FilePath = $resolvedExe; PassThru = $true }
+        if ($Files) { $start.ArgumentList = @($Files | ForEach-Object { "`"$_`"" }) }
+        $script:p4z = Start-Process @start
+        $spawnedProcs.Add($script:p4z)
+        $script:hwnd4z = Wait-UntilReady -Proc $script:p4z -ProfileDir $s4zProfile -TimeoutSeconds 60 -MinReadyCount $Number
+        $script:main4z = Get-MainAutomationElement -Hwnd $script:hwnd4z -ProcessId $script:p4z.Id
+        # Windows lets a program take the front only after an input of its own. No program uses F24.
+        [UiaWin32Helper]::SendKey(0x87)
+        [void][UiaWin32Helper]::SetForegroundWindow($script:hwnd4z)
+        $script:listener4z = New-Object UiaNotificationListener ($script:hwnd4z)
+    }
+    $stop4z = {
+        $script:listener4z.Dispose()
+        $script:listener4z = $null
+        Close-Cleanly -Proc $script:p4z -Hwnd $script:hwnd4z
+    }
+    $until4z = {
+        param([scriptblock]$Check, [int]$TimeoutMs, [string]$Failure)
+        $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            if (& $Check) { return }
+            Start-Sleep -Milliseconds 100
+        }
+        throw "[S4z] $Failure (place $(& $place4z) s, heard: $($heard4z -join ' | '))"
+    }
+    $hear4z = {
+        param([string]$Pattern, [int]$TimeoutMs = 5000)
+        $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            $new = @($script:listener4z.DrainMessages())
+            foreach ($msg in $new) { $heard4z.Add($msg) }
+            if (@($new -match $Pattern).Count -gt 0) { return }
+            Start-Sleep -Milliseconds 50
+        }
+        throw "[S4z] '$Pattern' was not announced (heard: $($heard4z -join ' | '))."
+    }
+    $place4z = { (Get-ElapsedSecondsFromUi -MainEl $script:main4z).Elapsed }
+    $list4z = {
+        $script:main4z.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Playlist')))
+    }
+    $order4z = {
+        $isRow = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+        $rows = @((& $list4z).FindAll([System.Windows.Automation.TreeScope]::Descendants, $isRow) | ForEach-Object { ([string]$_.Current.Name -split ' ')[0] })
+        return ($rows -join ',')
+    }
+    $shows4z = {
+        param([string]$Text)
+        $all = $script:main4z.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+        return @($all | Where-Object { ([string]$_.Current.Name).Contains($Text) }).Count -gt 0
+    }
+    # A command of the Playback menu and then one of its submenu, each reached with the arrow keys.
+    $choose4z = {
+        param([string]$Menu, [string]$Item)
+        [UiaWin32Helper]::SendAltKey(0x50) # Alt+P
+        [void](Move-ToMenuItem -MainHwnd $script:hwnd4z -ProcessId $script:p4z.Id -Pattern $Menu -SessionLabel 'S4z')
+        [UiaWin32Helper]::SendKey(0x27) # Right
+        [void](Move-ToMenuItem -MainHwnd $script:hwnd4z -ProcessId $script:p4z.Id -Pattern $Item -SessionLabel 'S4z')
+        [UiaWin32Helper]::SendKey(0x0D) # Enter
+    }
+    try {
+        # The second film is watched for a while, and the evening ends.
+        & $start4z $s4zFiles 1
+        & $until4z { (& $order4z) -eq 'First,Second,Third' } 15000 'The list is not complete.'
+        & $until4z { (& $place4z) -ge 7 } 30000 'The first film does not play.'
+        [UiaWin32Helper]::SendCtrlKey(0x4E) # Ctrl+N
+        & $hear4z '^Playing: Second film' 10000
+        & $until4z { $now = & $place4z; $now -ge 12 -and $now -lt 60 } 40000 'The second film does not play.'
+        & $stop4z
+        $saved4z = [int](Invoke-SqliteQueryJson -DbPath (Join-Path $s4zProfile 'playlist.db') -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute(""SELECT PositionMs FROM PlaybackPositions WHERE FilePath LIKE '%Second film.mkv'"").fetchone()[0])")
+
+        # The next evening: one key goes on with it at its place.
+        & $start4z @() 2
+        [UiaWin32Helper]::SendCtrlKey(0x52) # Ctrl+R
+        & $hear4z '^Resuming Second film\.mkv at 00:\d\d$' 15000
+        & $until4z { (& $place4z) * 1000 -ge $saved4z - 1000 } 15000 "The film did not go on at $saved4z ms."
+        $place4zBack = & $place4z
+        if ($place4zBack * 1000 -gt $saved4z + 8000) { throw "[S4z] The film went on at $place4zBack s and not at $saved4z ms." }
+
+        # No sound device is needed for this choice.
+        & $choose4z '^Sound Device$' "^Windows' Default Device$"
+        & $hear4z "^Sound device: Windows' Default Device$"
+
+        # It stops after this film, and the third one does not begin.
+        & $choose4z '^Stop After$' '^This Video$'
+        & $hear4z '^Playback stops after this video$'
+        & $until4z { & $shows4z 'Stops after this video' } 5000 'The status bar does not say that it stops.'
+        $clipped4z = @(Test-NoCaptionClipping -RootEl $script:main4z -Walker $walker -ContextLabel 'Main150' -FontSizePt 13.5)
+        if ($clipped4z.Count -gt 0) { throw "[S4z] Texts do not fit: $($clipped4z -join '; ')." }
+        (& $list4z).SetFocus()
+        while ((& $place4z) -lt 60) { [UiaWin32Helper]::SendShiftKey(0x27); Start-Sleep -Milliseconds 1200 } # Shift+Right
+        & $hear4z '^Stopped after Second film\.mkv$' 60000
+        Start-Sleep -Milliseconds 2000
+        if (& $shows4z 'Stops after this video') { throw '[S4z] The status bar still says that it stops.' }
+        if (& $shows4z 'Playing: Third') { throw '[S4z] The third film began.' }
+
+        # The order of the list.
+        (& $list4z).SetFocus()
+        Start-Sleep -Milliseconds 200
+        [UiaWin32Helper]::SendKey(0x24) # Home
+        Start-Sleep -Milliseconds 200
+        [UiaWin32Helper]::SendAltKey(0x28) # Alt+Down
+        & $hear4z '^First film\.mkv is now number 2 of 3\.$'
+        & $until4z { (& $order4z) -eq 'Second,First,Third' } 5000 'The row did not move.'
+        [UiaWin32Helper]::SendAltKey(0x28)
+        & $hear4z '^First film\.mkv is now number 3 of 3\.$'
+        [UiaWin32Helper]::SendCtrlKey(0x5A) # Ctrl+Z
+        & $hear4z '^Took back the move of 1 video\.$'
+        & $until4z { (& $order4z) -eq 'Second,First,Third' } 5000 'The move was not taken back.'
+        [UiaWin32Helper]::SendCtrlKey(0x59) # Ctrl+Y
+        & $hear4z '^Moved 1 video again\.$'
+        & $until4z { (& $order4z) -eq 'Second,Third,First' } 5000 'The move was not repeated.'
+        & $stop4z
+
+        # The list keeps this order. After the film that was seen to its end comes the next one in it.
+        & $start4z @() 3
+        & $until4z { (& $order4z) -eq 'Second,Third,First' } 15000 'The order changed with the restart.'
+        [UiaWin32Helper]::SendCtrlKey(0x52) # Ctrl+R
+        & $hear4z '^Playing: Third film' 15000
+        & $until4z { (& $place4z) -ge 7 } 30000 'The third film does not play.'
+        & $stop4z
+
+        # Its file is gone: the program says so and offers the film that was watched before it.
+        Remove-Item -LiteralPath $s4zFiles[2]
+        & $start4z @() 4
+        [UiaWin32Helper]::SendCtrlKey(0x52) # Ctrl+R
+        & $until4z {
+            $script:question4z = [UiaWin32Helper]::GetVisibleWindowsForProcess($script:p4z.Id) | Where-Object { $_.Title -eq 'Continue Watching' } | Select-Object -First 1
+            $null -ne $script:question4z
+        } 15000 'The program does not ask about another film.'
+        $texts4z = @([System.Windows.Automation.AutomationElement]::FromHandle($script:question4z.Hwnd).FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { [string]$_.Current.Name })
+        foreach ($text4z in 'Third film.mkv is not there', 'Do you want to go on with First film.mkv instead?', 'Go On') {
+            if (-not ($texts4z -match [regex]::Escape($text4z))) { throw "[S4z] The question does not say '$text4z': $($texts4z -join ' | ')." }
+        }
+        [UiaWin32Helper]::SendKey(0x0D) # Enter
+        & $hear4z '^Resuming First film' 15000
+        $order4zLast = & $order4z
+        & $stop4z
+    }
+    finally {
+        if ($script:listener4z) { $script:listener4z.Dispose() }
+    }
+    Write-UiaLog "EVENING_150_UIA_OK=True PLACE_MS=$saved4z->$([int]($place4zBack * 1000)) ORDER=$order4zLast ANNOUNCED=$($heard4z.Count)"
+    } # session 4z
 
     if ($OnlySession) {
         if (-not $script:selectedSessionRan) { throw "There is no session '$OnlySession'." }

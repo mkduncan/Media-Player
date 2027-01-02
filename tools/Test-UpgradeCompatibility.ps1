@@ -5,7 +5,8 @@
     the new build and verifies every setting, bookmark, and resume position survives.
     Also runs the 7-mode damage-recovery matrix on real upgraded v1.10.0 and v1.13.0 databases
     versus a fresh database using the packaged executable, and checks that what was seen
-    survives going back to the published v1.20.0 and forward again.
+    survives going back to the published v1.20.0 and forward again, and so does the own order of the list
+    after v1.21.0 added a video and removed one.
 #>
 [CmdletBinding()]
 param(
@@ -855,8 +856,8 @@ try {
         }
 
         $newDb = Read-PlaylistDbState -DbPath (Join-Path $profileDir 'playlist.db')
-        if ([int]$newDb.user_version -ne 10) {
-            throw "[$tag] Expected upgraded playlist.db user_version=10, got $($newDb.user_version)."
+        if ([int]$newDb.user_version -ne 11) {
+            throw "[$tag] Expected upgraded playlist.db user_version=11, got $($newDb.user_version)."
         }
         $newBms = $newDb.bookmarks
         if ($newBms.Count -ne 2 -or
@@ -1148,15 +1149,20 @@ elif action == "damage":
         $seenProfile = Join-Path $seenDir 'profile'
         $seenDl = Join-Path $seenDir 'dl'
         New-Item -ItemType Directory -Force -Path $seenProfile, $seenDl | Out-Null
-        & gh release download v1.20.0 --repo $Repository --pattern 'MediaPlayer-1.20.0-win-x64.zip' --pattern 'SHA256SUMS.txt' --dir $seenDl
-        if ($LASTEXITCODE -ne 0) { throw "gh release download v1.20.0 failed (exit $LASTEXITCODE)." }
-        $seenZip = Join-Path $seenDl 'MediaPlayer-1.20.0-win-x64.zip'
-        & pwsh -NoProfile -File $checksumScript -ZipPath $seenZip -ChecksumsPath (Join-Path $seenDl 'SHA256SUMS.txt')
-        if ($LASTEXITCODE -ne 0) { throw "Checksum verification failed for v1.20.0 (exit $LASTEXITCODE)." }
-        Expand-Archive -LiteralPath $seenZip -DestinationPath (Join-Path $seenDir 'exe') -Force
-        $exe120 = Join-Path $seenDir 'exe\MediaPlayer.exe'
+        $seenExes = @{}
+        foreach ($ver in '1.20.0', '1.21.0') {
+            $dl = Join-Path $seenDl $ver
+            New-Item -ItemType Directory -Force -Path $dl | Out-Null
+            & gh release download "v$ver" --repo $Repository --pattern "MediaPlayer-$ver-win-x64.zip" --pattern 'SHA256SUMS.txt' --dir $dl
+            if ($LASTEXITCODE -ne 0) { throw "gh release download v$ver failed (exit $LASTEXITCODE)." }
+            $seenZip = Join-Path $dl "MediaPlayer-$ver-win-x64.zip"
+            & pwsh -NoProfile -File $checksumScript -ZipPath $seenZip -ChecksumsPath (Join-Path $dl 'SHA256SUMS.txt')
+            if ($LASTEXITCODE -ne 0) { throw "Checksum verification failed for v$ver (exit $LASTEXITCODE)." }
+            Expand-Archive -LiteralPath $seenZip -DestinationPath (Join-Path $dl 'exe') -Force
+            $seenExes[$ver] = Join-Path $dl 'exe\MediaPlayer.exe'
+        }
         $clips = @{}
-        foreach ($clip in @(@('seen', 7), @('half', 40), @('later', 40), @('new', 10))) {
+        foreach ($clip in @(@('seen', 7), @('half', 40), @('later', 40), @('new', 10), @('extra', 10))) {
             $clips[$clip[0]] = Join-Path $seenDir "$($clip[0]).mp4"
             & ffmpeg -y -loglevel error -f lavfi -i "testsrc=size=320x240:rate=5:duration=$($clip[1])" -c:v libx264 -pix_fmt yuv420p -g 5 $clips[$clip[0]]
             if ($LASTEXITCODE -ne 0) { throw "ffmpeg could not make $($clip[0]).mp4 (exit $LASTEXITCODE)." }
@@ -1164,15 +1170,15 @@ elif action == "damage":
         $seenStates = {
             param($MainEl)
             $isRow = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
-            $states = @{}
+            $states = [ordered]@{}
             foreach ($row in (Find-NamedControl -MainEl $MainEl -Name 'Playlist').FindAll([System.Windows.Automation.TreeScope]::Descendants, $isRow)) {
                 $cells = @($row.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name })
-                $states[[regex]::Match($cells[0], 'seen|half|later|new').Value] = [string]($cells | Where-Object { $_ -match '^(New|Seen|Half seen, \d+%)$' } | Select-Object -First 1)
+                $states[[regex]::Match($cells[0], 'seen|half|later|new|extra').Value] = [string]($cells | Where-Object { $_ -match '^(New|Seen|Half seen, \d+%)$' } | Select-Object -First 1)
             }
             return $states
         }
         $runSeen = {
-            param([string]$Exe, [string[]]$Files, [scriptblock]$Until, [string]$Label)
+            param([string]$Exe, [string[]]$Files, [scriptblock]$Until, [string]$Label, [scriptblock]$Act)
             [Environment]::SetEnvironmentVariable('MEDIAPLAYER_DATA_DIR', $seenProfile, 'Process')
             $startArgs = @{ FilePath = $Exe; PassThru = $true }
             if ($Files) { $startArgs.ArgumentList = @($Files | ForEach-Object { "`"$_`"" }) }
@@ -1181,6 +1187,12 @@ elif action == "damage":
             $script:startedSeen++
             $hwnd = Wait-AppReady -Proc $proc -ProfileDir $seenProfile -MinReadyCount $script:startedSeen -TimeoutSeconds 60
             $main = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+            if ($Act) {
+                # Windows lets a program take the front only after an input of its own. No program uses F24.
+                [UpgradeUiaHelper]::SendKey(0x87)
+                [void][UpgradeUiaHelper]::SetForegroundWindow($hwnd)
+                & $Act $main
+            }
             $deadline = [DateTime]::UtcNow.AddSeconds(60)
             while (-not (& $Until $main)) {
                 if ([DateTime]::UtcNow -gt $deadline) { throw "[$Label] It did not come to that within 60 s. $((& $seenStates $main) | ConvertTo-Json -Compress) $((Get-ElapsedAndDuration -MainEl $main).Raw)" }
@@ -1189,7 +1201,7 @@ elif action == "damage":
             $states = & $seenStates $main
             Close-AppCleanly -Proc $proc -Label $Label
             $db = Read-PlaylistDbState -DbPath (Join-Path $seenProfile 'playlist.db')
-            if ([int]$db.user_version -ne 10) { throw "[$Label] user_version=$($db.user_version)." }
+            if ([int]$db.user_version -ne 11) { throw "[$Label] user_version=$($db.user_version)." }
             if (Get-ChildItem -LiteralPath $seenProfile -Filter '*.corrupt.*') { throw "[$Label] The database was taken for a damaged one." }
             Write-UpgLog "[SEEN] $Label $($states | ConvertTo-Json -Compress) rows=$($db.seen.Count) places=$($db.positions -join ',')"
             return $states
@@ -1198,12 +1210,50 @@ elif action == "damage":
         $isPlayedTo = { param($Main, $Seconds, $Length) $at = Get-ElapsedAndDuration -MainEl $Main; $at.Duration -eq $Length -and $at.Elapsed -ge $Seconds }
         [void](& $runSeen $resolvedNewExe @($clips.seen) { param($m) (& $seenStates $m)['seen'] -eq 'Seen' } 'new build, to the end')
         [void](& $runSeen $resolvedNewExe @($clips.half) { param($m) & $isPlayedTo $m 12 40 } 'new build, half')
-        [void](& $runSeen $exe120 @($clips.later, $clips.new) { param($m) & $isPlayedTo $m 12 40 } 'v1.20.0')
+        [void](& $runSeen $seenExes['1.20.0'] @($clips.later, $clips.new) { param($m) & $isPlayedTo $m 12 40 } 'v1.20.0')
         $last = & $runSeen $resolvedNewExe @() { param($m) (& $seenStates $m).Count -eq 4 } 'new build again'
         if ($last['seen'] -ne 'Seen' -or $last['half'] -notmatch '^Half seen, (2[89]|3\d|4\d)%$' -or $last['later'] -notmatch '^Half seen, (2[89]|3\d|4\d)%$' -or $last['new'] -ne 'New') {
             throw "[SEEN] The states did not survive v1.20.0: $($last | ConvertTo-Json -Compress)"
         }
         Write-UpgLog 'SEEN_THERE_AND_BACK_OK=True BASELINE=v1.20.0'
+
+        # The own order of the list: v1.21.0 adds a video, plays it, and takes another one out.
+        $orderOf = { param($Main) (& $seenStates $Main).Keys -join ',' }
+        $focusRow = {
+            param($Main, [string]$Name)
+            $isRow = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+            $list = Find-NamedControl -MainEl $Main -Name 'Playlist'
+            $row = $list.FindAll([System.Windows.Automation.TreeScope]::Descendants, $isRow) | Where-Object { $_.Current.Name -match $Name } | Select-Object -First 1
+            $list.SetFocus()
+            $row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+            Start-Sleep -Milliseconds 300
+        }
+        $waitOrder = {
+            param($Main, [string]$Expected)
+            $until = [DateTime]::UtcNow.AddSeconds(8)
+            while ((& $orderOf $Main) -ne $Expected) {
+                if ([DateTime]::UtcNow -gt $until) { throw "[ORDER] The list is $(& $orderOf $Main) and not $Expected." }
+                Start-Sleep -Milliseconds 100
+            }
+        }
+        [void](& $runSeen $resolvedNewExe @() { param($m) (& $orderOf $m) -eq 'half,later,seen,new' } 'new build, two moves' {
+            param($m)
+            & $waitOrder $m 'seen,half,later,new'
+            & $focusRow $m 'seen'
+            [UpgradeUiaHelper]::SendAltKey(0x28) # Alt+Down
+            & $waitOrder $m 'half,seen,later,new'
+            [UpgradeUiaHelper]::SendAltKey(0x28)
+        })
+        [void](& $runSeen $seenExes['1.21.0'] @($clips.extra) { param($m) $states = & $seenStates $m; $states.Count -eq 4 -and $states.Contains('extra') -and -not $states.Contains('later') -and (& $isPlayedTo $m 2 10) } 'v1.21.0' {
+            param($m)
+            $until = [DateTime]::UtcNow.AddSeconds(20)
+            while (-not (& $seenStates $m).Contains('extra') -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 100 }
+            & $focusRow $m 'later'
+            [UpgradeUiaHelper]::SendKey(0x2E) # Delete
+        })
+        $last = & $runSeen $resolvedNewExe @() { param($m) (& $seenStates $m).Count -eq 4 } 'new build again'
+        if (($last.Keys -join ',') -ne 'half,seen,new,extra') { throw "[ORDER] The order did not survive v1.21.0: $($last.Keys -join ',')" }
+        Write-UpgLog 'OWN_ORDER_THERE_AND_BACK_OK=True BASELINE=v1.21.0'
     }
 
     if (-not $DamageMatrixOnly -and -not $WatchHistoryOnly) {
