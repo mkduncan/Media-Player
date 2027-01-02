@@ -994,6 +994,9 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2027-01-02 | `8456082` | CI (PR #165, draft) | https://github.com/mkduncan/Media-Player/actions/runs/53266813574 | pass | 1,278 of 1,278 tests |
 | 2027-01-02 | `fd96cc3` | Evening probe 5 (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53264985822 | 10/10 | 6 busy: no failure in 129 double clicks, 123 times going on, 65 media keys, 31 buttons. 25,000 own rows open 4.3% later; first move 80-103 ms |
 | 2027-01-02 | `bfb833d` | Package probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53269319503 | 2/2 | Every packaging step. A video opened with the program is ready after 1,088 and 1,436 ms, in 1.21.0 after 1,104 and 1,441 |
+| 2027-01-02 | `32f17e9` | CI (PR #165, draft) | https://github.com/mkduncan/Media-Player/actions/runs/53275747409 | fails | 1,282 of 1,283 tests. After a new start of VLC while paused, the jump to a subtitle line waited in vain for the picture |
+| 2027-01-02 | `cf602ca` | Restart probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53280015814 | 1/3 | Idle: in the 79th round VLC had not paused after three seconds. 3 busy processes: 831 of 831 rounds pass. 6 busy: 5 of 205 wait 8-12 s for FFmpeg |
+| 2027-01-02 | `2cf2502` | Restart probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53283749288 | fails | Idle: 4 of 634 new starts. VLC's own messages show six seconds of waiting for a picture to draw the subtitle on |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 

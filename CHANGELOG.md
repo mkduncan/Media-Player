@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 - **The first jump while paused on a very busy computer:** FFmpeg can then need more than ten seconds to read the pictures around the new place, and the player kept the one that VLC had chosen, which can be from before it. Now it asks again with more time, and the right picture follows.
+- **The picture after a rotation while paused:** in a video with subtitles inside it and a subtitle file next to it, VLC now and then needs six seconds to start again. The player gave up after three, and the video stayed without its picture. Now it waits. The same holds for the other settings that start VLC again: audio normalization, the look of the subtitles, and deinterlacing back to automatic.
 - **Closing the player just after the mouse was over the seek bar:** on a very busy computer, where the picture above the bar was still being made, a message about an unexpected error could appear.
 - **Closing the player while it still saves the playlist:** it waits up to five seconds for that. Before, it closed the file under it.
 - **The window on a small screen:** where there is less room than 1200 x 800 pixels, as on a screen of 1366 x 768, the window fits when it opens for the first time. Before, its lower part with the buttons lay behind the taskbar. On every screen it now opens in the middle and not in the corner.
