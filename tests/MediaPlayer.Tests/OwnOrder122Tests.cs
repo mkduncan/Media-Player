@@ -35,19 +35,30 @@ namespace MediaPlayer.Tests
 			Assert.Equal("abcde", Names(order, "edcba"));
 		}
 
-		[Fact]
-		public void ManyMovesToTheSameSpot_KeepTheOrder()
+		[Theory]
+		[InlineData(0)]
+		[InlineData(2)]
+		public void ManyMovesToTheSameSpot_KeepTheOrder(int spot)
 		{
 			var order = Order("abcdef");
 			var expected = "abcdef";
-			// Each time, the last of the others goes right behind the first. The space between two numbers would be used up.
+			// Each time, the last one goes right behind the one at the spot. The space between two numbers would be used up.
 			for (int i = 0; i < 300; i++)
 			{
 				string last = expected[^1].ToString();
-				order = order.Moved(new[] { last }, expected[0].ToString(), expected[1].ToString());
-				expected = expected[0] + last + expected[1..^1];
+				order = order.Moved(new[] { last }, expected[spot].ToString(), expected[spot + 1].ToString());
+				expected = expected[..(spot + 1)] + last + expected[(spot + 1)..^1];
 				Assert.Equal(expected, Names(order, "fedcba"));
 			}
+		}
+
+		[Fact]
+		public void AMove_LeavesTheOtherPlacesAlone()
+		{
+			var first = Order("abcde").Moved(new[] { "e" }, "a", "b");
+			var second = first.Moved(new[] { "d" }, "a", "e");
+			Assert.Equal(new double?[] { 0, 1, 2, 0.25, 0.5 }, "abcde".Select(name => second.PlaceOf(name.ToString())));
+			Assert.Equal(new[] { new PlaylistDatabase.OwnOrderRow("d", 0.25) }, second.ChangesSince(first).Changed);
 		}
 
 		[Fact]

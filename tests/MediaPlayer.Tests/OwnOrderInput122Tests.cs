@@ -135,7 +135,9 @@ namespace MediaPlayer.Tests
 				saved.Add(clock.Elapsed.TotalMilliseconds);
 			}
 
+			// The first message of a program loads what Windows reads messages with. That is no part of a move.
 			view.Items[12_000].Selected = true;
+			StaTestHelper.WaitPumping(form.MarkSelectedForTestsAsync(isSeen: true));
 			for (int i = 0; i < 41; i++) Move(i % 4 == 3 ? -1 : 1);
 			Assert.Equal("film 12000.mp4", form.GetPlaylistSnapshotForTests()[12_021].Filename);
 			Assert.Equal(25_000, db.GetOwnOrderAsync().GetAwaiter().GetResult().Count);

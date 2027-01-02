@@ -7,9 +7,6 @@
     ],
     "mutate": [
       "**/Playlist/PlaylistDatabase.WatchHistory.cs",
-      "**/Playlist/PlaylistDatabase.OwnOrder.cs",
-      "**/Playlist/OwnOrder.cs",
-      "**/Playlist/ContinueWatching.cs",
       "**/Playlist/WatchEntry.cs",
       "**/Playlist/PlaylistWatchColumns.cs"
     ],
