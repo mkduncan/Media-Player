@@ -1,0 +1,81 @@
+name: Hang probe
+
+on:
+  push:
+    branches: ['probe/1.22.0-hang']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hang-probe
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  rounds:
+    name: Double click, 6 busy (${{ matrix.copy }})
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3]
+    runs-on: windows-2025
+    timeout-minutes: 58
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Ensure pinned FFmpeg and the tools that show the stacks
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+          dotnet tool install --global dotnet-stack
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Build
+        run: dotnet build tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release
+
+      - name: Rounds
+        shell: pwsh
+        run: |
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+          "CDB $(Test-Path $cdb)"
+          $busy = @(1..6 | ForEach-Object { Start-Process pwsh -ArgumentList '-NoProfile', '-Command', 'while ($true) { }' -PassThru -WindowStyle Hidden })
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          $passed = 0; $failed = 0; $shown = 0
+          for ($round = 1; $clock.Elapsed.TotalMinutes -lt 44 -and $shown -lt 2; $round++) {
+            $test = Start-Process dotnet -ArgumentList 'test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~DoubleClickAndWheel_WorkOnTheVideo" --logger "console;verbosity=detailed"' -RedirectStandardOutput test.txt -PassThru -NoNewWindow
+            $null = $test.Handle
+            $own = [Diagnostics.Stopwatch]::StartNew()
+            while (-not $test.HasExited -and $own.Elapsed.TotalSeconds -lt 150) { Start-Sleep 1 }
+            if (-not $test.HasExited) {
+              $shown++
+              "HANG round=$round"
+              foreach ($hostProcess in Get-Process testhost*) {
+                "MANAGED $($hostProcess.ProcessName) $($hostProcess.Id)"
+                dotnet-stack report -p $hostProcess.Id
+                if (Test-Path $cdb) {
+                  "NATIVE $($hostProcess.ProcessName) $($hostProcess.Id)"
+                  $env:_NT_SYMBOL_PATH = 'srv*C:\symbols*https://msdl.microsoft.com/download/symbols'
+                  & $cdb -pv -p $hostProcess.Id -c '~*k 50; q' | Select-String -NotMatch 'ModLoad|NatVis'
+                }
+              }
+              $test.WaitForExit()
+            }
+            if ($test.ExitCode -eq 0) { $passed++ } else { $failed++; "ROUND_FAILED $round after $([int]$own.Elapsed.TotalSeconds) s"; Get-Content test.txt | Select-String -Pattern 'Error Message' -Context 2, 9 | Select-Object -First 3; Get-Content test.txt | Select-String 'SOFA_' | ForEach-Object { $_.Line } }
+          }
+          $busy | Stop-Process -Force
+          "ROUNDS passed=$passed failed=$failed minutes=$([int]$clock.Elapsed.TotalMinutes)"
+          if ($failed -gt 0 -or $passed -eq 0) { exit 1 }
