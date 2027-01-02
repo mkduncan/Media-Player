@@ -228,6 +228,7 @@ namespace MediaPlayer
 			if (_semaphore.Wait(TimeSpan.FromSeconds(5)))
 			{
 				SafeDisposeStep(() => _connection?.Dispose());
+				_connection = null;
 			}
 			else
 			{
