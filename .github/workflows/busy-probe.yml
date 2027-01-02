@@ -1,0 +1,102 @@
+name: Busy probe
+
+on:
+  push:
+    branches: ['probe/1.22.0-busy']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: busy-probe
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  rounds:
+    name: ${{ matrix.name }} with 6 busy processes
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'First jump, key frames (1)', filter: 'FullyQualifiedName~FirstJump122Tests&DisplayName~first.mkv', loops: 1 }
+          - { name: 'First jump, key frames (2)', filter: 'FullyQualifiedName~FirstJump122Tests&DisplayName~first.mkv', loops: 1 }
+          - { name: 'First jump, few key frames (1)', filter: 'FullyQualifiedName~FirstJump122Tests&DisplayName~first.mp4', loops: 1 }
+          - { name: 'First jump, few key frames (2)', filter: 'FullyQualifiedName~FirstJump122Tests&DisplayName~first.mp4', loops: 1 }
+          - { name: 'Focused buttons, closing', filter: 'FullyQualifiedName~FocusedButtons122Tests|FullyQualifiedName~PlaylistDatabaseClosing122Tests|FullyQualifiedName~WhenFfmpegRunsOutOfTime', loops: 50 }
+          - { name: 'Windows media controls', filter: 'FullyQualifiedName~WindowsMediaControls121Tests', loops: 50 }
+    runs-on: windows-2025
+    timeout-minutes: 58
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Ensure pinned FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Build
+        run: dotnet build tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release
+
+      - name: Rounds
+        shell: pwsh
+        env:
+          MEDIAPLAYER_FIRST_JUMP_ROUNDS: '1000'
+          MEDIAPLAYER_FIRST_JUMP_MINUTES: '42'
+        run: |
+          $busy = 1..6 | ForEach-Object { Start-Process pwsh -ArgumentList '-NoProfile', '-Command', 'while ($true) { }' -PassThru -WindowStyle Hidden }
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          $passed = 0; $failed = 0
+          for ($round = 1; $round -le ${{ matrix.loops }} -and $clock.Elapsed.TotalMinutes -lt 46; $round++) {
+            dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "${{ matrix.filter }}" --logger "console;verbosity=detailed" > test.txt
+            if ($LASTEXITCODE -eq 0) { $passed++ } else { $failed++; "ROUND_FAILED $round"; Get-Content test.txt | Select-String -Pattern '^\s+Failed |Error Message|Assert|Expected|Actual|round ' | Select-Object -First 30 }
+            Get-Content test.txt | Select-String 'FIRST_JUMP|^\s+Passed: |^\s+Failed: ' | ForEach-Object { if (${{ matrix.loops }} -eq 1 -or $round -eq 1) { $_.Line } }
+          }
+          $busy | Stop-Process -Force
+          "ROUNDS passed=$passed failed=$failed minutes=$([int]$clock.Elapsed.TotalMinutes)"
+          if ($failed -gt 0 -or $passed -eq 0) { exit 1 }
+
+  mutation:
+    name: Mutation (database core)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Restore solution
+        run: dotnet restore MediaPlayer.sln
+
+      - name: Install dotnet-stryker (5.2.0)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --global dotnet-stryker --version 5.2.0
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Run Stryker.NET on PlaylistDatabase core
+        working-directory: tests/MediaPlayer.Tests
+        run: dotnet stryker --config-file stryker-db-core.json --output ../../artifacts/stryker/database-core
+
+      - name: Summarize mutation score
+        if: always()
+        shell: pwsh
+        run: pwsh tools/Write-MutationSummary.ps1 -ReportDirectory artifacts/stryker/database-core -SuiteName 'Mutation (PlaylistDatabase Core)'
