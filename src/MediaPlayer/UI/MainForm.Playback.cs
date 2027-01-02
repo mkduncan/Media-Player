@@ -1105,7 +1105,7 @@ namespace MediaPlayer
 					options.Add($":start-time={(resumeMs / 1000.0).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}");
 				}
 				options.AddRange(VlcMediaOptions.GetDeinterlaceOptions(_pictureAdjustments.DeinterlaceMode));
-				var volume = _isMuted || startSilently ? 0 : _volumeBar.Value;
+				var volume = startSilently ? 0 : VolumeToSend;
 				var rate = _playbackRate;
 				_activeMediaOrientation = mediaOrientation;
 				bool needsTransformRestart = _libVLC != null && _runningVlcTransform != NeededVlcTransform;
@@ -2463,7 +2463,7 @@ namespace MediaPlayer
 				}
 				return;
 			}
-			_playbackBackend.Volume = _volumeBar.Value;
+			_playbackBackend.Volume = VolumeToSend;
 			if (GetVolumeIconType(false, _volumeBar.Value) != _currentMuteIcon)
 			{
 				SyncMuteButtonImage();
@@ -2495,8 +2495,8 @@ namespace MediaPlayer
 			else
 			{
 				_isMuted = false;
-				_playbackBackend.Volume = _volumeBeforeMute;
 				_volumeBar.Value = Math.Max(_volumeBar.Minimum, Math.Min(_volumeBar.Maximum, _volumeBeforeMute));
+				_playbackBackend.Volume = VolumeToSend;
 				SetStatus(UiStrings.Get("Transport_Unmuted"));
 			}
 			_volumeBar.SetAccessibleVolumeState(_volumeBar.Value, _isMuted);
@@ -3894,7 +3894,7 @@ namespace MediaPlayer
 			}
 			var errors = Interlocked.Increment(ref _consecutivePlaybackErrors);
 			Logger.Log(Logger.Level.Warning, $"Playback error on {name} ({errors} in a row)");
-			if (count <= 1 || errors >= Math.Min(count, Constants.MaxPlaybackRetries))
+			if (count <= 1 || errors >= Math.Min(count, Constants.MaxPlaybackRetries) || _stopAfter == AfterThisVideo)
 			{
 				await StopPlaybackAsync();
 				SetStatus(UiStrings.Format("Status_CouldNotPlay", name));

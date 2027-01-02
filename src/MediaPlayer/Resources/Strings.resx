@@ -335,7 +335,7 @@
   <data name="Status_StoppedAfterVideo" xml:space="preserve"><value>Stopped after {0}</value></data>
   <data name="Status_ContinueNothing" xml:space="preserve"><value>No video of the list was played yet</value></data>
   <data name="Status_ContinueListSeen" xml:space="preserve"><value>{0} was the last video of the list, and you have seen it to its end</value></data>
-  <data name="Status_ContinueGone" xml:space="preserve"><value>{0} is not there, and no video was played before it</value></data>
+  <data name="Status_ContinueGone" xml:space="preserve"><value>{0} is not there, and there is no other video to go on with</value></data>
   <data name="Continue_Title" xml:space="preserve"><value>Continue Watching</value></data>
   <data name="Continue_GoneHeading" xml:space="preserve"><value>{0} is not there</value></data>
   <data name="Continue_GoneText" xml:space="preserve"><value>It was last played from {0}. Do you want to go on with {1} instead?</value></data>

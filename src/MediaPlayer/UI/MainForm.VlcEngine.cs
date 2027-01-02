@@ -166,7 +166,7 @@ namespace MediaPlayer
 			{
 				await Task.Delay(20).ConfigureAwait(true);
 			}
-			backend.Volume = _isMuted ? 0 : _volumeBar.Value;
+			backend.Volume = VolumeToSend;
 			UpdatePlayerState(PlayerState.Paused);
 			SeekToTime(backend, positionMs);
 			_ = ShowExactFrameAsync(positionMs);

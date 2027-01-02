@@ -26,7 +26,7 @@ namespace MediaPlayer
 			if (_playbackBackend is not { } backend) return;
 			if (backend.HasMedia && _activeMediaFilePath != null)
 			{
-				if (!IsTransportPlaying()) await TogglePlayPauseAsync().ConfigureAwait(true);
+				await SetPlayingAsync(true).ConfigureAwait(true);
 				return;
 			}
 

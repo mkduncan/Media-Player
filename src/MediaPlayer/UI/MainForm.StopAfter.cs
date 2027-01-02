@@ -68,10 +68,17 @@ namespace MediaPlayer
 		{
 			_stopAfter = null;
 			_stopAfterTimer.Stop();
-			if (_isFadingOut && _playbackBackend is { } backend) backend.Volume = _isMuted ? 0 : _volumeBar.Value;
-			_isFadingOut = false;
+			if (_isFadingOut)
+			{
+				_isFadingOut = false;
+				if (_playbackBackend is { } backend) backend.Volume = VolumeToSend;
+			}
 			UpdatePlaybackToolsStatusIndicator();
 		}
+
+		/// <summary>As loud as the volume bar says, or less in the last seconds before playback stops by itself. The bar does not move then.</summary>
+		private int VolumeToSend =>
+			_isMuted ? 0 : _isFadingOut ? (int)Math.Round(_volumeBar.Value * Math.Clamp(StopAfterTimeLeft / StopAfterFade, 0, 1)) : _volumeBar.Value;
 
 		private TimeSpan StopAfterTimeLeft => TimeSpan.FromMinutes(_stopAfter ?? 0) - StopAfterClock.GetElapsedTime(_stopAfterSetAt);
 
@@ -90,6 +97,11 @@ namespace MediaPlayer
 			if (left <= TimeSpan.Zero)
 			{
 				_stopAfterTimer.Stop();
+				if (_playbackBackend is not { HasMedia: true })
+				{
+					EndStopAfter();
+					return;
+				}
 				await StopPlaybackAsync(UiStrings.Format("Status_StoppedAfterMinutes", minutes)).ConfigureAwait(true);
 				return;
 			}
@@ -100,7 +112,7 @@ namespace MediaPlayer
 				_isFadingOut = true;
 				SetStatusAndAnnounce(UiStrings.Get("Status_StopAfterSoon"));
 			}
-			if (_playbackBackend is { } backend && !_isMuted) backend.Volume = (int)Math.Round(_volumeBar.Value * (left / StopAfterFade));
+			if (_playbackBackend is { } backend) backend.Volume = VolumeToSend;
 		}
 	}
 }
