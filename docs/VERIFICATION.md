@@ -997,6 +997,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2027-01-02 | `32f17e9` | CI (PR #165, draft) | https://github.com/mkduncan/Media-Player/actions/runs/53275747409 | fails | 1,282 of 1,283 tests. After a new start of VLC while paused, the jump to a subtitle line waited in vain for the picture |
 | 2027-01-02 | `cf602ca` | Restart probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53280015814 | 1/3 | Idle: in the 79th round VLC had not paused after three seconds. 3 busy processes: 831 of 831 rounds pass. 6 busy: 5 of 205 wait 8-12 s for FFmpeg |
 | 2027-01-02 | `2cf2502` | Restart probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53283749288 | fails | Idle: 4 of 634 new starts. VLC's own messages show six seconds of waiting for a picture to draw the subtitle on |
+| 2027-01-02 | `78e08c4` | CI (PR #165, draft) | https://github.com/mkduncan/Media-Player/actions/runs/53287605492 | pass | 1,284 of 1,284 tests |
+| 2027-01-02 | `8e7566d` | Restart probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53286861056 | 4/4 | With the repair, idle: VLC paused late in 18 of 5,011 new starts, and picture and place were right each time. The jump to a line, 3 busy: 60 of 60 |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
