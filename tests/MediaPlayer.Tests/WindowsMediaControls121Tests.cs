@@ -125,6 +125,11 @@ namespace MediaPlayer.Tests
 				{
 					other.WaitForInputIdle(10_000);
 					Assert.True(WaitUntil(() => !ScreenInput.IsForeground(form), 10_000), "The other program did not come to the front.");
+					// Windows gives the key to the program that it lists as playing. On a busy computer that takes it a moment.
+					int looks = 0;
+					var clock = Stopwatch.StartNew();
+					Assert.True(WaitUntil(() => { looks++; return sessions.List() is [{ Status: "Playing" }]; }, 10_000), string.Join("; ", sessions.List()));
+					output.WriteLine($"MEDIA_KEYS_LISTED looks={looks} ms={clock.ElapsedMilliseconds}");
 					foreach (var (key, index) in new[] { (Keys.MediaNextTrack, 1), (Keys.MediaNextTrack, 2), (Keys.MediaPreviousTrack, 1) })
 					{
 						ScreenInput.Press(key);
