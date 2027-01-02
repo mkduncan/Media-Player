@@ -139,37 +139,28 @@ namespace MediaPlayer
 			while (selectedSet.Contains(next)) next++;
 			int previous = row - 1;
 			while (selectedSet.Contains(previous)) previous--;
+			bool isAtEnd = next >= total;
+			string beside = _playlistView.GetFiles(new[] { isAtEnd ? previous : next })[0].FilePath;
 			bool isCurrentView = _playlistViewGeneration == _shownPlaylistViewGeneration;
-			lock (_stateLock)
+			ChangeSortStack(stack =>
 			{
 				var orderBefore = _ownOrder;
-				var sortBefore = _sortStack.Entries.ToList();
+				var sortBefore = stack.Entries.ToList();
 				if (!IsInOwnOrderLocked)
 				{
 					// The order that the list has now is the start. Without a sorting there is nothing else to go back to.
 					_ownOrder = OwnOrder.None.WithAtEnd(_playlist.Select(file => file.FilePath));
-					SortByOwnOrder(_sortStack);
-					if (sortBefore.Count == 0) (orderBefore, sortBefore) = (_ownOrder, _sortStack.Entries.ToList());
+					SortByOwnOrder(stack);
+					if (sortBefore.Count == 0) (orderBefore, sortBefore) = (_ownOrder, stack.Entries.ToList());
 				}
 				// The list can hold videos that the search does not show. The moved ones come right before the row below the mark.
-				string? after = null, before = null;
-				if (next < total)
-				{
-					before = _playlistView.GetFiles(new[] { next })[0].FilePath;
-					after = FindNeighborLocked(before, -1, movedSet);
-				}
-				else
-				{
-					after = _playlistView.GetFiles(new[] { previous })[0].FilePath;
-					before = FindNeighborLocked(after, 1, movedSet);
-				}
+				string? before = isAtEnd ? FindNeighborLocked(beside, 1, movedSet) : beside;
+				string? after = isAtEnd ? beside : FindNeighborLocked(beside, -1, movedSet);
 				_ownOrder = _ownOrder.Moved(moved, after, before);
 				MoveInPlaylistLocked(moved, movedSet, before);
 				_playlistUndoHistory.Push(new PlaylistUndoEntry(new OrderMove(moved, orderBefore, sortBefore)));
-			}
+			}, isReordered: true);
 			SaveOwnOrder();
-			RequestSaveUserSettings();
-			UpdateSortIndicator();
 			UpdateUndoMenuState();
 			int first = _playlistView.MoveVirtualRows(selected, row);
 			// Rows that are made at this moment would bring the old order back.
@@ -239,7 +230,10 @@ namespace MediaPlayer
 			{
 				if ((isRedo ? _playlistUndoHistory.PeekRedo() : _playlistUndoHistory.Peek())?.Move is not { } last) return false;
 				move = last;
-				var now = new PlaylistUndoEntry(move with { Order = _ownOrder, Sorting = _sortStack.Entries.ToList() });
+			}
+			ChangeSortStack(stack =>
+			{
+				var now = new PlaylistUndoEntry(move with { Order = _ownOrder, Sorting = stack.Entries.ToList() });
 				if (isRedo)
 				{
 					_playlistUndoHistory.TryPopRedo(out _);
@@ -251,12 +245,10 @@ namespace MediaPlayer
 					_playlistUndoHistory.PushRedo(now);
 				}
 				_ownOrder = move.Order;
-				_sortStack.Load(move.Sorting);
+				stack.Load(move.Sorting);
 				SortPlaylistLocked();
-			}
+			}, isReordered: true);
 			SaveOwnOrder();
-			RequestSaveUserSettings();
-			UpdateSortIndicator();
 			UpdateUndoMenuState();
 			await RefreshPlaylistViewAsync(
 				GetVisiblePlaylistSnapshot(),
