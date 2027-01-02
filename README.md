@@ -141,7 +141,7 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playback | `Shift+Left` / `Shift+Right` | Seek 30 seconds |
 | Playback | `, / .` | Preview seek bar position (on Seek bar; Enter to jump, Esc to close) |
 | Playback | `[` / `]` | Slower / faster |
-| Playback | `Up` / `Down` | Volume (`Ctrl+Up` / `Ctrl+Down` in the playlist, also `Left` / `Right` on the volume bar) |
+| Playback | `Up` / `Down` | Volume (`Ctrl+Up` / `Ctrl+Down` in the playlist, also `Left` / `Right` on its bar) |
 | Playback | `M` | Mute |
 | Playback | `Ctrl+Shift+N` | Next chapter |
 | Playback | `Ctrl+Shift+P` | Previous chapter |
