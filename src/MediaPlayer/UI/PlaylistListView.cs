@@ -529,7 +529,8 @@ namespace MediaPlayer
 				_virtualRows.Clear();
 				_virtualRows.AddRange(rows);
 				_virtualItemCache.Clear();
-				RebuildVirtualPathIndex();
+				int lastChanged = Math.Max(moved[^1], first + moved.Count - 1);
+				for (int i = Math.Min(moved[0], first); i <= lastChanged; i++) _virtualPathToIndex[rows[i].File.FilePath] = i;
 
 				SetNativeItemState(-1, 0, LVIS_SELECTED | LVIS_FOCUSED);
 				for (int i = 0; i < moved.Count; i++) SetNativeItemState(first + i, LVIS_SELECTED, LVIS_SELECTED);

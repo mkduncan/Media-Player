@@ -114,7 +114,7 @@ namespace MediaPlayer.Tests
 					Assert.True(form.PlaybackBackendForTests!.IsPlaying);
 					var seekBar = form.SeekBarForTests;
 					var onSeekBar = seekBar.PointToScreen(new Point(seekBar.Width / 4, seekBar.Height / 2));
-					Assert.True(ScreenInput.IsOver(form, onSeekBar), $"Over the seek bar at {onSeekBar}: {ScreenInput.DescribeWindowAt(onSeekBar)}");
+					Assert.True(ScreenInput.IsOver(form, onSeekBar), $"Over the seek bar at {onSeekBar} of {form.Bounds}: {ScreenInput.DescribeWindowAt(onSeekBar)}");
 					ScreenInput.MoveTo(onSeekBar);
 					Pump(50);
 					ScreenInput.DoubleClick();

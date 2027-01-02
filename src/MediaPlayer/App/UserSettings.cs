@@ -25,8 +25,9 @@ namespace MediaPlayer
 		public bool IsMuted { get; set; }
 		public int WindowX { get; set; }
 		public int WindowY { get; set; }
-		public int WindowWidth { get; set; } = 1200;
-		public int WindowHeight { get; set; } = 800;
+		/// <summary>0 until the program was closed once. Its window then has the size that fits the screen.</summary>
+		public int WindowWidth { get; set; }
+		public int WindowHeight { get; set; }
 		public FormWindowState WindowState { get; set; } = FormWindowState.Normal;
 		public int SplitterDistance { get; set; }
 		public PlaylistViewMode PlaylistViewMode { get; set; } = PlaylistViewMode.Details;
