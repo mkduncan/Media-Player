@@ -975,6 +975,10 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-31 | `d4aa1c6` | Release `v1.21.0` | https://github.com/mkduncan/Media-Player/actions/runs/53043099942 | pass | Published 22:13 UTC; 1,183 of 1,183 tests; zip digest equal to `SHA256SUMS.txt` |
 | 2027-01-02 | `8ed5c67` | Mutation probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53226013216 | 1/1 | Without FFmpeg, as in the mutation run, 73 of 1,105 tests fail before a mutation: 72 need it, one because of the probe's own workflow. With FFmpeg only that one fails |
 | 2027-01-02 | `1e8157e` | First jump probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53226396395 | 4/4 | 6 busy processes, 1,875 first jumps, 2.1 to 2.4 s in the median. In 16 FFmpeg ran into its limit of 10 s, and the picture stayed VLC's own choice, in all of these the right one |
+| 2027-01-02 | `a652b17` | Busy probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53232362836 | 5/7 | 6 busy processes: 1,911 first jumps while paused, none wrong, median 2.1 to 2.6 s; focused buttons 31 of 31; 1 of 50 rounds of Windows' media controls fails |
+| 2027-01-02 | `b4366ec` | CI (PR #164, draft) | https://github.com/mkduncan/Media-Player/actions/runs/53232122899 | fails | 1,191 of 1,193 tests: the double click (see run 53240552672), and F1 lacked the arrows on the volume bar |
+| 2027-01-02 | `d3268bc` | CI (PR #164, draft) | https://github.com/mkduncan/Media-Player/actions/runs/53236370319 | fails | 1,191 of 1,193 tests: the double click, and the README named a key otherwise than F1 |
+| 2027-01-02 | `4cdd01f` | Small screen probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53240552672 | ended | The double click: the seek bar of a 1200 x 800 window is behind the taskbar on this 1024 x 768 screen. Database core: 93.68% killed (89 of 95) |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 
