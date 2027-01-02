@@ -150,7 +150,7 @@ namespace MediaPlayer.Tests
 			Shows(form, "Stops in 90 min");
 			clock.GoOn(91 * 60);
 			Shows(form, "");
-			Assert.Equal("Playback stops after 90 minutes", form.StatusLabelForTests.Text);
+			Says(form, "Playback stops after 90 minutes");
 		});
 
 		[Theory]
@@ -165,7 +165,7 @@ namespace MediaPlayer.Tests
 			Says(form, "Playback stops after this video");
 			Shows(form, "Stops after this video");
 			StaTestHelper.WaitPumping(form.TriggerEndReachedForTestsAsync());
-			Assert.Equal("Stopped after 1.mp4", form.StatusLabelForTests.Text);
+			Says(form, "Stopped after 1.mp4");
 			Shows(form, "");
 			Assert.Equal((false, 1), (backend.HasMedia, backend.PlayedFiles.Count));
 
@@ -182,7 +182,7 @@ namespace MediaPlayer.Tests
 			Pick(form, "This Video");
 			StaTestHelper.WaitPumping(form.TriggerEncounteredErrorForTestsAsync());
 			Assert.Equal((false, 1), (backend.HasMedia, backend.PlayedFiles.Count));
-			Assert.Equal("Couldn't play 1.mp4", form.StatusLabelForTests.Text);
+			Says(form, "Couldn't play 1.mp4");
 			Assert.Null(form.StopAfterForTests);
 		});
 
@@ -233,7 +233,7 @@ namespace MediaPlayer.Tests
 						Pump(1_500);
 						Assert.False(backend.HasMedia);
 						Assert.Equal(0, form.CurrentIndexForTests);
-						Assert.Equal(atTheEnd ? "Stopped after first.mp4" : "Stopped after 30 minutes. The place is kept.", form.StatusLabelForTests.Text);
+						Says(form, atTheEnd ? "Stopped after first.mp4" : "Stopped after 30 minutes. The place is kept.");
 						uint awakeAfter = WhatKeepsWindowsAwake();
 						output.WriteLine($"STOP_AFTER end={atTheEnd} awake_before={awakeBefore} while_playing={awakeWhilePlaying} after={awakeAfter}");
 						Assert.Equal(awakeBefore, awakeAfter);

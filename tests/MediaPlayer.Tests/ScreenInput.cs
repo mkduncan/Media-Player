@@ -21,6 +21,8 @@ namespace MediaPlayer.Tests
 			SendMouse(new MouseInput { X = x, Y = y, Flags = Move | Absolute | VirtualDesk });
 		}
 
+		internal static void LeftButton(bool isDown) => SendMouse(new MouseInput { Flags = isDown ? LeftDown : LeftUp });
+
 		internal static void Click() => SendMouse(new MouseInput { Flags = LeftDown }, new MouseInput { Flags = LeftUp });
 
 		internal static void DoubleClick() =>

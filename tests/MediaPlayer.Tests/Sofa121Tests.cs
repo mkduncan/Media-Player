@@ -132,7 +132,7 @@ namespace MediaPlayer.Tests
 				Pump(50);
 				ScreenInput.RightClick();
 				Assert.True(WaitUntil(() => menu.Visible, 3_000), "The right click opened no menu.");
-				Assert.Equal(new[] { "Pause", "Previous", "Next", "", "Audio Track", "Subtitles", "Aspect Ratio", "", "Full screen" }, menu.Items.Cast<ToolStripItem>().Select(item => item.Text ?? ""));
+				Assert.Equal(new[] { "Pause", "Previous", "Next", "Stop After", "", "Audio Track", "Sound Device", "Subtitles", "Aspect Ratio", "", "Full screen" }, menu.Items.Cast<ToolStripItem>().Select(item => item.Text ?? ""));
 				ScreenInput.Press(Keys.Escape);
 				Assert.True(WaitUntil(() => !menu.Visible, 3_000));
 
