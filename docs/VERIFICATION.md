@@ -992,7 +992,7 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2027-01-02 | `64c3f47` | Media keys probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53253488083 | 3/3 | 6 busy processes: Windows gave 3 of 508 first presses to no program, though it listed the player as playing. A second press came through in 2 of 3 |
 | 2027-01-02 | `d0a9543` | Hang probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53254925749 | fails | 6 busy processes: 4 of 125 rounds of the double click stop in the dialog that Windows Forms shows for an exception in a handler |
 | 2027-01-02 | `8456082` | CI (PR #165, draft) | https://github.com/mkduncan/Media-Player/actions/runs/53266813574 | pass | 1,278 of 1,278 tests |
-| 2027-01-02 | `fd96cc3` | Evening probe 5 (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53264985822 | 10/10, one still ran | 6 busy: no failure in 129 double clicks, 123 times going on, 65 media keys, 31 buttons. 25,000 own rows open 4.3% later; first move 80-103 ms |
+| 2027-01-02 | `fd96cc3` | Evening probe 5 (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53264985822 | 12/12 | 6 busy: no failure in 129 double clicks, 123 times going on, 65 media keys, 31 buttons. 25,000 own rows open 4.3% later; first move 80-103 ms |
 | 2027-01-02 | `bfb833d` | Package probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53269319503 | 2/2 | Every packaging step. A video opened with the program is ready after 1,088 and 1,436 ms, in 1.21.0 after 1,104 and 1,441 |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)

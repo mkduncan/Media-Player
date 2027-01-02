@@ -74,6 +74,8 @@ namespace MediaPlayer
 				var rows = _playlistDatabase == null
 					? new List<HiddenPlaylistRow>()
 					: (await _playlistDatabase.GetHiddenRowsAsync(list.Select(file => file.FilePath)).ConfigureAwait(false)).Where(row => row.InPlaylist).ToList();
+				// The list can be sorted by what was seen, and the saved rows do not hold that.
+				foreach (var row in rows) row.File.Watch = entries.GetValueOrDefault(row.File.FilePath);
 				var hidden = sort == null
 					? rows.ToDictionary(row => row.File.FilePath, row => row.After, StringComparer.OrdinalIgnoreCase)
 					: ContinueWatching.PlaceHidden(list, rows.Select(row => row.File), sort);
