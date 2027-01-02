@@ -82,7 +82,7 @@ namespace MediaPlayer.Tests
 				};
 				StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
 				Assert.Equal(Tv.Id, atOpening);
-				Assert.Equal("Playing: 1.mp4", form.StatusLabelForTests.Text);
+				Assert.True(WaitUntil(() => form.StatusLabelForTests.Text == "Playing: 1.mp4", 5_000), form.StatusLabelForTests.Text);
 
 				Pick(form, "Windows' Default Device");
 				Assert.True(WaitUntil(() => backend.SoundDeviceId == "", 5_000));
@@ -133,10 +133,11 @@ namespace MediaPlayer.Tests
 			{
 				StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
 				Assert.Equal("", backend.SoundDeviceId);
-				Assert.StartsWith("Living Room & TV (HDMI) is not connected.", form.StatusLabelForTests.Text, StringComparison.Ordinal);
+				Assert.True(WaitUntil(() => form.StatusLabelForTests.Text!.StartsWith("Living Room & TV (HDMI) is not connected.", StringComparison.Ordinal), 5_000), form.StatusLabelForTests.Text);
 				// It is said once, not with every video.
 				StaTestHelper.WaitPumping(form.PlayNextForTestsAsync());
-				Assert.Equal("Playing: 2.mp4", form.StatusLabelForTests.Text);
+				Assert.True(WaitUntil(() => form.StatusLabelForTests.Text == "Playing: 2.mp4", 5_000), form.StatusLabelForTests.Text);
+				Assert.False(WaitUntil(() => form.StatusLabelForTests.Text != "Playing: 2.mp4", 300), form.StatusLabelForTests.Text);
 
 				var elsewhere = Tv with { Id = Tv.Id.Replace('1', '3') };
 				lock (devices) devices.Add(elsewhere);

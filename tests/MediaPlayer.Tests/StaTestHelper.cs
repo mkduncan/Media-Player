@@ -14,8 +14,11 @@ namespace MediaPlayer.Tests
 			lock (StaGate)
 			{
 				Exception? caught = null;
+				Exception? inHandler = null;
 				var thread = new Thread(() =>
 				{
+					// Windows Forms would show a dialog for it, which nobody closes here.
+					Application.ThreadException += (_, e) => inHandler ??= e.Exception;
 					try
 					{
 						if (!_winFormsInitialized)
@@ -40,6 +43,7 @@ namespace MediaPlayer.Tests
 					throw new TimeoutException("STA test thread did not complete in time.");
 				}
 
+				if (inHandler != null) throw new AggregateException("The window had an exception outside of the test's own calls.", caught == null ? new[] { inHandler } : new[] { inHandler, caught });
 				if (caught != null)
 				{
 					System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(caught).Throw();

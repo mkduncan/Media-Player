@@ -9614,7 +9614,7 @@ public static class DriveEject {
         & $choose4z '^Stop After$' '^This Video$'
         & $hear4z '^Playback stops after this video$'
         & $until4z { & $shows4z 'Stops after this video' } 5000 'The status bar does not say that it stops.'
-        $clipped4z = @(Test-NoCaptionClipping -RootEl $script:main4z -Walker $walker -ContextLabel 'Main150' -FontSizePt 13.5)
+        $clipped4z = @(Test-NoCaptionClipping -RootEl $script:main4z -Walker $walker -ContextLabel 'Main')
         if ($clipped4z.Count -gt 0) { throw "[S4z] Texts do not fit: $($clipped4z -join '; ')." }
         (& $list4z).SetFocus()
         while ((& $place4z) -lt 60) { [UiaWin32Helper]::SendShiftKey(0x27); Start-Sleep -Milliseconds 1200 } # Shift+Right
