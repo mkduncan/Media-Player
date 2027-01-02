@@ -1,0 +1,64 @@
+name: Media keys probe
+
+on:
+  push:
+    branches: ['probe/1.22.0-mediakeys']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: media-keys-probe
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  rounds:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'Media keys, 6 busy (1)', busy: 6 }
+          - { name: 'Media keys, 6 busy (2)', busy: 6 }
+          - { name: 'Media keys, 6 busy (3)', busy: 6 }
+    runs-on: windows-2025
+    timeout-minutes: 58
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Ensure pinned FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Build
+        run: dotnet build tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release
+
+      - name: Rounds
+        shell: pwsh
+        run: |
+          $busy = @(1..6 | Select-Object -First ${{ matrix.busy }} | ForEach-Object { Start-Process pwsh -ArgumentList '-NoProfile', '-Command', 'while ($true) { }' -PassThru -WindowStyle Hidden })
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          $passed = 0; $failed = 0
+          for ($round = 1; $round -le 100 -and $clock.Elapsed.TotalMinutes -lt 46; $round++) {
+            dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~MediaKeys_AreOneStepEach" --logger "console;verbosity=detailed" > test.txt
+            if ($LASTEXITCODE -eq 0) { $passed++ } else { $failed++; "ROUND_FAILED $round"; Get-Content test.txt | Select-String -Pattern 'Error Message' -Context 2, 9 | Select-Object -First 3 }
+            Get-Content test.txt | Select-String 'MEDIA_KEYS' | ForEach-Object { $_.Line }
+          }
+          $busy | Stop-Process -Force
+          "ROUNDS passed=$passed failed=$failed minutes=$([int]$clock.Elapsed.TotalMinutes)"
+          if ($failed -gt 0 -or $passed -eq 0) { exit 1 }
