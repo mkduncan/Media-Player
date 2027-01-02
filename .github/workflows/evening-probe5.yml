@@ -1,0 +1,297 @@
+name: Evening probe 5
+
+on:
+  push:
+    branches: ['probe/1.22.0-evening5']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evening-probe5
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  rounds:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'Double click, 6 busy (1)', busy: 6, filter: 'FullyQualifiedName~DoubleClickAndWheel_WorkOnTheVideo' }
+          - { name: 'Double click, 6 busy (2)', busy: 6, filter: 'FullyQualifiedName~DoubleClickAndWheel_WorkOnTheVideo' }
+          - { name: 'Double click, 6 busy (3)', busy: 6, filter: 'FullyQualifiedName~DoubleClickAndWheel_WorkOnTheVideo' }
+          - { name: 'Continue, as it was and relinked, 6 busy', busy: 6, filter: 'FullyQualifiedName~ContinueWatching122&Category=Ffmpeg&(DisplayName~was|DisplayName~relinked)' }
+          - { name: 'Continue, gone, seen and nothing played, 6 busy', busy: 6, filter: 'FullyQualifiedName~ContinueWatching122&Category=Ffmpeg&(DisplayName~gone|DisplayName~seen|DisplayName~nothing)' }
+          - { name: 'Media keys, 6 busy', busy: 6, filter: 'FullyQualifiedName~MediaKeys_AreOneStepEach' }
+          - { name: 'Focused buttons, 6 busy', busy: 6, filter: 'FullyQualifiedName~FocusedButtons122' }
+    runs-on: windows-2025
+    timeout-minutes: 58
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Ensure pinned FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Build
+        run: dotnet build tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release
+
+      - name: Set the screen
+        shell: powershell
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+
+      - name: Rounds
+        shell: pwsh
+        run: |
+          $busy = @(1..6 | Select-Object -First ${{ matrix.busy }} | ForEach-Object { Start-Process pwsh -ArgumentList '-NoProfile', '-Command', 'while ($true) { }' -PassThru -WindowStyle Hidden })
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          $passed = 0; $failed = 0
+          for ($round = 1; $round -le 100 -and $clock.Elapsed.TotalMinutes -lt 46; $round++) {
+            dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "${{ matrix.filter }}" --logger "console;verbosity=detailed" > test.txt
+            if ($LASTEXITCODE -eq 0) { $passed++ } else { $failed++; "ROUND_FAILED $round"; $lines = Get-Content test.txt; $at = ($lines | Select-String 'Error Message' | Select-Object -First 1).LineNumber; $lines | Select-Object -Skip ([Math]::Max(0, $at - 3)) -First 60 }
+            Get-Content test.txt | Select-String 'MEDIA_KEY_LOST|CONTINUE|^\s+Passed: |^\s+Failed: ' | ForEach-Object { if ($round -eq 1 -or $_.Line -match 'CONTINUE|LOST') { $_.Line } }
+          }
+          $busy | Stop-Process -Force
+          "ROUNDS passed=$passed failed=$failed minutes=$([int]$clock.Elapsed.TotalMinutes)"
+          if ($failed -gt 0 -or $passed -eq 0) { exit 1 }
+
+  moves:
+    name: Moves among 25,000 rows
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Build
+        run: dotnet build tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release
+
+      - name: Ten processes
+        shell: pwsh
+        run: |
+          $failed = 0
+          foreach ($i in 1..10) {
+            dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~AMoveAmong25000Rows" --logger "console;verbosity=detailed" | Select-String 'OWN_ORDER_MOVES|Error Message|Assert|ms$|Passed!|Failed!'
+            $failed += $LASTEXITCODE
+          }
+          exit $failed
+
+  packaged:
+    name: Packaged program
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Publish
+        run: dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64
+
+      - name: Ensure pinned FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Session 4z twice
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          $bad = 0
+          foreach ($i in 1..2) {
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $exe -OnlySession 4z
+            $bad += $LASTEXITCODE
+          }
+          exit $bad
+
+      - name: Back to 1.20.0 and 1.21.0, and forward again
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $exe = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-UpgradeCompatibility.ps1 -NewExePath $exe -Repository '${{ github.repository }}' -WatchHistoryOnly
+          exit $LASTEXITCODE
+
+      - name: Open a list with 25,000 videos
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $new = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          gh release download v1.21.0 --repo '${{ github.repository }}' --pattern 'MediaPlayer-1.21.0-win-x64.zip' --dir old
+          Expand-Archive old/MediaPlayer-1.21.0-win-x64.zip old/exe
+          $old = (Resolve-Path 'old/exe/MediaPlayer.exe').Path
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public static class ListProbe {
+            delegate bool Callback(IntPtr window, IntPtr data);
+            [DllImport("user32.dll")] static extern bool EnumWindows(Callback callback, IntPtr data);
+            [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Callback callback, IntPtr data);
+            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+            [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr window, int message, IntPtr w, IntPtr l, int flags, int timeout, out IntPtr result);
+            public static int Rows(uint process) {
+              int rows = 0;
+              EnumWindows((top, _) => {
+                uint owner; GetWindowThreadProcessId(top, out owner);
+                if (owner == process) EnumChildWindows(top, (child, __) => {
+                  var name = new StringBuilder(128); GetClassName(child, name, 128);
+                  if (name.ToString().Contains("SysListView32")) { IntPtr count; if (SendMessageTimeout(child, 0x1004, IntPtr.Zero, IntPtr.Zero, 2, 2000, out count) != IntPtr.Zero) rows = Math.Max(rows, count.ToInt32()); }
+                  return true;
+                }, IntPtr.Zero);
+                return true;
+              }, IntPtr.Zero);
+              return rows;
+            }
+          }
+          '@
+          function Open-List([string]$Exe, [string]$DataDir, [int]$Rows) {
+            $env:MEDIAPLAYER_DATA_DIR = $DataDir
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            $program = Start-Process -FilePath $Exe -PassThru
+            while ([ListProbe]::Rows($program.Id) -lt $Rows) { if ($program.HasExited -or $watch.ElapsedMilliseconds -gt 120000) { throw 'The list did not open.' }; Start-Sleep -Milliseconds 5 }
+            $ms = $watch.ElapsedMilliseconds
+            Start-Sleep -Milliseconds 1500
+            [void]$program.CloseMainWindow()
+            if (-not $program.WaitForExit(20000)) { $program.Kill(); throw 'It did not close.' }
+            return $ms
+          }
+          New-Item -ItemType Directory data-old | Out-Null
+          $env:MEDIAPLAYER_DATA_DIR = (Resolve-Path data-old).Path
+          $first = Start-Process -FilePath $old -PassThru
+          Start-Sleep 12; [void]$first.CloseMainWindow(); $first.WaitForExit()
+          @'
+          import os, sqlite3, sys
+          con = sqlite3.connect(sys.argv[1])
+          # The list shows only files that are there.
+          for i in range(200):
+              os.makedirs(f"C:\\media\\folder {i}")
+          for i in range(25000):
+              path = f"C:\\media\\folder {i % 200}\\film {i:05d}.mp4"
+              open(path, "w").close()
+              con.execute("INSERT INTO MediaFiles (FilePath, Filename, Directory, DurationMs, InPlaylist) VALUES (?, ?, ?, 7200000, 1);", (path, f"film {i:05d}.mp4", f"C:\\media\\folder {i % 200}"))
+              if i % 3 == 0:
+                  con.execute("INSERT INTO WatchHistory (FilePath, Seen, LastPlayedUtc, UpdatedUtc, ContentFingerprint) VALUES (?, 0, '2026-12-22T10:10:00.0000000Z', '2026-12-22T10:10:00.0000000Z', 'v2:100:' || ?);", (path, i))
+                  con.execute("INSERT INTO PlaybackPositions (FilePath, PositionMs, DurationMs, UpdatedUtc, ContentFingerprint) VALUES (?, 3600000, 7200000, '2026-12-22T10:10:00.0000000Z', 'v2:100:' || ?);", (path, i))
+          con.commit()
+          '@ | Set-Content seed.py
+          python seed.py data-old/playlist.db
+          Copy-Item data-old data-new -Recurse
+          $oldDir = (Resolve-Path data-old).Path; $newDir = (Resolve-Path data-new).Path
+          [void](Open-List $old $oldDir 25000); [void](Open-List $new $newDir 25000)
+          @'
+          import json, sqlite3, sys
+          con = sqlite3.connect(sys.argv[1] + "/playlist.db")
+          con.execute("INSERT OR REPLACE INTO OwnOrder (FilePath, Place) SELECT FilePath, (rowid * 7919) % 25000 FROM MediaFiles;")
+          con.commit()
+          print(con.execute("SELECT COUNT(*) FROM OwnOrder;").fetchone())
+          settings = json.load(open(sys.argv[1] + "/settings.json", encoding="utf-8-sig"))
+          settings["PlaylistSortStack"] = [{"ColumnKey": "own", "Order": "Ascending"}]
+          json.dump(settings, open(sys.argv[1] + "/settings.json", "w", encoding="utf-8"))
+          '@ | Set-Content seed.py
+          python seed.py data-new
+          @'
+          import json, sys
+          settings = json.load(open(sys.argv[1] + "/settings.json", encoding="utf-8-sig"))
+          settings["PlaylistSortStack"] = [{"ColumnKey": "displayName", "Order": "Descending"}]
+          json.dump(settings, open(sys.argv[1] + "/settings.json", "w", encoding="utf-8"))
+          '@ | Set-Content seed.py
+          Copy-Item data-old data-sorted -Recurse
+          $sortedDir = (Resolve-Path data-sorted).Path
+          python seed.py data-sorted
+          [void](Open-List $old $sortedDir 25000)
+          $before = @(); $after = @(); $between = @()
+          Copy-Item data-old data-plain -Recurse
+          $plainDir = (Resolve-Path data-plain).Path
+          [void](Open-List $new $plainDir 25000)
+          $plain = @()
+          foreach ($round in 1..30) {
+            if ($round % 2) { $before += Open-List $old $oldDir 25000; $plain += Open-List $new $plainDir 25000; $between += Open-List $old $sortedDir 25000; $after += Open-List $new $newDir 25000 }
+            else { $after += Open-List $new $newDir 25000; $between += Open-List $old $sortedDir 25000; $plain += Open-List $new $plainDir 25000; $before += Open-List $old $oldDir 25000 }
+          }
+          foreach ($dir in $oldDir, $sortedDir, $newDir) { "LOG $dir"; Get-ChildItem $dir -Recurse -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Tail 14 }
+          "OLD_MS $($before -join ' ')"
+          "OLD_SORTED_MS $($between -join ' ')"
+          "NEW_MS $($after -join ' ')"
+          $median = { param($values) $sorted = @($values | Sort-Object); ($sorted[14] + $sorted[15]) / 2 }
+          $was = & $median $before; $is = & $median $after
+          "PLAIN_MS $($plain -join ' ')"
+          "OPEN_25000 this version without an own order: $(& $median $plain)"
+          "OPEN_25000 v1.21.0 sorted by name: $(& $median $between)"
+          "OPEN_25000 old_median_ms=$was new_median_ms=$is change=$([math]::Round(100 * ($is / $was - 1), 1))%"
+          if ($is -gt $was * 1.05) { exit 1 }
+
+  mutation:
+    name: Mutation (${{ matrix.config }})
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [db-watch-history, db-own-order]
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      # A test counts the workflows that run on a push.
+      - name: Leave out this workflow
+        shell: pwsh
+        run: Remove-Item .github/workflows/evening-probe5.yml
+
+      - name: Restore solution
+        run: dotnet restore MediaPlayer.sln
+
+      - name: Install dotnet-stryker (5.2.0)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --global dotnet-stryker --version 5.2.0
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Run Stryker.NET
+        working-directory: tests/MediaPlayer.Tests
+        run: dotnet stryker --config-file stryker-${{ matrix.config }}.json --output ../../artifacts/stryker/${{ matrix.config }}
+
+      - name: Summarize mutation score
+        if: always()
+        shell: pwsh
+        run: pwsh tools/Write-MutationSummary.ps1 -ReportDirectory artifacts/stryker/${{ matrix.config }} -SuiteName '${{ matrix.config }}'
