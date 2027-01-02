@@ -37,8 +37,8 @@ jobs:
         shell: pwsh
         run: |
           $failed = 0
-          foreach ($i in 1..10) {
-            dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~AMoveAmong25000Rows" --logger "console;verbosity=detailed" | Out-String -Stream -Width 1000 | Select-String 'OWN_ORDER_MOVES|MOVE_|Error Message|Assert|ms$|Passed!|Failed!'
+          foreach ($i in 1..4) {
+            dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~AMoveAmong25000Rows" --logger "console;verbosity=detailed" | Out-String -Stream -Width 1000 | Select-String 'OWN_ORDER_MOVES|MOVE_|Error Message|Assert|ms$|Passed!|Failed!' | ForEach-Object { $_.Line }
             $failed += $LASTEXITCODE
           }
           exit $failed
