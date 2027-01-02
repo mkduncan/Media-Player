@@ -423,7 +423,7 @@ namespace MediaPlayer
 			CancelPending();
 			try { _disposeCts.Cancel(); } catch { }
 			_disposeCts.Dispose();
-			_processGate.Dispose();
+			// The gate stays: a request that ends just now still gives it back, and it holds nothing that has to be freed.
 		}
 	}
 }
