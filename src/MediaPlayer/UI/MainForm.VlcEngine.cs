@@ -82,6 +82,7 @@ namespace MediaPlayer
 		private bool CreateLibVlcEngine(AudioNormalizationMode normalizationMode, VideoTransform transform)
 		{
 			_libVLC = new LibVLC(VlcMediaOptions.BuildLibVlcStartupArguments(normalizationMode, transform).Concat(_subtitleLook.ToVlcArguments()).ToArray());
+			_libVLC.Log += (_, e) => Logger.Log(Logger.Level.Info, $"vlc {e.Level} {e.Module}: {e.Message}");
 			_runningVlcTransform = transform;
 			_runningSubtitleLook = _subtitleLook;
 			_ = VlcPluginHolder.Value;

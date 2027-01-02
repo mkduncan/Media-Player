@@ -44,7 +44,7 @@ namespace MediaPlayer.Tests
 				using var context = new WindowsFormsSynchronizationContext();
 				SynchronizationContext.SetSynchronizationContext(context);
 				Assert.True(WaitUntil(() => backend.GetSubtitleTracks().Count(t => t.Id >= 0) == 3, 20_000));
-				while (clock.Elapsed.TotalMinutes < minutes && failed < 6)
+				while (clock.Elapsed.TotalMinutes < minutes && failed < 4)
 				{
 					rounds++;
 					backend = form.PlaybackBackendForTests!;
@@ -54,16 +54,15 @@ namespace MediaPlayer.Tests
 					backend.SubtitleTrackId = tracks[rounds % tracks.Count].Id;
 					typeof(MainForm).GetMethod("SeekToTime", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(form, new object[] { backend, 4_650L });
 					Pump(rounds % 3 * 150);
-					StaTestHelper.WaitPumping(form.ApplyRotationForTestsAsync(VideoRotation.Rotate90));
-					StaTestHelper.WaitPumping(form.ApplyRotationForTestsAsync(VideoRotation.Rotate0));
+					StaTestHelper.WaitPumping(form.ApplyRotationForTestsAsync(rounds % 2 == 1 ? VideoRotation.Rotate90 : VideoRotation.Rotate0));
 					var wait = Stopwatch.StartNew();
-					bool aligned = WaitUntil(() => form.IsPausedPictureAlignedForTests, 8_000);
+					bool aligned = WaitUntil(() => form.IsPausedPictureAlignedForTests, 6_000);
 					slow.Add(wait.ElapsedMilliseconds);
 					if (aligned) continue;
 					failed++;
 					backend = form.PlaybackBackendForTests!;
 					object? Field(string name) => typeof(MainForm).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(form);
-					Write($"NOT_ALIGNED round {rounds}: playing {backend.IsPlaying}, paused {backend.IsPaused}, time {backend.Time}, state {Field("_playerState")}, isSeek {Field("_pausedTargetIsSeek")}, hasTarget {Field("_hasPausedFrameStepTarget")}, search {((System.Threading.Tasks.Task)Field("_exactFrameSearch")!).Status}, later {WaitUntil(() => form.IsPausedPictureAlignedForTests, 5_000)}");
+					Write($"NOT_ALIGNED round {rounds}: playing {backend.IsPlaying}, paused {backend.IsPaused}, time {backend.Time}, state {Field("_playerState")}, isSeek {Field("_pausedTargetIsSeek")}, hasTarget {Field("_hasPausedFrameStepTarget")}, search {((System.Threading.Tasks.Task)Field("_exactFrameSearch")!).Status}, later {WaitUntil(() => form.IsPausedPictureAlignedForTests, 10_000)}, playing {backend.IsPlaying}, time {backend.Time}");
 					using (var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
 					{
 						stream.Position = from;
