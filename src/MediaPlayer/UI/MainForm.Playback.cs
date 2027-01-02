@@ -1105,7 +1105,6 @@ namespace MediaPlayer
 					options.Add($":start-time={(resumeMs / 1000.0).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}");
 				}
 				options.AddRange(VlcMediaOptions.GetDeinterlaceOptions(_pictureAdjustments.DeinterlaceMode));
-				var volume = startSilently ? 0 : VolumeToSend;
 				var rate = _playbackRate;
 				_activeMediaOrientation = mediaOrientation;
 				bool needsTransformRestart = _libVLC != null && _runningVlcTransform != NeededVlcTransform;
@@ -1124,11 +1123,14 @@ namespace MediaPlayer
 				backend.SoundDeviceId = SoundDeviceIdToUse;
 
 				// Run OpenAndPlay on a background thread to avoid UI freezing on unmanaged I/O.
+				var volume = startSilently ? 0 : VolumeToSend;
 				var started = await Task.Run(() => backend.OpenAndPlay(file.FilePath, options, rate, volume)).ConfigureAwait(true);
 				if (!started)
 				{
 					return false;
 				}
+				// It may have changed meanwhile.
+				if (!startSilently && VolumeToSend != volume) SendVolume();
 
 				_activeMediaFilePath = file.FilePath;
 				_activeMediaOpenedUtc = DateTime.UtcNow;
@@ -2463,7 +2465,7 @@ namespace MediaPlayer
 				}
 				return;
 			}
-			_playbackBackend.Volume = VolumeToSend;
+			SendVolume();
 			if (GetVolumeIconType(false, _volumeBar.Value) != _currentMuteIcon)
 			{
 				SyncMuteButtonImage();
@@ -2489,14 +2491,14 @@ namespace MediaPlayer
 			{
 				_volumeBeforeMute = _volumeBar.Value;
 				_isMuted = true;
-				_playbackBackend.Volume = 0;
+				SendVolume();
 				SetStatus(UiStrings.Get("Transport_Muted"));
 			}
 			else
 			{
 				_isMuted = false;
 				_volumeBar.Value = Math.Max(_volumeBar.Minimum, Math.Min(_volumeBar.Maximum, _volumeBeforeMute));
-				_playbackBackend.Volume = VolumeToSend;
+				SendVolume();
 				SetStatus(UiStrings.Get("Transport_Unmuted"));
 			}
 			_volumeBar.SetAccessibleVolumeState(_volumeBar.Value, _isMuted);

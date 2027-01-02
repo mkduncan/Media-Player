@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Forms;
 using Xunit;
 using Xunit.Abstractions;
@@ -151,6 +152,52 @@ namespace MediaPlayer.Tests
 			clock.GoOn(91 * 60);
 			Shows(form, "");
 			Says(form, "Playback stops after 90 minutes");
+		});
+
+		[Fact]
+		public void WhileAVideoIsTakenDown_VlcIsNotToldTheVolume_AndTheNextVideoStartsWithIt() => WithFakePlayer((form, backend, clock, _) =>
+		{
+			StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+			Pick(form, "30 Minutes");
+			clock.GoOn((30 * 60) - 8);
+			Assert.True(WaitUntil(() => backend.Volume == 64, 5_000), $"{backend.Volume}");
+
+			// VLC takes the video down on a worker, while the sound gets quieter.
+			var during = new List<(int Before, int After)>();
+			Action meanwhile = () => clock.GoOn(4);
+			backend.OnStop = () =>
+			{
+				int before = backend.Volume;
+				meanwhile();
+				Thread.Sleep(400);
+				during.Add((before, backend.Volume));
+			};
+			StaTestHelper.WaitPumping(form.PlayNextForTestsAsync());
+			Assert.Equal((32, true), (backend.Volume, backend.IsPlaying));
+
+			// The bar, the mute button and "Off" meanwhile.
+			meanwhile = () => form.BeginInvoke(() =>
+			{
+				form.VolumeTrackBarForTests.Value = 60;
+				form.ToggleMuteForTests();
+				form.ToggleMuteForTests();
+				Pick(form, "Off");
+			});
+			StaTestHelper.WaitPumping(form.PlayNextForTestsAsync());
+			Assert.Equal((60, true), (backend.Volume, backend.IsPlaying));
+			Assert.Equal(new[] { (64, 64), (32, 32) }, during);
+
+			// The same while the next video opens: what is set last counts.
+			backend.OnStop = null;
+			backend.OpenShouldSucceed = _ =>
+			{
+				int given = backend.Volume;
+				form.Invoke(() => form.VolumeTrackBarForTests.Value = 25);
+				backend.Volume = given;
+				return true;
+			};
+			StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+			Assert.Equal((25, true), (backend.Volume, backend.IsPlaying));
 		});
 
 		[Theory]

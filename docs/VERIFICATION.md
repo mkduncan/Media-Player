@@ -999,6 +999,8 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2027-01-02 | `2cf2502` | Restart probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53283749288 | fails | Idle: 4 of 634 new starts. VLC's own messages show six seconds of waiting for a picture to draw the subtitle on |
 | 2027-01-02 | `78e08c4` | CI (PR #165, draft) | https://github.com/mkduncan/Media-Player/actions/runs/53287605492 | pass | 1,284 of 1,284 tests |
 | 2027-01-02 | `8e7566d` | Restart probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53286861056 | 4/4 | With the repair, idle: VLC paused late in 18 of 5,011 new starts, and picture and place were right each time. The jump to a line, 3 busy: 60 of 60 |
+| 2027-01-02 | `7cc957c` | CI (PR #165, draft) | https://github.com/mkduncan/Media-Player/actions/runs/53292851129 | pass | 1,285 of 1,285 tests |
+| 2027-01-02 | `7cc957c` | CI (PR #165) | https://github.com/mkduncan/Media-Player/actions/runs/53295530927 | cancelled | The outside review found one more fault before its jobs had ended |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 

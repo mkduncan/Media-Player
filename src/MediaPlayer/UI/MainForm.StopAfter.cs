@@ -71,7 +71,7 @@ namespace MediaPlayer
 			if (_isFadingOut)
 			{
 				_isFadingOut = false;
-				if (_playbackBackend is { } backend) backend.Volume = VolumeToSend;
+				SendVolume();
 			}
 			UpdatePlaybackToolsStatusIndicator();
 		}
@@ -79,6 +79,15 @@ namespace MediaPlayer
 		/// <summary>As loud as the volume bar says, or less in the last seconds before playback stops by itself. The bar does not move then.</summary>
 		private int VolumeToSend =>
 			_isMuted ? 0 : _isFadingOut ? (int)Math.Round(_volumeBar.Value * Math.Clamp(StopAfterTimeLeft / StopAfterFade, 0, 1)) : _volumeBar.Value;
+
+		/// <summary>
+		/// Not while a video is taken down: VLC could then hold a lock that this call waits for, and itself wait for the window.
+		/// Nothing is lost, because the next video starts with the volume of that moment.
+		/// </summary>
+		private void SendVolume()
+		{
+			if (!_isStoppingMedia && _playbackBackend is { } backend) backend.Volume = VolumeToSend;
+		}
 
 		private TimeSpan StopAfterTimeLeft => TimeSpan.FromMinutes(_stopAfter ?? 0) - StopAfterClock.GetElapsedTime(_stopAfterSetAt);
 
@@ -112,7 +121,7 @@ namespace MediaPlayer
 				_isFadingOut = true;
 				SetStatusAndAnnounce(UiStrings.Get("Status_StopAfterSoon"));
 			}
-			if (_playbackBackend is { } backend) backend.Volume = VolumeToSend;
+			SendVolume();
 		}
 	}
 }
