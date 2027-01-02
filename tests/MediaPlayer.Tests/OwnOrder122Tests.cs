@@ -478,6 +478,28 @@ namespace MediaPlayer.Tests
 			w.Settle(() => w.Rows == "abcd");
 		});
 
+		[Fact]
+		public void TheKeys_MoveRows_OnlyInTheList_AlsoWhenTheyAreSentAtOnce() => InWindow("abcd", w =>
+		{
+			var view = w.Form.PlaylistViewForTests;
+			bool Press(Keys keyData, bool withAlt) => w.Form.SimulateProcessCmdKeyForTests(keyData,
+				Message.Create(view.Handle, withAlt ? 0x104 : 0x100, (IntPtr)(int)(keyData & Keys.KeyCode), (IntPtr)(withAlt ? 1L << 29 : 0)));
+			w.Select("b");
+			w.Form.FilterSearchTextBoxForTests.Focus();
+			Assert.False(Press(Keys.Alt | Keys.Down, withAlt: true));
+			view.Focus();
+			Assert.True(view.Focused);
+			Assert.False(Press(Keys.Down, withAlt: false));
+			Assert.False(Press(Keys.Alt | Keys.Shift | Keys.Down, withAlt: true));
+			Assert.True(Press(Keys.Alt | Keys.Down, withAlt: true));
+			w.Settle(() => w.Rows == "acbd");
+			// A program that sends both at once has let Alt go by now.
+			Assert.True(Press(Keys.Down, withAlt: true));
+			w.Settle(() => w.Rows == "acdb");
+			Assert.True(Press(Keys.Alt | Keys.Up, withAlt: true));
+			w.Settle(() => w.Rows == "acbd");
+		});
+
 		[Theory]
 		[InlineData(0, "cdabef")]
 		[InlineData(1, "acdbef")]

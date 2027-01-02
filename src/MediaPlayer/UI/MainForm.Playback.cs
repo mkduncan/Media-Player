@@ -4019,12 +4019,6 @@ namespace MediaPlayer
 				case Keys.Delete when playlistFocused:
 					_ = RemoveSelectedFromPlaylistAsync();
 					break;
-				case Keys.Alt | Keys.Up when playlistFocused:
-					_ = MoveSelectedAsync(-1);
-					break;
-				case Keys.Alt | Keys.Down when playlistFocused:
-					_ = MoveSelectedAsync(1);
-					break;
 				case Keys.Control | Keys.Z:
 					_ = UndoPlaylistEditAsync();
 					break;

@@ -1928,6 +1928,12 @@ namespace MediaPlayer
 			const long AltIsDown = 1L << 29;
 			_keyCameWithAlt = msg.Msg == WmSysKeyDown && (msg.LParam.ToInt64() & AltIsDown) != 0;
 			if (TabIntoFullscreenBar(keyData)) return true;
+			if (MoveRowsWithKey(keyData))
+			{
+				// Windows has to see the key too. Otherwise it opens the menu bar when Alt goes up.
+				DefWndProc(ref msg);
+				return true;
+			}
 			if (IsReady && !UiInputFocus.ShouldDeferToFocusedEditor(ActiveControl))
 			{
 				if (keyData == (Keys.Control | Keys.Shift | Keys.Left))

@@ -42,7 +42,7 @@ namespace MediaPlayer
 		private void UseSavedOwnOrderLocked(OwnOrder saved, IEnumerable<VideoFileInfo> savedFiles)
 		{
 			_savedOwnOrder = saved;
-			_ownOrder = saved.Only(savedFiles.Select(file => file.FilePath));
+			_ownOrder = saved.Only(savedFiles.Select(file => file.FilePath).ToList());
 		}
 
 		/// <summary>Writes what changed since the last time. The savings run one after the other, and nobody has to wait for them.</summary>
@@ -83,6 +83,14 @@ namespace MediaPlayer
 			var selected = _playlistView.GetSelectedIndices();
 			if (selected.Count == 0) return Task.CompletedTask;
 			return MoveSelectedBeforeAsync(direction < 0 ? Math.Max(0, selected[0] - 1) : Math.Min(_playlistView.VirtualRowCount, selected[^1] + 2));
+		}
+
+		private bool MoveRowsWithKey(Keys keyData)
+		{
+			if (!IsReady || !_playlistView.Focused || (keyData & ~Keys.Alt) is not (Keys.Up or Keys.Down)) return false;
+			if ((keyData & Keys.Alt) == 0 && !_keyCameWithAlt) return false;
+			_ = MoveSelectedAsync((keyData & Keys.KeyCode) == Keys.Up ? -1 : 1);
+			return true;
 		}
 
 		private async Task MoveSelectedBeforeAsync(int row)

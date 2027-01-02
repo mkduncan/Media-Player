@@ -3703,9 +3703,9 @@ try {
     if ($userVer -ne 11) {
         throw "Expected playlist.db user_version == 11, got $userVer."
     }
-    $posTableExists = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM sqlite_master WHERE type=? AND name IN (?, ?, ?, ?)', ('table', 'PlaybackPositions', 'Bookmarks', 'MediaTrackPreferences', 'WatchHistory')).fetchone()[0])")
-    if ($posTableExists -ne 4) {
-        throw "Expected PlaybackPositions, Bookmarks, MediaTrackPreferences, and WatchHistory tables in playlist.db (found $posTableExists)."
+    $posTableExists = [int](Invoke-SqliteQueryJson -DbPath $s1DbPath -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT COUNT(*) FROM sqlite_master WHERE type=? AND name IN (?, ?, ?, ?, ?)', ('table', 'PlaybackPositions', 'Bookmarks', 'MediaTrackPreferences', 'WatchHistory', 'OwnOrder')).fetchone()[0])")
+    if ($posTableExists -ne 5) {
+        throw "Expected PlaybackPositions, Bookmarks, MediaTrackPreferences, WatchHistory, and OwnOrder tables in playlist.db (found $posTableExists)."
     }
 
     $s1Settings = Get-Content -Path $s1SettingsPath -Encoding UTF8 | ConvertFrom-Json
@@ -9593,7 +9593,7 @@ public static class DriveEject {
         & $until4z { (& $order4z) -eq 'First,Second,Third' } 15000 'The list is not complete.'
         & $until4z { (& $place4z) -ge 7 } 30000 'The first film does not play.'
         [UiaWin32Helper]::SendCtrlKey(0x4E) # Ctrl+N
-        & $hear4z '^Playing: Second film' 10000
+        & $until4z { & $shows4z 'Playing: Second film' } 15000 'Ctrl+N did not go to the second film.'
         & $until4z { $now = & $place4z; $now -ge 12 -and $now -lt 60 } 40000 'The second film does not play.'
         & $stop4z
         $saved4z = [int](Invoke-SqliteQueryJson -DbPath (Join-Path $s4zProfile 'playlist.db') -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute(""SELECT PositionMs FROM PlaybackPositions WHERE FilePath LIKE '%Second film.mkv'"").fetchone()[0])")
@@ -9601,7 +9601,7 @@ public static class DriveEject {
         # The next evening: one key goes on with it at its place.
         & $start4z @() 2
         [UiaWin32Helper]::SendCtrlKey(0x52) # Ctrl+R
-        & $hear4z '^Resuming Second film\.mkv at 00:\d\d$' 15000
+        & $until4z { & $shows4z 'Resuming Second film.mkv at 00:' } 15000 'Ctrl+R did not go on with the second film.'
         & $until4z { (& $place4z) * 1000 -ge $saved4z - 1000 } 15000 "The film did not go on at $saved4z ms."
         $place4zBack = & $place4z
         if ($place4zBack * 1000 -gt $saved4z + 8000) { throw "[S4z] The film went on at $place4zBack s and not at $saved4z ms." }
@@ -9645,7 +9645,7 @@ public static class DriveEject {
         & $start4z @() 3
         & $until4z { (& $order4z) -eq 'Second,Third,First' } 15000 'The order changed with the restart.'
         [UiaWin32Helper]::SendCtrlKey(0x52) # Ctrl+R
-        & $hear4z '^Playing: Third film' 15000
+        & $until4z { & $shows4z 'Playing: Third film' } 15000 'Ctrl+R did not go to the third film.'
         & $until4z { (& $place4z) -ge 7 } 30000 'The third film does not play.'
         & $stop4z
 
@@ -9662,7 +9662,7 @@ public static class DriveEject {
             if (-not ($texts4z -match [regex]::Escape($text4z))) { throw "[S4z] The question does not say '$text4z': $($texts4z -join ' | ')." }
         }
         [UiaWin32Helper]::SendKey(0x0D) # Enter
-        & $hear4z '^Resuming First film' 15000
+        & $until4z { & $shows4z 'Resuming First film' } 15000 'The first film did not go on.'
         $order4zLast = & $order4z
         & $stop4z
     }

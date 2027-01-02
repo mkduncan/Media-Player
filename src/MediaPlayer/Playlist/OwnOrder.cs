@@ -7,14 +7,16 @@ namespace MediaPlayer
 	/// <summary>The order that the user gave the list, as a place for each video. A change gives a new one, so undo can keep the one before.</summary>
 	internal sealed class OwnOrder
 	{
-		internal static readonly OwnOrder None = new(new Dictionary<string, double>());
+		internal static readonly OwnOrder None = new(new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase));
 
 		// Numbers between two places are used up after many moves to the same spot. Then all places are counted anew.
 		private const double SmallestGap = 1e-6;
 		private readonly Dictionary<string, double> _places;
 
-		public OwnOrder(IReadOnlyDictionary<string, double> places) =>
-			_places = new Dictionary<string, double>(places, StringComparer.OrdinalIgnoreCase);
+		/// <param name="places">Ignores the case of the paths. Nobody may change it afterwards.</param>
+		public OwnOrder(Dictionary<string, double> places) => _places = places;
+
+		private OwnOrder Copy() => new(new Dictionary<string, double>(_places, _places.Comparer));
 
 		public int Count => _places.Count;
 
@@ -31,7 +33,7 @@ namespace MediaPlayer
 			var missing = filePaths.Where(path => !_places.ContainsKey(path)).ToList();
 			if (missing.Count == 0) return this;
 			double next = _places.Count == 0 ? 0 : _places.Values.Max() + 1;
-			var changed = new OwnOrder(_places);
+			var changed = Copy();
 			foreach (var path in missing)
 			{
 				if (changed._places.TryAdd(path, next)) next++;
@@ -42,15 +44,15 @@ namespace MediaPlayer
 		public OwnOrder Without(IReadOnlyCollection<string> filePaths)
 		{
 			if (_places.Count == 0) return this;
-			var changed = new OwnOrder(_places);
+			var changed = Copy();
 			foreach (var path in filePaths) changed._places.Remove(path);
 			return changed;
 		}
 
-		/// <summary>Only the places of videos that are still in the list.</summary>
-		public OwnOrder Only(IEnumerable<string> filePaths)
+		/// <summary>Only the places of these videos. Each is named once.</summary>
+		public OwnOrder Only(IReadOnlyCollection<string> filePaths)
 		{
-			if (_places.Count == 0) return this;
+			if (_places.Count == 0 || filePaths.Count(_places.ContainsKey) == _places.Count) return this;
 			var kept = new HashSet<string>(filePaths, StringComparer.OrdinalIgnoreCase);
 			return Without(_places.Keys.Where(path => !kept.Contains(path)).ToList());
 		}
@@ -59,7 +61,7 @@ namespace MediaPlayer
 		public OwnOrder Relinked(IReadOnlyDictionary<string, string> pathMap)
 		{
 			if (_places.Count == 0) return this;
-			var changed = new OwnOrder(_places);
+			var changed = Copy();
 			// All are taken out first, because a new path can be the old one of another video.
 			var moved = new List<(string Path, double Place)>();
 			foreach (var (oldPath, newPath) in pathMap)
@@ -76,7 +78,7 @@ namespace MediaPlayer
 		/// <summary>Puts the videos, which have places, together between two others. Without one of these they go to that end.</summary>
 		public OwnOrder Moved(IReadOnlyList<string> filePaths, string? after, string? before)
 		{
-			var changed = new OwnOrder(_places);
+			var changed = Copy();
 			double? low = changed.PlaceOf(after);
 			double? high = changed.PlaceOf(before);
 			if (low == null && high == null) return this;
@@ -99,11 +101,14 @@ namespace MediaPlayer
 			var changed = new List<PlaylistDatabase.OwnOrderRow>();
 			var removed = new List<string>();
 			if (ReferenceEquals(this, saved)) return (changed, removed);
+			int known = 0;
 			foreach (var (path, place) in _places)
 			{
-				if (saved.PlaceOf(path) != place) changed.Add(new PlaylistDatabase.OwnOrderRow(path, place));
+				var before = saved.PlaceOf(path);
+				if (before != null) known++;
+				if (before != place) changed.Add(new PlaylistDatabase.OwnOrderRow(path, place));
 			}
-			removed.AddRange(saved._places.Keys.Where(path => !_places.ContainsKey(path)));
+			if (known < saved.Count) removed.AddRange(saved._places.Keys.Where(path => !_places.ContainsKey(path)));
 			return (changed, removed);
 		}
 	}
