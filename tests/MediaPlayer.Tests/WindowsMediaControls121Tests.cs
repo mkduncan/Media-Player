@@ -16,6 +16,7 @@ namespace MediaPlayer.Tests
 	/// media keys as the keyboard sends them.
 	/// </summary>
 	[Collection("DiskDatabase")]
+	[Trait("Category", "Ffmpeg")]
 	public sealed class WindowsMediaControls121Tests(ITestOutputHelper output) : PausedVideoTests
 	{
 		private void WithThreeFilms(Action<MainForm, IPlaybackBackend, MediaSessions> check)

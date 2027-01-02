@@ -196,6 +196,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task ProbeAndThumbnails_AllFourMirroredOrientations_AreDetectedAndUpright()
 		{
 			var ffmpeg = FfmpegBinaryResolver.GetFfmpegPath();

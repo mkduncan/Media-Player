@@ -968,6 +968,13 @@ On `2026-12-07`, the repository owner explicitly delegated all six open owner de
 | 2026-12-31 | `75ed63a` | CI, full set | https://github.com/mkduncan/Media-Player/actions/runs/53011466290 | 5/5 | 1,183 of 1,183 tests, 85.79% of lines, 73.93% of branches; every packaging step, a profile of 1.21.0 in 1.20.0 and back |
 | 2026-12-31 | `00fa727` | CI, full set | https://github.com/mkduncan/Media-Player/actions/runs/53023532217 | 5/5 | 1,183 of 1,183 tests, 85.76% of lines, 73.86% of branches; every packaging step and all measurements |
 | 2026-12-31 | `00fa727` | Mutation, 18 parts | https://github.com/mkduncan/Media-Player/actions/runs/53023524365 | 18/18 | 91.54% killed (3,657 of 3,995), 95.62% detected; the core of the database took 47 minutes, so its schema has a part of its own now, the 19th |
+| 2026-12-31 | `00fa727` | Release (dry run on the pull request) | https://github.com/mkduncan/Media-Player/actions/runs/53030156034 | fails | Every check and the notes pass; GitHub refuses the draft (403), because the commit changes workflow files |
+| 2026-12-31 | `81e17b8` | CI, full set | https://github.com/mkduncan/Media-Player/actions/runs/53030497112 | 5/5 | 1,183 of 1,183 tests, 85.76% of lines, 73.86% of branches, 17 of 17 measurements |
+| 2026-12-31 | `81e17b8` | Mutation, 19 parts | https://github.com/mkduncan/Media-Player/actions/runs/53030488411 | 19/19 | 92.14% killed (3,681 of 3,995), 95.34% detected; the longest part 39:44 minutes |
+| 2026-12-31 | `d4aa1c6` | Release (dry run of `v1.21.0`) | https://github.com/mkduncan/Media-Player/actions/runs/53038702017 | pass | Nothing published |
+| 2026-12-31 | `d4aa1c6` | Release `v1.21.0` | https://github.com/mkduncan/Media-Player/actions/runs/53043099942 | pass | Published 22:13 UTC; 1,183 of 1,183 tests; zip digest equal to `SHA256SUMS.txt` |
+| 2027-01-02 | `8ed5c67` | Mutation probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53226013216 | 1/1 | Without FFmpeg, as in the mutation run, 73 of 1,105 tests fail before a mutation: 72 need it, one because of the probe's own workflow. With FFmpeg only that one fails |
+| 2027-01-02 | `1e8157e` | First jump probe (temporary) | https://github.com/mkduncan/Media-Player/actions/runs/53226396395 | 4/4 | 6 busy processes, 1,875 first jumps, 2.1 to 2.4 s in the median. In 16 FFmpeg ran into its limit of 10 s, and the picture stayed VLC's own choice, in all of these the right one |
 
 ### Post-Release & Record Corrections (`2026-12-18 UTC`)
 

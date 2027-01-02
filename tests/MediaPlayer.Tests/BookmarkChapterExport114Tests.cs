@@ -185,6 +185,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task ExportAsync_FfmpegFailure_ReturnsLocalizedResourceErrorAndLogsRawStderr()
 		{
 			var ffmpeg = FfmpegBinaryResolver.GetFfmpegPath();
@@ -250,6 +251,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task ExportBookmarksAsChapters_Mkv_FfprobeReadsEveryNameAndTimeWithin1Ms_AndOriginalHashUnchanged()
 		{
 			var ffmpeg = FfmpegBinaryResolver.GetFfmpegPath();
@@ -344,6 +346,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task ExportBookmarksAsChapters_Mp4_FfprobeReadsEveryNameAndTimeWithin1Ms_AndReexportReplacesOldChapters()
 		{
 			var ffmpeg = FfmpegBinaryResolver.GetFfmpegPath();
@@ -431,6 +434,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task ExportBookmarksAsChapters_WhenActiveMediaChanges_ProbesCapturedSourceDuration()
 		{
 			var ffmpeg = FfmpegBinaryResolver.GetFfmpegPath();

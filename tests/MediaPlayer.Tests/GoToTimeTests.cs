@@ -181,6 +181,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public void LibVlcPlayback_GoToTime_ThreeJumpsMatchFfmpegFrames_AndPastEndIsRefused()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();

@@ -229,6 +229,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task ExportAsync_NonZeroStartTimeMpegTsAndCancelDuringEncoderDiscovery_WorkCleanly()
 		{
 			var dir = CreateTempDir("ts_and_cancel_enc");
@@ -286,6 +287,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task ExportAsync_GuardsInvalidRangeSameFileUnsupportedMissingFfmpegAndNoEncoder()
 		{
 			var dir = CreateTempDir("guards");
@@ -360,6 +362,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task ExportAsync_TwoAudioTracksAndSubtitles_CopiesStreamsAndPacketsAndPlays()
 		{
 			var dir = CreateTempDir("multitrack");
@@ -439,6 +442,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task ExportAsync_TenBitHdrExactStart_UsesLibx265AndPreservesColorTags()
 		{
 			var dir = CreateTempDir("hdr10");
@@ -472,6 +476,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task ExportAsync_CanceledMidSave_DeletesPartialFileAndPreservesExistingTarget()
 		{
 			var dir = CreateTempDir("cancel");

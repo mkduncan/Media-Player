@@ -499,6 +499,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task LibVlcPlayback_MultiTrackClip_RemembersSecondAudioSubtitleAndDelays_AcrossRestartAndMove()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();
