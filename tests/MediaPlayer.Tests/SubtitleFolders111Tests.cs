@@ -26,6 +26,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public void LibVlcPlayback_ExtraSubtitleFolder_LoadsClipEnSrtFromConfiguredFolder()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();

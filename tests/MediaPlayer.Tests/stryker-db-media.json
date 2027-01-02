@@ -8,7 +8,7 @@
     "mutate": [
       "**/Playlist/PlaylistDatabase.MediaFiles.cs"
     ],
-    "test-case-filter": "Category!=FaceModels&Category!=Scale&Category!=Smoke&Category!=Pictures",
+    "test-case-filter": "Category!=FaceModels&Category!=Scale&Category!=Smoke&Category!=Pictures&Category!=Ffmpeg",
     "reporters": [
       "progress",
       "cleartext",
@@ -21,6 +21,7 @@
       "break": 0
     },
     "concurrency": 4,
+    "break-on-initial-test-failure": true,
     "additional-timeout": 20000
   }
 }

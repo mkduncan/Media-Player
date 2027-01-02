@@ -29,6 +29,7 @@ namespace MediaPlayer
 		private bool _isSteppingBack;
 		private IPlaybackBackend? _colorsOffBackend;
 
+		internal static TimeSpan[] ReferenceLimits { get; set; } = { TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(40) };
 		internal bool IsPausedPictureAlignedForTests => _shownReferences != null;
 		internal Task StepFrameBackForTestsAsync() => StepFrameBackAsync();
 		internal static int ShownFrameCapturesForTests { get; set; }
@@ -474,10 +475,28 @@ namespace MediaPlayer
 			return (references, index);
 		}
 
-		private Task<ExactFrameReferences?> LoadReferencesAsync(
-			IPlaybackBackend backend, string path, long timeMs, int width, int height, CancellationToken cancellationToken, long? leadMs = null, long? aheadMs = null) =>
-			ExactFrameReferences.LoadAsync(
-				path, timeMs, ResolveEffectiveFrameRate(backend), width, height, ActiveVlcTransform, backend.CropGeometry, cancellationToken, leadMs, aheadMs);
+		/// <summary>
+		/// When other programs keep the computer busy, FFmpeg can need more than ten seconds for a moment's work. It is then
+		/// asked again and gets more time. Until the answer comes, the picture is VLC's own choice; the next jump, a step or
+		/// playing ends the wait.
+		/// </summary>
+		private async Task<ExactFrameReferences?> LoadReferencesAsync(
+			IPlaybackBackend backend, string path, long timeMs, int width, int height, CancellationToken cancellationToken, long? leadMs = null, long? aheadMs = null)
+		{
+			for (int attempt = 0; ; attempt++)
+			{
+				try
+				{
+					return await ExactFrameReferences.LoadAsync(
+						path, timeMs, ResolveEffectiveFrameRate(backend), width, height, ActiveVlcTransform, backend.CropGeometry, cancellationToken, leadMs, aheadMs,
+						ReferenceLimits[attempt]).ConfigureAwait(true);
+				}
+				catch (TimeoutException ex) when (attempt + 1 < ReferenceLimits.Length)
+				{
+					Logger.Log(Logger.Level.Info, $"The frames around {timeMs} ms are read again: {ex.Message}");
+				}
+			}
+		}
 
 		private static bool IsReferenceFailure(Exception ex) =>
 			ex is IOException or InvalidDataException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception;

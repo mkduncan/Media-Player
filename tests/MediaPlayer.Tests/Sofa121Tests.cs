@@ -88,7 +88,8 @@ namespace MediaPlayer.Tests
 						ScreenInput.DoubleClick();
 						if (WaitUntil(() => form.IsFullscreenForTests != before, 3_000)) changed++;
 						Pump(ScreenInput.DoubleClickMs + 150);
-						Assert.Equal(!before, form.IsFullscreenForTests);
+						Assert.True(form.IsFullscreenForTests != before,
+							$"restarted={restarted} click={i} changed={changed} wasFullscreen={before} front={ScreenInput.IsForeground(form)} under the pointer: {ScreenInput.DescribeWindowAt(OnVideo(form))}");
 					}
 					output.WriteLine($"SOFA_DOUBLE_CLICKS restarted={restarted} changed={changed}/10");
 					Assert.Equal(10, changed);
@@ -112,7 +113,9 @@ namespace MediaPlayer.Tests
 					Assert.False(form.IsFullscreenForTests);
 					Assert.True(form.PlaybackBackendForTests!.IsPlaying);
 					var seekBar = form.SeekBarForTests;
-					ScreenInput.MoveTo(seekBar.PointToScreen(new Point(seekBar.Width / 4, seekBar.Height / 2)));
+					var onSeekBar = seekBar.PointToScreen(new Point(seekBar.Width / 4, seekBar.Height / 2));
+					Assert.True(ScreenInput.IsOver(form, onSeekBar), $"Over the seek bar at {onSeekBar} of {form.Bounds}: {ScreenInput.DescribeWindowAt(onSeekBar)}");
+					ScreenInput.MoveTo(onSeekBar);
 					Pump(50);
 					ScreenInput.DoubleClick();
 					Pump(ScreenInput.DoubleClickMs + 150);

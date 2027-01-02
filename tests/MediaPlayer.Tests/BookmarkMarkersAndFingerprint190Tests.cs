@@ -537,6 +537,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task LibVlcPlayback_RenamedAndMovedClip_KeepsBookmarksAndResume_AndEqualSizeDifferentFileDoesNotShare()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();

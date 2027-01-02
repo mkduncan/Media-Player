@@ -239,6 +239,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public void LibVlcPlayback_GeneratedClip_VerifiesStillFrameAbRepeatSubtitlesAndDelays()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();
@@ -526,6 +527,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public void LibVlcPlayback_SidecarSubtitles_MatchesV160AutoDetect_AndLoadsNoneWhenDisabled()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();
@@ -708,6 +710,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public void LibVlcPlayback_FrameStep_MatchesConsecutiveFfmpegExtractedFrames()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();

@@ -209,7 +209,7 @@ namespace MediaPlayer
 		/// <summary>Returns null when FFmpeg is missing or cannot decode this part of the file.</summary>
 		public static async Task<ExactFrameReferences?> LoadAsync(
 			string filePath, long targetMs, float framesPerSecond, int width, int height,
-			VideoTransform transform, string? cropRatio, CancellationToken cancellationToken, long? leadMs = null, long? aheadMs = null)
+			VideoTransform transform, string? cropRatio, CancellationToken cancellationToken, long? leadMs = null, long? aheadMs = null, TimeSpan? limit = null)
 		{
 			var ffmpegPath = FfmpegBinaryResolver.GetFfmpegPath();
 			if (string.IsNullOrWhiteSpace(ffmpegPath) || !PathValidator.TryGetLocalFilePath(filePath, out var localPath)) return null;
@@ -222,7 +222,7 @@ namespace MediaPlayer
 				ffmpegPath,
 				BuildArguments(localPath, startMs, targetMs - startMs + ahead, width, height, transform, cropRatio),
 				maxOutputBytes: (long)frameBytes * MaxFrames,
-				TimeSpan.FromSeconds(10),
+				limit ?? TimeSpan.FromSeconds(10),
 				cancellationToken).ConfigureAwait(false);
 			if (result.ExitCode != 0)
 			{

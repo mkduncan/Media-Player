@@ -16,6 +16,7 @@ namespace MediaPlayer.Tests
 	/// media keys as the keyboard sends them.
 	/// </summary>
 	[Collection("DiskDatabase")]
+	[Trait("Category", "Ffmpeg")]
 	public sealed class WindowsMediaControls121Tests(ITestOutputHelper output) : PausedVideoTests
 	{
 		private void WithThreeFilms(Action<MainForm, IPlaybackBackend, MediaSessions> check)
@@ -23,7 +24,7 @@ namespace MediaPlayer.Tests
 			var clips = Enumerable.Range(1, 3).Select(number => Path.Combine(_dir, $"Film {number} ä.mp4")).ToArray();
 			Ffmpeg("-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=60", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", clips[0]);
 			File.Copy(clips[0], clips[1]);
-			File.Copy(clips[0], clips[2]);
+			Ffmpeg("-i", clips[0], "-t", "30", "-c", "copy", clips[2]);
 			using var scope = AppPaths.OverrideDataDirectoryForTests(Path.Combine(_dir, "data"));
 			using var sessions = new MediaSessions();
 			StaTestHelper.Run(() =>
@@ -34,7 +35,7 @@ namespace MediaPlayer.Tests
 				{
 					Assert.True(WaitUntil(() => form.IsReady, 60_000));
 					Assert.Empty(sessions.List());
-					form.SetPlaylistForTests(clips.Select(clip => new VideoFileInfo { FilePath = clip, Filename = Path.GetFileName(clip), Directory = _dir, DurationMs = 60_000, FrameRate = 30 }).ToArray());
+					form.SetPlaylistForTests(clips.Select((clip, index) => new VideoFileInfo { FilePath = clip, Filename = Path.GetFileName(clip), Directory = _dir, DurationMs = index == 2 ? 30_000 : 60_000, FrameRate = 30 }).ToArray());
 					StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0, allowResume: false));
 					Assert.True(WaitUntil(() => form.PlaybackBackendForTests is { IsPlaying: true, Time: > 100, Length: > 0 }, 15_000), "The film does not play.");
 					check(form, form.PlaybackBackendForTests!, sessions);
@@ -101,6 +102,16 @@ namespace MediaPlayer.Tests
 				Assert.True(WaitUntil(() => sessions.List() is [{ Title: "Film 2 ä.mp4", Status: "Stopped" }], 3_000), string.Join("; ", sessions.List()));
 				sessions.Press("play");
 				Assert.True(WaitUntil(() => Plays(form, 1), 10_000), "Play after Stop did nothing.");
+
+				// Another film plays and stops while Windows shows nothing. Windows gets the name of that one, not of the one before.
+				form.SetShowInWindowsMediaControlsForTests(false);
+				StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(2, allowResume: false));
+				Assert.True(WaitUntil(() => Plays(form, 2), 10_000));
+				StaTestHelper.WaitPumping(form.StopPlaybackForTestsAsync());
+				Assert.True(WaitUntil(() => form.PlaybackBackendForTests is { HasMedia: false }, 5_000));
+				Assert.Empty(sessions.List());
+				form.SetShowInWindowsMediaControlsForTests(true);
+				Assert.True(WaitUntil(() => sessions.List() is [{ Title: "Film 3 ä.mp4", Status: "Stopped", LengthMs: > 29_000 and < 31_000 }], 3_000), string.Join("; ", sessions.List()));
 			});
 		}
 
@@ -114,6 +125,11 @@ namespace MediaPlayer.Tests
 				{
 					other.WaitForInputIdle(10_000);
 					Assert.True(WaitUntil(() => !ScreenInput.IsForeground(form), 10_000), "The other program did not come to the front.");
+					// Windows gives the key to the program that it lists as playing. On a busy computer that takes it a moment.
+					int looks = 0;
+					var clock = Stopwatch.StartNew();
+					Assert.True(WaitUntil(() => { looks++; return sessions.List() is [{ Status: "Playing" }]; }, 10_000), string.Join("; ", sessions.List()));
+					output.WriteLine($"MEDIA_KEYS_LISTED looks={looks} ms={clock.ElapsedMilliseconds}");
 					foreach (var (key, index) in new[] { (Keys.MediaNextTrack, 1), (Keys.MediaNextTrack, 2), (Keys.MediaPreviousTrack, 1) })
 					{
 						ScreenInput.Press(key);

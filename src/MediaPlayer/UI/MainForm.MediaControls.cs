@@ -17,6 +17,7 @@ namespace MediaPlayer
 		private bool _hasNoWindowsMediaControls;
 		private WindowsMediaControls? _windowsMediaControls;
 		private string? _windowsMediaTitle;
+		private string? _lastVideoName;
 		private MediaControlState _windowsMediaState;
 		private long _windowsMediaPositionMs;
 		private long _windowsMediaLengthMs;
@@ -52,17 +53,16 @@ namespace MediaPlayer
 		/// <summary>Shows the video of now. The entry appears with the first video and stays after Stop, so that Play works again.</summary>
 		private void SyncWindowsMediaControls()
 		{
-			if (!_showInWindowsMediaControls || _hasNoWindowsMediaControls || _isClosing || _isStoppingMedia || !IsHandleCreated) return;
-			string? name;
-			bool hasVideo;
+			if (_isClosing || _isStoppingMedia) return;
 			lock (_stateLock)
 			{
-				hasVideo = _currentIndex >= 0 && _currentIndex < _playlist.Count;
-				name = _currentlyPlayingVideoName ?? (hasVideo ? _windowsMediaTitle : null);
+				bool hasVideo = _currentIndex >= 0 && _currentIndex < _playlist.Count;
+				_lastVideoName = _currentlyPlayingVideoName ?? (hasVideo ? _lastVideoName : null);
 			}
-			if (name == null)
+			// The name above is kept while the setting is off too, for the moment when it is turned on again.
+			if (!_showInWindowsMediaControls || _hasNoWindowsMediaControls || !IsHandleCreated) return;
+			if (_lastVideoName is not { } name)
 			{
-				_windowsMediaTitle = null;
 				RemoveWindowsMediaControls();
 				return;
 			}
@@ -91,7 +91,7 @@ namespace MediaPlayer
 			bool stateChanged = isNew || state != _windowsMediaState;
 			long now = Environment.TickCount64;
 			long position = state == MediaControlState.Stopped ? 0 : GetPlaybackTimeMs();
-			long length = state == MediaControlState.Stopped ? _windowsMediaLengthMs : GetPlaybackLengthMs();
+			long length = state == MediaControlState.Stopped && !isNew ? _windowsMediaLengthMs : GetPlaybackLengthMs();
 			long passed = now - _windowsMediaTimelineTick;
 			// Windows counts on by itself, so it needs the place only now and then, and after a jump.
 			long expected = _windowsMediaPositionMs + (_windowsMediaState == MediaControlState.Playing ? (long)(passed * (double)_windowsMediaRate) : 0);

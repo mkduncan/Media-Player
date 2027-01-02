@@ -114,6 +114,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task ExportAsync_TwoSoundTracksTextSubtitlesAndCover_AreKeptInMp4AndMatroska()
 		{
 			var dir = CreateTempDir("everything");
@@ -145,6 +146,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task ExportAsync_ExactStartWithoutFfprobe_EncodesEveryVideoTrackAndNoCover()
 		{
 			var dir = CreateTempDir("noprobe");
@@ -175,6 +177,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task BookmarkChapterExport_TwoSoundTracksTextSubtitlesAndCover_AreKeptInMp4AndMatroska()
 		{
 			var dir = CreateTempDir("chapters");
@@ -218,6 +221,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task VerifyFirstPicture_RefusesAClipThatBeginsTenFramesLate_ButNotAStillScene()
 		{
 			var dir = CreateTempDir("verify");
@@ -291,6 +295,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task SaveClips_FiveRanges_GiveFiveFilesThatBeginWhereTheListSays()
 		{
 			var dir = CreateTempDir("five");
@@ -347,6 +352,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task SaveClips_CanceledInTheThird_LeavesTwoWholeFilesAndNothingElse()
 		{
 			var dir = CreateTempDir("cancel");

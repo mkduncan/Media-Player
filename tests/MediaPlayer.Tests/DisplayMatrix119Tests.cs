@@ -66,6 +66,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task ReadContainerOrientation_AllEightInEveryKindOfFile_EqualsFfprobe()
 		{
 			var source = CreateBase();
@@ -103,6 +104,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public async Task ReadContainerOrientation_OtherEmptyOrMissingFile_IsNone()
 		{
 			var mirrored = Movie(Header("mvhd", 0, 36, Identity), Track("vide", Header("tkhd", 0, 40, MirroredUpsideDown)));
@@ -146,6 +148,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public void TryRead_ThousandDamagedFiles_EndQuickly()
 		{
 			var original = File.ReadAllBytes(CreateBase());

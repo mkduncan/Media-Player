@@ -292,6 +292,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public void LibVlcPlayback_Deinterlace_ReducesCombingForEveryMode()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();
@@ -380,6 +381,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public void LibVlcPlayback_Deinterlace_CycleWithDKeyDuringPlayback_ReducesCombingAfterEverySwitch()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();
@@ -534,6 +536,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public void LibVlcPlayback_Bookmarks_PersistAcrossRestart_AndMatchFfmpegFrames()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();

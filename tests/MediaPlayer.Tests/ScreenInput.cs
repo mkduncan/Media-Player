@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 
 namespace MediaPlayer.Tests
@@ -62,6 +63,22 @@ namespace MediaPlayer.Tests
 		}
 
 		internal static bool IsForeground(Form form) => GetForegroundWindow() == form.Handle;
+
+		/// <summary>False when another window, such as the taskbar, would get the mouse there.</summary>
+		internal static bool IsOver(Form form, Point screen) => GetAncestor(WindowFromPoint(screen), 2) == form.Handle;
+
+		/// <summary>The window that gets the mouse there, and those that it lies in.</summary>
+		internal static string DescribeWindowAt(Point screen)
+		{
+			var windows = new StringBuilder();
+			for (var window = WindowFromPoint(screen); window != IntPtr.Zero; window = GetParent(window))
+			{
+				var name = new StringBuilder(128);
+				_ = GetClassName(window, name, name.Capacity);
+				windows.Append(windows.Length == 0 ? "" : " in ").Append(name);
+			}
+			return windows.ToString();
+		}
 
 		private static uint Extended(Keys key) => key is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home or Keys.End or Keys.Apps ? 1u : 0u;
 
@@ -133,5 +150,17 @@ namespace MediaPlayer.Tests
 
 		[DllImport("user32.dll")]
 		private static extern IntPtr GetForegroundWindow();
+
+		[DllImport("user32.dll")]
+		private static extern IntPtr WindowFromPoint(Point point);
+
+		[DllImport("user32.dll")]
+		private static extern IntPtr GetParent(IntPtr window);
+
+		[DllImport("user32.dll")]
+		private static extern IntPtr GetAncestor(IntPtr window, uint which);
+
+		[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+		private static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
 	}
 }

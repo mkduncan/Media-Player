@@ -312,6 +312,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public void LibVlcPlayback_PreferredLanguages_ApplyToNewFile_AndHandPickedTrackWins()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();
@@ -408,6 +409,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public void LibVlcPlayback_WhenRememberTrackPreferencesOff_OpensOnDefaultTracksAfterRestart()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();

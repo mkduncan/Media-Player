@@ -8,6 +8,7 @@ using Xunit;
 namespace MediaPlayer.Tests
 {
 	[Collection("DiskDatabase")]
+	[Trait("Category", "Ffmpeg")]
 	public sealed class FrameRateWhilePlaying116Tests
 	{
 		// VLC 3 counts the references to a media object in a plain int. Its own thread changes that count at every

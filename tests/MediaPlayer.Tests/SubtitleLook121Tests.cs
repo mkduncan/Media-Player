@@ -38,6 +38,7 @@ namespace MediaPlayer.Tests
 		private static bool IsBlack(Color c) => c.R < 16 && c.G < 16 && c.B < 16;
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public void TheText_IsTwiceAsHighAt200Percent_AndThePlaceIsKept()
 		{
 			var film = Path.Combine(_dir, "film.mp4");

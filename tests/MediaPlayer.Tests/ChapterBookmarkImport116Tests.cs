@@ -236,6 +236,7 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
 		public void MainForm_AndManageBookmarks_ImportTenFfprobeChaptersWithinOneMs_AndSecondImportAddsNone()
 		{
 			var ffmpegExe = FfmpegBinaryResolver.GetFfmpegPath();

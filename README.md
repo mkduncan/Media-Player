@@ -137,7 +137,7 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Playback | `Shift+Left` / `Shift+Right` | Seek 30 seconds |
 | Playback | `, / .` | Preview seek bar position (on Seek bar; Enter to jump, Esc to close) |
 | Playback | `[` / `]` | Slower / faster |
-| Playback | `Up` / `Down` | Volume (`Ctrl+Up` / `Ctrl+Down` in the playlist) |
+| Playback | `Up` / `Down` | Volume (`Ctrl+Up` / `Ctrl+Down` in the playlist, also `Left` / `Right` on its bar) |
 | Playback | `M` | Mute |
 | Playback | `Ctrl+Shift+N` | Next chapter |
 | Playback | `Ctrl+Shift+P` | Previous chapter |
@@ -183,7 +183,7 @@ Press **F1** inside the app to open the shortcut reference. The table below matc
 | Files | `Ctrl+S` | Save the playlist |
 | Help | `F1` | Keyboard shortcuts |
 
-Single-key shortcuts are ignored while typing in the filter input, arrow/typing keys are preserved when the filter-field `ComboBox` has focus, `Left`/`Right` navigate thumbnails rather than seeking when Thumbnails view has focus, and `Space` activates the focused transport button normally when navigating by keyboard.
+Single-key shortcuts are ignored while typing in the filter input, arrow/typing keys are preserved when the filter-field `ComboBox` has focus, `Left`/`Right` navigate thumbnails rather than seeking when Thumbnails view has focus, and a button with the keyboard focus takes `Space` and `Enter` while the arrow keys stay with the video. On the volume bar `Left`/`Right` change the volume.
 
 ## Build from Source
 
