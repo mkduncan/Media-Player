@@ -16,7 +16,7 @@ namespace MediaPlayer
 
 		// Under _stateLock. It is replaced and never changed, so undo keeps the one before.
 		private OwnOrder _ownOrder = OwnOrder.None;
-		// Under _stateLock. What the database holds, or will hold after the saving that was begun last. Null until it was read.
+		// Under _stateLock. What the database holds. Null until it was read.
 		private OwnOrder? _savedOwnOrder;
 		private Task _ownOrderSaving = Task.CompletedTask;
 		// Begun when the database was opened, and used once.
@@ -52,25 +52,31 @@ namespace MediaPlayer
 			return (saved, saved.Only(savedFiles.Select(file => file.FilePath).ToList()));
 		});
 
-		/// <summary>Writes what changed since the last time. The savings run one after the other, and nobody has to wait for them.</summary>
+		/// <summary>Writes what changed since the last time that it worked. The savings run one after the other, and nobody has to wait for them.</summary>
 		private void SaveOwnOrder()
 		{
 			lock (_stateLock)
 			{
-				if (_playlistDatabase is not { } database || _savedOwnOrder is not { } saved || ReferenceEquals(saved, _ownOrder)) return;
-				var order = _savedOwnOrder = _ownOrder;
-				// The first move gives every video a place, and a long list then takes a moment.
-				_ownOrderSaving = _ownOrderSaving.ContinueWith(_ =>
-				{
-					var (changed, removed) = order.ChangesSince(saved);
-					return changed.Count == 0 && removed.Count == 0 ? Task.CompletedTask : database.SaveOwnOrderAsync(changed, removed);
-				}, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
+				if (_playlistDatabase is not { } database || _savedOwnOrder == null || ReferenceEquals(_savedOwnOrder, _ownOrder)) return;
+				var order = _ownOrder;
+				_ownOrderSaving = _ownOrderSaving.ContinueWith(_ => SaveOwnOrderAsync(database, order), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
 			}
+		}
+
+		private async Task SaveOwnOrderAsync(PlaylistDatabase database, OwnOrder order)
+		{
+			OwnOrder saved;
+			lock (_stateLock) saved = _savedOwnOrder!;
+			// The first move gives every video a place, and a long list then takes a moment.
+			var (changed, removed) = order.ChangesSince(saved);
+			if (changed.Count + removed.Count > 0 && !await database.SaveOwnOrderAsync(changed, removed).ConfigureAwait(false)) return;
+			lock (_stateLock) _savedOwnOrder = order;
 		}
 
 		/// <summary>The database gave the places to the new paths itself, and decided which one stays when two videos became one.</summary>
 		private async Task SaveOwnOrderAfterRelinkAsync()
 		{
+			await _ownOrderSaving.ConfigureAwait(true);
 			var saved = await ReadOwnOrderAsync().ConfigureAwait(true);
 			lock (_stateLock)
 			{

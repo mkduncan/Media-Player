@@ -109,7 +109,8 @@ namespace MediaPlayer
 				RequestSaveUserSettings();
 			}
 			bool isGone = found == null;
-			if (isGone == _isSoundDeviceGone) return false;
+			// Between two looks it can also go and come back, at another port with another id.
+			if (isGone == _isSoundDeviceGone && _soundDevice.Id == wanted.Id) return false;
 			_isSoundDeviceGone = isGone;
 			return true;
 		}

@@ -144,6 +144,11 @@ namespace MediaPlayer.Tests
 				Assert.True(WaitUntil(() => backend.SoundDeviceId == elsewhere.Id, 5_000));
 				Assert.Equal(elsewhere.Id, form.BuildUserSettingsSnapshotForTests().SoundDeviceId);
 
+				// And again, before the program looked.
+				var third = Tv with { Id = Tv.Id.Replace('1', '5') };
+				lock (devices) devices[devices.IndexOf(elsewhere)] = third;
+				Assert.True(WaitUntil(() => backend.SoundDeviceId == third.Id, 5_000));
+
 				// Two with the same name: nobody can say which one was meant.
 				lock (devices)
 				{

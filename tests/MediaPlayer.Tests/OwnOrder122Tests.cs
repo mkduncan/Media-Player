@@ -387,6 +387,30 @@ namespace MediaPlayer.Tests
 		}));
 
 		[Fact]
+		public void AnOrderThatCouldNotBeSaved_IsSavedWithTheNextMove_OrWhenTheWindowCloses() => InWindow("abcd", w =>
+		{
+			void Refuse(bool refused)
+			{
+				using var other = new SqliteConnection($"Data Source={Path.Combine(Path.GetDirectoryName(w.Media)!, "playlist.db")};Pooling=False");
+				other.Open();
+				using var command = other.CreateCommand();
+				command.CommandText = refused ? "CREATE TRIGGER Refused BEFORE INSERT ON OwnOrder BEGIN SELECT RAISE(ABORT, 'refused'); END;" : "DROP TRIGGER Refused;";
+				command.ExecuteNonQuery();
+			}
+
+			Refuse(true);
+			w.Move("d", -1);
+			Assert.Equal(("abdc", ""), (w.Rows, w.Saved));
+			Refuse(false);
+			w.Move("d", -1);
+			Assert.Equal(("adbc", "adbc"), (w.Rows, w.Saved));
+			Refuse(true);
+			w.Move("d", -1);
+			Assert.Equal(("dabc", "adbc"), (w.Rows, w.Saved));
+			Refuse(false);
+		}, w => Assert.Equal(("dabc", "dabc"), (w.Rows, w.Saved)));
+
+		[Fact]
 		public void RowsAreMoved_Undone_AndAreThereAfterARestart() => InWindow("bdac", w =>
 		{
 			Assert.Equal("bdac", w.Rows);

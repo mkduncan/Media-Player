@@ -2139,7 +2139,8 @@ namespace MediaPlayer
 
 			_thumbnailCache?.Dispose();
 			_scanner?.Dispose();
-			// A move of the last moment is still being saved.
+			// A move of the last moment is still being saved, or an earlier one could not be.
+			SaveOwnOrder();
 			_ownOrderSaving.Wait(TimeSpan.FromSeconds(5));
 			_playlistDatabase?.Dispose();
 			var thumbnails = new List<Image>(_loadedThumbnails.Values);
