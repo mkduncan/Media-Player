@@ -17,6 +17,7 @@ namespace MediaPlayer.Tests
 				using var form = new MainForm();
 				form.InitializeForTestsWithBackend(backend);
 				form.Show();
+				form.ApplyUserSettingsForTests(new UserSettings());
 				var room = Screen.FromControl(form).WorkingArea;
 				Assert.True(room.Contains(form.Bounds), $"The window at {form.Bounds} is larger than {room}.");
 				var button = form.PlayPauseButtonForTests;
