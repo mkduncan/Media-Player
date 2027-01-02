@@ -149,9 +149,9 @@ namespace MediaPlayer.Tests
 				ScreenInput.Press(Keys.Apps);
 				Assert.True(WaitUntil(() => menu.Visible, 3_000), "The menu key opened no menu.");
 				Assert.Equal("Play", menu.Items[0].Text);
-				for (int i = 0; i < 5; i++) ScreenInput.Press(Keys.Down);
+				for (int i = 0; i < 7; i++) ScreenInput.Press(Keys.Down);
 				ScreenInput.Press(Keys.Right);
-				var ratio = (ToolStripMenuItem)menu.Items[6];
+				var ratio = (ToolStripMenuItem)menu.Items[8];
 				Assert.True(WaitUntil(() => ratio.DropDown.Visible, 3_000), $"Selected: {menu.Items.Cast<ToolStripItem>().FirstOrDefault(item => item.Selected)?.Text}");
 				Assert.Contains("Crop: 16:9", ratio.DropDownItems.Cast<ToolStripItem>().Select(item => item.Text));
 				ScreenInput.Press(Keys.Down);
