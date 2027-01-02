@@ -24,6 +24,7 @@ namespace MediaPlayer.Tests
 				using var backend = new FakePlaybackBackend { Length = 100_000 };
 				using var form = new MainForm { SkipFileExistenceCheckForTests = true, ListSoundDevices = () => { lock (devices) return devices.ToList(); } };
 				form.InitializeForTestsWithBackend(backend);
+				form.Show();
 				if (settings != null) form.ApplyUserSettingsForTests(settings);
 				form.SoundDeviceTimerForTests.Interval = 40;
 				form.SetPlaylistForTests(Enumerable.Range(1, 3).Select(n => new VideoFileInfo { FilePath = $@"C:\media\{n}.mp4", Filename = $"{n}.mp4", Directory = @"C:\media", DurationMs = 100_000 }).ToArray());
@@ -81,7 +82,7 @@ namespace MediaPlayer.Tests
 				};
 				StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
 				Assert.Equal(Tv.Id, atOpening);
-				Assert.Equal("Playing 1.mp4", form.StatusLabelForTests.Text);
+				Assert.Equal("Playing: 1.mp4", form.StatusLabelForTests.Text);
 
 				Pick(form, "Windows' Default Device");
 				Assert.True(WaitUntil(() => backend.SoundDeviceId == "", 5_000));
@@ -135,7 +136,7 @@ namespace MediaPlayer.Tests
 				Assert.StartsWith("Living Room & TV (HDMI) is not connected.", form.StatusLabelForTests.Text, StringComparison.Ordinal);
 				// It is said once, not with every video.
 				StaTestHelper.WaitPumping(form.PlayNextForTestsAsync());
-				Assert.Equal("Playing 2.mp4", form.StatusLabelForTests.Text);
+				Assert.Equal("Playing: 2.mp4", form.StatusLabelForTests.Text);
 
 				var elsewhere = Tv with { Id = Tv.Id.Replace('1', '3') };
 				lock (devices) devices.Add(elsewhere);
