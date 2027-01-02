@@ -26,9 +26,9 @@ jobs:
           - { name: 'Restarts, idle (1)', busy: 0 }
           - { name: 'Restarts, idle (2)', busy: 0 }
           - { name: 'Restarts, idle (3)', busy: 0 }
-          - { name: 'Restarts, idle (4)', busy: 0 }
+          - { name: 'Jumps to a line, 3 busy', busy: 3, rounds: 60 }
     runs-on: windows-2025
-    timeout-minutes: 50
+    timeout-minutes: 58
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -60,8 +60,17 @@ jobs:
           PROBE_OUT: ${{ github.workspace }}\probe_out.txt
         run: |
           $busy = @(1..6 | Select-Object -First ${{ matrix.busy }} | ForEach-Object { Start-Process pwsh -ArgumentList '-NoProfile', '-Command', 'while ($true) { }' -PassThru -WindowStyle Hidden })
-          dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~RestartProbe" > test.txt
-          $code = $LASTEXITCODE
+          if ('${{ matrix.rounds }}') {
+            $clock = [Diagnostics.Stopwatch]::StartNew(); $code = 0; $passed = 0
+            for ($round = 1; $round -le [int]'${{ matrix.rounds }}' -and $clock.Elapsed.TotalMinutes -lt 40; $round++) {
+              dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~Jump_ShowsTheFirstPictureOfTheLine" > test.txt
+              if ($LASTEXITCODE -eq 0) { $passed++ } else { $code = 1; "ROUND_FAILED $round"; Get-Content test.txt | Select-String 'Error Message' -Context 2, 12 }
+            }
+            "JUMP_ROUNDS passed=$passed of $($round - 1)" > probe_out.txt
+          } else {
+            dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~RestartProbe" > test.txt
+            $code = $LASTEXITCODE
+          }
           $busy | Stop-Process -Force
           Get-Content probe_out.txt | ForEach-Object { $_ -replace '^\d{4}-\d\d-\d\d ', '' }
           Get-Content test.txt | Select-String 'Passed!|Failed!|Error Message|Assert' | Select-Object -First 20

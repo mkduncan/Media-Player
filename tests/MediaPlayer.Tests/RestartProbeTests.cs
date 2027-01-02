@@ -36,7 +36,7 @@ namespace MediaPlayer.Tests
 			var log = Path.Combine(Path.GetTempPath(), $"probe_{Guid.NewGuid():N}.log");
 			Logger.Initialize(log, 1_000_000_000, 1_000_000);
 			var clock = Stopwatch.StartNew();
-			int rounds = 0, failed = 0;
+			int rounds = 0, failed = 0, late = 0;
 			var slow = new List<long>();
 			WithPausedVideo(clip, (form, backend) =>
 			{
@@ -54,10 +54,16 @@ namespace MediaPlayer.Tests
 					backend.SubtitleTrackId = tracks[rounds % tracks.Count].Id;
 					typeof(MainForm).GetMethod("SeekToTime", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(form, new object[] { backend, 4_650L });
 					Pump(rounds % 3 * 150);
+					var restart = Stopwatch.StartNew();
 					StaTestHelper.WaitPumping(form.ApplyRotationForTestsAsync(rounds % 2 == 1 ? VideoRotation.Rotate90 : VideoRotation.Rotate0));
 					var wait = Stopwatch.StartNew();
 					bool aligned = WaitUntil(() => form.IsPausedPictureAlignedForTests, 6_000);
 					slow.Add(wait.ElapsedMilliseconds);
+					if (restart.ElapsedMilliseconds > 3_500)
+					{
+						late++;
+						Write($"LATE round {rounds}: {restart.ElapsedMilliseconds} ms, aligned {aligned} after {wait.ElapsedMilliseconds} ms more, clock {form.ReportedPlaybackTimeMsForTests}");
+					}
 					if (aligned) continue;
 					failed++;
 					backend = form.PlaybackBackendForTests!;
@@ -73,7 +79,7 @@ namespace MediaPlayer.Tests
 				}
 			});
 			slow.Sort();
-			Write($"RESTARTS rounds={rounds} failed={failed} median={slow[slow.Count / 2]} max={slow[^1]}");
+			Write($"RESTARTS rounds={rounds} late={late} failed={failed} median={slow[slow.Count / 2]} max={slow[^1]}");
 			Assert.Equal(0, failed);
 
 			void Write(string text)
