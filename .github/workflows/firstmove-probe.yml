@@ -42,4 +42,3 @@ jobs:
             $failed += $LASTEXITCODE
           }
           exit $failed
-
