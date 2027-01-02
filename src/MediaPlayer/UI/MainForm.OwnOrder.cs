@@ -32,6 +32,12 @@ namespace MediaPlayer
 		private bool IsInOwnOrderLocked =>
 			_sortStack.Entries.Count > 0 && _sortStack.Entries[0].ColumnKey == PlaylistSortStack.OwnOrderKey;
 
+		/// <summary>
+		/// The order from before a change of the list has no place for videos that came since then, and the list can have
+		/// been sorted by something else at that time.
+		/// </summary>
+		private bool FollowRestoredOwnOrderLocked() => IsInOwnOrderLocked && SortPlaylistLocked();
+
 		private static void SortByOwnOrder(PlaylistSortStack stack)
 		{
 			stack.Clear();

@@ -550,6 +550,50 @@ namespace MediaPlayer.Tests
 		}, w => Assert.Equal("ba0ed", w.Rows));
 
 		[Fact]
+		public void AfterARemovalIsUndone_TheListIsInItsOwnOrder_AndEveryVideoHasAPlace()
+		{
+			void Remove(Window w, string names)
+			{
+				w.Select(names);
+				StaTestHelper.WaitPumping(w.Form.RemoveSelectedFromPlaylistForTestsAsync());
+			}
+
+			InWindow("bdac", w =>
+			{
+				w.Move("c", -1);
+				Remove(w, "d");
+				w.Add("e", "0");
+				w.Undo();
+				Assert.Equal(("bdcae0", "bdcae0"), (w.Rows, w.Saved));
+				w.Move("e", 1);
+				Assert.Equal(("bdca0e", "bdca0e"), (w.Rows, w.Saved));
+
+				// The list was sorted by a column when the video was removed.
+				w.SortBy("displayName");
+				Remove(w, "c");
+				w.PickOwnOrder();
+				w.Undo();
+				Assert.Equal(("bdca0e", "bdca0e", "bdca0e"), (w.Rows, w.List, w.Saved));
+				w.Redo();
+				Assert.Equal(("bda0e", "bda0e", "bda0e"), (w.Rows, w.List, w.Saved));
+				w.Undo();
+				w.Move("c", -1);
+				Assert.Equal(("bcda0e", "bcda0e"), (w.Rows, w.Saved));
+			}, w => Assert.Equal("bcda0e", w.Rows));
+
+			// There was no own order yet when the video was removed.
+			InWindow("bdac", w =>
+			{
+				Remove(w, "a");
+				w.PickOwnOrder();
+				w.Undo();
+				Assert.Equal(("bdac", "bdac"), (w.Rows, w.Saved));
+				w.Move("a", -1);
+				Assert.Equal(("badc", "badc"), (w.Rows, w.Saved));
+			}, w => Assert.Equal("badc", w.Rows));
+		}
+
+		[Fact]
 		public void TheOrder_StaysAfterARelink_AndWithVideosThatAreNotThere() => InWindow("bdac", w =>
 		{
 			w.Move("c", -1);

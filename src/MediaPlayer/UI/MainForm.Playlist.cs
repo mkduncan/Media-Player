@@ -2015,6 +2015,7 @@ namespace MediaPlayer
 						_playlist.Clear();
 						_playlist.AddRange(restoredPlaylist);
 						RebuildPlaylistPathIndexLocked();
+						if (FollowRestoredOwnOrderLocked()) restoredPlaylist = _playlist.ToList();
 						if (!string.IsNullOrWhiteSpace(_activeMediaFilePath) &&
 							TryGetPlaylistIndexLocked(_activeMediaFilePath, out var activeIdx))
 						{
@@ -2156,6 +2157,7 @@ namespace MediaPlayer
 						_playlist.Clear();
 						_playlist.AddRange(restoredPlaylist);
 						RebuildPlaylistPathIndexLocked();
+						if (FollowRestoredOwnOrderLocked()) restoredPlaylist = _playlist.ToList();
 						if (entry.Kind == PlaylistUndoKind.ClearPlaylist)
 						{
 							queueChanged = _playNextQueue.Clear() > 0;
