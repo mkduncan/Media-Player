@@ -632,7 +632,7 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Shortcut_Seek5s" xml:space="preserve"><value>Seek 5 seconds</value></data>
   <data name="Shortcut_Seek30s" xml:space="preserve"><value>Seek 30 seconds</value></data>
   <data name="Shortcut_Speed" xml:space="preserve"><value>Slower / faster</value></data>
-  <data name="Shortcut_Volume" xml:space="preserve"><value>Volume (Ctrl+Up / Ctrl+Down in the playlist)</value></data>
+  <data name="Shortcut_Volume" xml:space="preserve"><value>Volume (Ctrl+Up / Ctrl+Down in the playlist, also Left / Right on its bar)</value></data>
   <data name="Shortcut_Mute" xml:space="preserve"><value>Mute</value></data>
   <data name="Shortcut_NextChapter" xml:space="preserve"><value>Next chapter</value></data>
   <data name="Shortcut_PrevChapter" xml:space="preserve"><value>Previous chapter</value></data>
