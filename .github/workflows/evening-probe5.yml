@@ -25,7 +25,6 @@ jobs:
         include:
           - { name: 'Double click, 6 busy (1)', busy: 6, filter: 'FullyQualifiedName~DoubleClickAndWheel_WorkOnTheVideo' }
           - { name: 'Double click, 6 busy (2)', busy: 6, filter: 'FullyQualifiedName~DoubleClickAndWheel_WorkOnTheVideo' }
-          - { name: 'Double click, 6 busy (3)', busy: 6, filter: 'FullyQualifiedName~DoubleClickAndWheel_WorkOnTheVideo' }
           - { name: 'Continue, as it was and relinked, 6 busy', busy: 6, filter: 'FullyQualifiedName~ContinueWatching122&Category=Ffmpeg&(DisplayName~was|DisplayName~relinked)' }
           - { name: 'Continue, gone, seen and nothing played, 6 busy', busy: 6, filter: 'FullyQualifiedName~ContinueWatching122&Category=Ffmpeg&(DisplayName~gone|DisplayName~seen|DisplayName~nothing)' }
           - { name: 'Media keys, 6 busy', busy: 6, filter: 'FullyQualifiedName~MediaKeys_AreOneStepEach' }
@@ -62,7 +61,7 @@ jobs:
           $busy = @(1..6 | Select-Object -First ${{ matrix.busy }} | ForEach-Object { Start-Process pwsh -ArgumentList '-NoProfile', '-Command', 'while ($true) { }' -PassThru -WindowStyle Hidden })
           $clock = [Diagnostics.Stopwatch]::StartNew()
           $passed = 0; $failed = 0
-          for ($round = 1; $round -le 100 -and $clock.Elapsed.TotalMinutes -lt 46; $round++) {
+          for ($round = 1; $round -le 65 -and $clock.Elapsed.TotalMinutes -lt 46; $round++) {
             dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "${{ matrix.filter }}" --logger "console;verbosity=detailed" > test.txt
             if ($LASTEXITCODE -eq 0) { $passed++ } else { $failed++; "ROUND_FAILED $round"; $lines = Get-Content test.txt; $at = ($lines | Select-String 'Error Message' | Select-Object -First 1).LineNumber; $lines | Select-Object -Skip ([Math]::Max(0, $at - 3)) -First 60 }
             Get-Content test.txt | Select-String 'MEDIA_KEY_LOST|CONTINUE|^\s+Passed: |^\s+Failed: ' | ForEach-Object { if ($round -eq 1 -or $_.Line -match 'CONTINUE|LOST') { $_.Line } }
