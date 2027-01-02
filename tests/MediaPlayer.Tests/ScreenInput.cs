@@ -66,6 +66,9 @@ namespace MediaPlayer.Tests
 
 		internal static bool IsForeground(Form form) => GetForegroundWindow() == form.Handle;
 
+		/// <summary>False when another window, such as the taskbar, would get the mouse there.</summary>
+		internal static bool IsOver(Form form, Point screen) => GetAncestor(WindowFromPoint(screen), 2) == form.Handle;
+
 		/// <summary>The window that gets the mouse there, and those that it lies in.</summary>
 		internal static string DescribeWindowAt(Point screen)
 		{
@@ -155,6 +158,9 @@ namespace MediaPlayer.Tests
 
 		[DllImport("user32.dll")]
 		private static extern IntPtr GetParent(IntPtr window);
+
+		[DllImport("user32.dll")]
+		private static extern IntPtr GetAncestor(IntPtr window, uint which);
 
 		[DllImport("user32.dll", CharSet = CharSet.Unicode)]
 		private static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
