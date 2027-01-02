@@ -154,7 +154,11 @@ namespace MediaPlayer
 			if (started && !wasPlaying && _playbackBackend is { } restarted) await PauseAtFirstPictureAsync(restarted, positionMs).ConfigureAwait(true);
 		}
 
-		/// <summary>VLC shows nothing for a video that is paused before its first picture, so it plays that long without sound.</summary>
+		/// <summary>
+		/// VLC shows nothing for a video that is paused before its first picture, so it plays that long without sound.
+		/// It can take six seconds until VLC pauses: when a subtitle is due at this place and a subtitle file next to the
+		/// video takes its turn, VLC first waits that long for a picture to draw the subtitle on.
+		/// </summary>
 		private async Task PauseAtFirstPictureAsync(IPlaybackBackend backend, long positionMs)
 		{
 			var deadline = Environment.TickCount64 + 3_000;
@@ -165,6 +169,7 @@ namespace MediaPlayer
 			Logger.Log(Logger.Level.Info, $"first picture: playing {backend.IsPlaying}, time {backend.Time}, left {deadline - Environment.TickCount64}");
 			await Task.Delay(60).ConfigureAwait(true);
 			backend.Pause();
+			deadline = Environment.TickCount64 + 15_000;
 			while (Environment.TickCount64 < deadline && !_isClosing && backend.IsPlaying)
 			{
 				await Task.Delay(20).ConfigureAwait(true);

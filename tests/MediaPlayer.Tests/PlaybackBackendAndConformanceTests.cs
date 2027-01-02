@@ -189,10 +189,13 @@ namespace MediaPlayer.Tests
 			return true;
 		}
 
+		/// <summary>VLC goes on for a while after it was asked to pause, until the test ends that.</summary>
+		public bool PausesLate { get; set; }
+
 		public void Pause()
 		{
 			PauseCalls++;
-			IsPlaying = false;
+			IsPlaying = PausesLate;
 		}
 
 		public void Stop()
