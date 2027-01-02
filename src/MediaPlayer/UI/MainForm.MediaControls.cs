@@ -111,8 +111,12 @@ namespace MediaPlayer
 			}
 		}
 
-		private void OnMediaControlPressed(MediaControlButton button) =>
+		internal static readonly System.Collections.Concurrent.ConcurrentQueue<string> PressedForProbe = new();
+		private void OnMediaControlPressed(MediaControlButton button)
+		{
+			PressedForProbe.Enqueue($"{button}@{Environment.TickCount64}");
 			UiHelpers.SafeInvoke(this, () => _ = PressMediaControlAsync(button), "MediaControlPressed");
+		}
 
 		private Task PressMediaControlAsync(MediaControlButton button) => button switch
 		{

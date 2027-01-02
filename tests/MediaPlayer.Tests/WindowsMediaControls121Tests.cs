@@ -169,6 +169,59 @@ namespace MediaPlayer.Tests
 			});
 		}
 
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		private static extern IntPtr GetForegroundWindow();
+
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+
+		[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+		private static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int size);
+
+		private static string Front()
+		{
+			var window = GetForegroundWindow();
+			if (window == IntPtr.Zero) return "none";
+			var name = new System.Text.StringBuilder(128);
+			_ = GetClassName(window, name, 128);
+			_ = GetWindowThreadProcessId(window, out uint id);
+			try { return $"{name}({Process.GetProcessById((int)id).ProcessName})"; }
+			catch (ArgumentException) { return $"{name}(gone)"; }
+		}
+
+		[Fact]
+		public void Probe_TheFirstKey()
+		{
+			WithThreeFilms((form, backend, sessions) =>
+			{
+				using var other = Process.Start(new ProcessStartInfo("notepad.exe") { UseShellExecute = false })!;
+				try
+				{
+					other.WaitForInputIdle(10_000);
+					Assert.True(WaitUntil(() => !ScreenInput.IsForeground(form), 10_000));
+					var atOnce = Front();
+					Assert.True(WaitUntil(() => sessions.List() is [{ Status: "Playing" }], 10_000));
+					var before = Front();
+					long pressedAt = Environment.TickCount64;
+					ScreenInput.Press(Keys.MediaNextTrack);
+					var after = Front();
+					bool came = WaitUntil(() => Plays(form, 1), 6_000);
+					var line = $"PROBE_KEY came={came} ms={Environment.TickCount64 - pressedAt} front_at_once={atOnce} before={before} after={after} now={Front()} pressed_at={pressedAt} events={string.Join(",", MainForm.PressedForProbe)} index={form.CurrentIndexForTests} sessions={string.Join(";", sessions.List())}";
+					if (!came)
+					{
+						ScreenInput.Press(Keys.MediaNextTrack);
+						bool second = WaitUntil(() => form.CurrentIndexForTests != 0, 6_000);
+						line += $" SECOND came={second} events={string.Join(",", MainForm.PressedForProbe)} index={form.CurrentIndexForTests}";
+					}
+					output.WriteLine(line);
+				}
+				finally
+				{
+					other.Kill();
+				}
+			});
+		}
+
 		[Fact]
 		public void WithoutTheControlsOfWindows_TheProgramPlaysAndTakesTheKeys()
 		{

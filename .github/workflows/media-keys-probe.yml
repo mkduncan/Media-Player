@@ -2,13 +2,13 @@ name: Media keys probe
 
 on:
   push:
-    branches: ['probe/1.22.0-mediakeys']
+    branches: ['probe/1.22.0-mediakeys2']
 
 permissions:
   contents: read
 
 concurrency:
-  group: media-keys-probe
+  group: media-keys-probe2
   cancel-in-progress: true
 
 env:
@@ -54,10 +54,10 @@ jobs:
           $busy = @(1..6 | Select-Object -First ${{ matrix.busy }} | ForEach-Object { Start-Process pwsh -ArgumentList '-NoProfile', '-Command', 'while ($true) { }' -PassThru -WindowStyle Hidden })
           $clock = [Diagnostics.Stopwatch]::StartNew()
           $passed = 0; $failed = 0
-          for ($round = 1; $round -le 100 -and $clock.Elapsed.TotalMinutes -lt 46; $round++) {
-            dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~MediaKeys_AreOneStepEach" --logger "console;verbosity=detailed" > test.txt
+          for ($round = 1; $round -le 900 -and $clock.Elapsed.TotalMinutes -lt 46; $round++) {
+            dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~Probe_TheFirstKey" --logger "console;verbosity=detailed" > test.txt
             if ($LASTEXITCODE -eq 0) { $passed++ } else { $failed++; "ROUND_FAILED $round"; Get-Content test.txt | Select-String -Pattern 'Error Message' -Context 2, 9 | Select-Object -First 3 }
-            Get-Content test.txt | Select-String 'MEDIA_KEYS' | ForEach-Object { $_.Line }
+            Get-Content test.txt | Select-String 'PROBE_KEY' | ForEach-Object { $_.Line.Trim() }
           }
           $busy | Stop-Process -Force
           "ROUNDS passed=$passed failed=$failed minutes=$([int]$clock.Elapsed.TotalMinutes)"
