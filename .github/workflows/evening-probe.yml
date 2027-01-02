@@ -26,6 +26,8 @@ jobs:
           - { name: 'Stop and continue, 6 busy', busy: 6, filter: '(FullyQualifiedName~StopAfter122|FullyQualifiedName~ContinueWatching122)&Category=Ffmpeg' }
           - { name: 'Sound device, 6 busy', busy: 6, filter: 'FullyQualifiedName~SoundDevice122&Category=Ffmpeg' }
           - { name: 'All of the real player, 0 busy', busy: 0, filter: '(FullyQualifiedName~StopAfter122|FullyQualifiedName~ContinueWatching122|FullyQualifiedName~SoundDevice122)&Category=Ffmpeg' }
+          - { name: 'Windows media controls, 6 busy', busy: 6, filter: 'FullyQualifiedName~WindowsMediaControls121' }
+          - { name: 'Focused buttons, closing, 6 busy', busy: 6, filter: 'FullyQualifiedName~FocusedButtons122|FullyQualifiedName~PlaylistDatabaseClosing122' }
           - { name: 'Moves with the mouse and the keys, 6 busy', busy: 6, filter: 'FullyQualifiedName~TheMouseAndTheKeys_MoveRows' }
     runs-on: windows-2025
     timeout-minutes: 58
@@ -61,7 +63,7 @@ jobs:
           $passed = 0; $failed = 0
           for ($round = 1; $round -le 100 -and $clock.Elapsed.TotalMinutes -lt 46; $round++) {
             dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "${{ matrix.filter }}" --logger "console;verbosity=detailed" > test.txt
-            if ($LASTEXITCODE -eq 0) { $passed++ } else { $failed++; "ROUND_FAILED $round"; Get-Content test.txt | Select-String -Pattern '^\s+Failed |Error Message|Assert|Expected|Actual|at MediaPlayer.Tests' | Select-Object -First 40 }
+            if ($LASTEXITCODE -eq 0) { $passed++ } else { $failed++; "ROUND_FAILED $round"; Get-Content test.txt | Select-String -Pattern 'Error Message' -Context 2, 9 | Select-Object -First 40 }
             Get-Content test.txt | Select-String 'SOUND_DEVICE|CHANGES|CONTINUE|STOPPED|^\s+Passed: |^\s+Failed: ' | ForEach-Object { if ($round -eq 1) { $_.Line } }
           }
           $busy | Stop-Process -Force
