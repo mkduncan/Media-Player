@@ -1,0 +1,226 @@
+name: Small screen probe
+
+on:
+  push:
+    branches: ['probe/1.22.0-smallscreen']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: small-screen-probe
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  rounds:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'Double click, 6 busy', busy: 6 }
+          - { name: 'Double click, 3 busy', busy: 3 }
+          - { name: 'Double click, 0 busy (1)', busy: 0 }
+          - { name: 'Double click, 0 busy (2)', busy: 0 }
+    runs-on: windows-2025
+    timeout-minutes: 58
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Ensure pinned FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Build
+        run: dotnet build tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release
+
+      - name: Rounds
+        shell: pwsh
+        run: |
+          $busy = @(1..6 | Select-Object -First ${{ matrix.busy }} | ForEach-Object { Start-Process pwsh -ArgumentList '-NoProfile', '-Command', 'while ($true) { }' -PassThru -WindowStyle Hidden })
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          $passed = 0; $failed = 0
+          for ($round = 1; $round -le 100 -and $clock.Elapsed.TotalMinutes -lt 46; $round++) {
+            dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~DoubleClickAndWheel_WorkOnTheVideo" --logger "console;verbosity=detailed" > test.txt
+            if ($LASTEXITCODE -eq 0) { $passed++ } else { $failed++; "ROUND_FAILED $round"; Get-Content test.txt | Select-String -Pattern 'Error Message' -Context 2, 9 | Select-Object -First 3 }
+            Get-Content test.txt | Select-String 'FIRST_JUMP|^\s+Passed: |^\s+Failed: ' | ForEach-Object { if ($round -eq 1) { $_.Line } }
+          }
+          $busy | Stop-Process -Force
+          "ROUNDS passed=$passed failed=$failed minutes=$([int]$clock.Elapsed.TotalMinutes)"
+          if ($failed -gt 0 -or $passed -eq 0) { exit 1 }
+
+  released:
+    name: Double click, 1.21.0 as released (${{ matrix.copy }})
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3]
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: d4aa1c6
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Ensure pinned FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Build
+        run: dotnet build tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release
+
+      - name: Six rounds
+        shell: pwsh
+        run: |
+          foreach ($round in 1..6) {
+            dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~DoubleClickAndWheel_WorkOnTheVideo" --logger "console;verbosity=detailed" > test.txt
+            "ROUND $round exit=$LASTEXITCODE"
+            Get-Content test.txt | Select-String -Pattern 'Error Message' -Context 2, 9 | Select-Object -First 2
+          }
+          exit 0
+
+      - name: What lies over the seek bar
+        shell: pwsh
+        run: |
+          git fetch --depth 1 origin probe/1.22.0-smallscreen
+          git checkout FETCH_HEAD -- tests/MediaPlayer.Tests/Sofa121Tests.cs tests/MediaPlayer.Tests/ScreenInput.cs
+          dotnet build tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release
+          dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~DoubleClickAndWheel_WorkOnTheVideo" --logger "console;verbosity=detailed"
+          exit 0
+
+  everything:
+    name: All tests on the small screen
+    runs-on: windows-2025
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Ensure pinned FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Build
+        run: dotnet build tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release
+
+      - name: All tests
+        run: dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build
+
+  sessions:
+    name: All UI sessions on the small screen
+    runs-on: windows-2025
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Ensure pinned FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Build
+        run: dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64
+
+      - name: Publish pseudo-locale test build (qps-ploc, never shipped)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pseudoDir = Join-Path $PWD 'artifacts/publish/win-x64-pseudo'
+          if (Test-Path $pseudoDir) { Remove-Item $pseudoDir -Recurse -Force }
+          dotnet publish src/MediaPlayer/MediaPlayer.csproj -c Release -p:PublishProfile=win-x64 -p:PseudoLocale=true "-p:PublishDir=$pseudoDir/"
+          if ($LASTEXITCODE -ne 0) { throw "Pseudo-locale publish failed with exit code $LASTEXITCODE." }
+          $satDll = 'src/MediaPlayer/bin/Release/net10.0-windows10.0.17763.0/win-x64/qps-ploc/MediaPlayer.resources.dll'
+          if (-not (Test-Path $satDll)) {
+            throw "Pseudo-locale satellite assembly missing at $satDll."
+          }
+          $pseudoExe = Join-Path $pseudoDir 'MediaPlayer.exe'
+          if (-not (Test-Path $pseudoExe)) {
+            throw "Pseudo-locale single-file executable missing at $pseudoExe."
+          }
+
+      - name: UI sessions
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'artifacts/publish/win-x64/MediaPlayer.exe').Path
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Test-CleanProfileUia.ps1 -ExePath $exe -PseudoLocaleExePath (Resolve-Path 'artifacts/publish/win-x64-pseudo/MediaPlayer.exe').Path
+          exit $LASTEXITCODE
+
+  mutation:
+    name: Mutation (database core)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      # A test counts the workflows that run on a push.
+      - name: Leave out this workflow
+        shell: pwsh
+        run: Remove-Item .github/workflows/small-screen-probe.yml
+
+      - name: Restore solution
+        run: dotnet restore MediaPlayer.sln
+
+      - name: Install dotnet-stryker (5.2.0)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --global dotnet-stryker --version 5.2.0
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Run Stryker.NET on PlaylistDatabase core
+        working-directory: tests/MediaPlayer.Tests
+        run: dotnet stryker --config-file stryker-db-core.json --output ../../artifacts/stryker/database-core
+
+      - name: Summarize mutation score
+        if: always()
+        shell: pwsh
+        run: pwsh tools/Write-MutationSummary.ps1 -ReportDirectory artifacts/stryker/database-core -SuiteName 'Mutation (PlaylistDatabase Core)'
