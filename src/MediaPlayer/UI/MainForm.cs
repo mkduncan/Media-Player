@@ -477,6 +477,8 @@ namespace MediaPlayer
 				}
 				_ = ReloadWatchEntriesAsync();
 			}, "PlaylistDbQuarantined");
+			// It is read before the list is asked for, so that a long list does not open later.
+			_ownOrderReading = Task.Run(playlistDb.GetOwnOrderAsync);
 			PersistentDiskDatabase.AnyDatabaseQuarantined += OnDiskDatabaseQuarantined;
 			_thumbnailCache = thumbCache;
 			_seekPreviewService?.Dispose();

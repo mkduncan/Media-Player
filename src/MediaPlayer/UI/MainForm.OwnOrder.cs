@@ -19,6 +19,8 @@ namespace MediaPlayer
 		// Under _stateLock. What the database holds, or will hold after the saving that was begun last. Null until it was read.
 		private OwnOrder? _savedOwnOrder;
 		private Task _ownOrderSaving = Task.CompletedTask;
+		// Begun when the database was opened, and used once.
+		private Task<Dictionary<string, double>>? _ownOrderReading;
 		private bool _isDraggingRows;
 		private long _lastDragScrollTick;
 
@@ -36,8 +38,12 @@ namespace MediaPlayer
 			stack.SetLevel(1, PlaylistSortStack.OwnOrderKey, SortOrder.Ascending);
 		}
 
-		private async Task<OwnOrder> ReadOwnOrderAsync() =>
-			_playlistDatabase is { } database ? new OwnOrder(await Task.Run(() => database.GetOwnOrderAsync()).ConfigureAwait(true)) : OwnOrder.None;
+		private async Task<OwnOrder> ReadOwnOrderAsync()
+		{
+			var begun = Interlocked.Exchange(ref _ownOrderReading, null);
+			if (begun == null && _playlistDatabase is not null) begun = Task.Run(_playlistDatabase.GetOwnOrderAsync);
+			return begun == null ? OwnOrder.None : new OwnOrder(await begun.ConfigureAwait(true));
+		}
 
 		/// <summary>Reads what is saved, and leaves out the videos that an older version took out of the list.</summary>
 		private Task<(OwnOrder Saved, OwnOrder Kept)> ReadOwnOrderAsync(IReadOnlyCollection<VideoFileInfo> savedFiles) => Task.Run(async () =>
