@@ -64,6 +64,7 @@ namespace MediaPlayer
 			var previousItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Previous"), null, async (_, __) => await PlayPreviousAsync()) { ShortcutKeyDisplayString = "P" };
 			var nextItem = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Next"), null, async (_, __) => await PlayNextAsync()) { ShortcutKeyDisplayString = "N" };
 			_videoMenuAudioTrackItem = CreateVideoSubmenu("Menu_Playback_AudioTrack", PopulateAudioTrackMenu);
+			var soundDeviceItem = CreateVideoSubmenu("Menu_Playback_SoundDevice", PopulateSoundDeviceMenu);
 			_videoMenuSubtitlesItem = CreateVideoSubmenu("Menu_Playback_Subtitles", PopulateSubtitleTrackMenu);
 			_videoMenuAspectRatioItem = CreateVideoSubmenu("VideoMenu_AspectRatio", PopulateAspectRatioMenu);
 			_videoMenuFullscreenItem = new ToolStripMenuItem(DescribeDisplayMode(VideoDisplayMode.Fullscreen), null, (_, __) => ToggleFullscreen()) { ShortcutKeyDisplayString = "F" };
@@ -74,7 +75,7 @@ namespace MediaPlayer
 			{
 				_videoMenuPlayPauseItem, previousItem, nextItem,
 				new ToolStripSeparator(),
-				_videoMenuAudioTrackItem, _videoMenuSubtitlesItem, _videoMenuAspectRatioItem,
+				_videoMenuAudioTrackItem, soundDeviceItem, _videoMenuSubtitlesItem, _videoMenuAspectRatioItem,
 				new ToolStripSeparator(),
 				_videoMenuFullscreenItem
 			});

@@ -749,6 +749,7 @@ namespace MediaPlayer
 			_audioTrackMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_AudioTrack"));
 			_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoActiveMedia")) { Enabled = false });
 			_audioTrackMenu.DropDownOpening += (_, __) => PopulateAudioTrackMenu(_audioTrackMenu);
+			SetupSoundDevice();
 			var rotationMenu = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Rotation")), IconType.Rotate);
 			_rotation0Item = new ToolStripMenuItem("0°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate0));
 			_rotation90Item = new ToolStripMenuItem("90°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate90));
@@ -769,6 +770,7 @@ namespace MediaPlayer
 			playbackMenu.DropDownItems.Add(_subtitleTrackMenu);
 			playbackMenu.DropDownItems.Add(_findSubtitlesMenuItem);
 			playbackMenu.DropDownItems.Add(_audioTrackMenu);
+			playbackMenu.DropDownItems.Add(_soundDeviceMenu);
 			playbackMenu.DropDownItems.Add(audioMenu);
 			playbackMenu.DropDownItems.Add(rotationMenu);
 			playbackMenu.DropDownItems.Add(_deinterlaceMenu);

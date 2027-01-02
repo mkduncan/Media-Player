@@ -128,6 +128,10 @@
   <data name="Status_PreferredSubtitleLanguageOff" xml:space="preserve"><value>Preferred subtitles set to off for unopened files</value></data>
   <data name="Menu_Playback_ExtraSubtitleFolders" xml:space="preserve"><value>Extra Subtitle Folders...</value></data>
   <data name="Menu_Playback_AudioTrack" xml:space="preserve"><value>Audio Track</value></data>
+  <data name="Menu_Playback_SoundDevice" xml:space="preserve"><value>Sound Device</value></data>
+  <data name="SoundDevice_Default" xml:space="preserve"><value>Windows' Default Device</value></data>
+  <data name="SoundDevice_NotConnected" xml:space="preserve"><value>{0} (not connected)</value></data>
+  <data name="SoundDevice_None" xml:space="preserve"><value>No sound device is connected</value></data>
   <data name="Menu_Playback_NoAudioTracks" xml:space="preserve"><value>(No audio tracks)</value></data>
   <data name="Menu_Playback_NoActiveMedia" xml:space="preserve"><value>(No active media)</value></data>
   <data name="Menu_Playback_AudioNormalization" xml:space="preserve"><value>Audio Normalization</value></data>
@@ -333,6 +337,9 @@
   <data name="Status_SubtitleTrackSelected" xml:space="preserve"><value>Subtitle track selected (#{0})</value></data>
   <data name="Status_AudioTrackDisabled" xml:space="preserve"><value>Audio track: Disabled</value></data>
   <data name="Status_AudioTrackSelected" xml:space="preserve"><value>Audio track selected (#{0})</value></data>
+  <data name="Status_SoundDeviceSelected" xml:space="preserve"><value>Sound device: {0}</value></data>
+  <data name="Status_SoundDeviceGone" xml:space="preserve"><value>{0} is not connected. The sound comes from Windows' default device until it is back.</value></data>
+  <data name="Status_SoundDeviceBack" xml:space="preserve"><value>{0} is connected again and plays the sound.</value></data>
   <data name="Status_Chapter" xml:space="preserve"><value>Chapter {0} / {1}</value></data>
   <data name="Status_RemovedFromPlaylist" xml:space="preserve"><value>Removed from playlist</value></data>
   <data name="Status_HighContrastActive" xml:space="preserve"><value>Windows High Contrast is active; custom theme will apply when High Contrast is off</value></data>

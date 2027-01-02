@@ -51,6 +51,9 @@ namespace MediaPlayer
 		public bool RememberTrackPreferences { get; set; } = true;
 		public bool ShowSeekBarBookmarkTicks { get; set; } = true;
 		public bool ShowInWindowsMediaControls { get; set; } = true;
+		/// <summary>Empty for Windows' default device. The name is for the time while the device is not there.</summary>
+		public string SoundDeviceId { get; set; } = string.Empty;
+		public string SoundDeviceName { get; set; } = string.Empty;
 		public bool AutoLoadSidecarSubtitles { get; set; } = true;
 		public string PreferredAudioLanguage { get; set; } = string.Empty;
 		public string PreferredSubtitleLanguage { get; set; } = string.Empty;

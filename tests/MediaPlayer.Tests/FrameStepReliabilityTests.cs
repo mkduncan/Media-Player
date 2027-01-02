@@ -45,6 +45,7 @@ namespace MediaPlayer.Tests
 				set { RawTime = (long)(Math.Clamp(value, 0f, 1f) * MediaLength); _inner.Position = value; }
 			}
 			public int Volume { get => _inner.Volume; set => _inner.Volume = value; }
+			public string SoundDeviceId { get => _inner.SoundDeviceId; set => _inner.SoundDeviceId = value; }
 			public int AudioTrackId { get => _inner.AudioTrackId; set => _inner.AudioTrackId = value; }
 			public int SubtitleTrackId { get => _inner.SubtitleTrackId; set => _inner.SubtitleTrackId = value; }
 			public long AudioDelayUs { get => _inner.AudioDelayUs; set => _inner.AudioDelayUs = value; }

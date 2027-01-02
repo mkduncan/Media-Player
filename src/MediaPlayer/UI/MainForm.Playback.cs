@@ -1119,6 +1119,8 @@ namespace MediaPlayer
 				if (backend == null) return false;
 				backend.ApplyPictureAdjustments(_pictureAdjustments);
 				backend.ApplyEqualizer(_equalizerSettings);
+				bool hasSoundDeviceChanged = await LookForSoundDeviceAsync().ConfigureAwait(true);
+				backend.SoundDeviceId = SoundDeviceIdToUse;
 
 				// Run OpenAndPlay on a background thread to avoid UI freezing on unmanaged I/O.
 				var started = await Task.Run(() => backend.OpenAndPlay(file.FilePath, options, rate, volume)).ConfigureAwait(true);
@@ -1168,6 +1170,7 @@ namespace MediaPlayer
 				SetStatus(resumeMs > 0
 					? UiStrings.Format("Status_Resuming", file.Filename, VideoFileInfo.FormatTime(resumeMs))
 					: UiStrings.Format("Status_PlayingFile", file.Filename));
+				if (hasSoundDeviceChanged) TellAboutSoundDevice();
 				UpdateWindowTitle();
 				ResetPlaybackUiCache();
 				HighlightCurrentPlayingItem(reveal: true);

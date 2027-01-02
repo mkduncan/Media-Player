@@ -29,6 +29,8 @@ namespace MediaPlayer
 		long Time { get; set; }
 		float Position { get; set; }
 		int Volume { get; set; }
+		/// <summary>The id of a <see cref="SoundDevice"/>. It holds for the next media too. Empty for Windows' default device.</summary>
+		string SoundDeviceId { get; set; }
 		float Scale { get; set; }
 		string? AspectRatio { get; set; }
 		string? CropGeometry { get; set; }
@@ -218,6 +220,30 @@ namespace MediaPlayer
 		{
 			SentVolume = volume;
 			_player.Volume = volume;
+		}
+
+		private string _soundDeviceId = string.Empty;
+
+		public string SoundDeviceId
+		{
+			get => _soundDeviceId;
+			set
+			{
+				if (_disposed) return;
+				_soundDeviceId = value;
+				if (HasMedia) SendSoundDevice();
+			}
+		}
+
+		/// <summary>What VLC was last told. VLC itself cannot say it without a sound device.</summary>
+		internal string SentSoundDeviceId { get; private set; } = string.Empty;
+
+		private void SendSoundDevice()
+		{
+			SentSoundDeviceId = _soundDeviceId;
+			_player.SetOutputDevice(_soundDeviceId);
+			// Windows keeps a volume for each device, and VLC starts with that one.
+			SendVolume(_isRepairingTiming ? 0 : _volume);
 		}
 
 		public float Scale
@@ -679,7 +705,8 @@ namespace MediaPlayer
 				ApplyActiveDeinterlaceCore(hasOrOpeningMedia: true);
 				_player.SetRate(rate);
 				_volume = volume;
-				SendVolume(volume);
+				if (_soundDeviceId.Length > 0 || SentSoundDeviceId.Length > 0) SendSoundDevice();
+				else SendVolume(volume);
 				if (!_player.Play())
 				{
 					try { _player.Media = null; } catch { }
