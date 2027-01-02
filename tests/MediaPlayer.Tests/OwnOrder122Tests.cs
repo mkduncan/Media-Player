@@ -218,6 +218,40 @@ namespace MediaPlayer.Tests
 			}
 		});
 
+		[Fact]
+		public void ThePlaces_AreRecovered_WhenTheFileHoldsNothingElse() => InFolder(folder =>
+		{
+			var file = Path.Combine(folder, "playlist.db");
+			using (var db = new PlaylistDatabase(file)) Assert.True(Wait(db.SaveOwnOrderAsync(new[] { new PlaylistDatabase.OwnOrderRow(MediaPath(0), 2.5) }, Array.Empty<string>())));
+			Overwrite(file, 0, Encoding.ASCII.GetBytes("CORRUPT_HEADER!!"));
+			using (var db = new PlaylistDatabase(file))
+			{
+				_ = Wait(db.GetOwnOrderAsync());
+				Assert.Equal(2.5, Assert.Single(Wait(db.GetOwnOrderAsync())).Value);
+				Assert.Equal(1, db.LastRecoveredOwnOrderCountForTests);
+			}
+		});
+
+		[Fact]
+		public void TheOlderPlaces_AreRecovered_WhenTheNewestStateLostThem() => InFolder(folder =>
+		{
+			var file = Path.Combine(folder, "playlist.db");
+			var damaged = Path.Combine(folder, "damaged.db");
+			using (var db = new PlaylistDatabase(file)) Fill(db, 3);
+			using (var writer = new SqliteConnection($"Data Source={file};Pooling=False"))
+			{
+				writer.Open();
+				using var change = new SqliteCommand("DROP TABLE OwnOrder;", writer);
+				change.ExecuteNonQuery();
+				CopyShared(file, damaged);
+				CopyShared(file + "-wal", damaged + "-wal");
+			}
+			using var repaired = new PlaylistDatabase(Path.Combine(folder, "repaired.db"));
+			repaired.RecoverAllFromQuarantinedCopy(damaged, damaged + "-wal");
+			var places = Wait(repaired.GetOwnOrderAsync());
+			Assert.Equal(new[] { 1.5, 1.0, 0.5 }, Enumerable.Range(0, 3).Select(i => places[MediaPath(i)]));
+		});
+
 		private static void CopyShared(string from, string to)
 		{
 			using var source = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);

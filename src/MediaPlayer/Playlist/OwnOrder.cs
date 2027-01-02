@@ -46,6 +46,7 @@ namespace MediaPlayer
 			if (missing.Count == 0) return this;
 			double next = _places.Count == 0 ? 0 : _places.Values.Max() + 1;
 			var changed = Copy();
+			changed._places.EnsureCapacity(_places.Count + missing.Count);
 			foreach (var path in missing)
 			{
 				if (changed._places.TryAdd(path, next)) next++;

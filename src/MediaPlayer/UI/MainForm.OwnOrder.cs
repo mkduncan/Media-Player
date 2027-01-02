@@ -51,13 +51,14 @@ namespace MediaPlayer
 		{
 			lock (_stateLock)
 			{
-				if (_playlistDatabase is not { } database || _savedOwnOrder is not { } saved) return;
-				var (changed, removed) = _ownOrder.ChangesSince(saved);
-				_savedOwnOrder = _ownOrder;
-				if (changed.Count == 0 && removed.Count == 0) return;
-				_ownOrderSaving = _ownOrderSaving
-					.ContinueWith(_ => database.SaveOwnOrderAsync(changed, removed), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default)
-					.Unwrap();
+				if (_playlistDatabase is not { } database || _savedOwnOrder is not { } saved || ReferenceEquals(saved, _ownOrder)) return;
+				var order = _savedOwnOrder = _ownOrder;
+				// The first move gives every video a place, and a long list then takes a moment.
+				_ownOrderSaving = _ownOrderSaving.ContinueWith(_ =>
+				{
+					var (changed, removed) = order.ChangesSince(saved);
+					return changed.Count == 0 && removed.Count == 0 ? Task.CompletedTask : database.SaveOwnOrderAsync(changed, removed);
+				}, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
 			}
 		}
 
