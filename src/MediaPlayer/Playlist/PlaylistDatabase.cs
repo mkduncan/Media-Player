@@ -75,10 +75,6 @@ namespace MediaPlayer
 					catch (SqliteException ex) when (corruption != CorruptionHandling.None && IsCorruptionError(ex) && attempt == 0)
 					{
 						RecoverFromPostOpenCorruption(ex);
-						if (corruption == CorruptionHandling.Recover)
-						{
-							return fallback;
-						}
 					}
 				}
 				return fallback;
@@ -126,77 +122,50 @@ namespace MediaPlayer
 
 
 		/// <summary>
-		/// Executes <c>PRAGMA wal_checkpoint(TRUNCATE)</c>, inspects the returned <c>(busy, log, checkpointed)</c>
-		/// row, retries briefly if busy, and throws <see cref="IOException"/> if the WAL could not be truncated (D-9).
+		/// Writes the whole log into the database and empties it. While somebody reads, SQLite cannot do that and says so;
+		/// then it is asked again after a <paramref name="pause"/>, and in the end an <see cref="IOException"/> is thrown.
 		/// </summary>
-		internal static void CheckpointWalTruncateOrThrow(SqliteConnection connection, int maxAttempts = 4)
+		internal static void CheckpointWalTruncateOrThrow(SqliteConnection connection, int maxAttempts = 4, Action? pause = null)
 		{
-			int originalBusyTimeoutMs = Constants.DatabaseCommandTimeoutSeconds * 1000;
+			pause ??= () => Thread.Sleep(40);
+			int originalBusyTimeoutMs = ReadBusyTimeoutMs(connection);
+			SetBusyTimeoutMs(connection, 150);
 			try
 			{
-				using var readBusy = new SqliteCommand("PRAGMA busy_timeout;", connection);
-				var raw = readBusy.ExecuteScalar();
-				if (raw != null && raw != DBNull.Value)
-				{
-					originalBusyTimeoutMs = Convert.ToInt32(raw);
-				}
-			}
-			catch
-			{
-				// Fall back to default timeout on restore.
-			}
-
-			try
-			{
-				using (var setShort = new SqliteCommand("PRAGMA busy_timeout = 150;", connection))
-				{
-					setShort.ExecuteNonQuery();
-				}
-
-				int lastBusy = 0;
-				int lastLog = 0;
-				int lastCheckpointed = 0;
-				for (int attempt = 0; attempt < Math.Max(1, maxAttempts); attempt++)
+				for (int attempt = 1; ; attempt++)
 				{
 					using var cmd = new SqliteCommand("PRAGMA wal_checkpoint(TRUNCATE);", connection)
 					{
 						CommandTimeout = 2
 					};
 					using var reader = cmd.ExecuteReader();
-					if (!reader.Read())
+					reader.Read();
+					int busy = reader.GetInt32(0);
+					if (busy == 0) return;
+					if (attempt >= maxAttempts)
 					{
-						return;
+						throw new IOException(
+							$"WAL checkpoint could not truncate the write-ahead log (busy={busy}, log={reader.GetInt32(1)}, checkpointed={reader.GetInt32(2)}).");
 					}
-
-					lastBusy = ReadInt32OrZero(reader, 0);
-					lastLog = ReadInt32OrZero(reader, 1);
-					lastCheckpointed = ReadInt32OrZero(reader, 2);
-					if (lastBusy == 0 && (lastLog <= 0 || lastCheckpointed >= lastLog))
-					{
-						return;
-					}
-
-					if (attempt + 1 < maxAttempts)
-					{
-						Thread.Sleep(40);
-					}
+					pause();
 				}
-
-				throw new IOException(
-					$"WAL checkpoint could not truncate the write-ahead log (busy={lastBusy}, log={lastLog}, checkpointed={lastCheckpointed}).");
 			}
 			finally
 			{
-				try
-				{
-					using var restoreBusy = new SqliteCommand($"PRAGMA busy_timeout = {originalBusyTimeoutMs};", connection);
-					restoreBusy.ExecuteNonQuery();
-				}
-				catch
-				{
-					// Best-effort restore.
-				}
+				SetBusyTimeoutMs(connection, originalBusyTimeoutMs);
 			}
+		}
+
+		private static int ReadBusyTimeoutMs(SqliteConnection connection)
+		{
+			using var cmd = new SqliteCommand("PRAGMA busy_timeout;", connection);
+			return Convert.ToInt32(cmd.ExecuteScalar());
+		}
+
+		private static void SetBusyTimeoutMs(SqliteConnection connection, int milliseconds)
+		{
+			using var cmd = new SqliteCommand($"PRAGMA busy_timeout = {milliseconds};", connection);
+			cmd.ExecuteNonQuery();
 		}
 
 		private static string ReadStringOrEmpty(SqliteDataReader reader, int ordinal) =>
@@ -221,30 +190,26 @@ namespace MediaPlayer
 		private static float[] ReadEmbeddingOrEmpty(SqliteDataReader reader, int ordinal) =>
 			reader.IsDBNull(ordinal) ? Array.Empty<float>() : FaceSubjectRegistry.DeserializeEmbedding((byte[])reader[ordinal]);
 
-		private static VideoFileInfo ReadVideoFileInfo(SqliteDataReader reader)
+		private static VideoFileInfo ReadVideoFileInfo(SqliteDataReader reader) => new()
 		{
-			var metadata = new Dictionary<string, string>();
-			var metadataJson = ReadStringOrEmpty(reader, 4);
-			if (!string.IsNullOrWhiteSpace(metadataJson))
-			{
-				try
-				{
-					metadata = JsonSerializer.Deserialize<Dictionary<string, string>>(metadataJson) ?? new Dictionary<string, string>();
-				}
-				catch (JsonException)
-				{
-					metadata = new Dictionary<string, string>();
-				}
-			}
+			FilePath = ReadStringOrEmpty(reader, 0),
+			Filename = ReadStringOrEmpty(reader, 1),
+			Directory = ReadStringOrEmpty(reader, 2),
+			DurationMs = ReadInt64OrZero(reader, 3),
+			Metadata = ParseMetadata(ReadStringOrEmpty(reader, 4))
+		};
 
-			return new VideoFileInfo
+		private static Dictionary<string, string> ParseMetadata(string json)
+		{
+			if (string.IsNullOrWhiteSpace(json)) return new Dictionary<string, string>();
+			try
 			{
-				FilePath = ReadStringOrEmpty(reader, 0),
-				Filename = ReadStringOrEmpty(reader, 1),
-				Directory = ReadStringOrEmpty(reader, 2),
-				DurationMs = ReadInt64OrZero(reader, 3),
-				Metadata = metadata
-			};
+				return JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? new Dictionary<string, string>();
+			}
+			catch (JsonException)
+			{
+				return new Dictionary<string, string>();
+			}
 		}
 
 		internal static void SafeDisposeStep(Action action)
@@ -257,11 +222,17 @@ namespace MediaPlayer
 		{
 			if (_disposed) return;
 			_disposed = true;
-			SafeDisposeStep(() => _disposeCts.Cancel());
-			SafeDisposeStep(() => _connection?.Dispose());
-			_connection = null;
-			SafeDisposeStep(() => _disposeCts.Dispose());
-			SafeDisposeStep(() => _semaphore.Dispose());
+			_disposeCts.Cancel();
+			// What waits gives up now. What already writes may finish: closing under it could lose what it writes. When that takes
+			// too long, the file stays open until the program has ended, and SQLite puts it in order at the next start.
+			if (_semaphore.Wait(TimeSpan.FromSeconds(5)))
+			{
+				SafeDisposeStep(() => _connection?.Dispose());
+			}
+			else
+			{
+				Logger.Log(Logger.Level.Warning, "The playlist database is still at work and was not closed.");
+			}
 			GC.SuppressFinalize(this);
 		}
 	}
