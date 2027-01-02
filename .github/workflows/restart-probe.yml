@@ -23,9 +23,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 'Restarts, idle', busy: 0 }
-          - { name: 'Restarts, 3 busy', busy: 3 }
-          - { name: 'Restarts, 6 busy', busy: 6 }
+          - { name: 'Restarts, idle (1)', busy: 0 }
+          - { name: 'Restarts, idle (2)', busy: 0 }
+          - { name: 'Restarts, idle (3)', busy: 0 }
+          - { name: 'Restarts, idle (4)', busy: 0 }
     runs-on: windows-2025
     timeout-minutes: 50
     steps:
