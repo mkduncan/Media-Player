@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
@@ -175,6 +176,7 @@ namespace MediaPlayer.Tests
 		/// <summary>The same with the real player, and a start of the program in between.</summary>
 		[Theory]
 		[Trait("Category", "Ffmpeg")]
+		[Trait("Category", "Pictures")]
 		[InlineData("as it was")]
 		[InlineData("relinked")]
 		[InlineData("gone")]
@@ -216,6 +218,8 @@ namespace MediaPlayer.Tests
 				{
 					lock (times) times.Add(timeMs);
 				};
+				ScreenInput.BringToFront(form);
+				Assert.True(WaitUntil(() => ScreenInput.IsForeground(form), 5_000), "The window did not come to the front.");
 
 				PressKey(form);
 				if (what == "nothing played")
@@ -224,9 +228,17 @@ namespace MediaPlayer.Tests
 					Assert.False(backend.HasMedia);
 					return;
 				}
-				Assert.True(WaitUntil(() => { lock (times) return times.Count > 0; }, 20_000), form.StatusLabelForTests.Text);
-				long firstMs;
-				lock (times) firstMs = times[0];
+				int firstFrame = 0;
+				Assert.True(WaitUntil(() =>
+				{
+					if (firstFrame == 0) firstFrame = FrameOnScreen(form);
+					lock (times) return firstFrame != 0 && times.Count > 0;
+				}, 20_000), $"{form.StatusLabelForTests.Text} frame={firstFrame}");
+				long firstTimeMs;
+				lock (times) firstTimeMs = times[0];
+				long firstFrameMs = firstFrame * 1000L / 30;
+				// Both can only be late: VLC tells its time four times a second, and on a busy computer the picture is seen later.
+				long firstMs = Math.Min(firstTimeMs, firstFrameMs);
 				var opened = form.GetPlaylistSnapshotForTests()[form.CurrentIndexForTests].FilePath;
 				Assert.Equal(what switch
 				{
@@ -237,9 +249,21 @@ namespace MediaPlayer.Tests
 				}, opened);
 				Assert.Equal(what == "gone" ? "2.mp4 is not there" : null, asked);
 				long placeMs = what == "seen" ? 0 : _leftAt[opened == FileAt(1) ? 0 : 1];
-				output.WriteLine($"CONTINUE_WATCHING case={what} left_at={placeMs} first_time={firstMs} off_by={firstMs - placeMs}");
+				output.WriteLine($"CONTINUE_WATCHING case={what} left_at={placeMs} first_frame={firstFrameMs} first_time={firstTimeMs} off_by={firstMs - placeMs}");
 				Assert.InRange(firstMs - placeMs, -200, 200);
 			});
+		}
+
+		/// <summary>The number of the frame that is on the screen. 0 while there is none.</summary>
+		private static int FrameOnScreen(MainForm form)
+		{
+			var area = form.VideoViewForTests.RectangleToScreen(form.VideoViewForTests.ClientRectangle);
+			int width = Math.Min(area.Width, area.Height * 16 / 9);
+			using var row = new Bitmap(width, 1);
+			using (var g = Graphics.FromImage(row)) g.CopyFromScreen(area.X + (area.Width - width) / 2, area.Y + area.Height / 2, 0, 0, row.Size);
+			var levels = Enumerable.Range(0, 10).Select(bit => (int)row.GetPixel((int)((bit * 16 + 8) / 160.0 * width), 0).G).ToList();
+			if (levels.Max() - levels.Min() < 100) return 0;
+			return Enumerable.Range(0, 10).Sum(bit => levels[bit] > (levels.Max() + levels.Min()) / 2 ? 1 << bit : 0);
 		}
 
 		private readonly long[] _leftAt = new long[3];
@@ -278,8 +302,8 @@ namespace MediaPlayer.Tests
 		private void MakeVideos()
 		{
 			Directory.CreateDirectory(Path.Combine(_dir, "videos"));
-			Ffmpeg("-f", "lavfi", "-i", $"testsrc2=s=320x180:r=30:d={FilmMs / 1000}", "-f", "lavfi", "-i", $"sine=frequency=440:duration={FilmMs / 1000}",
-				"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", FileAt(1));
+			Ffmpeg("-f", "lavfi", "-i", $"color=c=black:s=160x90:r=30:d={FilmMs / 1000}", "-f", "lavfi", "-i", $"sine=frequency=440:duration={FilmMs / 1000}",
+				"-vf", NumberBars, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", FileAt(1));
 			for (int number = 2; number <= 3; number++)
 			{
 				File.Copy(FileAt(1), FileAt(number));
