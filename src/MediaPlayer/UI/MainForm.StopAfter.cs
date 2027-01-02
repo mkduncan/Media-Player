@@ -101,17 +101,18 @@ namespace MediaPlayer
 		private async Task OnStopAfterTimerAsync()
 		{
 			if (_stopAfter is not > AfterThisVideo) return;
-			int minutes = _stopAfter.Value;
 			var left = StopAfterTimeLeft;
 			if (left <= TimeSpan.Zero)
 			{
 				_stopAfterTimer.Stop();
-				if (_playbackBackend is not { HasMedia: true })
+				// In turn with what else starts and stops: between two videos none is open for a moment, and the next one has to stop
+				// too. Until its turn comes the user may have chosen something else.
+				await RunPlaybackActionAsync(async () =>
 				{
-					EndStopAfter();
-					return;
-				}
-				await StopPlaybackAsync(UiStrings.Format("Status_StoppedAfterMinutes", minutes)).ConfigureAwait(true);
+					if (_stopAfter is not > AfterThisVideo || StopAfterTimeLeft > TimeSpan.Zero) return;
+					if (_playbackBackend is { HasMedia: true }) await StopPlaybackInternalAsync(UiStrings.Format("Status_StoppedAfterMinutes", _stopAfter.Value));
+					else EndStopAfter();
+				}).ConfigureAwait(true);
 				return;
 			}
 			UpdatePlaybackToolsStatusIndicator();

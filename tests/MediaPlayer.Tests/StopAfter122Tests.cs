@@ -201,6 +201,32 @@ namespace MediaPlayer.Tests
 		});
 
 		[Theory]
+		[InlineData(null, false, null)]
+		[InlineData("Off", true, null)]
+		[InlineData("60 Minutes", true, 60)]
+		public void WhenTheTimeIsUpBetweenTwoVideos_TheNextOneStops_UnlessTheUserChoosesAnew(string? choice, bool goesOn, int? set) => WithFakePlayer((form, backend, clock, _) =>
+		{
+			StaTestHelper.WaitPumping(form.PlayIndexForTestsAsync(0));
+			Pick(form, "30 Minutes");
+			clock.GoOn(29 * 60);
+			Shows(form, "Stops in 1 min");
+			// One video is taken down, and the next one is not open yet.
+			backend.OpenShouldSucceed = _ =>
+			{
+				Assert.False(backend.HasMedia);
+				clock.GoOn(120);
+				Thread.Sleep(300);
+				if (choice != null) form.Invoke(() => Pick(form, choice));
+				return true;
+			};
+			StaTestHelper.WaitPumping(form.PlayNextForTestsAsync());
+			if (!goesOn) Says(form, "Stopped after 30 minutes. The place is kept.");
+			Pump(200);
+			Assert.Equal((goesOn, goesOn, 2), (backend.HasMedia, backend.IsPlaying, backend.PlayedFiles.Count));
+			Assert.Equal((set, 80), (form.StopAfterForTests, backend.Volume));
+		});
+
+		[Theory]
 		[InlineData(LoopMode.None)]
 		[InlineData(LoopMode.One)]
 		[InlineData(LoopMode.All)]

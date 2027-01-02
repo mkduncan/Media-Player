@@ -570,18 +570,20 @@ namespace MediaPlayer
 			});
 		}
 
-		private async Task StopPlaybackAsync(string? message = null)
+		private async Task StopPlaybackAsync()
 		{
-			await RunPlaybackActionAsync(async () =>
-			{
-				_lastPlayedToolsFilePath = null;
-				_activeFileBookmarks.Clear();
-				_seekBar?.SetBookmarkMarkers(null, 0);
-				ResetPerFilePlaybackTools();
-				await StopAndDisposeCurrentMediaAsync();
-				EndStopAfter();
-				SetStatusAndAnnounce(message ?? UiStrings.Get("Status_Stopped"));
-			});
+			await RunPlaybackActionAsync(() => StopPlaybackInternalAsync(UiStrings.Get("Status_Stopped")));
+		}
+
+		private async Task StopPlaybackInternalAsync(string message)
+		{
+			_lastPlayedToolsFilePath = null;
+			_activeFileBookmarks.Clear();
+			_seekBar?.SetBookmarkMarkers(null, 0);
+			ResetPerFilePlaybackTools();
+			await StopAndDisposeCurrentMediaAsync();
+			EndStopAfter();
+			SetStatusAndAnnounce(message);
 		}
 
 		private async Task PlayNextAsync()
