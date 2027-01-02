@@ -1,0 +1,49 @@
+name: Mutation probe
+
+on:
+  push:
+    branches: ['probe/1.22.0-mutation']
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  failing:
+    name: Which tests fail before a mutation
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Build
+        run: dotnet build MediaPlayer.sln -c Debug
+
+      - name: The tests of the mutation run, without FFmpeg and with it
+        shell: pwsh
+        run: |
+          $filter = 'Category!=FaceModels&Category!=Scale&Category!=Smoke&Category!=Pictures'
+          function Show-Failed($name) {
+            dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Debug --no-build --filter $filter --logger "trx;LogFileName=$name.trx" --results-directory out > "$name.txt"
+            Get-Content "$name.txt" | Select-Object -Last 3
+            [xml]$t = Get-Content "out/$name.trx"
+            $bad = @($t.TestRun.Results.UnitTestResult | Where-Object outcome -eq 'Failed')
+            "FAILED_COUNT $name = $($bad.Count) of $($t.TestRun.ResultSummary.Counters.total)"
+            foreach ($b in $bad) { "FAILED $name | $($b.testName) | $(($b.Output.ErrorInfo.Message -replace '\s+', ' ').Substring(0, [Math]::Min(160, ($b.Output.ErrorInfo.Message -replace '\s+', ' ').Length)))" }
+          }
+          "ffmpeg on PATH: $([bool](Get-Command ffmpeg -ErrorAction SilentlyContinue))"
+          Show-Failed 'without'
+          choco install ffmpeg --version=7.1.1 -y --no-progress | Select-Object -Last 2
+          $env:PATH = "$env:PATH;C:\ProgramData\chocolatey\bin"
+          Show-Failed 'with'
+          exit 0
