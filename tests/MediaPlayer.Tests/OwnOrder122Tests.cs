@@ -396,11 +396,8 @@ namespace MediaPlayer.Tests
 		{
 			void Refuse(bool refused)
 			{
-				using var other = new SqliteConnection($"Data Source={Path.Combine(Path.GetDirectoryName(w.Media)!, "playlist.db")};Pooling=False");
-				other.Open();
-				using var command = other.CreateCommand();
-				command.CommandText = refused ? "CREATE TRIGGER Refused BEFORE INSERT ON OwnOrder BEGIN SELECT RAISE(ABORT, 'refused'); END;" : "DROP TRIGGER Refused;";
-				command.ExecuteNonQuery();
+				using var other = OpenAgain(w);
+				Run(other, refused ? "CREATE TRIGGER Refused BEFORE INSERT ON OwnOrder BEGIN SELECT RAISE(ABORT, 'refused'); END;" : "DROP TRIGGER Refused;");
 			}
 
 			Refuse(true);
@@ -414,6 +411,37 @@ namespace MediaPlayer.Tests
 			Assert.Equal(("dabc", "adbc"), (w.Rows, w.Saved));
 			Refuse(false);
 		}, w => Assert.Equal(("dabc", "dabc"), (w.Rows, w.Saved)));
+
+		[Fact]
+		public void AMoveThatIsUndone_WhileItIsStillBeingSaved_IsNotKept() => InWindow("abcd", w =>
+		{
+			w.Move("d", -1);
+			Assert.Equal("abdc", w.Saved);
+			using (var other = OpenAgain(w))
+			{
+				// The saving has to wait until the other program is done.
+				Run(other, "BEGIN IMMEDIATE;");
+				w.Move("d", -1);
+				Assert.False(w.Form.OwnOrderSavingForTests.IsCompleted);
+				w.Undo();
+				Run(other, "ROLLBACK;");
+			}
+			Assert.Equal(("abdc", "abdc"), (w.Rows, w.Saved));
+		}, w => Assert.Equal("abdc", w.Rows));
+
+		private static SqliteConnection OpenAgain(Window w)
+		{
+			var connection = new SqliteConnection($"Data Source={Path.Combine(Path.GetDirectoryName(w.Media)!, "playlist.db")};Pooling=False");
+			connection.Open();
+			return connection;
+		}
+
+		private static void Run(SqliteConnection connection, string sql)
+		{
+			using var command = connection.CreateCommand();
+			command.CommandText = sql;
+			command.ExecuteNonQuery();
+		}
 
 		[Fact]
 		public void RowsAreMoved_Undone_AndAreThereAfterARestart() => InWindow("bdac", w =>

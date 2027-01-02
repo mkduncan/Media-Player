@@ -61,24 +61,36 @@ namespace MediaPlayer
 		{
 			List<VideoFileInfo> list;
 			Dictionary<string, WatchEntry> entries;
+			Func<List<VideoFileInfo>, IEnumerable<VideoFileInfo>>? sort;
 			lock (_stateLock)
 			{
 				list = _playlist.ToList();
+				sort = CopyListOrderLocked();
 				entries = new Dictionary<string, WatchEntry>(_watchEntries, StringComparer.OrdinalIgnoreCase);
 			}
 			// A drive that sleeps or is gone can take a while to answer.
 			return await Task.Run(async () =>
 			{
-				var hidden = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-				if (_playlistDatabase != null)
-				{
-					foreach (var row in await _playlistDatabase.GetHiddenRowsAsync(list.Select(file => file.FilePath)).ConfigureAwait(false))
-					{
-						if (row.InPlaylist) hidden[row.File.FilePath] = row.After;
-					}
-				}
+				var rows = _playlistDatabase == null
+					? new List<HiddenPlaylistRow>()
+					: (await _playlistDatabase.GetHiddenRowsAsync(list.Select(file => file.FilePath)).ConfigureAwait(false)).Where(row => row.InPlaylist).ToList();
+				var hidden = sort == null
+					? rows.ToDictionary(row => row.File.FilePath, row => row.After, StringComparer.OrdinalIgnoreCase)
+					: ContinueWatching.PlaceHidden(list, rows.Select(row => row.File), sort);
 				return ContinueWatching.Find(list, entries, hidden, File.Exists);
 			}).ConfigureAwait(true);
+		}
+
+		/// <summary>Sorts videos as the list is sorted now. Null when it is not, and the saved rows are in its order.</summary>
+		private Func<List<VideoFileInfo>, IEnumerable<VideoFileInfo>>? CopyListOrderLocked()
+		{
+			if (_sortStack.Entries.Count == 0) return null;
+			var ownOrder = _ownOrder;
+			if (IsInOwnOrderLocked) return files => ownOrder.Sort(files).Files;
+			var stack = new PlaylistSortStack();
+			stack.Load(_sortStack.Entries.ToList());
+			bool isExtended = _showExtendedPlaylistColumns;
+			return files => stack.Apply(files, isExtended);
 		}
 
 		private bool AskForOtherVideo(string gonePath, string otherPath)

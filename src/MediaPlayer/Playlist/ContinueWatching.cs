@@ -10,6 +10,21 @@ namespace MediaPlayer
 	/// <param name="LastSeenFilePath">The last video of the list, when nothing comes after it.</param>
 	internal sealed record ContinueWatching(string? FilePath, string? GoneFilePath, string? LastSeenFilePath)
 	{
+		/// <summary>For each saved video that the list does not show, the shown one that it follows when both are sorted as the list is.</summary>
+		internal static Dictionary<string, string> PlaceHidden(
+			IReadOnlyList<VideoFileInfo> list, IEnumerable<VideoFileInfo> hidden, Func<List<VideoFileInfo>, IEnumerable<VideoFileInfo>> sort)
+		{
+			var shown = new HashSet<string>(list.Select(file => file.FilePath), StringComparer.OrdinalIgnoreCase);
+			var placed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+			string before = string.Empty;
+			foreach (var file in sort(list.Concat(hidden).ToList()))
+			{
+				if (shown.Contains(file.FilePath)) before = file.FilePath;
+				else placed[file.FilePath] = before;
+			}
+			return placed;
+		}
+
 		/// <param name="list">The videos in the order of the list.</param>
 		/// <param name="hidden">The saved videos that the list does not show, because their drive is not there, each with the shown one that it follows.</param>
 		internal static ContinueWatching Find(

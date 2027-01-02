@@ -57,7 +57,9 @@ namespace MediaPlayer
 		{
 			lock (_stateLock)
 			{
-				if (_playlistDatabase is not { } database || _savedOwnOrder == null || ReferenceEquals(_savedOwnOrder, _ownOrder)) return;
+				if (_playlistDatabase is not { } database || _savedOwnOrder == null) return;
+				// A saving that still runs can change what the database holds, so this order then has its turn after it.
+				if (_ownOrderSaving.IsCompleted && ReferenceEquals(_savedOwnOrder, _ownOrder)) return;
 				var order = _ownOrder;
 				_ownOrderSaving = _ownOrderSaving.ContinueWith(_ => SaveOwnOrderAsync(database, order), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
 			}

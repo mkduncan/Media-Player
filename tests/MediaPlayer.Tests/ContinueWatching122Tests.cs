@@ -144,6 +144,23 @@ namespace MediaPlayer.Tests
 			Assert.Equal(new[] { FileAt(2) }, backend.PlayedFiles);
 		});
 
+		/// <summary>The saved rows are in another order than the list, and the drive of the seen one is not there.</summary>
+		[Theory]
+		[InlineData(PlaylistSortStack.OwnOrderKey, SortOrder.Ascending)]
+		[InlineData("displayName", SortOrder.Descending)]
+		public void AfterASeenVideoThatIsNotThere_TheNextOneOfTheSortedListBegins(string key, SortOrder order) => WithFakePlayer((form, backend, db) =>
+		{
+			StaTestHelper.WaitPumping(db.SaveOwnOrderAsync(Enumerable.Range(1, 3).Select(number => new PlaylistDatabase.OwnOrderRow(FileAt(number), 3 - number)).ToList(), Array.Empty<string>()));
+			StaTestHelper.WaitPumping(form.RestoreSavedPlaylistForTestsAsync(db));
+			form.SortPlaylistByKeyForTests(key, order);
+			File.Delete(FileAt(2));
+			Save(form, db, FileAt(2), 0, isSeen: true);
+			Assert.Equal(new[] { FileAt(3), FileAt(1) }, form.GetPlaylistSnapshotForTests().Select(file => file.FilePath));
+			PressKey(form);
+			Assert.True(WaitUntil(() => form.StatusLabelForTests.Text == "Playing: 1.mp4", 5_000), form.StatusLabelForTests.Text);
+			Assert.Equal(new[] { FileAt(1) }, backend.PlayedFiles);
+		});
+
 		[Theory]
 		[InlineData(true)]
 		[InlineData(false)]
