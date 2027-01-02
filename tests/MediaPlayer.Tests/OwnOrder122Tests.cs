@@ -253,11 +253,15 @@ namespace MediaPlayer.Tests
 		{
 			var file = Path.Combine(folder, "playlist.db");
 			var damaged = Path.Combine(folder, "damaged.db");
-			using (var db = new PlaylistDatabase(file)) Fill(db, 3);
+			using (var db = new PlaylistDatabase(file))
+			{
+				Fill(db, 3);
+				db.SaveTrackPreferenceAsync(Track).GetAwaiter().GetResult();
+			}
 			using (var writer = new SqliteConnection($"Data Source={file};Pooling=False"))
 			{
 				writer.Open();
-				using var change = new SqliteCommand("DROP TABLE OwnOrder;", writer);
+				using var change = new SqliteCommand("DROP TABLE OwnOrder; DROP TABLE MediaTrackPreferences;", writer);
 				change.ExecuteNonQuery();
 				CopyShared(file, damaged);
 				CopyShared(file + "-wal", damaged + "-wal");
@@ -266,6 +270,25 @@ namespace MediaPlayer.Tests
 			repaired.RecoverAllFromQuarantinedCopy(damaged, damaged + "-wal");
 			var places = Wait(repaired.GetOwnOrderAsync());
 			Assert.Equal(new[] { 1.5, 1.0, 0.5 }, Enumerable.Range(0, 3).Select(i => places[MediaPath(i)]));
+			Assert.Equal("Commentary", Wait(repaired.GetTrackPreferenceAsync(MediaPath(0)))?.AudioTrackName);
+		});
+
+		private static readonly MediaTrackPreference Track = new(MediaPath(0), 2, 1, "Commentary", null, null, "", "", 0, 0, "");
+
+		[Fact]
+		public void WhatTheDatabaseRefuses_IsReported() => InFolder(folder =>
+		{
+			var file = Path.Combine(folder, "playlist.db");
+			using var db = new PlaylistDatabase(file);
+			Fill(db, 1);
+			var bookmark = Wait(db.AddBookmarkAsync(MediaPath(0), "Here", 1_000))!;
+			Assert.True(Wait(db.RenameBookmarkAsync(bookmark.Id, "There")));
+			Sql(file, string.Concat(new[] { "INSERT ON OwnOrder", "UPDATE ON Bookmarks", "DELETE ON Bookmarks" }.Select((when, i) =>
+				$"CREATE TRIGGER Refused{i} BEFORE {when} BEGIN SELECT RAISE(ABORT, 'refused'); END;")));
+			Assert.False(Wait(db.SaveOwnOrderAsync(new[] { new PlaylistDatabase.OwnOrderRow(MediaPath(0), 7) }, Array.Empty<string>())));
+			Assert.False(Wait(db.RenameBookmarkAsync(bookmark.Id, "Elsewhere")));
+			Assert.False(Wait(db.DeleteBookmarkAsync(bookmark.Id)));
+			Assert.Equal(0.5, Wait(db.GetOwnOrderAsync())[MediaPath(0)]);
 		});
 
 		private static void CopyShared(string from, string to)
