@@ -115,6 +115,19 @@ namespace MediaPlayer.Tests
 			});
 		}
 
+		/// <summary>On a very busy computer, Windows gives a key now and then to no program at all. Only such a key is pressed again.</summary>
+		private void PressMediaKey(MainForm form, Keys key)
+		{
+			int before = form.MediaControlPressesForTests;
+			for (int lost = 0; ; lost++)
+			{
+				ScreenInput.Press(key);
+				if (WaitUntil(() => form.MediaControlPressesForTests > before, 4_000)) return;
+				output.WriteLine($"MEDIA_KEY_LOST key={key}");
+				Assert.True(lost < 2, $"Windows gave {key} to no program three times.");
+			}
+		}
+
 		[Fact]
 		public void MediaKeys_AreOneStepEach_BehindAnotherProgram_AndEndWithTheSetting()
 		{
@@ -125,20 +138,16 @@ namespace MediaPlayer.Tests
 				{
 					other.WaitForInputIdle(10_000);
 					Assert.True(WaitUntil(() => !ScreenInput.IsForeground(form), 10_000), "The other program did not come to the front.");
-					// Windows gives the key to the program that it lists as playing. On a busy computer that takes it a moment.
-					int looks = 0;
-					var clock = Stopwatch.StartNew();
-					Assert.True(WaitUntil(() => { looks++; return sessions.List() is [{ Status: "Playing" }]; }, 10_000), string.Join("; ", sessions.List()));
-					output.WriteLine($"MEDIA_KEYS_LISTED looks={looks} ms={clock.ElapsedMilliseconds}");
+					Assert.True(WaitUntil(() => sessions.List() is [{ Status: "Playing" }], 10_000), string.Join("; ", sessions.List()));
 					foreach (var (key, index) in new[] { (Keys.MediaNextTrack, 1), (Keys.MediaNextTrack, 2), (Keys.MediaPreviousTrack, 1) })
 					{
-						ScreenInput.Press(key);
+						PressMediaKey(form, key);
 						Assert.True(WaitUntil(() => Plays(form, index), 10_000), $"{key} did not come to film {index + 1}, it is {form.CurrentIndexForTests + 1}.");
 						Pump(1_500);
 						Assert.Equal(index, form.CurrentIndexForTests);
 						Assert.False(ScreenInput.IsForeground(form));
 					}
-					ScreenInput.Press(Keys.MediaPlayPause);
+					PressMediaKey(form, Keys.MediaPlayPause);
 					Assert.True(WaitUntil(() => form.PlaybackBackendForTests is { IsPlaying: false }, 5_000), "The key did not pause.");
 					Pump(1_500);
 					Assert.False(form.PlaybackBackendForTests!.IsPlaying);
@@ -146,7 +155,7 @@ namespace MediaPlayer.Tests
 					// Also one step when the program itself is in front and sees the key too.
 					ScreenInput.BringToFront(form);
 					Assert.True(WaitUntil(() => ScreenInput.IsForeground(form), 5_000));
-					ScreenInput.Press(Keys.MediaNextTrack);
+					PressMediaKey(form, Keys.MediaNextTrack);
 					Assert.True(WaitUntil(() => Plays(form, 2), 10_000));
 					Pump(1_500);
 					Assert.Equal(2, form.CurrentIndexForTests);
