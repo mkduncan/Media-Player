@@ -12,6 +12,9 @@ namespace MediaPlayer
 		// Numbers between two places are used up after many moves to the same spot. Then all places are counted anew.
 		private const double SmallestGap = 1e-6;
 		private readonly Dictionary<string, double> _places;
+		// Set by a move that gave new places to these videos only. Weak, or every order of the evening would stay in memory.
+		private WeakReference<OwnOrder>? _movedFrom;
+		private IReadOnlyList<string> _moved = Array.Empty<string>();
 
 		/// <param name="places">Ignores the case of the paths. Nobody may change it afterwards.</param>
 		public OwnOrder(Dictionary<string, double> places) => _places = places;
@@ -89,6 +92,11 @@ namespace MediaPlayer
 				low = changed.PlaceOf(after);
 				high = changed.PlaceOf(before);
 			}
+			else
+			{
+				changed._movedFrom = new WeakReference<OwnOrder>(this);
+				changed._moved = filePaths;
+			}
 			double step = low != null && high != null ? (high.Value - low.Value) / (filePaths.Count + 1) : 1;
 			double first = low + step ?? high!.Value - filePaths.Count;
 			for (int i = 0; i < filePaths.Count; i++) changed._places[filePaths[i]] = first + (i * step);
@@ -101,6 +109,11 @@ namespace MediaPlayer
 			var changed = new List<PlaylistDatabase.OwnOrderRow>();
 			var removed = new List<string>();
 			if (ReferenceEquals(this, saved)) return (changed, removed);
+			if (_movedFrom != null && _movedFrom.TryGetTarget(out var from) && ReferenceEquals(from, saved))
+			{
+				changed.AddRange(_moved.Select(path => new PlaylistDatabase.OwnOrderRow(path, _places[path])));
+				return (changed, removed);
+			}
 			int known = 0;
 			foreach (var (path, place) in _places)
 			{

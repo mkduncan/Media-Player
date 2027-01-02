@@ -466,6 +466,42 @@ namespace MediaPlayer.Tests
 			Assert.Equal(("fac", "bfacde"), (w.Rows, w.List));
 		});
 
+		/// <summary>A move changes only the rows between the two places. That has to give what a sorting of the whole list gives.</summary>
+		[Fact]
+		public void ManyMoves_AreTheSameAsASortingOfTheWholeList() => InWindow("abcdefghijkl", w =>
+		{
+			var random = new Random(122);
+			var view = w.Form.PlaylistViewForTests;
+			w.Select("bdgk");
+			StaTestHelper.WaitPumping(w.Form.MarkSelectedForTestsAsync(isSeen: true));
+			StaTestHelper.WaitPumping(w.Form.PlayIndexForTestsAsync(4, allowResume: false));
+			for (int i = 0; i < 60; i++)
+			{
+				if (i % 20 == 0)
+				{
+					string search = i == 20 ? "seen:new" : "";
+					w.Form.FilterSearchTextBoxForTests.Text = search;
+					StaTestHelper.WaitPumping(w.Form.SearchPlaylistForTestsAsync(search));
+					Assert.Equal(i == 20 ? 8 : 12, w.Rows.Length);
+				}
+				var moved = Enumerable.Range(0, w.Rows.Length).OrderBy(_ => random.Next()).Take(random.Next(1, 4)).ToList();
+				for (int row = 0; row < w.Rows.Length; row++) view.Items[row].Selected = moved.Contains(row);
+				StaTestHelper.WaitPumping(w.Form.MoveSelectedBeforeForTestsAsync(random.Next(0, w.Rows.Length + 1)));
+
+				var files = w.Form.GetPlaylistSnapshotForTests();
+				var shown = Enumerable.Range(0, view.Items.Count).Select(row => (VideoFileInfo)view.Items[row].Tag!).ToList();
+				Assert.Equal(w.Form.OwnOrderForTests.Sort(files.OrderBy(_ => random.Next()).ToList()), files);
+				Assert.Equal(files.Where(shown.Contains), shown);
+				Assert.Equal("e.mp4", files[w.Form.CurrentPlaylistIndexForTests].Filename);
+				for (int row = 0; row < shown.Count; row++)
+				{
+					Assert.True(view.UpdateVirtualRow(shown[row].FilePath, shown[row], Enumerable.Repeat($"{i} {shown[row].Filename}", view.Columns.Count).ToArray()));
+					Assert.Equal($"{i} {shown[row].Filename}", view.Items[row].Text);
+				}
+			}
+			Assert.Equal(w.List, w.Saved);
+		});
+
 		[Fact]
 		public void TheMenuOfTheList_MovesRows() => InWindow("abcd", w =>
 		{

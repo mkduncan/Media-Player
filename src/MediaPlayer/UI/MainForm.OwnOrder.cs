@@ -150,7 +150,7 @@ namespace MediaPlayer
 					before = FindNeighborLocked(after, 1, movedSet);
 				}
 				_ownOrder = _ownOrder.Moved(moved, after, before);
-				SortPlaylistLocked();
+				MoveInPlaylistLocked(moved, movedSet, before);
 				_playlistUndoHistory.Push(new PlaylistUndoEntry(new OrderMove(moved, orderBefore, sortBefore)));
 			}
 			SaveOwnOrder();
@@ -164,6 +164,36 @@ namespace MediaPlayer
 			SetStatusAndAnnounce(moved.Count == 1
 				? UiStrings.Format("Status_MovedOne", _playlistView.GetFiles(new[] { first })[0].Filename, first + 1, total)
 				: UiStrings.Format("Status_Moved", moved.Count, first + 1, first + moved.Count, total));
+		}
+
+		/// <summary>The list was in its own order before the move, so only the rows between the old and the new place change.</summary>
+		private void MoveInPlaylistLocked(IReadOnlyList<string> moved, HashSet<string> movedSet, string? before)
+		{
+			// What the view shows can be behind the list for a moment.
+			if (before != null && !_playlistPathIndex.ContainsKey(before) || !moved.All(_playlistPathIndex.ContainsKey))
+			{
+				SortPlaylistLocked();
+				return;
+			}
+			string? current = _currentIndex >= 0 && _currentIndex < _playlist.Count ? _playlist[_currentIndex].FilePath : null;
+			var from = moved.Select(path => _playlistPathIndex[path]).ToList();
+			var files = from.Select(index => _playlist[index]).ToList();
+			int target = before == null ? _playlist.Count : _playlistPathIndex[before];
+			int first = Math.Min(from.Min(), target);
+			int end = Math.Max(from.Max() + 1, target);
+			var rows = new List<VideoFileInfo>(end - first);
+			for (int i = first; i <= end; i++)
+			{
+				if (i == target) rows.AddRange(files);
+				if (i < end && !movedSet.Contains(_playlist[i].FilePath)) rows.Add(_playlist[i]);
+			}
+			for (int i = 0; i < rows.Count; i++)
+			{
+				_playlist[first + i] = rows[i];
+				_playlistPathIndex[rows[i].FilePath] = first + i;
+			}
+			if (current != null) _currentIndex = _playlistPathIndex[current];
+			if (_shuffleMode == ShuffleMode.All) BuildShuffledPlaylistLocked();
 		}
 
 		private string? FindNeighborLocked(string filePath, int step, HashSet<string> moved)
