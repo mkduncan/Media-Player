@@ -1248,8 +1248,13 @@ elif action == "damage":
             param($m)
             $until = [DateTime]::UtcNow.AddSeconds(20)
             while (-not (& $seenStates $m).Contains('extra') -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 100 }
-            & $focusRow $m 'later'
-            [UpgradeUiaHelper]::SendKey(0x2E) # Delete
+            # While the program still reads the new file, it makes the rows again, and the selection can get lost.
+            foreach ($try in 1..5) {
+                & $focusRow $m 'later'
+                [UpgradeUiaHelper]::SendKey(0x2E) # Delete
+                Start-Sleep -Milliseconds 1500
+                if (-not (& $seenStates $m).Contains('later')) { break }
+            }
         })
         $last = & $runSeen $resolvedNewExe @() { param($m) (& $seenStates $m).Count -eq 4 } 'new build again'
         if (($last.Keys -join ',') -ne 'half,seen,new,extra') { throw "[ORDER] The order did not survive v1.21.0: $($last.Keys -join ',')" }

@@ -18,7 +18,7 @@ namespace MediaPlayer.Tests
 		private static OwnOrder Order(string names) => OwnOrder.None.WithAtEnd(names.Select(name => name.ToString()));
 
 		private static string Names(OwnOrder order, string all) =>
-			string.Concat(order.Sort(all.Select(name => new VideoFileInfo { FilePath = name.ToString() })).Select(file => file.FilePath));
+			string.Concat(order.Sort(all.Select(name => new VideoFileInfo { FilePath = name.ToString() }).ToList()).Files.Select(file => file.FilePath));
 
 		[Theory]
 		[InlineData("b", "c", "d", "acbde")]
@@ -490,7 +490,7 @@ namespace MediaPlayer.Tests
 
 				var files = w.Form.GetPlaylistSnapshotForTests();
 				var shown = Enumerable.Range(0, view.Items.Count).Select(row => (VideoFileInfo)view.Items[row].Tag!).ToList();
-				Assert.Equal(w.Form.OwnOrderForTests.Sort(files.OrderBy(_ => random.Next()).ToList()), files);
+				Assert.Equal(w.Form.OwnOrderForTests.Sort(files.OrderBy(_ => random.Next()).ToList()).Files, files);
 				Assert.Equal(files.Where(shown.Contains), shown);
 				Assert.Equal("e.mp4", files[w.Form.CurrentPlaylistIndexForTests].Filename);
 				for (int row = 0; row < shown.Count; row++)

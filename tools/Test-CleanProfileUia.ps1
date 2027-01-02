@@ -9596,7 +9596,7 @@ public static class DriveEject {
         & $until4z { & $shows4z 'Playing: Second film' } 15000 'Ctrl+N did not go to the second film.'
         & $until4z { $now = & $place4z; $now -ge 12 -and $now -lt 60 } 40000 'The second film does not play.'
         & $stop4z
-        $saved4z = [int](Invoke-SqliteQueryJson -DbPath (Join-Path $s4zProfile 'playlist.db') -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute(""SELECT PositionMs FROM PlaybackPositions WHERE FilePath LIKE '%Second film.mkv'"").fetchone()[0])")
+        $saved4z = [int](Invoke-SqliteQueryJson -DbPath (Join-Path $s4zProfile 'playlist.db') -PythonCode "import os, sqlite3; c=sqlite3.connect(os.environ['UIA_DB_PATH']); print(c.execute('SELECT PositionMs FROM PlaybackPositions WHERE FilePath LIKE ?', ('%Second film.mkv',)).fetchone()[0])")
 
         # The next evening: one key goes on with it at its place.
         & $start4z @() 2

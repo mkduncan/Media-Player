@@ -46,6 +46,7 @@ namespace MediaPlayer
 
 		private void RebuildPlaylistPathIndexLocked()
 		{
+			_playlistPathIndex.EnsureCapacity(_playlist.Count);
 			PlaylistPathIndex.Rebuild(_playlist, _playlistPathIndex);
 			AttachWatchEntriesLocked();
 		}
@@ -891,7 +892,7 @@ namespace MediaPlayer
 				var saved = await _playlistDatabase.GetAllFilesAsync().ConfigureAwait(true);
 				// It is read while the files are looked for, so that a long list does not open later.
 				var watchEntries = LoadWatchEntriesAsync();
-				var ownOrder = ReadOwnOrderAsync();
+				var ownOrder = ReadOwnOrderAsync(saved);
 				if (saved.Count == 0)
 				{
 					await watchEntries.ConfigureAwait(true);
@@ -899,7 +900,7 @@ namespace MediaPlayer
 					bool clearedQueue = false;
 					lock (_stateLock)
 					{
-						UseSavedOwnOrderLocked(placesLeft, saved);
+						(_savedOwnOrder, _ownOrder) = placesLeft;
 						if (_playlist.Count == 0) clearedQueue = _playNextQueue.Clear() > 0;
 					}
 					SaveOwnOrder();
@@ -911,14 +912,17 @@ namespace MediaPlayer
 				await watchEntries.ConfigureAwait(true);
 				var places = await ownOrder.ConfigureAwait(true);
 
-				// A queued file that is saved but not there now, such as one on an unplugged drive, stays in the queue.
-				var queueable = new HashSet<string>(saved.Select(f => f.FilePath), StringComparer.OrdinalIgnoreCase);
-				queueable.UnionWith(valid.Select(f => f.FilePath));
-				bool prunedQueue;
+				bool prunedQueue = false;
 				lock (_stateLock)
 				{
-					prunedQueue = _playNextQueue.RemoveAllExcept(queueable) > 0;
-					UseSavedOwnOrderLocked(places, saved);
+					(_savedOwnOrder, _ownOrder) = places;
+					if (_playNextQueue.Count > 0)
+					{
+						// A queued file that is saved but not there now, such as one on an unplugged drive, stays in the queue.
+						var queueable = new HashSet<string>(saved.Select(f => f.FilePath), StringComparer.OrdinalIgnoreCase);
+						queueable.UnionWith(valid.Select(f => f.FilePath));
+						prunedQueue = _playNextQueue.RemoveAllExcept(queueable) > 0;
+					}
 				}
 				SaveOwnOrder();
 				if (prunedQueue) RequestSaveUserSettings();
@@ -927,7 +931,8 @@ namespace MediaPlayer
 				{
 					_playlist.Clear();
 					_playlist.AddRange(valid);
-					RebuildPlaylistPathIndexLocked();
+					// A sorting by a column can need what was seen, which comes with the index. The own order does not, and makes the index itself.
+					if (_playlist.Count < 2 || !IsInOwnOrderLocked) RebuildPlaylistPathIndexLocked();
 					SortPlaylistLocked();
 				}
 				await RefreshPlaylistViewAsync(GetVisiblePlaylistSnapshot(), clearFirst: true).ConfigureAwait(true);
@@ -1310,7 +1315,7 @@ namespace MediaPlayer
 
 			(List<PlaylistVirtualRow> rows, List<int>? selectedIndices, int focusIndex) BuildVirtualRows()
 			{
-				var seen = clearFirst ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : null;
+				var seen = clearFirst ? new HashSet<string>(snapshot.Count, StringComparer.OrdinalIgnoreCase) : null;
 				var rows = new List<PlaylistVirtualRow>(snapshot.Count);
 				List<int>? selectedIndices = selectedPathsToRestore is { Count: > 0 } ? new List<int>(selectedPathsToRestore.Count) : null;
 				int firstSelected = -1;
@@ -1511,12 +1516,11 @@ namespace MediaPlayer
 			if (_playlist.Count < 2) return true;
 
 			var current = _currentIndex >= 0 && _currentIndex < _playlist.Count ? _playlist[_currentIndex] : null;
-			List<VideoFileInfo> sorted;
+			IEnumerable<VideoFileInfo> sorted;
 			if (IsInOwnOrderLocked)
 			{
-				_ownOrder = _ownOrder.WithAtEnd(_playlist.Select(file => file.FilePath));
+				(_ownOrder, sorted) = _ownOrder.Sort(_playlist);
 				SaveOwnOrder();
-				sorted = _ownOrder.Sort(_playlist);
 			}
 			else
 			{

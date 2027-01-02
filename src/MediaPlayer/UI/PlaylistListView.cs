@@ -343,6 +343,7 @@ namespace MediaPlayer
 		private void RebuildVirtualPathIndex()
 		{
 			_virtualPathToIndex.Clear();
+			_virtualPathToIndex.EnsureCapacity(_virtualRows.Count);
 			for (int i = 0; i < _virtualRows.Count; i++)
 			{
 				_virtualPathToIndex.TryAdd(_virtualRows[i].File.FilePath, i);

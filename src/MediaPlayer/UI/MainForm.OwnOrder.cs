@@ -39,11 +39,12 @@ namespace MediaPlayer
 		private async Task<OwnOrder> ReadOwnOrderAsync() =>
 			_playlistDatabase is { } database ? new OwnOrder(await Task.Run(() => database.GetOwnOrderAsync()).ConfigureAwait(true)) : OwnOrder.None;
 
-		private void UseSavedOwnOrderLocked(OwnOrder saved, IEnumerable<VideoFileInfo> savedFiles)
+		/// <summary>Reads what is saved, and leaves out the videos that an older version took out of the list.</summary>
+		private Task<(OwnOrder Saved, OwnOrder Kept)> ReadOwnOrderAsync(IReadOnlyCollection<VideoFileInfo> savedFiles) => Task.Run(async () =>
 		{
-			_savedOwnOrder = saved;
-			_ownOrder = saved.Only(savedFiles.Select(file => file.FilePath).ToList());
-		}
+			var saved = await ReadOwnOrderAsync().ConfigureAwait(false);
+			return (saved, saved.Only(savedFiles.Select(file => file.FilePath).ToList()));
+		});
 
 		/// <summary>Writes what changed since the last time. The savings run one after the other, and nobody has to wait for them.</summary>
 		private void SaveOwnOrder()

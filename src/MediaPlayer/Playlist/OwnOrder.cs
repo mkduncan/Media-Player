@@ -26,9 +26,18 @@ namespace MediaPlayer
 		public double? PlaceOf(string? filePath) =>
 			filePath != null && _places.TryGetValue(filePath, out var place) ? place : null;
 
-		/// <summary>Videos without a place come last, in the order that they have now.</summary>
-		public List<VideoFileInfo> Sort(IEnumerable<VideoFileInfo> files) =>
-			files.OrderBy(file => PlaceOf(file.FilePath) ?? double.PositiveInfinity).ToList();
+		/// <summary>The videos in this order. Those without a place come last, in the order that they have now, and get one.</summary>
+		public (OwnOrder Order, VideoFileInfo[] Files) Sort(IReadOnlyList<VideoFileInfo> files)
+		{
+			var places = new double[files.Count];
+			for (int i = 0; i < places.Length; i++)
+			{
+				if (!_places.TryGetValue(files[i].FilePath, out places[i])) return WithAtEnd(files.Select(file => file.FilePath)).Sort(files);
+			}
+			var sorted = files.ToArray();
+			Array.Sort(places, sorted);
+			return (this, sorted);
+		}
 
 		/// <summary>Those that have no place yet go to the end.</summary>
 		public OwnOrder WithAtEnd(IEnumerable<string> filePaths)
