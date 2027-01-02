@@ -49,6 +49,17 @@ namespace MediaPlayer.Tests
 		}
 		private float _position;
 		public int Volume { get; set; } = 80;
+		public List<string> SoundDeviceWrites { get; } = new();
+		private string _soundDeviceId = string.Empty;
+		public string SoundDeviceId
+		{
+			get => _soundDeviceId;
+			set
+			{
+				_soundDeviceId = value;
+				SoundDeviceWrites.Add(value);
+			}
+		}
 		public float Scale { get; set; }
 		public string? AspectRatio { get; set; }
 		public string? CropGeometry { get; set; }
@@ -178,10 +189,13 @@ namespace MediaPlayer.Tests
 			return true;
 		}
 
+		/// <summary>VLC goes on for a while after it was asked to pause, until the test ends that.</summary>
+		public bool PausesLate { get; set; }
+
 		public void Pause()
 		{
 			PauseCalls++;
-			IsPlaying = false;
+			IsPlaying = PausesLate;
 		}
 
 		public void Stop()

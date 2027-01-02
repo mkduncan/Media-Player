@@ -589,7 +589,7 @@ namespace MediaPlayer
 		private void UpdatePlaybackToolsStatusIndicator()
 		{
 			if (_playbackToolsStatusLabel == null || _statusStrip == null || _statusStrip.IsDisposed) return;
-			var text = PlaybackDelayPolicy.FormatStatus(_subtitleDelayMs, _audioDelayMs, _abRepeatLoop);
+			var text = string.Join("  ", new[] { PlaybackDelayPolicy.FormatStatus(_subtitleDelayMs, _audioDelayMs, _abRepeatLoop), DescribeStopAfter() }.Where(part => part.Length > 0));
 			bool canSaveClip = (_abRepeatLoop.IsActive || _clipsToSave.Count > 0) && !string.IsNullOrWhiteSpace(_activeMediaFilePath);
 			UiHelpers.SafeInvoke(this, () =>
 			{

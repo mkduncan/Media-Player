@@ -59,6 +59,7 @@
   <!-- Main menu bar -->
   <data name="Menu_MainAccessibleName" xml:space="preserve"><value>Main menu</value></data>
   <data name="Menu_File" xml:space="preserve"><value>&amp;File</value></data>
+  <data name="Menu_File_ContinueWatching" xml:space="preserve"><value>Continue Watching</value></data>
   <data name="Menu_File_AddFiles" xml:space="preserve"><value>Add Files...</value></data>
   <data name="Menu_File_AddFolder" xml:space="preserve"><value>Add Folder...</value></data>
   <data name="Menu_File_OpenPlaylist" xml:space="preserve"><value>Open Playlist...</value></data>
@@ -70,6 +71,11 @@
   <data name="Menu_Playback" xml:space="preserve"><value>&amp;Playback</value></data>
   <data name="Menu_Playback_PlayPause" xml:space="preserve"><value>Play/Pause</value></data>
   <data name="Menu_Playback_Stop" xml:space="preserve"><value>Stop</value></data>
+  <data name="Menu_Playback_StopAfter" xml:space="preserve"><value>Stop After</value></data>
+  <data name="StopAfter_ThisVideo" xml:space="preserve"><value>This Video</value></data>
+  <data name="StopAfter_Minutes" xml:space="preserve"><value>{0} Minutes</value></data>
+  <data name="StopAfter_IndicatorVideo" xml:space="preserve"><value>Stops after this video</value></data>
+  <data name="StopAfter_IndicatorMinutes" xml:space="preserve"><value>Stops in {0} min</value></data>
   <data name="Menu_Playback_Next" xml:space="preserve"><value>Next</value></data>
   <data name="Menu_Playback_Previous" xml:space="preserve"><value>Previous</value></data>
   <data name="Menu_Playback_FrameStep" xml:space="preserve"><value>Frame Step</value></data>
@@ -128,6 +134,10 @@
   <data name="Status_PreferredSubtitleLanguageOff" xml:space="preserve"><value>Preferred subtitles set to off for unopened files</value></data>
   <data name="Menu_Playback_ExtraSubtitleFolders" xml:space="preserve"><value>Extra Subtitle Folders...</value></data>
   <data name="Menu_Playback_AudioTrack" xml:space="preserve"><value>Audio Track</value></data>
+  <data name="Menu_Playback_SoundDevice" xml:space="preserve"><value>Sound Device</value></data>
+  <data name="SoundDevice_Default" xml:space="preserve"><value>Windows' Default Device</value></data>
+  <data name="SoundDevice_NotConnected" xml:space="preserve"><value>{0} (not connected)</value></data>
+  <data name="SoundDevice_None" xml:space="preserve"><value>No sound device is connected</value></data>
   <data name="Menu_Playback_NoAudioTracks" xml:space="preserve"><value>(No audio tracks)</value></data>
   <data name="Menu_Playback_NoActiveMedia" xml:space="preserve"><value>(No active media)</value></data>
   <data name="Menu_Playback_AudioNormalization" xml:space="preserve"><value>Audio Normalization</value></data>
@@ -193,10 +203,23 @@
   <data name="Context_RemoveFromPlaylist" xml:space="preserve"><value>Remove from Playlist</value></data>
   <data name="Context_MarkSeen" xml:space="preserve"><value>Mark as Seen</value></data>
   <data name="Context_MarkNew" xml:space="preserve"><value>Mark as New</value></data>
+  <data name="Context_MoveUp" xml:space="preserve"><value>Move Up</value></data>
+  <data name="Context_MoveDown" xml:space="preserve"><value>Move Down</value></data>
   <data name="Column_SortAscending" xml:space="preserve"><value>Sort Ascending</value></data>
   <data name="Column_SortDescending" xml:space="preserve"><value>Sort Descending</value></data>
   <data name="Column_SetSortLevelAsc" xml:space="preserve"><value>Set as Sort #{0} (Ascending)</value></data>
   <data name="Column_SetSortLevelDesc" xml:space="preserve"><value>Set as Sort #{0} (Descending)</value></data>
+  <data name="Menu_View_OwnOrder" xml:space="preserve"><value>Own Order</value></data>
+  <data name="Status_OwnOrder" xml:space="preserve"><value>The list is in your own order.</value></data>
+  <data name="Status_OwnOrderFirst" xml:space="preserve"><value>The list is not in your own order now. To move videos, choose View &gt; Sort By &gt; Own Order.</value></data>
+  <data name="Status_MoveAtTop" xml:space="preserve"><value>Already at the top.</value></data>
+  <data name="Status_MoveAtEnd" xml:space="preserve"><value>Already at the end.</value></data>
+  <data name="Status_MovedOne" xml:space="preserve"><value>{0} is now number {1} of {2}.</value></data>
+  <data name="Status_Moved" xml:space="preserve"><value>{0} videos are now numbers {1} to {2} of {3}.</value></data>
+  <data name="Status_UndidMoveOne" xml:space="preserve"><value>Took back the move of 1 video.</value></data>
+  <data name="Status_UndidMove" xml:space="preserve"><value>Took back the move of {0} videos.</value></data>
+  <data name="Status_RedidMoveOne" xml:space="preserve"><value>Moved 1 video again.</value></data>
+  <data name="Status_RedidMove" xml:space="preserve"><value>Moved {0} videos again.</value></data>
   <data name="Column_ClearAllSortLevels" xml:space="preserve"><value>Clear All Sort Levels</value></data>
   <data name="Column_MoveLeft" xml:space="preserve"><value>Move Column Left</value></data>
   <data name="Column_MoveRight" xml:space="preserve"><value>Move Column Right</value></data>
@@ -317,6 +340,19 @@
   <data name="Status_PlaybackError" xml:space="preserve"><value>Playback error</value></data>
   <data name="Status_PlaylistEmpty" xml:space="preserve"><value>Playlist is empty</value></data>
   <data name="Status_NoPlayableMedia" xml:space="preserve"><value>No playable media found</value></data>
+  <data name="Status_StopAfterOff" xml:space="preserve"><value>Playback goes on until you stop it</value></data>
+  <data name="Status_StopAfterThisVideo" xml:space="preserve"><value>Playback stops after this video</value></data>
+  <data name="Status_StopAfterMinutes" xml:space="preserve"><value>Playback stops after {0} minutes</value></data>
+  <data name="Status_StopAfterSoon" xml:space="preserve"><value>Playback stops in ten seconds</value></data>
+  <data name="Status_StoppedAfterMinutes" xml:space="preserve"><value>Stopped after {0} minutes. The place is kept.</value></data>
+  <data name="Status_StoppedAfterVideo" xml:space="preserve"><value>Stopped after {0}</value></data>
+  <data name="Status_ContinueNothing" xml:space="preserve"><value>No video of the list was played yet</value></data>
+  <data name="Status_ContinueListSeen" xml:space="preserve"><value>{0} was the last video of the list, and you have seen it to its end</value></data>
+  <data name="Status_ContinueGone" xml:space="preserve"><value>{0} is not there, and there is no other video to go on with</value></data>
+  <data name="Continue_Title" xml:space="preserve"><value>Continue Watching</value></data>
+  <data name="Continue_GoneHeading" xml:space="preserve"><value>{0} is not there</value></data>
+  <data name="Continue_GoneText" xml:space="preserve"><value>It was last played from {0}. Do you want to go on with {1} instead?</value></data>
+  <data name="Continue_GoneYes" xml:space="preserve"><value>Go On</value></data>
   <data name="Status_EndOfPlaylist" xml:space="preserve"><value>End of playlist</value></data>
   <data name="Status_StartOfPlaylist" xml:space="preserve"><value>Start of playlist</value></data>
   <data name="Status_FileMissing" xml:space="preserve"><value>File missing</value></data>
@@ -333,6 +369,9 @@
   <data name="Status_SubtitleTrackSelected" xml:space="preserve"><value>Subtitle track selected (#{0})</value></data>
   <data name="Status_AudioTrackDisabled" xml:space="preserve"><value>Audio track: Disabled</value></data>
   <data name="Status_AudioTrackSelected" xml:space="preserve"><value>Audio track selected (#{0})</value></data>
+  <data name="Status_SoundDeviceSelected" xml:space="preserve"><value>Sound device: {0}</value></data>
+  <data name="Status_SoundDeviceGone" xml:space="preserve"><value>{0} is not connected. The sound comes from Windows' default device until it is back.</value></data>
+  <data name="Status_SoundDeviceBack" xml:space="preserve"><value>{0} is connected again and plays the sound.</value></data>
   <data name="Status_Chapter" xml:space="preserve"><value>Chapter {0} / {1}</value></data>
   <data name="Status_RemovedFromPlaylist" xml:space="preserve"><value>Removed from playlist</value></data>
   <data name="Status_HighContrastActive" xml:space="preserve"><value>Windows High Contrast is active; custom theme will apply when High Contrast is off</value></data>
@@ -663,8 +702,10 @@ Note: Any playlists or CSV files you previously exported are not modified by thi
   <data name="Shortcut_FocusFilter" xml:space="preserve"><value>Focus playlist filter</value></data>
   <data name="Shortcut_PlaySelected" xml:space="preserve"><value>Play the selected file</value></data>
   <data name="Shortcut_RemoveSelected" xml:space="preserve"><value>Remove the selected file</value></data>
+  <data name="Shortcut_MoveRows" xml:space="preserve"><value>Move the selected videos up / down in the playlist</value></data>
   <data name="Shortcut_MoveColLeft" xml:space="preserve"><value>Move playlist column left</value></data>
   <data name="Shortcut_MoveColRight" xml:space="preserve"><value>Move playlist column right</value></data>
+  <data name="Shortcut_ContinueWatching" xml:space="preserve"><value>Continue the video that was played last</value></data>
   <data name="Shortcut_AddFiles" xml:space="preserve"><value>Add files</value></data>
   <data name="Shortcut_AddFolder" xml:space="preserve"><value>Add a folder</value></data>
   <data name="Shortcut_OpenPlaylist" xml:space="preserve"><value>Open a playlist</value></data>

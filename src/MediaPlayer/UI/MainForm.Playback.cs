@@ -572,15 +572,18 @@ namespace MediaPlayer
 
 		private async Task StopPlaybackAsync()
 		{
-			await RunPlaybackActionAsync(async () =>
-			{
-				_lastPlayedToolsFilePath = null;
-				_activeFileBookmarks.Clear();
-				_seekBar?.SetBookmarkMarkers(null, 0);
-				ResetPerFilePlaybackTools();
-				await StopAndDisposeCurrentMediaAsync();
-				SetStatus(UiStrings.Get("Status_Stopped"));
-			});
+			await RunPlaybackActionAsync(() => StopPlaybackInternalAsync(UiStrings.Get("Status_Stopped")));
+		}
+
+		private async Task StopPlaybackInternalAsync(string message)
+		{
+			_lastPlayedToolsFilePath = null;
+			_activeFileBookmarks.Clear();
+			_seekBar?.SetBookmarkMarkers(null, 0);
+			ResetPerFilePlaybackTools();
+			await StopAndDisposeCurrentMediaAsync();
+			EndStopAfter();
+			SetStatusAndAnnounce(message);
 		}
 
 		private async Task PlayNextAsync()
@@ -1104,7 +1107,6 @@ namespace MediaPlayer
 					options.Add($":start-time={(resumeMs / 1000.0).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}");
 				}
 				options.AddRange(VlcMediaOptions.GetDeinterlaceOptions(_pictureAdjustments.DeinterlaceMode));
-				var volume = _isMuted || startSilently ? 0 : _volumeBar.Value;
 				var rate = _playbackRate;
 				_activeMediaOrientation = mediaOrientation;
 				bool needsTransformRestart = _libVLC != null && _runningVlcTransform != NeededVlcTransform;
@@ -1119,13 +1121,18 @@ namespace MediaPlayer
 				if (backend == null) return false;
 				backend.ApplyPictureAdjustments(_pictureAdjustments);
 				backend.ApplyEqualizer(_equalizerSettings);
+				bool hasSoundDeviceChanged = await LookForSoundDeviceAsync().ConfigureAwait(true);
+				backend.SoundDeviceId = SoundDeviceIdToUse;
 
 				// Run OpenAndPlay on a background thread to avoid UI freezing on unmanaged I/O.
+				var volume = startSilently ? 0 : VolumeToSend;
 				var started = await Task.Run(() => backend.OpenAndPlay(file.FilePath, options, rate, volume)).ConfigureAwait(true);
 				if (!started)
 				{
 					return false;
 				}
+				// It may have changed meanwhile.
+				if (!startSilently && VolumeToSend != volume) SendVolume();
 
 				_activeMediaFilePath = file.FilePath;
 				_activeMediaOpenedUtc = DateTime.UtcNow;
@@ -1168,6 +1175,7 @@ namespace MediaPlayer
 				SetStatus(resumeMs > 0
 					? UiStrings.Format("Status_Resuming", file.Filename, VideoFileInfo.FormatTime(resumeMs))
 					: UiStrings.Format("Status_PlayingFile", file.Filename));
+				if (hasSoundDeviceChanged) TellAboutSoundDevice();
 				UpdateWindowTitle();
 				ResetPlaybackUiCache();
 				HighlightCurrentPlayingItem(reveal: true);
@@ -2459,7 +2467,7 @@ namespace MediaPlayer
 				}
 				return;
 			}
-			_playbackBackend.Volume = _volumeBar.Value;
+			SendVolume();
 			if (GetVolumeIconType(false, _volumeBar.Value) != _currentMuteIcon)
 			{
 				SyncMuteButtonImage();
@@ -2485,14 +2493,14 @@ namespace MediaPlayer
 			{
 				_volumeBeforeMute = _volumeBar.Value;
 				_isMuted = true;
-				_playbackBackend.Volume = 0;
+				SendVolume();
 				SetStatus(UiStrings.Get("Transport_Muted"));
 			}
 			else
 			{
 				_isMuted = false;
-				_playbackBackend.Volume = _volumeBeforeMute;
 				_volumeBar.Value = Math.Max(_volumeBar.Minimum, Math.Min(_volumeBar.Maximum, _volumeBeforeMute));
+				SendVolume();
 				SetStatus(UiStrings.Get("Transport_Unmuted"));
 			}
 			_volumeBar.SetAccessibleVolumeState(_volumeBar.Value, _isMuted);
@@ -3890,7 +3898,7 @@ namespace MediaPlayer
 			}
 			var errors = Interlocked.Increment(ref _consecutivePlaybackErrors);
 			Logger.Log(Logger.Level.Warning, $"Playback error on {name} ({errors} in a row)");
-			if (count <= 1 || errors >= Math.Min(count, Constants.MaxPlaybackRetries))
+			if (count <= 1 || errors >= Math.Min(count, Constants.MaxPlaybackRetries) || _stopAfter == AfterThisVideo)
 			{
 				await StopPlaybackAsync();
 				SetStatus(UiStrings.Format("Status_CouldNotPlay", name));
@@ -3926,6 +3934,14 @@ namespace MediaPlayer
 						_activeMediaGeneration++;
 					}
 
+					if (_stopAfter == AfterThisVideo)
+					{
+						var endedName = Path.GetFileName(endedPath ?? string.Empty);
+						await StopAndDisposeCurrentMediaAsync().ConfigureAwait(true);
+						EndStopAfter();
+						SetStatusAndAnnounce(UiStrings.Format("Status_StoppedAfterVideo", endedName));
+						return;
+					}
 					if (currentLoopMode == LoopMode.One)
 					{
 						// Only replay if we have a valid current index
@@ -4065,6 +4081,9 @@ namespace MediaPlayer
 					break;
 				case Keys.Control | Keys.Shift | Keys.P:
 					_ = PreviousChapterAsync();
+					break;
+				case Keys.Control | Keys.R when _isFullscreen:
+					_ = ContinueWatchingAsync();
 					break;
 				case Keys.Control | Keys.E when _isFullscreen:
 					ShowPictureAndSoundDialog();

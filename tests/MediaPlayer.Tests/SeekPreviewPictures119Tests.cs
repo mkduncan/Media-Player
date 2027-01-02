@@ -174,6 +174,23 @@ namespace MediaPlayer.Tests
 		}
 
 		[Fact]
+		[Trait("Category", "Ffmpeg")]
+		public async Task RequestPreview_EndsQuietly_WhenThePlayerClosesMeanwhile()
+		{
+			await WithNumberedVideoAsync(async (path, cache) =>
+			{
+				for (int round = 0; round < 5; round++)
+				{
+					var service = new SeekPreviewService(cache);
+					var request = service.RequestPreviewAsync(path, 1_000 + (round * 500));
+					while (service.ActiveProcessCountForTests == 0 && !request.IsCompleted) await Task.Yield();
+					service.Dispose();
+					(await request)?.Dispose();
+				}
+			});
+		}
+
+		[Fact]
 		public async Task RequestPreview_WithoutAFileOrAfterDispose_ReturnsNothing()
 		{
 			var service = new SeekPreviewService(cache: null);

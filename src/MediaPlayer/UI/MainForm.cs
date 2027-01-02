@@ -477,6 +477,8 @@ namespace MediaPlayer
 				}
 				_ = ReloadWatchEntriesAsync();
 			}, "PlaylistDbQuarantined");
+			// It is read before the list is asked for, so that a long list does not open later.
+			_ownOrderReading = Task.Run(playlistDb.GetOwnOrderAsync);
 			PersistentDiskDatabase.AnyDatabaseQuarantined += OnDiskDatabaseQuarantined;
 			_thumbnailCache = thumbCache;
 			_seekPreviewService?.Dispose();
@@ -564,6 +566,11 @@ namespace MediaPlayer
 		{
 			_menuStrip = new MenuStrip { AccessibleName = UiStrings.Get("Menu_MainAccessibleName") };
 			var fileMenu = new ToolStripMenuItem(UiStrings.Get("Menu_File"));
+			fileMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_File_ContinueWatching"), null, async (_, __) => await ContinueWatchingAsync())
+			{
+				ShortcutKeys = Keys.Control | Keys.R,
+			});
+			fileMenu.DropDownItems.Add(new ToolStripSeparator());
 			_openFileMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_File_AddFiles"), null, async (_, __) => await OpenFileAsync())
 			{
 				ShortcutKeys = Keys.Control | Keys.O,
@@ -621,6 +628,8 @@ namespace MediaPlayer
 			{
 				ShortcutKeys = Keys.Control | Keys.Shift | Keys.S,
 			}, IconType.Stop));
+			SetupStopAfter();
+			playbackMenu.DropDownItems.Add(_stopAfterMenu);
 			playbackMenu.DropDownItems.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Next"), null, async (_, __) => await PlayNextAsync())
 			{
 				ShortcutKeys = Keys.Control | Keys.N,
@@ -751,6 +760,7 @@ namespace MediaPlayer
 			_audioTrackMenu = new ToolStripMenuItem(UiStrings.Get("Menu_Playback_AudioTrack"));
 			_audioTrackMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_NoActiveMedia")) { Enabled = false });
 			_audioTrackMenu.DropDownOpening += (_, __) => PopulateAudioTrackMenu(_audioTrackMenu);
+			SetupSoundDevice();
 			var rotationMenu = WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_Playback_Rotation")), IconType.Rotate);
 			_rotation0Item = new ToolStripMenuItem("0°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate0));
 			_rotation90Item = new ToolStripMenuItem("90°", null, async (_, __) => await ApplyRotationAsync(VideoRotation.Rotate90));
@@ -771,6 +781,7 @@ namespace MediaPlayer
 			playbackMenu.DropDownItems.Add(_subtitleTrackMenu);
 			playbackMenu.DropDownItems.Add(_findSubtitlesMenuItem);
 			playbackMenu.DropDownItems.Add(_audioTrackMenu);
+			playbackMenu.DropDownItems.Add(_soundDeviceMenu);
 			playbackMenu.DropDownItems.Add(audioMenu);
 			playbackMenu.DropDownItems.Add(rotationMenu);
 			playbackMenu.DropDownItems.Add(_deinterlaceMenu);
@@ -1475,6 +1486,9 @@ namespace MediaPlayer
 		_playlistContextMenuStrip.Items.Add(new ToolStripMenuItem(UiStrings.Get("Context_MarkSeen"), null, async (_, __) => await MarkSelectedAsync(isSeen: true)));
 		_playlistContextMenuStrip.Items.Add(new ToolStripMenuItem(UiStrings.Get("Context_MarkNew"), null, async (_, __) => await MarkSelectedAsync(isSeen: false)));
 		_playlistContextMenuStrip.Items.Add(new ToolStripSeparator());
+		_playlistContextMenuStrip.Items.Add(new ToolStripMenuItem(UiStrings.Get("Context_MoveUp"), null, async (_, __) => await MoveSelectedAsync(-1)) { ShortcutKeyDisplayString = "Alt+Up" });
+		_playlistContextMenuStrip.Items.Add(new ToolStripMenuItem(UiStrings.Get("Context_MoveDown"), null, async (_, __) => await MoveSelectedAsync(1)) { ShortcutKeyDisplayString = "Alt+Down" });
+		_playlistContextMenuStrip.Items.Add(new ToolStripSeparator());
 		_playlistContextMenuStrip.Items.Add(WithIcon(new ToolStripMenuItem(UiStrings.Get("Menu_File_ClearPlaylist"), null, async (_, __) => await ConfirmAndClearPlaylistAsync()), IconType.Trash));
 		_undoPlaylistContextMenuItem = new ToolStripMenuItem(UiStrings.Get("Menu_File_UndoPlaylistEdit"), null, async (_, __) => await UndoPlaylistEditAsync())
 		{
@@ -1555,6 +1569,7 @@ namespace MediaPlayer
 		AllowDrop = true;
 		DragEnter += MainForm_DragEnter;
 		DragDrop += async (_, e) => await MainForm_DragDropAsync(e);
+		SetupRowDragging();
 	}
 
 		private TransportButton CreateIconButton(IconType icon, EventHandler handler, string accessibleName, string toolTip, bool primary = false)
@@ -1915,6 +1930,12 @@ namespace MediaPlayer
 			const long AltIsDown = 1L << 29;
 			_keyCameWithAlt = msg.Msg == WmSysKeyDown && (msg.LParam.ToInt64() & AltIsDown) != 0;
 			if (TabIntoFullscreenBar(keyData)) return true;
+			if (MoveRowsWithKey(keyData))
+			{
+				// Windows has to see the key too. Otherwise it opens the menu bar when Alt goes up.
+				DefWndProc(ref msg);
+				return true;
+			}
 			if (IsReady && !UiInputFocus.ShouldDeferToFocusedEditor(ActiveControl))
 			{
 				if (keyData == (Keys.Control | Keys.Shift | Keys.Left))
@@ -2118,6 +2139,9 @@ namespace MediaPlayer
 
 			_thumbnailCache?.Dispose();
 			_scanner?.Dispose();
+			// A move of the last moment is still being saved, or an earlier one could not be.
+			SaveOwnOrder();
+			_ownOrderSaving.Wait(TimeSpan.FromSeconds(5));
 			_playlistDatabase?.Dispose();
 			var thumbnails = new List<Image>(_loadedThumbnails.Values);
 			_loadedThumbnails.Clear();

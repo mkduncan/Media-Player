@@ -190,6 +190,19 @@ namespace MediaPlayer
 			return new PlaylistDatabase.WatchHistoryRow(filePath, cols[1] is 1L, lastPlayedUtc, updatedUtc, fp);
 		}
 
+		/// <summary>A table of SQLite's own has a name and a number in each row too, but the name is no path.</summary>
+		private static PlaylistDatabase.OwnOrderRow? TryMatchOwnOrderRow(List<object?> cols)
+		{
+			if (cols.Count != 2 || cols[0] is not string filePath || !Path.IsPathFullyQualified(filePath)) return null;
+			// SQLite keeps a whole number as an integer, also in a column for real numbers.
+			return cols[1] switch
+			{
+				long whole => new PlaylistDatabase.OwnOrderRow(filePath, whole),
+				double place when double.IsFinite(place) => new PlaylistDatabase.OwnOrderRow(filePath, place),
+				_ => null
+			};
+		}
+
 		private static PlaylistDatabase.RecoveredTrackPreferenceRow? TryMatchTrackPreferenceRow(List<object?> cols)
 		{
 			if (cols.Count != 12)

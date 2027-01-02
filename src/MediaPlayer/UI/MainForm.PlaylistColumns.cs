@@ -68,6 +68,10 @@ namespace MediaPlayer
 				sortByMenu.DropDownItems.Add(colItem);
 			}
 			sortByMenu.DropDownItems.Add(new ToolStripSeparator());
+			sortByMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Menu_View_OwnOrder"), null, (_, __) => ShowOwnOrder())
+			{
+				Checked = primary?.ColumnKey == PlaylistSortStack.OwnOrderKey
+			});
 			sortByMenu.DropDownItems.Add(new ToolStripMenuItem(UiStrings.Get("Column_ClearAllSortLevels"), null, (_, __) => ChangeSortStack(stack => stack.Clear())));
 		}
 
@@ -335,13 +339,15 @@ namespace MediaPlayer
 			ChangeSortStack(stack => stack.SetLevel(level, columnKey, order));
 
 		/// <summary>Applies <paramref name="change"/> to the sort stack, reorders the playlist, and persists it.</summary>
-		private void ChangeSortStack(Action<PlaylistSortStack> change)
+		/// <param name="isReordered">The change puts the playlist in order itself, and the caller shows it.</param>
+		private void ChangeSortStack(Action<PlaylistSortStack> change, bool isReordered = false)
 		{
 			lock (_stateLock)
 			{
 				change(_sortStack);
 			}
-			ApplyPlaylistSortStack();
+			if (isReordered) UpdateSortIndicator();
+			else ApplyPlaylistSortStack();
 			RequestSaveUserSettings();
 		}
 

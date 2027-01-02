@@ -106,8 +106,8 @@ namespace MediaPlayer.Tests
 
 				using (var db = new PlaylistDatabase(dbPath))
 				{
-					Assert.Equal(10, PlaylistDatabase.CurrentSchemaVersion);
-					Assert.Equal(10, db.GetSchemaVersion());
+					Assert.Equal(11, PlaylistDatabase.CurrentSchemaVersion);
+					Assert.Equal(11, db.GetSchemaVersion());
 
 					var files = await db.GetAllFilesAsync();
 					Assert.Single(files);

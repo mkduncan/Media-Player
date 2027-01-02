@@ -47,7 +47,8 @@ dotnet test MediaPlayer.sln --filter "Category=Smoke"
 - Because unit tests cannot cover real LibVLC video rendering, manually verify playback changes by running `dotnet run --project src/MediaPlayer` with real clips:
   - add files and folders;
   - exercise play, pause, stop, next, previous, seek drag, speed, rotation, and audio normalization;
-  - check shuffle, repeat, full screen, and clean shutdown during playback.
+  - check shuffle, repeat, full screen, and clean shutdown during playback;
+  - with two sound devices, such as a TV and a headset: pick one in **Playback > Sound Device** while a film plays, unplug it, and plug it in again. The film goes on, the sound comes from Windows' default device in between, and the status bar says both. The CI computers have no sound device, so only a person can hear this.
 
 ## Commits and Pull Requests
 

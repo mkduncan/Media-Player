@@ -1515,7 +1515,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			var configNames = Regex.Matches(yaml, @"--config-file\s+([^\s]+)")
 				.Select(m => m.Groups[1].Value)
 				.ToList();
-			Assert.Equal(19, configNames.Count);
+			Assert.Equal(20, configNames.Count);
 			Assert.Contains("stryker-db-core.json", configNames);
 			Assert.Contains("stryker-db-schema.json", configNames);
 			Assert.Contains("stryker-db-media.json", configNames);
@@ -1524,6 +1524,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 			Assert.Contains("stryker-db-recovery-user-reads.json", configNames);
 			Assert.Contains("stryker-db-recovery-scans.json", configNames);
 			Assert.Contains("stryker-db-watch-history.json", configNames);
+			Assert.Contains("stryker-db-own-order.json", configNames);
 			Assert.Contains("stryker-db-bookmarks.json", configNames);
 			Assert.Contains("stryker-db-moved.json", configNames);
 			Assert.Contains("stryker-db-faces.json", configNames);
@@ -1538,7 +1539,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 				.OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
 				.ToList();
 			Assert.Equal(
-				new[] { "PlaylistDatabase.Bookmarks.cs", "PlaylistDatabase.cs", "PlaylistDatabase.FaceSubjects.cs", "PlaylistDatabase.MediaFiles.cs", "PlaylistDatabase.MovedFiles.cs", "PlaylistDatabase.Recovery.cs", "PlaylistDatabase.RecoveryReads.cs", "PlaylistDatabase.RecoveryScans.cs", "PlaylistDatabase.RecoveryUserReads.cs", "PlaylistDatabase.Relink.cs", "PlaylistDatabase.Schema.cs", "PlaylistDatabase.TrackPreferences.cs", "PlaylistDatabase.WatchHistory.cs" },
+				new[] { "PlaylistDatabase.Bookmarks.cs", "PlaylistDatabase.cs", "PlaylistDatabase.FaceSubjects.cs", "PlaylistDatabase.MediaFiles.cs", "PlaylistDatabase.MovedFiles.cs", "PlaylistDatabase.OwnOrder.cs", "PlaylistDatabase.Recovery.cs", "PlaylistDatabase.RecoveryReads.cs", "PlaylistDatabase.RecoveryScans.cs", "PlaylistDatabase.RecoveryUserReads.cs", "PlaylistDatabase.Relink.cs", "PlaylistDatabase.Schema.cs", "PlaylistDatabase.TrackPreferences.cs", "PlaylistDatabase.WatchHistory.cs" },
 				dbFilesOnDisk);
 			Assert.True(File.Exists(Path.Combine(playlistDir, "SqliteBtreeFallbackReader.cs")), "Missing SqliteBtreeFallbackReader.cs.");
 
@@ -2196,6 +2197,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 					"Mutation (database recovery of bookmarks, places & tracks)",
 					"Mutation (database recovery scans)",
 					"Mutation (what was seen)",
+					"Mutation (own order & continue watching)",
 					"Mutation (database bookmarks & positions)",
 					"Mutation (database moved files & track choices)",
 					"Mutation (database face subjects & relinking)",
@@ -2258,7 +2260,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 				Assert.True(full.Exit == 0, $"{full.StdOut} {full.StdErr}");
 				Assert.Contains("SAME_TREE_RUN_FOUND=True", full.StdOut, StringComparison.Ordinal);
 
-				// Format-MutationReleaseSummary.ps1 -MinReports 19 must reject 1 report, default succeeds.
+				// Format-MutationReleaseSummary.ps1 -MinReports 20 must reject 1 report, default succeeds.
 				var repDir = Path.Combine(tempDir, "mut-art", "stryker-database-fallback-report");
 				Directory.CreateDirectory(repDir);
 				File.WriteAllText(Path.Combine(repDir, "mutation-report.json"), """
@@ -2298,18 +2300,18 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding ($false)
 				Assert.True(okSingle.Exit == 0, $"{okSingle.StdOut} {okSingle.StdErr}");
 				Assert.Contains("50.00% killed (1/2", okSingle.StdOut, StringComparison.Ordinal);
 
-				var badPartial = RunSummary(19);
-				Assert.True(badPartial.Exit != 0, "Expected -MinReports 19 to reject a single mutation report.");
+				var badPartial = RunSummary(20);
+				Assert.True(badPartial.Exit != 0, "Expected -MinReports 20 to reject a single mutation report.");
 				var combinedBad = Regex.Replace(
 					Regex.Replace(badPartial.StdOut + badPartial.StdErr, @"\x1B\[[0-9;]*[A-Za-z]", string.Empty),
 					@"(?:\r?\n\s*\|\s*|\s+)",
 					" ");
 				Assert.Contains("partial mutation run rejected", combinedBad, StringComparison.OrdinalIgnoreCase);
 
-				// Verify release.yml enforces exact-commit 19-job validation and passes -MinReports 19.
+				// Verify release.yml enforces exact-commit 20-job validation and passes -MinReports 20.
 				var relYaml = File.ReadAllText(Path.Combine(repoRoot, ".github", "workflows", "release.yml"));
 				Assert.Contains("Skipping partial/incomplete mutation run", relYaml, StringComparison.Ordinal);
-				Assert.Contains("-MinReports 19", relYaml, StringComparison.Ordinal);
+				Assert.Contains("-MinReports 20", relYaml, StringComparison.Ordinal);
 			}
 			finally
 			{

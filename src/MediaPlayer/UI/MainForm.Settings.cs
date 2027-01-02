@@ -36,6 +36,7 @@ namespace MediaPlayer
 			_showSeekBarBookmarkTicks = settings.ShowSeekBarBookmarkTicks;
 			_seekBar.ShowBookmarkTicks = _showSeekBarBookmarkTicks;
 			_showInWindowsMediaControls = settings.ShowInWindowsMediaControls;
+			LoadSoundDevice(settings);
 			_subtitleLook = (settings.Subtitles ?? new SubtitleLook()).Sanitized();
 			_windowsMediaControlsMenuItem.Checked = _showInWindowsMediaControls;
 			_autoLoadSidecarSubtitles = settings.AutoLoadSidecarSubtitles;
@@ -224,6 +225,8 @@ namespace MediaPlayer
 				RememberTrackPreferences = _rememberTrackPreferences,
 				ShowSeekBarBookmarkTicks = _showSeekBarBookmarkTicks,
 				ShowInWindowsMediaControls = _showInWindowsMediaControls,
+				SoundDeviceId = _soundDevice.Id,
+				SoundDeviceName = _soundDevice.Name,
 				Subtitles = _subtitleLook,
 				AutoLoadSidecarSubtitles = _autoLoadSidecarSubtitles,
 				PreferredAudioLanguage = PreferredTrackLanguageHelper.SanitizeLanguageCode(_preferredAudioLanguage, allowOff: false),

@@ -192,6 +192,7 @@ namespace MediaPlayer
 					CREATE INDEX IF NOT EXISTS idx_trackprefs_fp ON MediaTrackPreferences(ContentFingerprint);";
 				using (var tpCmd = new SqliteCommand(createTrackPreferences, _connection, txn)) tpCmd.ExecuteNonQuery();
 				using (var whCmd = new SqliteCommand(CreateWatchHistorySql, _connection, txn)) whCmd.ExecuteNonQuery();
+				using (var orderCmd = new SqliteCommand(CreateOwnOrderSql, _connection, txn)) orderCmd.ExecuteNonQuery();
 
 				txn.Commit();
 			}

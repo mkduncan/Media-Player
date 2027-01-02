@@ -10,6 +10,8 @@ namespace MediaPlayer
 	public sealed class PlaylistSortStack
 	{
 		public const int MaxLevels = 3;
+		/// <summary>Instead of a column: the order that the user gave the list.</summary>
+		internal const string OwnOrderKey = "own";
 		private readonly List<PlaylistSortEntry> _entries = new();
 
 		public IReadOnlyList<PlaylistSortEntry> Entries => _entries;

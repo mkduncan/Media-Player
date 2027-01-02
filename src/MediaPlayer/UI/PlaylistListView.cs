@@ -47,6 +47,7 @@ namespace MediaPlayer
 		private const uint LVIS_FOCUSED = 0x0001;
 		private const uint LVIS_SELECTED = 0x0002;
 		private const int LVNI_FOCUSED = 0x0001;
+		private const int LVNI_SELECTED = 0x0002;
 		private const int LVIR_BOUNDS = 0;
 		private const int LVIR_ICON = 1;
 		private const uint EVENT_OBJECT_REORDER = 0x8004;
@@ -76,6 +77,7 @@ namespace MediaPlayer
 		private Color _missingForeColor = SystemColors.GrayText;
 		private int[]? _pendingSelectionIndices;
 		private int _pendingFocusIndex = -1;
+		private int _insertMark = -1;
 
 		internal int BulkReorderEventCountForTests { get; private set; }
 		internal int SuppressedRowSelectionNotifyCountForTests { get; private set; }
@@ -341,6 +343,7 @@ namespace MediaPlayer
 		private void RebuildVirtualPathIndex()
 		{
 			_virtualPathToIndex.Clear();
+			_virtualPathToIndex.EnsureCapacity(_virtualRows.Count);
 			for (int i = 0; i < _virtualRows.Count; i++)
 			{
 				_virtualPathToIndex.TryAdd(_virtualRows[i].File.FilePath, i);
@@ -482,6 +485,129 @@ namespace MediaPlayer
 			}
 			return true;
 		}
+
+		/// <summary>The selected rows from top to bottom.</summary>
+		public List<int> GetSelectedIndices()
+		{
+			var selected = new List<int>();
+			if (!IsHandleCreated) return selected;
+			// The list of Windows Forms asks for each row from the top again, which is slow when many are selected.
+			for (int index = NextSelected(-1); index >= 0; index = NextSelected(index)) selected.Add(index);
+			return selected;
+
+			int NextSelected(int after) => SendMessage(Handle, LVM_GETNEXTITEM, new IntPtr(after), new IntPtr(LVNI_SELECTED)).ToInt32();
+		}
+
+		public List<VideoFileInfo> GetFiles(IEnumerable<int> rows)
+		{
+			var files = new List<VideoFileInfo>();
+			foreach (int row in rows) files.Add(_virtualRows[row].File);
+			return files;
+		}
+
+		/// <summary>
+		/// Puts rows together before the row <paramref name="before"/>, or behind the last one. They are selected then, and the
+		/// focus stays on its row. Gives the new number of the first one. The other rows are not made again.
+		/// </summary>
+		public int MoveVirtualRows(IReadOnlyList<int> moved, int before)
+		{
+			using (BeginBulkUpdate(announceReorderOnEnd: true))
+			{
+				int focused = GetFocusedVirtualIndex();
+				var focusedRow = focused >= 0 && focused < _virtualRows.Count ? _virtualRows[focused] : null;
+				var movedSet = new HashSet<int>(moved);
+				var rows = new List<PlaylistVirtualRow>(_virtualRows.Count);
+				int first = -1;
+				for (int i = 0; i <= _virtualRows.Count; i++)
+				{
+					if (i == before)
+					{
+						first = rows.Count;
+						foreach (int index in moved) rows.Add(_virtualRows[index]);
+					}
+					if (i < _virtualRows.Count && !movedSet.Contains(i)) rows.Add(_virtualRows[i]);
+				}
+				_virtualRows.Clear();
+				_virtualRows.AddRange(rows);
+				_virtualItemCache.Clear();
+				int lastChanged = Math.Max(moved[^1], first + moved.Count - 1);
+				for (int i = Math.Min(moved[0], first); i <= lastChanged; i++) _virtualPathToIndex[rows[i].File.FilePath] = i;
+
+				SetNativeItemState(-1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+				for (int i = 0; i < moved.Count; i++) SetNativeItemState(first + i, LVIS_SELECTED, LVIS_SELECTED);
+				if (focusedRow != null) SetNativeItemState(_virtualRows.IndexOf(focusedRow), LVIS_FOCUSED, LVIS_FOCUSED);
+				EnsureVisible(first + moved.Count - 1);
+				EnsureVisible(first);
+				Invalidate();
+				return first;
+			}
+		}
+
+		/// <summary>While rows are dragged: the row before which they would go, or the number of rows for the end. -1 for none.</summary>
+		[System.ComponentModel.DefaultValue(-1)]
+		public int InsertMark
+		{
+			get => _insertMark;
+			set
+			{
+				if (_insertMark == value) return;
+				InvalidateMark();
+				_insertMark = value;
+				InvalidateMark();
+
+				void InvalidateMark()
+				{
+					if (GetInsertMarkBounds() is { IsEmpty: false } bounds) Invalidate(Rectangle.Inflate(bounds, 0, 1));
+				}
+			}
+		}
+
+		internal Rectangle GetInsertMarkBounds()
+		{
+			if (_insertMark < 0 || _virtualRows.Count == 0) return Rectangle.Empty;
+			bool isEnd = _insertMark >= _virtualRows.Count;
+			var row = GetRowBounds(isEnd ? _virtualRows.Count - 1 : _insertMark);
+			int height = LogicalToDeviceUnits(2);
+			return new Rectangle(0, (isEnd ? row.Bottom : row.Top) - (height / 2), ClientSize.Width, height);
+		}
+
+		private Rectangle GetRowBounds(int row)
+		{
+			var rc = new RECT { left = LVIR_BOUNDS };
+			_ = SendMessage(Handle, LVM_GETITEMRECT, new IntPtr(row), ref rc);
+			return Rectangle.FromLTRB(rc.left, rc.top, rc.right, rc.bottom);
+		}
+
+		private void PaintInsertMark()
+		{
+			if (GetInsertMarkBounds() is not { IsEmpty: false } bounds) return;
+			var color = _theme is { IsHighContrast: false } theme ? ThemeManager.EnsureContrast(theme.Accent, BackColor, 3.0) : ForeColor;
+			using var g = CreateGraphics();
+			using var brush = new SolidBrush(color);
+			g.FillRectangle(brush, bounds);
+		}
+
+		/// <summary>The row before which something goes that is dropped at this height.</summary>
+		internal int GetInsertIndex(int y)
+		{
+			if (_virtualRows.Count == 0) return 0;
+			int top = GetTopRow();
+			var first = GetRowBounds(top);
+			return Math.Clamp(top + (int)Math.Round((y - first.Top) / (double)Math.Max(1, first.Height)), top, _virtualRows.Count);
+		}
+
+		/// <summary>Near the upper or the lower edge, the list goes on by one row.</summary>
+		internal void ScrollNearEdge(int y)
+		{
+			if (_virtualRows.Count == 0) return;
+			int top = GetTopRow();
+			var first = GetRowBounds(top);
+			int below = top + SendMessage(Handle, LVM_GETCOUNTPERPAGE, IntPtr.Zero, IntPtr.Zero).ToInt32();
+			if (y < first.Top + (first.Height / 2) && top > 0) EnsureVisible(top - 1);
+			else if (y > ClientSize.Height - first.Height && below < _virtualRows.Count) EnsureVisible(below);
+		}
+
+		private int GetTopRow() => SendMessage(Handle, LVM_GETTOPINDEX, IntPtr.Zero, IntPtr.Zero).ToInt32();
 
 		public List<string> GetVisibleVirtualFilePaths(Rectangle paddedClient)
 		{
@@ -828,6 +954,7 @@ namespace MediaPlayer
 			{
 				base.WndProc(ref m);
 				PaintEmptyText();
+				PaintInsertMark();
 				return;
 			}
 

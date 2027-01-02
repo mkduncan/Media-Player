@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -25,7 +26,10 @@ namespace MediaPlayer
 		private long _windowsMediaTimelineTick;
 		private ToolStripMenuItem _windowsMediaControlsMenuItem = null!;
 
+		private int _mediaControlPresses;
+
 		internal bool HasWindowsMediaControlsForTests => _windowsMediaControls != null;
+		internal int MediaControlPressesForTests => Volatile.Read(ref _mediaControlPresses);
 		internal void SetShowInWindowsMediaControlsForTests(bool show) => SetShowInWindowsMediaControls(show);
 
 		private void SetShowInWindowsMediaControls(bool show)
@@ -111,8 +115,11 @@ namespace MediaPlayer
 			}
 		}
 
-		private void OnMediaControlPressed(MediaControlButton button) =>
+		private void OnMediaControlPressed(MediaControlButton button)
+		{
+			Interlocked.Increment(ref _mediaControlPresses);
 			UiHelpers.SafeInvoke(this, () => _ = PressMediaControlAsync(button), "MediaControlPressed");
+		}
 
 		private Task PressMediaControlAsync(MediaControlButton button) => button switch
 		{

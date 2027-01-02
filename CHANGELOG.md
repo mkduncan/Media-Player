@@ -6,12 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.22.0] - 2027-01-02
+
+**For an evening in front of the screen: one key goes on with the last video, playback stops by itself, the sound goes to the device that you pick, and the list keeps an order of your own.** No new dependencies. The database format is 11; `1.21.0` still opens the playlist.
+
 ### Changed behaviour
 - **`Space` and `Enter` press the button that has the keyboard focus, and the arrow keys stay with the video.** Before, `Space` played or paused on most of them, and the arrow keys moved the focus to the next one. `Tab` moves it.
+- **`Alt+Up` and `Alt+Down` move the selected videos while the keyboard focus is in the list,** and the list can be dragged. Before, these keys did nothing there.
 - **`Left` and `Right` change the volume while the volume bar has the keyboard focus,** as `Up` and `Down` do. Before, they jumped in the video.
+
+### Added
+- **Continue Watching (`File > Continue Watching`, `Ctrl+R`):** one key goes on with the video that was played last, at its place, also after a restart or after its folder was relinked. After one that you have seen to its end, it is the next video of the list. When the file is not there, the player says so and offers the one that you watched before it.
+- **Stop After (`Playback > Stop After`):** playback ends after this video, or after 30, 60, or 90 minutes. The status bar says what is set, and in full screen a message on the picture. The last ten seconds get quieter, the place is kept, and the volume is as before when you play again. The choice ends with the player.
+- **Sound Device (`Playback > Sound Device`):** the sound of a film on a TV, a headset, or the speakers, also while it plays, and the choice is kept. When that device goes away, the video goes on with Windows' default device; when it is back, so is the sound. The status bar says both.
+- **An order of your own in the list:** drag videos to another place, or move them with `Alt+Up` and `Alt+Down`, one or several at once, with undo and redo. Without an order of your own, the first move begins with the one that the list shows. **View > Sort By > Own Order** brings it back after a sorting by a column, and it is kept across restarts. New videos go to its end. **Known limits:** a list with 25,000 videos and an order of its own opens about 4% later than one without any sorting in `1.21.0`: after 1.50 instead of 1.44 seconds, the median of 30 starts of each on the same CI computer. That version still opens the playlist and leaves the order alone, but it is lost when that version has to recover a damaged playlist file.
 
 ### Fixed
 - **The first jump while paused on a very busy computer:** FFmpeg can then need more than ten seconds to read the pictures around the new place, and the player kept the one that VLC had chosen, which can be from before it. Now it asks again with more time, and the right picture follows.
+- **The picture after a rotation while paused:** in a video with subtitles inside it and a subtitle file next to it, VLC now and then needs six seconds to start again. The player gave up after three, and the video stayed without its picture. Now it waits. The same holds for the other settings that start VLC again: audio normalization, the look of the subtitles, and deinterlacing back to automatic.
+- **Closing the player just after the mouse was over the seek bar:** on a very busy computer, where the picture above the bar was still being made, a message about an unexpected error could appear.
 - **Closing the player while it still saves the playlist:** it waits up to five seconds for that. Before, it closed the file under it.
 - **The window on a small screen:** where there is less room than 1200 x 800 pixels, as on a screen of 1366 x 768, the window fits when it opens for the first time. Before, its lower part with the buttons lay behind the taskbar. On every screen it now opens in the middle and not in the corner.
 - **Windows' media controls after they were off:** turned on again while nothing plays, they show the last video again.

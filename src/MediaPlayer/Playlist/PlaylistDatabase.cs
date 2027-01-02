@@ -10,7 +10,7 @@ namespace MediaPlayer
 {
 	public sealed partial class PlaylistDatabase : IDisposable
 	{
-		public const int CurrentSchemaVersion = 10;
+		public const int CurrentSchemaVersion = 11;
 
 		private readonly string _dbPath;
 		private SqliteConnection? _connection;
