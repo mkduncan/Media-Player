@@ -1,0 +1,59 @@
+name: First jump probe
+
+on:
+  push:
+    branches: ['probe/1.22.0-firstjump']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: first-jump-probe
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  rounds:
+    name: First jumps with 6 busy processes (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    runs-on: windows-2025
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+
+      - name: Ensure pinned FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Build
+        run: dotnet build tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release
+
+      - name: Rounds
+        shell: pwsh
+        env:
+          MEDIAPLAYER_FIRST_JUMP_ROUNDS: '1000'
+          MEDIAPLAYER_FIRST_JUMP_MINUTES: '40'
+        run: |
+          $busy = 1..6 | ForEach-Object { Start-Process pwsh -ArgumentList '-NoProfile', '-Command', 'while ($true) { }' -PassThru -WindowStyle Hidden }
+          dotnet test tests/MediaPlayer.Tests/MediaPlayer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~FirstJump122Tests" --logger "console;verbosity=detailed" > test.txt
+          $code = $LASTEXITCODE
+          $busy | Stop-Process -Force
+          Get-Content test.txt | Select-String 'FIRST_JUMP|Passed|Failed|Error' | Select-Object -Last 60
+          exit $code

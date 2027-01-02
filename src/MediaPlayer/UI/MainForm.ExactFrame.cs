@@ -16,6 +16,9 @@ namespace MediaPlayer
 		private const int MaxAlignAttempts = 3;
 		private const int MaxRepeatedSeeks = 3;
 
+		internal static readonly System.Text.StringBuilder Trace = new();
+		private static long _traceStart;
+		private static void T(string s) { lock (Trace) Trace.Append($" [{Environment.TickCount64 - _traceStart}] {s}"); }
 		private double _pausedClockMs;
 		private bool _pausedTargetIsSeek;
 		private bool _nextStepNeedsCheck;
@@ -128,6 +131,7 @@ namespace MediaPlayer
 			if (backend == null || string.IsNullOrWhiteSpace(path) || !Volatile.Read(ref _pausedTargetIsSeek)) return false;
 			if (string.IsNullOrWhiteSpace(FfmpegBinaryResolver.GetFfmpegPath())) return false;
 
+			_traceStart = Environment.TickCount64; lock (Trace) Trace.Clear();
 			int version = Volatile.Read(ref _pausedSeekVersion);
 			using var cts = CancellationTokenSource.CreateLinkedTokenSource(_formCts.Token);
 			Interlocked.Exchange(ref _alignCts, cts)?.Cancel();
@@ -151,6 +155,7 @@ namespace MediaPlayer
 				{
 					references = await LoadReferencesAsync(backend, path, targetMs, shown.Width, shown.Height, cts.Token).ConfigureAwait(true);
 				}
+				T($"refs={references?.Frames.Count.ToString() ?? "null"} shown={shown != null}");
 				if (references == null) return false;
 
 				int wanted = references.IndexFor(targetMs);
@@ -164,10 +169,12 @@ namespace MediaPlayer
 			}
 			catch (OperationCanceledException)
 			{
+				T("cancelled");
 				return false;
 			}
 			catch (Exception ex) when (IsReferenceFailure(ex))
 			{
+				T($"{ex.GetType().Name}: {ex.Message}");
 				Logger.Log(Logger.Level.Warning, $"Exact frame at {targetMs} ms: {ex.Message}");
 				return false;
 			}
@@ -214,6 +221,7 @@ namespace MediaPlayer
 				{
 					int index = references.FindShown(shown, wanted);
 					reached = index == wanted;
+					T($"a{attempt} s{step} r{repeats} index={index}/{wanted} unch={unchanged}");
 					// Now and then VLC shows the right picture and leaves its clock at the key frame. The subtitle is
 					// missing then.
 					bool noSubtitle = reached && attempt == 0 && backend.SubtitleTrackId >= 0 && backend.Time < seekMs - 100;
@@ -228,7 +236,7 @@ namespace MediaPlayer
 					}
 					if (reached || index < 0 || index > wanted) break;
 					// VLC cannot step into the last frames of a file: it shows them only when it plays to the end.
-					if (unchanged > wanted - index + 2) return false;
+					if (unchanged > wanted - index + 2) { T("no more steps"); return false; }
 					var before = shown;
 					if (!await RunWhilePausedAsync(version, async () =>
 					{
@@ -559,6 +567,7 @@ namespace MediaPlayer
 				backend.NextFrame();
 				await Task.Delay(60, cancellationToken).ConfigureAwait(true);
 				var shown = await CaptureShownFrameAsync(backend, cancellationToken).ConfigureAwait(true);
+				T($"cap{attempt}={shown != null}");
 				if (shown != null) return shown;
 			}
 			return null;
@@ -572,7 +581,7 @@ namespace MediaPlayer
 			{
 				await Task.Delay(15, cancellationToken).ConfigureAwait(true);
 				var shown = await CaptureShownFrameAsync(backend, cancellationToken).ConfigureAwait(true);
-				if (shown == null || before == null || !shown.SameAs(before) || Environment.TickCount64 >= deadline) return shown;
+				if (shown == null || before == null || !shown.SameAs(before) || Environment.TickCount64 >= deadline) { T(shown == null ? "step=null" : before != null && shown.SameAs(before) ? "step=same" : "step=new"); return shown; }
 			}
 		}
 
@@ -611,8 +620,11 @@ namespace MediaPlayer
 			var path = Path.Combine(Path.GetTempPath(), $"mediaplayer_frame_{Guid.NewGuid():N}.png");
 			try
 			{
-				if (!await Task.Run(() => backend.TakeSnapshot(path, ShownFrameWidth, 0), cancellationToken).ConfigureAwait(true)) return null;
-				if (!await WaitForCompletedFileAsync(path, TimeSpan.FromMilliseconds(400), cancellationToken).ConfigureAwait(true)) return null;
+				long snapStart = Environment.TickCount64;
+				if (!await Task.Run(() => backend.TakeSnapshot(path, ShownFrameWidth, 0), cancellationToken).ConfigureAwait(true)) { T("snap refused"); return null; }
+				long snapAsked = Environment.TickCount64 - snapStart;
+				if (!await WaitForCompletedFileAsync(path, TimeSpan.FromMilliseconds(400), cancellationToken).ConfigureAwait(true)) { T($"snap none after {snapAsked}+{Environment.TickCount64 - snapStart - snapAsked}"); return null; }
+				if (snapAsked + (Environment.TickCount64 - snapStart) > 400) T($"snap slow {snapAsked}+{Environment.TickCount64 - snapStart - snapAsked}");
 				using var bitmap = new Bitmap(path);
 				return FramePixels.FromBitmap(bitmap);
 			}
