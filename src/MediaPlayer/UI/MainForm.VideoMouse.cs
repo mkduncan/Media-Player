@@ -44,8 +44,7 @@ namespace MediaPlayer
 			{
 				if (IsReady && e.Button == MouseButtons.Left) ToggleFullscreen();
 			};
-			// Otherwise the arrow keys would look for the next control instead of seeking and changing the volume.
-			_videoView.PreviewKeyDown += (_, e) => e.IsInputKey |= e.KeyCode is Keys.Left or Keys.Right or Keys.Up or Keys.Down;
+			KeepArrowKeys(_videoView);
 			_pointerRestTimer = new System.Windows.Forms.Timer { Interval = PointerRestMs };
 			_pointerRestTimer.Tick += (_, __) => OnPointerRestTimer();
 			_videoMouseFilter = new VideoMouseFilter(this);

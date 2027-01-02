@@ -1381,6 +1381,7 @@ namespace MediaPlayer
 				AccessibleName = UiStrings.Get("FfmpegNotice_DismissAcc")
 			};
 			_ffmpegNoticeDismissButton.Click += (_, __) => DismissFfmpegMissingNotice();
+			KeepArrowKeys(_ffmpegNoticeDismissButton);
 			_ffmpegNoticeLabel = new Label
 			{
 				Dock = DockStyle.Fill,
@@ -1567,10 +1568,15 @@ namespace MediaPlayer
 			};
 			btn.ApplyTheme(_themeColors);
 			btn.Click += handler;
+			KeepArrowKeys(btn);
 			_toolTip.SetToolTip(btn, toolTip);
 			ApplyButtonIcon(btn, icon);
 			return btn;
 		}
+
+		/// <summary>Otherwise the arrow keys would look for the next control instead of seeking and changing the volume.</summary>
+		private static void KeepArrowKeys(Control control) =>
+			control.PreviewKeyDown += (_, e) => e.IsInputKey |= e.KeyCode is Keys.Left or Keys.Right or Keys.Up or Keys.Down;
 
 		private IEnumerable<TransportButton> TransportButtons =>
 			new[] { _prevButton, _playPauseButton, _stopButton, _nextButton, _muteButton, _shuffleButton, _loopButton };

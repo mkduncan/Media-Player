@@ -3981,13 +3981,15 @@ namespace MediaPlayer
 			// Alt combinations belong to menu mnemonics; Ctrl/Shift combinations are listed explicitly.
 			if (e.Alt || _keyCameWithAlt) return;
 
+			var focused = FindFocusedControl();
+			var volumeFocused = focused != null && ReferenceEquals(focused, _volumeBar);
 			var playlistFocused = _playlistView != null && _playlistView.Focused;
 			var seekBarFocused = _seekBar != null && _seekBar.Focused;
 			var thumbnailsFocused = playlistFocused && _playlistViewMode == PlaylistViewMode.Thumbnails;
 			bool handled = true;
 			switch (e.KeyData)
 			{
-				case Keys.Space when ActiveControl is not Button:
+				case Keys.Space when focused is not ButtonBase:
 					_ = TogglePlayPauseAsync();
 					break;
 				case Keys.Oemcomma when seekBarFocused:
@@ -4013,6 +4015,12 @@ namespace MediaPlayer
 					break;
 				case Keys.Q:
 					QueueSelectedToPlayNext();
+					break;
+				case Keys.Right when volumeFocused:
+					ChangeVolume(5);
+					break;
+				case Keys.Left when volumeFocused:
+					ChangeVolume(-5);
 					break;
 				case Keys.Right when !thumbnailsFocused:
 					SeekRelative(5);
