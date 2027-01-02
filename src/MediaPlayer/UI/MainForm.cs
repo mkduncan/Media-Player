@@ -261,7 +261,9 @@ namespace MediaPlayer
 			if (startupPaths != null) _pendingExternalPaths.AddRange(startupPaths);
 			Text = UiStrings.Get("App_Name");
 			Icon = AppIcon.Get();
-			Size = new Size(1200, 800);
+			// On a small screen, the controls would otherwise lie behind the taskbar.
+			var room = Screen.FromPoint(MousePosition).WorkingArea.Size;
+			Size = new Size(Math.Min(1200, room.Width), Math.Min(800, room.Height));
 			StartPosition = FormStartPosition.CenterScreen;
 			MinimumSize = new Size(900, 600);
 			KeyPreview = true;
